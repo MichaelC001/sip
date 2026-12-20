@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 真实视频面板、作品卡和合成的完成记录。
+ * [INPUT]: 预载 firstTouch 和 briefingVideo。挂载真实视频面板与作品卡，注入合成记录。
  * [OUTPUT]: 在窄栏回显视频请求、风格与原任务编号，不启动外部模型或渲染器。
  * [POS]: 隔离搜索请求、素材打开和任务提交。供 VideoStudio.test.tsx 驱动。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,6 +8,9 @@ import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { AiVideoArtifactCard } from "../src/components/AiVideoArtifactCard";
 import { VideoGenPopover } from "../src/components/VideoGenPopover";
+// 与主窗口一样静态引入。macOS 测试分包无法反向加载入口。
+import "../src/store/firstTouch";
+import "../src/store/briefingVideo";
 import { VIDEO_CREATIVE_STYLES, type VideoAction } from "../src/utils/videoArtifacts";
 import { useChatVideoGen } from "../src/utils/useChatVideoGen";
 import { sipApi } from "../src/api/client";

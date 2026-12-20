@@ -1,7 +1,7 @@
 /**
- * [INPUT]: daily_briefing 提供当期原文。briefing_video_reuse 将放映室选择转为制片参数。
+ * [INPUT]: daily_briefing 提供当期原文。briefing_video_reuse 解析新建风格与放映室请求。
  * [OUTPUT]: 预热原图、查询当期作品、启动或重用视频、导出封面、记录完成与取消。
- * [POS]: 按日期存储任务与版本。新建使用日报预设，重绘沿用原片和单次选择。
+ * [POS]: 按日期存储任务与版本。日报预设沿用快制。单次扩展画风走自由舞台。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #[path = "briefing_video_reuse.rs"]
@@ -784,7 +784,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
     let show_source_badge = payload["showSourceBadge"].as_bool().unwrap_or(true);
     let show_subtitles = payload["showSubtitles"].as_bool().unwrap_or(true);
     let bilingual_subtitles = payload["bilingualSubtitles"].as_bool().unwrap_or(false);
-    let visual_style = payload["visualStyle"].as_str().unwrap_or("editorial_paper");
+    let (production, creative_hint) = reuse::creation_style(&payload)?;
     let tts_voice = payload["ttsVoice"]
         .as_str()
         .map(str::trim)
@@ -833,7 +833,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
             .unwrap_or_default();
 
         let is_ai_override = ai_override_items.contains(&d.id);
-        let mut asset_note = "无实拍图（请设计统一风格概念视觉/信息板）".to_string();
+        let mut asset_note = "无实拍图（请按所选风格画出报道对象或变化，注明示意）".to_string();
         if use_source_images && !is_ai_override {
             let mut item_imgs = Vec::new();
             if let Some(cached) = manifest.items.get(&d.id) {
@@ -962,7 +962,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
             180u64,
             format!("{} · 第{}期", briefing.headline, briefing.issue_number),
             format!(
-                "请将本期「{issue_tag}」完整制作成一档高质量杂志感资讯导读视频，保留主线叙事与平滑转场。"
+                "请将本期「{issue_tag}」完整制作成资讯导读视频。沿主题串起各条报道，切换报道时分清对象与出处。"
             ),
         )
     } else if format_str == "fast_landscape" {
@@ -970,7 +970,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
             90u64,
             format!("{} · 第{}期", briefing.headline, briefing.issue_number),
             format!(
-                "请将本期「{issue_tag}」浓缩成 90 秒横屏精品早报，围绕总标题展开，兼顾信息密度与高级杂志节奏。"
+                "请将本期「{issue_tag}」浓缩成 90 秒横屏早报。围绕总标题展开，重点讲清每条报道中发生的变化。"
             ),
         )
     } else {
@@ -1012,7 +1012,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
 
     let mut job_payload = json!({
         "contentKind": "daily_briefing",
-        "productionMode": "studio",
+        "productionMode": production,
         "exploration": "auto",
         "title": title,
         "prompt": user_prompt,
@@ -1028,7 +1028,7 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
         "enableTts": true,
         "showSubtitles": show_subtitles,
         "bilingualSubtitles": bilingual_subtitles,
-        "creativeHint": visual_style_prompt(visual_style),
+        "creativeHint": creative_hint,
         "primaryLang": "zh",
         "briefingMeta": {
             "date": briefing.date,

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: Popup 根层菜单和 videoArtifacts 的风格、语言与配对规则。
- * [OUTPUT]: VideoChoice 选择单项。VideoStylePicker 可改写风格。VideoLanguages 联动主副语言。
- * [POS]: 设置、伴读和重绘共用同一组提示。调用方决定只用一次或保存为默认。
+ * [OUTPUT]: VideoChoice 提供滚动菜单与可访问的选中状态。VideoStylePicker 可改写风格。VideoLanguages 联动主副语言。
+ * [POS]: 设置、日报、伴读和重绘共享选择控件。调用方决定只用一次或保存为默认。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Scroll, signal, Text, View } from "nsh";
@@ -40,11 +40,14 @@ export function VideoChoice<T extends string>(props: {
       <If when={open()}>
         <Popup anchor={anchor} above={props.above} align="start" close={() => open.set(false)}>
           <SipPopoverCard style={{ width: 180 }}>
-            <Scroll style={{ height: Math.min(props.items.length, 9) * 29 }}>
+            <Scroll testID={props.testID ? props.testID + "-items" : undefined}
+              style={{ height: Math.min(props.items.length, 9) * 29 }}>
               <Each of={props.items}>
                 {(item) => (
                   <View
                     role="button"
+                    accessibilityLabel={item().label}
+                    accessibilityState={{ selected: props.selected() === item().id }}
                     style={{ cursor: "pointer", height: 29, flexShrink: 0 }}
                     class="flex-row items-center gap-2 px-2 rounded-md hover:bg-secondary active:opacity-75"
                     onPress={() => { props.onSelect(item().id); open.set(false); }}

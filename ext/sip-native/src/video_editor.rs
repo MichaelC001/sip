@@ -1,6 +1,6 @@
 /**
  * [INPUT]: FREE_DIRECTOR 指导自由创作。video_director.md 指导原生分镜。dom_query 和 regex 提取可见正文。video_prompt 的分镜、正文、用户语言和研究材料。
- * [OUTPUT]: 导演指引、逐句双语约定、正文和分镜校验。自由分镜分开记录事实和拍法。按早报设置绑定来源和片尾。
+ * [OUTPUT]: 导演指引、逐句双语约定、正文和分镜校验。自由分镜分开记录事实和拍法。配图沿用全片媒介。按早报设置绑定来源和片尾。
  * [POS]: 从全文选证据，给导演保留自由构图空间。校验来源和素材后再合成。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -155,7 +155,7 @@ DoP 光学与影调｜35mm Kodak Vision3 Halation、2x Vintage Anamorphic Flare�
 
 pub const ART: &str = r##"可执行画面参数。每镜必须有真实可渲染画面，严格按以下优先级选型（绝不画PPT简笔画！）：
 1. **真实素材优先**：有对应 `imageRefs` 时优先用 `photo`/`spotlight`（实拍摄影用 `layout=bleed`，网页/截图/图表用 `layout=fit`）。同一条内容有多句话时，可复用该条自身的原图并切换构图（`bleed` → `spotlight` 聚焦局部 → `fit` 杂志跨页），严禁因此退回到火柴人或线框画。
-2. **原创 AI 主视觉插画**：抽象概念或无原图的重要条目，优先留空 `art` 并填写高质量英文 `visualPrompt` 委托生成统一美术风格的编辑部插画。
+2. **原创 AI 主视觉**：抽象概念或无原图的重要条目，优先留空 `art` 并填写英文 `visualPrompt`，沿用本片美术方向。
 3. **原生高级排版与数据组件**：
    - 金句引用：`shot=quote` + 逐字 `quoteExcerpt` + `highlightPhrase`（自动渲染柔和圆角出版卡片）。
    - 对比观点：`shot=compare` + 2 个简短 `labels`（自动渲染左右高对比杂志卡片）。
@@ -222,7 +222,7 @@ pub fn brief(
         )
     };
     let illustration = if key_art {
-        "若关键意象无法用现有素材表达或条目缺少原图，可为至多 4~6 镜（优先 heroSceneId、Cold Open、关键转折镜及无原图条目）填英文 visualPrompt 委托生成统一杂志风格的原创主视觉插画。visualPrompt 直接使用专业摄影与美术术语（如 Monocle editorial illustration, 35mm Kodak Vision3 500T, f/1.4 shallow DoF, macro probe lens, chiaroscuro rim light, editorial collage），并注明留白构图、NO text, NO watermark。"
+        "若现有素材无法表达关键意象，可为至多 4~6 镜填英文 visualPrompt，优先选 heroSceneId、开场、转折及缺图处。每张主视觉单独生成。每条都重述 visualDirection 选定的媒介和主角的辨识细节，截取动作最能说明问题的一瞬，写清这一刻的姿势、受力、视点、前后遮挡与光向。为后续运动留出空间。NO text, NO watermark。"
     } else {
         "无需生成插画提示。"
     };

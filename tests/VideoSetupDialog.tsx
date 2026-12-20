@@ -1,5 +1,5 @@
 /**
- * [INPUT]: VideoGenSetupDialog 真实弹窗组件、useChatVideoGen 控制器、合成 unifiedSettings 与拦截后的 sipApi
+ * [INPUT]: 预载 firstTouch 和 briefingVideo。挂载 VideoGenSetupDialog 和 useChatVideoGen。注入合成设置并拦截 sipApi。
  * [OUTPUT]: 在独立窗口内回显提交的视频参数、主题提示词及最近一次 saveSettings 持久化快照
  * [POS]: 隔离外部模型与渲染器，供 VideoSetupDialog.test.tsx 验证居中制片弹窗交互与偏好持久化
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,6 +8,9 @@ import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { VideoGenSetupDialog } from "../src/components/VideoGenSetupDialog";
+// 与主窗口一样静态引入。macOS 测试分包无法反向加载入口。
+import "../src/store/firstTouch";
+import "../src/store/briefingVideo";
 import { unifiedSettings } from "../src/store/appStore";
 import { useChatVideoGen } from "../src/utils/useChatVideoGen";
 import { VIDEO_CREATIVE_STYLES } from "../src/utils/videoArtifacts";

@@ -1,13 +1,13 @@
 /**
  * [INPUT]: 视频原文选择与编辑参数、历史作品记录及独立测试窗口。
- * [OUTPUT]: 验证制作模式、风格卡片与重绘提示、来源授权、主副语言、字幕、重做与画幅。
+ * [OUTPUT]: 验证制作模式、扩展风格的名称与完整重绘提示、来源授权、主副语言、字幕、重做与画幅。
  * [POS]: 保证旧作品可读，避免搜索词跨任务复用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 import {
   parseVideoArtifactBlock, readVideoDefaultsFromSettings, serializeVideoArtifactBlock,
-  videoLanguages, videoRunOptions, videoTimingSummary, VIDEO_CREATIVE_STYLES,
+  videoLanguages, videoRunOptions, videoStyleLabel, videoTimingSummary, VIDEO_CREATIVE_STYLES,
 } from "../src/utils/videoArtifacts";
 import { articleVideoSource, mediaVideoSource, bookVideoSource, boundVideoSource } from "../src/utils/videoSource";
 
@@ -79,10 +79,15 @@ test("自动匹配仍是默认，前排提供不同媒介，旧预设继续可�
   for (const label of ["毛毡定格", "透明剖面", "逐格手绘", "像素漫游", "棚拍光影"]) {
     expect(labels.slice(0, 7).includes(label)).toBe(true);
   }
-  for (const label of ["立体书", "破格漫画", "第一视角", "轴测街区", "湿油彩", "黑白默剧", "风动雕塑", "图形接力"]) {
+  for (const label of [
+    "木偶剧场", "弹性卡通", "刺绣定格", "低多边形", "针幕浮雕", "撕纸拼贴", "连拍叠影", "错位摄影",
+    "立体书", "破格漫画", "第一视角", "轴测街区", "湿油彩", "黑白默剧", "风动雕塑", "图形接力",
+  ]) {
     expect(labels.indexOf(label)).toBeGreaterThan(6);
     const preset = VIDEO_CREATIVE_STYLES.find((s) => s.label === label)!;
     expect(preset.id.startsWith(label + "｜")).toBe(true);
+    expect(videoStyleLabel(preset.id)).toBe(label);
+    expect(videoStyleLabel(preset.id + " 改成夜景")).toBe("自定义风格");
     expect(readVideoDefaultsFromSettings({ videoCreativeStyle: preset.id }).creativeHint).toBe(preset.id);
   }
   for (const label of ["黏土定格", "水墨长卷", "彩绘皮影"]) {

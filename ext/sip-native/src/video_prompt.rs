@@ -1,6 +1,6 @@
 /**
- * [INPUT]: serde 读写分镜。video_alignment 提供配音时间点。video_stage_runtime 封装离线舞台。
- * [OUTPUT]: 定义素材、分镜和时序。统一导演镜号。分开保存画面事实与拍法。导出自由创作约定与声画核对提示。
+ * [INPUT]: serde 读写分镜。video_direction 提供自由拍法。video_alignment 提供配音时间点。video_stage_runtime 封装离线舞台。
+ * [OUTPUT]: 定义素材、分镜和时序。分开保存画面事实与拍法。按渲染方式编排日报指引。导出自由创作约定与声画核对提示。
  * [POS]: 两种渲染器共用分镜和完整取景意图。单镜 design 可覆盖全片 colorScript。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -332,6 +332,7 @@ pub fn build_director_guidance(
     aspect_ratio: &str,
     creative_hint: &str,
     recent_styles: &[VideoStyleRecord],
+    studio: bool,
 ) -> String {
     let avoid_block = if recent_styles.is_empty() {
         String::from("暂无历史记录，请大胆创造一个眼前一亮的视觉隐喻与叙事节奏。")
@@ -352,22 +353,29 @@ pub fn build_director_guidance(
         )
     };
 
-    let hint_block = if creative_hint.trim().is_empty() || creative_hint.trim() == "auto" {
-        String::from(
+    let hint_block = match creative_hint.trim() {
+        "" | "auto" if !studio => direction::AUTO_MEDIUM.to_string(),
+        "" | "auto" => String::from(
             "用户未限定风格：请你根据内容本身的特质，自由选择最打动人的叙事结构和视觉语言。",
-        )
-    } else {
-        format!("用户本次特别期待的创意方向：{}", creative_hint.trim())
+        ),
+        specified => format!("用户本次特别期待的创意方向：{specified}"),
     };
 
     let briefing_block = if content_kind == "daily_briefing" {
-        "\n\n【今日细品 · 期刊编辑部特别要求】\n\
+        let filming = if studio {
+            "交替使用实拍新闻画框镜（`photo`/`spotlight`）、高对比观点/数据动态板（`metric`/`bars`/`compare`/`quote`）与统一美术风格的原创概念插画镜，营造 Monocle / 精品电视杂志质感。"
+        } else {
+            "让所选媒介贯穿全期。每条报道找一个能亲眼看懂的变化，带观众进入事情发生的位置。让变化在镜头里发生，跟到它留下结果。需要图解时从这个动作出发，让证据在现场显现。换报道可以用相似的动作或形状接力，也可以直接切。不同报道的对象和因果要分清。"
+        };
+        format!(
+            "\n\n【今日细品 · 期刊编辑部特别要求】\n\
         - 开场（Cold Open 0–2.5s）必须紧扣本期总标题/副标题的共同张力切入，禁止念“大家好欢迎收看今日新闻/第一条/第二条”等机械报菜名。\n\
-        - 交替使用实拍新闻画框镜（`photo`/`spotlight`）、高对比观点/数据动态板（`metric`/`bars`/`compare`/`quote`）与统一美术风格的原创概念插画镜，营造 Monocle / 精品电视杂志质感。\n\
+        - {filming}\n\
         - 每条新闻镜头必须填写准确的 `itemId`（与素材清单及原文条目 `itemId` 一致）和简短 `chapterLabel`（如“今日头条”、“深度 02”、“行业速览”）。\n\
-        - **严格图文隔离**：讲某条新闻时，`imageRefs` 只能引用同一 `itemId` 的真实素材，绝不可跨新闻混用图片！缺图条目请留空 `imageRefs` 并填风格统一的英文 `visualPrompt` 或设计信息图。"
+        - 讲某条新闻时，`imageRefs` 只能引用同一 `itemId` 的真实素材，绝不可跨新闻混用图片。缺图时留空 `imageRefs`，按本期拍法原创演示。分清实拍、示意与推测。"
+        )
     } else {
-        ""
+        String::new()
     };
 
     format!(
@@ -703,7 +711,7 @@ mod tests {
 
     #[test]
     fn director_brief_preserves_style_and_language() {
-        let hint = build_director_guidance("article", "9:16", "火柴人，邻近色", &[]);
+        let hint = build_director_guidance("article", "9:16", "火柴人，邻近色", &[], false);
         assert!(hint.contains("火柴人，邻近色"));
         let auto = crate::video_editor::brief("English", "简体中文", "bold", true, true, 0, false);
         assert!(
@@ -714,6 +722,29 @@ mod tests {
         assert!(!auto.contains("palettePreset"));
         let deep = crate::video_editor::brief("简体中文", "English", "auto", true, true, 75, true);
         assert!(deep.contains("约75秒") && deep.contains("300字") && deep.contains("visualPrompt"));
+    }
+
+    #[test]
+    fn daily_films_share_source_rules_without_forcing_a_magazine_layout() {
+        let make =
+            |studio| build_director_guidance("daily_briefing", "16:9", "针幕浮雕", &[], studio);
+        let (film, news) = (make(false), make(true));
+        for text in [&film, &news] {
+            for required in [
+                "针幕浮雕",
+                "itemId",
+                "chapterLabel",
+                "imageRefs",
+                "不可跨新闻",
+            ] {
+                assert!(text.contains(required), "{required}");
+            }
+        }
+        assert!(film.contains("所选媒介") && !film.contains("数据动态板"));
+        assert!(!film.contains("Monocle") && !film.contains("交替使用"));
+        assert!(news.contains("数据动态板") && !news.contains("所选媒介"));
+        let article = build_director_guidance("article", "16:9", "auto", &[], false);
+        assert!(!article.contains("itemId"));
     }
 
     #[test]

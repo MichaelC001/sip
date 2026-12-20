@@ -1,7 +1,7 @@
 /**
  * [INPUT]: WebKit 提供画布字形、离屏贴图和实际字幕位置。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 报告脚本错误、文字遮挡和纹理灰底。复核顶角配色与转场。为下角独立边注寻找整镜稳定的留白。
- * [POS]: 只在预检读取像素。顶角借用原片字色。下角保留原色，核对填字前和合成后的底图。
+ * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。复核角标配色、边注留白和显字时机。
+ * [POS]: 顶角借用原片字色。下角核对填字前后的底图。入镜与角标交接只比较字框轨迹，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 ({ times, width, height, safe }) => {
@@ -102,6 +102,8 @@
         list.every((c, i) => c.startSec <= times[i] && times[i] < c.endSec)) cues = list;
   } catch {}
   const corners = [], notes = [], maxSamples = 64;
+  const entrances = [], anchors = [], collisions = [];
+  let tracking = false;
   const safeTop = 1 - (safe || 0) / height;
   let samples = 0, strokes, checking;
   // 线性亮度加常数，商即为对比度。只读字形矩形，不把整张画布拷到 CPU。
@@ -154,6 +156,13 @@
     return {...mark, bg};
   }
 
+  // 字色和画笔都可以控制渐隐。描边按描边色判断，不能借用上一笔填色。
+  function opacityOf(ctx, name) {
+    const color = name === 'fillText' ? ctx.fillStyle : name === 'strokeText' ? ctx.strokeStyle : null;
+    const alpha = typeof color === 'string' && /^rgba\(.+,\s*([\d.]+)\)$/i.exec(color);
+    return ctx.globalAlpha * (alpha ? Number(alpha[1]) : 1);
+  }
+
   // 只量直绘的实字。离屏贴图经过裁切，不能沿用原坐标。
   function measure(ctx, args, text) {
     const canvas = ctx.canvas;
@@ -161,8 +170,6 @@
         boxes.get(canvas)?.length >= 64 || ctx.globalCompositeOperation !== "source-over") return;
     const color = ctx.fillStyle;
     if (typeof color !== "string") return;
-    const alpha = /^rgba\(.+,\s*([\d.]+)\)$/i.exec(color);
-    if (ctx.globalAlpha * (alpha ? Number(alpha[1]) : 1) < 0.55) return;
     const [str, x, y, limit] = args;
     const m = ctx.getTransform();
     // 大幅旋转或倾斜的装饰字没有可靠的横排边界。
@@ -180,8 +187,25 @@
       w: m.a * w, h: m.d * h,
     };
     boxes.get(canvas).push(box);
-    if (cues.length) {
+    if (!tracking && cues.length) {
       try { box.corner = sampleCorner(ctx, args, m, box); } catch {}
+    }
+    const top = box.y + box.h/2 <= canvas.height*.12 &&
+      (box.x-box.w/2 <= canvas.width*.15 || box.x+box.w/2 >= canvas.width*.85);
+    if (tracking || (cues.length && !checking)) {
+      const side = Math.min(canvas.width,canvas.height);
+      if (args.length !== 3 || str !== text || text.length > 24 || !/\p{L}.*\p{L}/u.test(text) ||
+          /\p{N}/u.test(text) || !/^#[\da-f]{6}$/i.test(color) || m.b || m.c ||
+          box.h < .015*side || box.h > .055*side || box.w > .32*canvas.width ||
+          (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return;
+      box.from = color;
+      box.slot = {width:canvas.width,height:canvas.height,sx:m.a,sy:m.d,font:ctx.font,
+        align:ctx.textAlign,baseline:ctx.textBaseline};
+      box.alpha = ctx.globalAlpha;
+      if (top && box.alpha === 1 && Number.isFinite(x) && Number.isFinite(y)) {
+        box.anchor = {...box.slot,x:x*m.a+m.e,y:y*m.d+m.f};
+        box.key = JSON.stringify(box.anchor);
+      }
     }
   }
 
@@ -364,6 +388,136 @@
       inks.push({shot:a.shot, text:a.text, from:a.from, slot:a.slot, dx, dy});
     }
   }
+
+  // ---- 两条原位短注长期叠印 ----
+  // 只接收两处独立的字位。排除同字、数值、剪裁、描边和同位换字。
+  function findCollision(canvas,shot,marks) {
+    if (collisions.length >= 4 || marks.length < 2 || marks.length > 12) return;
+    const list = marks.filter(a => a.slot && a.alpha === 1 && !strokes.get(canvas)?.has(a.text) &&
+      a.x >= a.w/2 && a.x+a.w/2 <= canvas.width && a.y >= a.h/2 && a.y+a.h/2 <= safeTop*canvas.height &&
+      !marks.some(b => a!==b && a.text===b.text));
+    for (const [i,a] of list.entries()) for (const b of list.slice(i+1)) {
+      const h = Math.min(a.h,b.h);
+      const dx = Math.abs(a.x-b.x);
+      // 同字体、同对齐方式的分段排字无法判定归属。
+      if ((a.slot.font===b.slot.font && a.slot.align===b.slot.align) ||
+          dx < h || Math.abs((a.x-a.w/2)-(b.x-b.w/2)) < h*.5 ||
+          a.text.includes(b.text) || b.text.includes(a.text) ||
+          (a.w+b.w)/2-dx < h*.5 || (a.h+b.h)/2-Math.abs(a.y-b.y) < h*.6) continue;
+      collisions.push({canvas,shot,a,b});
+      return;
+    }
+  }
+
+  // 入镜时，一条新标注随对象移动，短暂扫过原地的标注。只错开显字，不挪动引线和文字。
+  // 排除同字、数值、描边和成组运动。确认新字刚开始淡入，移开后仍清楚可见。
+  function confirmEntrances() {
+    const maxProbes = 36, maxHandoff = 12;
+    let budget = maxProbes;
+    function sample(canvas,t) {
+      if (budget <= 0) return;
+      budget--;
+      startFrame();
+      try { window.__sipVideoSeek(t); } catch { return; }
+      if (window.__sipLastSeekError || !canvas.isConnected) return;
+      const all = boxes.get(canvas) || [];
+      if (all.length > 12) return;
+      for (const a of all) {
+        if (strokes.get(canvas)?.has(a.text) || all.some(b => b !== a && b.text === a.text)) delete a.slot;
+      }
+      return all;
+    }
+    function same(a,b) {
+      return b.slot && b.text === a.text && b.from === a.from &&
+        JSON.stringify(b.slot) === JSON.stringify(a.slot);
+    }
+    // 在同一镜内隔 0.4 秒回看两次。三帧都停在原位才交给已有的一次修订。
+    function confirmCollision({shot,canvas,a,b}) {
+      const t = times[shot];
+      if (budget < 2 || t-cues[shot].startSec < .9 ||
+          inks.some(r=>r.shot===shot && (r.text===a.text || r.text===b.text))) return;
+      for (const gap of [.4,.8]) {
+        const all = sample(canvas,t-gap);
+        if (!all || ![a,b].every(r=>all.some(c=>same(r,c) && c.alpha===1 &&
+            Math.hypot(c.x-r.x,c.y-r.y)<1 && Math.abs(c.w-r.w)<1 && Math.abs(c.h-r.h)<1))) return;
+      }
+      issues.push(`第 ${shot+1} 镜 (${t.toFixed(1)}s) 标注「${a.text}」与「${b.text}」持续重叠。请分开排布，检查同位置的长短文字和转场，保留原意和指向`);
+    }
+    // ---- 转场时同一顶角的说明换字 ----
+    // 前后两个镜头各有唯一一条短注。若前镜末尾持续双写，二分找首次交接。
+    // 只撤掉前镜原位的旧字。切镜、数值、透明度变化和位置漂移都沿用原画。
+    function handoff(a,b) {
+      const {shot,canvas}=a;
+      const end=cues[shot].endSec;
+      let lo=times[shot], hi=end-.24;
+      if (hi-lo<.24 || hi-lo>5 || inks.some(r=>r.shot===shot && r.text===a.text)) return;
+      function state(t) {
+        if (maxProbes-budget>=maxHandoff) return;
+        const all=sample(canvas,t);
+        if (!all) return;
+        const pair=all.filter(r=>r.key===a.key || r.text===a.text || r.text===b.text);
+        if (!pair[0]?.slot || pair[0].key!==a.key || !same(a,pair[0])) return;
+        if (pair.length===1) return 1;
+        if (pair.length===2 && pair[1].key===b.key && same(b,pair[1])) return 2;
+      }
+      if (state(end-.06)!==2 || state(hi)!==2) return;
+      while (hi-lo>1/48) {
+        const mid=(lo+hi)/2, count=state(mid);
+        if (!count) return;
+        if (count===1) lo=mid;
+        else hi=mid;
+      }
+      inks.push({shot,text:a.text,from:a.from,slot:a.anchor,retireSec:lo});
+    }
+    function gap(a,b) {
+      return Math.max(Math.abs(a.x-b.x)-(a.w+b.w)/2,Math.abs(a.y-b.y)-(a.h+b.h)/2);
+    }
+    function check({canvas,shot},t) {
+      const all = sample(canvas,t);
+      if (!all) return;
+      const pairs = [];
+      for (const a of all) for (const b of all) {
+        if (a === b || !a.slot || !b.slot || a.alpha < .55 || b.alpha !== 1 ||
+            gap(a,b) > -.35*Math.min(a.h,b.h)) continue;
+        pairs.push([a,b]);
+      }
+      if (!pairs.length || budget < 4) return;
+      const cue = cues[shot];
+      const first = sample(canvas,cue.startSec+.05);
+      const before = sample(canvas,t-.24);
+      const after = sample(canvas,t+.24);
+      const held = sample(canvas,t+.6);
+      if (!first || !before || !after || !held) return;
+      for (const [a,b] of pairs) {
+        const fixed = c => same(b,c) && c.alpha === 1 && Math.hypot(c.x-b.x,c.y-b.y) < 1;
+        if (first.some(c=>c.text===a.text) || before.some(c=>c.text===a.text && (!same(a,c) || c.alpha>=.2)) ||
+            !before.some(fixed) || !after.some(fixed)) continue;
+        const moved = after.find(c=>same(a,c));
+        if (!moved || moved.alpha < .8 || gap(moved,b) < .2*a.h ||
+            !held.some(c=>same(a,c) && c.alpha >= .8 && gap(c,b) > .2*a.h)) continue;
+        inks.push({shot,text:a.text,from:a.from,slot:a.slot,revealSec:t+.24});
+        return true;
+      }
+    }
+    tracking = true;
+    const done = new Set();
+    try {
+      for (const a of anchors) {
+        if (maxProbes-budget>=maxHandoff) break;
+        const b=anchors.find(r=>r.shot===a.shot+1 && r.canvas===a.canvas &&
+          r.key===a.key && r.from===a.from && r.text!==a.text);
+        if (b) handoff(a,b);
+      }
+      for (const pair of collisions) confirmCollision(pair);
+      for (const phase of [.125,.25,.375]) for (const scene of entrances) {
+        if (budget < 5) return;
+        const {startSec,endSec} = cues[scene.shot];
+        const dt = (endSec-startSec)*phase;
+        if (done.has(scene.shot) || dt < .3 || dt > 1.4 || startSec+dt+.6 >= endSec) continue;
+        if (check(scene,startSec+dt)) done.add(scene.shot);
+      }
+    } finally { tracking = false; window.__sipLastSeekError = ''; }
+  }
   try {
     if (proto) {
       for (const name of ["fillText", "strokeText", "drawImage", "clearRect"]) {
@@ -372,7 +526,8 @@
         originals.set(name, original);
         proto[name] = function (...args) {
           // 填字之前采样，避免把字色当成底色。
-          if (name === "fillText" && this.globalAlpha >= .35) {
+          const opacity = opacityOf(this, name);
+          if (name === "fillText" && opacity >= (tracking ? .08 : .55)) {
             measure(this, args, String(args[0]).trim().slice(0, 160));
           }
           const value = original.apply(this, args);
@@ -386,7 +541,7 @@
               tiles.delete(dst);
               strokes.delete(dst);
             }
-          } else if (this.globalAlpha >= 0.35) {
+          } else if (opacity >= 0.35) {
             if (name === "drawImage") {
               inspectTile(this, args);
               for (const text of ink.get(args[0]) || []) {
@@ -452,6 +607,17 @@
           if (i < cues.length && visible(el) === 1 && Math.abs(r.left) <= 1 && Math.abs(r.top) <= 1 &&
               Math.abs(r.width-width) <= 1 && Math.abs(r.height-height) <= 1) {
             for (const a of fixedLabels(el)) (a.edge ? notes : corners).push({...a, canvas:el, shot:i});
+            // 短镜不压缩读字时间。全是角标的镜头沿用原来的取色与留白检查。
+            const marks = boxes.get(el) || [];
+            findCollision(el,i,marks);
+            for (const a of marks) {
+              if (a.anchor && marks.length<=12 && !strokes.get(el)?.has(a.text) &&
+                  !marks.some(b=>a!==b && (a.key===b.key || a.text===b.text))) {
+                anchors.push({...a,canvas:el,shot:i});
+              }
+            }
+            if (cues[i].endSec-cues[i].startSec >= 2 && marks.length >= 2 && marks.length <= 12 &&
+                marks.some(b=>!b.corner)) entrances.push({canvas:el,shot:i});
           }
           for (const src of tiles.get(el) || []) {
             if (matteAt !== undefined || reads >= maxReads || visible(el) < 0.55) break;
@@ -481,6 +647,7 @@
     }
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
+    if (!fatal && (entrances.length || anchors.length || collisions.length)) confirmEntrances();
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
     for (const [name, original] of originals) proto[name] = original;

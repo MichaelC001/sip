@@ -1,12 +1,25 @@
 /**
- * [INPUT]: 日报放映室提交的原片、重用动作和单次风格。父模块负责解析日报预设。
- * [OUTPUT]: job_payload 将日报动作转成视频管线参数。缺少明确风格时拒绝重绘。
- * [POS]: 只构造任务，不调用模型或写入偏好。换画幅与单镜重做不继承重绘风格。
+ * [INPUT]: 日报制片的本次风格，或放映室提交的原片与重用动作。父模块解析日报预设。
+ * [OUTPUT]: creation_style 返回新建模式与提示。job_payload 缺少明确风格时拒绝重绘。
+ * [POS]: 只构造任务。新建、重绘和重做彼此隔离，不写每日偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::visual_style_prompt;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
+
+// 旧请求和每日预制只有 visualStyle。手动选择扩展画风才切到自由舞台。
+pub(super) fn creation_style(request: &Value) -> Result<(&'static str, &str)> {
+    let custom = &request["creativeHint"];
+    if custom.is_null() {
+        let daily = request["visualStyle"].as_str().unwrap_or("editorial_paper");
+        return Ok(("studio", visual_style_prompt(daily)));
+    }
+    match custom.as_str().map(str::trim) {
+        Some(hint) if !hint.is_empty() => Ok(("custom", hint)),
+        _ => bail!("请选择本次风格"),
+    }
+}
 
 fn restyle_hint(request: &Value) -> Result<&str> {
     if let Some(hint) = request["reuseAction"]["creativeHint"].as_str() {
@@ -73,6 +86,29 @@ mod tests {
 
     fn job(request: Value) -> Result<Value> {
         job_payload(&request, "restyle", "2026-05-10", "tide")
+    }
+
+    #[test]
+    fn a_manual_style_does_not_change_daily_defaults_or_authorize_restyle() {
+        for name in ["editorial_paper", "editorial_ink", "modern_news", "auto"] {
+            let request = json!({"visualStyle":name});
+            assert_eq!(
+                creation_style(&request).unwrap(),
+                ("studio", visual_style_prompt(name))
+            );
+        }
+        let request = json!({"creativeHint":"  针幕浮雕｜斜光塑形  "});
+        assert_eq!(
+            creation_style(&request).unwrap(),
+            ("custom", "针幕浮雕｜斜光塑形")
+        );
+        assert!(job(request).is_err());
+        assert!(creation_style(&json!({"creativeHint":"  "})).is_err());
+        let stale = json!({"reuseAction":{"creativeHint":"编辑过的提示"}});
+        assert_eq!(
+            creation_style(&stale).unwrap(),
+            ("studio", visual_style_prompt("editorial_paper"))
+        );
     }
 
     #[test]

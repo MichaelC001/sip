@@ -1,11 +1,14 @@
 /**
  * [INPUT]: video_prompt 提供分镜、起音秒数和停顿长度。
- * [OUTPUT]: cue 按起音配对双语字幕。stage_cues 为未配对长单句保留完整译文和主字幕省略的句尾标点。
- * [POS]: 自由舞台和字幕文件共用切点判定。原生绘制与窄屏回退仍使用分段。
+ * [OUTPUT]: cue 按起音配对双语字幕。逐行译稿先核对原话句界。stage_cues 为未配对长单句保留整句及尾标点。
+ * [POS]: 自由舞台和字幕文件共用切点判定。video_caption_pairs 校验显式分行与实测停顿。旧稿保留分段回退。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::video_prompt::{VideoDirectorPlan, VideoScene, resolve_scene_pause_sec};
 use serde::Serialize;
+
+#[path = "video_caption_pairs.rs"]
+mod pairs;
 
 #[derive(Serialize)]
 pub(crate) struct Phrase {
@@ -43,6 +46,11 @@ impl Cue {
 }
 
 fn caption_phrases(text: &str, speech: f64, marks: &[f64]) -> Vec<Phrase> {
+    phrase_run(text, speech, marks, 0.)
+}
+
+// marks 始终相对于整镜。逐句切分时，后句首段从自己的起音开始。
+fn phrase_run(text: &str, speech: f64, marks: &[f64], first: f64) -> Vec<Phrase> {
     let chars: Vec<_> = text.chars().collect();
     let mut parts: Vec<Phrase> = vec![];
     let mut start = 0;
@@ -123,7 +131,7 @@ fn caption_phrases(text: &str, speech: f64, marks: &[f64]) -> Vec<Phrase> {
         let clean = display(&phrase);
         let count = phrase.chars().filter(|c| c.is_alphanumeric()).count();
         let at = if parts.is_empty() {
-            0.0
+            first
         } else {
             marks
                 .get(word)
@@ -249,16 +257,12 @@ fn summary_anchor(primary: &str, parts: &[Phrase]) -> Option<usize> {
     found
 }
 
-// 长译文两侧都有自然停顿时，沿用主字幕的实测起音。千位分隔符与小数逗号不算停顿。
-fn paired_clauses<'a>(text: &'a str, parts: &[Phrase], speech: f64) -> Option<Vec<&'a str>> {
-    let comma = |c| matches!(c, ',' | '，' | '；' | ';');
-    if parts.len() < 2
-        || !parts[..parts.len() - 1]
-            .iter()
-            .all(|p| last_mark(&p.original).is_some_and(comma))
-    {
-        return None;
-    }
+fn comma(c: char) -> bool {
+    matches!(c, ',' | '，' | '；' | ';')
+}
+
+// 千位分隔符与小数逗号不算停顿。
+fn clauses(text: &str) -> Vec<&str> {
     let mut start = 0;
     let mut clauses = vec![];
     for (i, c) in text.match_indices(comma) {
@@ -272,17 +276,49 @@ fn paired_clauses<'a>(text: &'a str, parts: &[Phrase], speech: f64) -> Option<Ve
         start = end;
     }
     clauses.push(text[start..].trim());
-    if clauses.len() != parts.len() {
+    clauses
+}
+
+fn readable(text: &str, duration: f64) -> bool {
+    let letters = text.chars().filter(|c| c.is_alphanumeric()).count();
+    letters >= 3 && duration >= (letters as f64 / 22.).max(0.9)
+}
+
+fn short(text: &str) -> bool {
+    text.chars()
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum::<usize>()
+        <= 88
+}
+
+// 长译文两侧都有自然停顿时，沿用主字幕的实测起音。
+fn paired_clauses<'a>(text: &'a str, parts: &[Phrase], speech: f64) -> Option<Vec<&'a str>> {
+    let clauses = clauses(text);
+    if parts.len() < 2
+        || clauses.len() != parts.len()
+        || !parts[..parts.len() - 1]
+            .iter()
+            .all(|p| last_mark(&p.original).is_some_and(comma))
+    {
         return None;
     }
     for (i, clause) in clauses.iter().enumerate() {
         let until = parts.get(i + 1).map_or(1., |p| p.at);
-        let letters = clause.chars().filter(|c| c.is_alphanumeric()).count();
-        if letters < 3 || (until - parts[i].at) * speech < (letters as f64 / 22.).max(0.9) {
+        if !readable(clause, (until - parts[i].at) * speech) {
             return None;
         }
     }
     Some(clauses)
+}
+
+fn line(at: f64, s: &str) -> Phrase {
+    Phrase {
+        at,
+        text: display(s).to_owned(),
+        original: s.to_owned(),
+        marks: vec![],
+        ending: String::new(),
+    }
 }
 
 fn translate(scene: &VideoScene, parts: &[Phrase], speech: f64) -> Vec<Phrase> {
@@ -305,19 +341,6 @@ fn translate(scene: &VideoScene, parts: &[Phrase], speech: f64) -> Vec<Phrase> {
         }
     }
     let lines = translated_sentences(summary);
-    let short = |s: &str| {
-        s.chars()
-            .map(|c| if c.is_ascii() { 1 } else { 2 })
-            .sum::<usize>()
-            <= 88
-    };
-    let line = |at: f64, s: &str| Phrase {
-        at,
-        text: display(s).to_owned(),
-        original: s.to_owned(),
-        marks: vec![],
-        ending: String::new(),
-    };
     // 优先遵守逐句译稿。没有明确分隔的旧稿先核对原话，避免碰巧同为两句却错配。
     if !summary.contains('\n')
         && short(summary)
@@ -401,11 +424,18 @@ pub(crate) fn cue(scene: &VideoScene, voiced: bool, last: bool, bilingual: bool)
                 .map(|&t| ((t - scene.start_sec) / speech).clamp(0., 1.)),
         );
     }
-    let parts = caption_phrases(text, speech, &marks);
-    let translation = if bilingual {
-        translate(scene, &parts, speech)
+    let (parts, translation) = if bilingual
+        && let Some(pair) = pairs::measured(text, &scene.subtitle_secondary, speech, &marks)
+    {
+        pair
     } else {
-        vec![]
+        let parts = caption_phrases(text, speech, &marks);
+        let translation = if bilingual {
+            translate(scene, &parts, speech)
+        } else {
+            vec![]
+        };
+        (parts, translation)
     };
     Cue {
         id: scene.id.clone(),

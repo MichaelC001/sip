@@ -1,7 +1,7 @@
 /**
  * [INPUT]: video_gen 提供任务与创意偏好。video_alignment 在配音完成后提供起音时间。
- * [OUTPUT]: 调用 video_output 导出和复检。返回成片、配套文件及分阶段耗时。
- * [POS]: 新建默认走自由舞台。分镜和舞台共用创意偏好。显式快制与预览走原生渲染。
+ * [OUTPUT]: 将制片动作传给 video_output，约束整片替换。复检后返回成片、配套文件及分阶段耗时。
+ * [POS]: 新建默认走自由舞台。分镜和舞台共用创意偏好。日报按实际渲染模式选择导演指引。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
@@ -250,11 +250,11 @@ pub(super) async fn run_video_pipeline(
             }
         }
         mark("prepare");
-        // 3. Pass 1: Creative Director Plan (with sectioned generation for full_edition Daily Briefings)
+        // ---- 导演方案。完整日报分两段共用渲染方式和风格。 ----
         update_job(job_id, "director", "正在构思专属创意结构与分镜脚本…", 0.14);
-        let recent_styles = load_style_history(&root);
+        let history = load_style_history(&root);
         let dir_guidance =
-            build_director_guidance(content_kind, aspect_ratio, creative_hint, &recent_styles);
+            build_director_guidance(content_kind, aspect_ratio, creative_hint, &history, studio);
 
         let dir_system = crate::video_editor::brief(
             primary,
@@ -714,7 +714,7 @@ pub(super) async fn run_video_pipeline(
         cancel: &cancel,
     };
     notes.extend(warning.take());
-    output.render(&plan, &mut notes).await?;
+    output.render(&plan, &mode, &mut notes).await?;
     mark("render");
     let vision = enable_vlm_critique
         && resolved.provider.id != "deepseek"

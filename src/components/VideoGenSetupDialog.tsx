@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on nsh primitives (effect, Scroll, signal, Text, Video, View), nsh/base Input, SipDialog, SipButton, SipTooltip, SipSpinner, Icons (zero sparkles), videoArtifacts 的预设短句、完整风格提示和偏好函数, and ChatVideoJobState
- * [OUTPUT]: exports VideoGenSetupDialog — centered modal modeled after BriefingVideoSetupDialog for configuring explainer videos (收起时保留已选预设和手写提示入口, aspect ratio, duration, production mode, optional per-run topic focus, collapsible language/subtitle/audio/quality/research/source-image drawer) with persistent preferences and live non-blocking progress view
- * [POS]: Shared creation modal mounted in ArticleReader, MediaCompanionPanel, and BookReaderInspector when clicking「生成讲解视频」or opening video setup (direct composer /视频 input bypasses it)
+ * [INPUT]: videoArtifacts 提供风格全文与偏好。ChatVideoJobState 提供进度。SipDialog 承载滚动设置和固定操作区。
+ * [OUTPUT]: VideoGenSetupDialog 提交画风、画幅、时长与音画设置。收起保留已选项。联网、配图和侧重点仅本次生效。
+ * [POS]: 文章、音视频和书籍共用讲解视频弹窗。直接输入 /视频 时跳过此窗。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, Scroll, signal, Text, Video, View } from "nsh";
@@ -283,6 +283,7 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
       onClose={props.onClose}
       width={660}
       maxHeight="88%"
+      bodyClass="shrink min-h-0 px-5 py-4 gap-3.5"
       testID="video-gen-setup-dialog"
       title={() => (runningJob() ? "正在制片 · 讲解视频" : "讲解视频 · 视频制片")}
       subtitle={() => {
@@ -412,7 +413,7 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
 
       {/* Setup Configuration View */}
       <If when={!runningJob()}>
-        <Scroll style={{ maxHeight: 540 }}>
+        <Scroll testID="video-setup-options" style={{ maxHeight: 540, flexShrink: 1, minHeight: 0 }}>
           <View class="gap-4 pr-1">
             {/* 1. Visual Style Gallery + Custom Prompt */}
             <View class="gap-2">

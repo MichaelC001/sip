@@ -1,7 +1,7 @@
 /**
  * [INPUT]: StageBrief 绑定画幅、配音、字幕和创意偏好。startup 提供候选脚本。WebKit 逐镜预检。
- * [OUTPUT]: design_stage 生成、检查并修复离线 HTML。重绘只给成片写入本次风格名。
- * [POS]: StagePreview 复检启动修复、补画和故障时刻。录制页只用所选稿的角标配色和边注位移。原稿保持可编辑。
+ * [OUTPUT]: design_stage 生成与修复离线 HTML。check_full_fallback 在预检和录制时保护换风格请求。
+ * [POS]: StagePreview 复检启动修复、补画和故障时刻。录制页沿用所选稿的配色、位移与显字时机。原稿保持可编辑。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
@@ -239,6 +239,15 @@ fn merge_repairs(raw: &str, failed: &[usize], count: usize) -> Option<(Vec<usize
     all.iter().all(|&i| i < count).then_some((all, prior))
 }
 
+// 换风格时原片已经可播。局部补画仍可保留新稿，整片换成模板或旧稿会冒用所选风格。
+pub(super) fn check_full_fallback(mode: &str, reason: impl std::fmt::Display) -> Result<()> {
+    anyhow::ensure!(
+        mode != "restyle",
+        "换风格未生成可用的新画面，原片已保留。{reason}"
+    );
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn design_stage(
     state: &SipState,
@@ -444,6 +453,9 @@ pub(super) async fn design_stage(
         notes.push("定制舞台代码不完整".into());
     }
 
+    if selected.is_none() {
+        check_full_fallback(mode, notes.join("。"))?;
+    }
     if selected.is_none()
         && let Some(prior) = prior_raw_html
         && let Some(audit) = preview.check(&prior, &frames, None).await?
@@ -470,6 +482,18 @@ pub(super) async fn design_stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restyle_preserves_the_source_instead_of_delivering_an_unrelated_stage() {
+        for reason in ["登录已过期", "舞台脚本异常"] {
+            let error = check_full_fallback("restyle", reason)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("原片已保留") && error.contains(reason));
+            assert!(check_full_fallback("create", reason).is_ok());
+            assert!(check_full_fallback("refine", reason).is_ok());
+        }
+    }
 
     #[test]
     fn local_recovery_keeps_existing_corrections_and_never_stacks_fallbacks() {

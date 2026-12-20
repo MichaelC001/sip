@@ -1,10 +1,11 @@
 /**
  * [INPUT]: VideoSetupDialog.tsx 独立测试窗口与真实 VideoGenSetupDialog 弹窗
- * [OUTPUT]: 验证默认直出、画幅与时长。覆盖扩展预设收起、恢复与改写。校验单次联网和配图授权。
+ * [OUTPUT]: 验证默认直出、画幅与时长。小窗口滚动到末项。覆盖改选、保存全文、收起与重开。校验单次联网和配图授权。
  * [POS]: 守护居中讲解视频制片弹窗的核心路径与隐私边界
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { VIDEO_CREATIVE_STYLES } from "../src/utils/videoArtifacts";
 
 function readJson(texts: string[], prefix: string) {
   const line = texts.find((t) => t.startsWith(prefix));
@@ -76,6 +77,45 @@ test("更多风格收起后仍能在第二排看到当前预设，重开不撑�
   await app.press("id:video-setup-submit");
   await app.waitFor("text:RUN:2");
   expect(readJson(app.texts(), "SUBMITTED:").style).toBe("棚拍光影");
+});
+
+test("挑选动作风格时不制片，提交和重开保留最后选中的完整提示", async () => {
+  using app = await open("./VideoSetupDialog.tsx", { locale: "zh-CN" });
+  await app.setViewport(980, 720);
+  const more = "id:video-setup-more-styles";
+  await app.waitFor(more);
+  await app.press(more);
+  const chosen = VIDEO_CREATIVE_STYLES.find((s) => s.label === "错位摄影")!;
+  await app.press("id:video-setup-style-木偶剧场");
+  await app.press("id:video-setup-style-" + chosen.label);
+  expect(app.texts().includes("IDLE")).toBe(true);
+  expect(app.layout("id:video-setup-submit")?.clipped).toBe(false);
+  await app.press("id:video-setup-submit");
+  await app.waitFor("text:RUN:1");
+  expect(readJson(app.texts(), "SUBMITTED:").style).toBe(chosen.label);
+  expect(readJson(app.texts(), "SAVED:").style).toBe(chosen.id);
+  await app.press("id:reopen-dialog");
+  await app.waitFor("id:video-setup-style-" + chosen.label);
+  expect(app.texts().filter((t) => t === chosen.label).length).toBe(1);
+});
+
+test("小窗口滚到最后一个风格，确认按钮保持可见", async () => {
+  using app = await open("./VideoSetupDialog.tsx", { locale: "zh-CN" });
+  await app.setViewport(900, 620);
+  await app.waitFor("id:video-setup-more-styles");
+  await app.press("id:video-setup-more-styles");
+  const last = VIDEO_CREATIVE_STYLES[VIDEO_CREATIVE_STYLES.length - 1];
+  const choice = "id:video-setup-style-" + last.label;
+  const submit = "id:video-setup-submit";
+  expect(app.layout(submit)?.clipped).toBe(false);
+  await app.scroll("id:video-setup-options", 296);
+  expect(app.layout(choice)?.clipped).toBe(false);
+  await app.press(choice);
+  expect(app.texts().includes("IDLE")).toBe(true);
+  expect(app.layout(submit)?.clipped).toBe(false);
+  await app.press(submit);
+  await app.waitFor("text:RUN:1");
+  expect(readJson(app.texts(), "SAVED:").style).toBe(last.id);
 });
 
 test("自定义提示词不套用现有预设并持久化", async () => {

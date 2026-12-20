@@ -47,8 +47,9 @@ BookReaderInspector.tsx: 区分尚未搜索与搜索无结果。视频优先使�
 WalkView.tsx: 页签保留固定点击区域与字重。收藏词、例句以及文章/播客的英文标题与摘要均支持英文单词直点查词与加生词本，全部中英文段落支持划词弹出 SelectionBar（翻译/查词/析句/收金句/复制）。查词保留自测状态。单条漫步、分类、双向历史游标与原文查词；底栏区分「下一条」与「换一条」并提示 `← → / J K / 空格 切换`。WalkTab 统一选项尺寸。WalkReturn 内嵌阅读器顶栏。英文标题和摘要支持原文、中文和对照。
 ForYouView.tsx: 「今日细品」主视图，默认展示每日 3+10 简报（DailyBriefingPanel），顶栏支持一键切换回「更多推荐」跨模态推荐流（RSS/播客/视频/电子书），并提供「阅读记忆」与「重新编排 / 换一批」控制。
 DailyBriefingPanel.tsx: 「今日细品」精致杂志风每日简报面板：左对齐双线报头（含往期合订本 `<` / `>` 翻期、一键「听早报」播客化自然口播与离页不断播、一键「下载完整早报音频」、视频早报制片/进度/放映室胶囊、声文同步卡片高亮、2px 实时暖橙进度丝线与 3 颗精读圆点）、1+2 非对称精致圆角卡片头版（全出血 244px 封面 / 无图排印封面块、整卡点击直达细品、单篇制作短视频入口、去框化幽灵操作）、委托 `BriefingQuickSection` 渲染双栏杂志短波卡片、24 小时热点列表，以及全阅毕收尾横幅。
-BriefingVideoSetupDialog.tsx: 新建日报，选画幅、素材、配音和片尾。仅这里的风格选择写入日报偏好。显示首镜与制片进度。
-BriefingVideoStyles.tsx: 共用日报预设。放映室重绘可选讲解视频预设或编辑提示，确认后才提交。
+BriefingVideoDefaults.tsx: 保存日报默认风格和自动预制设置。音色与片尾的输入草稿交给制片页。
+BriefingVideoSetupDialog.tsx: 新建整期与单篇。切换文章或关闭时清除本次风格。设置区滚动，保留确认按钮。高级设置修改日报默认。显示首镜与进度。
+BriefingVideoStyles.tsx: BRIEFING_CHOICES 供新建与重绘共用。briefingPreset 区分日报预设与自由定制。放映室可编辑提示，确认后才提交。
 BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按当前版本换画幅、重做单镜或重绘。切换作品或页签时丢弃草稿。仅提交时的重绘面板响应回执。导出视频、封面和发布资料。
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
 BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
@@ -100,9 +101,9 @@ AiImageArtifactCard.tsx: AI 问答内联生图结果卡片（支持点击放大�
 SettingsImageGenCard.tsx: 对话生图与视觉图解引擎配置卡片（带彩色品牌图标，支持火山方舟 Seedream、自定义 OpenAI 兼容/即梦 API、本机 Codex CLI、Google Gemini、OpenAI、硅基流动，支持拉取远端生图模型与默认比例配置），挂载于 `SettingsAiPanel` 与 `SettingsAiScenarios`。
 SettingsVideoGenCard.tsx: 保存默认风格、制作模式、画幅、语言、配音与模型。未指定时采用自由定制和 1080p。
 AiVideoArtifactCard.tsx: 展示视频、分段耗时与发布包。回传本次重绘的风格、精修、单镜重做、分镜稿、画幅与转高清请求。
-VideoChoices.tsx: 设置、伴读和作品卡共享风格菜单和可改写的提示全文。联动主副语言并防止重复。
+VideoChoices.tsx: 设置、日报、伴读和作品卡共享滚动菜单与选中状态。支持改写提示全文。联动主副语言并防止重复。
 VideoGenPopover.tsx: 三类伴读栏共享视频进度条与失败卡片（登录过期/配置异常自动提升「去重新登录 / 去配置模型」为主按钮，降级重试为次级按钮；含窄栏配置弹层）。复用风格选择器。按次授权检索与原文配图。支持首镜预览、取消和重试。
-VideoGenSetupDialog.tsx: 新建讲解视频，默认零修改出片。收起预设时保留当前选择。支持手写提示、画幅、时长、制作档位、语言、字幕和配音。讲解侧重点、联网和配图仅对本次生效。
+VideoGenSetupDialog.tsx: 新建讲解视频。小窗口滚动设置区，确认按钮常驻。收起预设保留当前选择。支持手写提示、画幅、时长、制作档位、语言、字幕和配音。讲解侧重点、联网和配图仅对本次生效。
 ProviderModelCatalog.tsx: Inline saved-model chip manager (collapses >8 saved chips with inline filter), Gemini model ID normalization (`normalizeModelId`), and remote model catalog fetcher (OpenRouter / OpenAI-compatible / Anthropic / Ollama) with real-time search, vendor/free quick filters, one-click pin/remove, and instant selection.
 SettingsPrimitives.tsx: Shared zero-jitter SettingsSegmentedTabs, SettingsSwitchRow, SettingsSecretField (masked saved-key state + replace toggle), and splitModelId namespace/short-name formatter for Settings panels.
 AgentModelSelector.tsx: 基于 `MagpieModelPickerPanel` 与 `MagpieEffortPicker` 的本机 CLI Agent 紧凑双胶囊模型与推理档选择器（带品牌图标、左侧厂商纵栏、收藏、搜索与自定义模型 ID 直选）。

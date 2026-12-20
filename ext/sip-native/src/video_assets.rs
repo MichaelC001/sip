@@ -1,10 +1,28 @@
 /**
  * [INPUT]: 分镜、绘图协议、导演模型、图片生成服务、用户授权的 URL、本地字体。
  * [OUTPUT]: complete_art 补绘缺少画面的镜头。localize_source_images、generate_key_art_assets 和 prepare_local_font 落盘。
- * [POS]: 原文与生成图的素材入口。外部研究独立记录来源。
+ * [POS]: 原文与生成图的素材入口。配图继承导演所选媒介与色彩。外部研究独立记录来源。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
+
+// 配图单独请求，只传分镜和美术设定。镜头间保留同一主体的辨识特征。
+fn key_art_prompt(scene: &str, plan: &VideoDirectorPlan) -> String {
+    let mut prompt = scene.trim().to_owned();
+    for (label, value) in [
+        ("Art direction", plan.visual_direction.trim()),
+        ("Color script", plan.color_mood.trim()),
+    ] {
+        if !value.is_empty() {
+            prompt.push_str(&format!("\n{label}: {value}"));
+        }
+    }
+    prompt.push_str(
+        "\nOne continuous film frame. Match the chosen medium, subject design and light. Leave space in the direction of movement. NO text, NO letters, NO watermark, NO UI.",
+    );
+    prompt
+}
+
 /// Generates bespoke AI key-art illustrations in bounded parallel (concurrency 4, up to 6 for briefings with 14+ scenes, 4 for 8+, 3 otherwise),
 /// prioritizing heroSceneId, Cold Open, and scenes with `visualPrompt` & no real `imageRefs`.
 /// Silently skips if no image model is configured.
@@ -66,18 +84,13 @@ pub(super) async fn generate_key_art_assets(
         "16:9" => "16:9",
         _ => "1:1",
     };
-    let dir_hint = plan.visual_direction.trim().to_string();
-    let mood_hint = plan.color_mood.trim().to_string();
     let mut slots: Vec<(usize, usize, String)> = Vec::new();
     for (k, scene_idx) in candidate_indices.into_iter().enumerate() {
         let raw_prompt = plan.scenes[scene_idx].visual_prompt.trim();
         if raw_prompt.is_empty() {
             continue;
         }
-        let full_prompt = format!(
-            "{raw_prompt}. Consistent editorial illustration series, cinematography & art direction: {dir_hint}, color script: {mood_hint}, museum-grade composition, intentional negative space for typography, NO text, NO letters, NO watermark, NO UI."
-        );
-        slots.push((k, scene_idx, full_prompt));
+        slots.push((k, scene_idx, key_art_prompt(raw_prompt, plan)));
     }
     let run_slot = |slot: Option<(usize, usize, String)>| async move {
         let (k, scene_idx, full_prompt) = slot?;
@@ -654,6 +667,24 @@ pub(super) async fn complete_art(
 #[cfg(test)]
 mod art_tests {
     use super::*;
+
+    #[test]
+    fn key_art_follows_the_director_without_imposing_another_medium() {
+        let plan = VideoDirectorPlan {
+            visual_direction: "  逐格木偶，缺了一角的船头  ".into(),
+            color_mood: "冷蓝逆光".into(),
+            ..Default::default()
+        };
+        let prompt = key_art_prompt("The boat lifts off", &plan);
+        assert!(
+            prompt.starts_with("The boat lifts off\nArt direction: 逐格木偶，缺了一角的船头\n")
+        );
+        assert!(prompt.contains("冷蓝逆光") && prompt.contains("NO text"));
+        assert!(!prompt.contains("editorial illustration"));
+        let plain = key_art_prompt("Ice cracks", &VideoDirectorPlan::default());
+        assert!(!plain.contains("Art direction:") && !plain.contains("Color script:"));
+    }
+
     #[test]
     fn requests_only_unpainted_shots() {
         let mut s = VideoScene {

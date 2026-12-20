@@ -1,6 +1,6 @@
 /**
  * [INPUT]: briefingVideo 的偏好、预制规则及 BriefingStudio 测试窗口。
- * [OUTPUT]: 验证日报偏好、每日预制上限、进度文案和放映室风格确认。
+ * [OUTPUT]: 验证整期、单篇和重绘的确认与撤销。检查每日偏好、预制上限及进度文案。
  * [POS]: Unit and regression test suite for 今日细品 video edition orchestration
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,94 @@ function request(texts: string[]): StartBriefingVideoParams {
   const text = texts.find((t) => t.startsWith("SUBMITTED:"))!;
   return JSON.parse(text.slice("SUBMITTED:".length));
 }
+
+test("日报新建能直接选讲解画风，开始制片才提交，保留每日预制偏好", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(980, 720);
+  await app.waitFor("id:briefing-video-studio-close");
+  await app.press("id:briefing-video-studio-close");
+  await app.press("id:create-issue");
+  const choice = "id:briefing-create-style";
+  await app.waitFor(choice);
+  expect(app.layout(choice)?.clipped).toBe(false);
+  await app.press(choice);
+  await app.press("text:黏土片场");
+  await app.press(choice);
+  await app.scroll(choice + "-items", 278);
+  expect(app.layout("text:低多边形")?.clipped).toBe(false);
+  await app.press("text:低多边形");
+  await app.press("text:90s 横屏早报");
+  expect(app.texts().includes("低多边形")).toBe(true);
+  expect(app.texts().some(t => t.includes("本次自由定制"))).toBe(true);
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.press("id:briefing-video-start-btn");
+  await app.waitFor("text:RUN:1");
+  const job = request(app.texts());
+  expect(job.creativeHint).toBe(VIDEO_CREATIVE_STYLES.find(s => s.label === "低多边形")!.id);
+  expect(job.visualStyle).toBe(undefined);
+  expect(job.reuseAction).toBe(undefined);
+  expect(job.aspectRatio).toBe("16:9");
+  expect(job.selectedItemIds).toEqual(["tide", "wind"]);
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
+
+test("日报新建取消后不携带草稿，单篇选用另一种日报预设也不影响默认", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("id:briefing-video-studio-close");
+  await app.press("id:briefing-video-studio-close");
+  await app.press("id:create-issue");
+  const choice = "id:briefing-create-style";
+  await app.waitFor(choice);
+  await app.press(choice);
+  await app.press("text:黏土片场");
+  await app.press("text:取消");
+  await app.press("id:create-single");
+  await app.waitFor(choice);
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  expect(app.texts().includes("暖纸杂志")).toBe(true);
+  expect(app.texts().includes("黏土片场")).toBe(false);
+  await app.press(choice);
+  await app.press("text:现代速报");
+  await app.press("id:briefing-video-start-btn");
+  await app.waitFor("text:RUN:1");
+  const job = request(app.texts());
+  expect(job.visualStyle).toBe("modern_news");
+  expect(job.creativeHint).toBe(undefined);
+  expect(job.singleItemId).toBe("wind");
+  expect(job.selectedItemIds).toEqual(["wind"]);
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
+
+test("日报新建能选到菜单最后一项，更改自动预制默认值不覆盖本次选择", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(980, 720);
+  await app.waitFor("id:briefing-video-studio-close");
+  await app.press("id:briefing-video-studio-close");
+  await app.press("id:create-single");
+  const choice = "id:briefing-create-style";
+  await app.waitFor(choice);
+  await app.press(choice);
+  await app.scroll(choice + "-items", 1600);
+  const last = VIDEO_CREATIVE_STYLES[VIDEO_CREATIVE_STYLES.length - 1]!;
+  expect(app.layout("text:" + last.label)?.clipped).toBe(false);
+  await app.press("text:" + last.label);
+  await app.press("id:briefing-video-defaults");
+  if (app.layout("id:briefing-default-editorial_ink")?.clipped) {
+    await app.scroll("id:briefing-setup-options", 160);
+  }
+  await app.press("id:briefing-default-editorial_ink");
+  expect(app.accessibility("id:briefing-default-editorial_ink")?.selected).toBe(true);
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  expect(app.layout("id:briefing-video-start-btn")?.clipped).toBe(false);
+  await app.press("id:briefing-video-start-btn");
+  await app.waitFor("text:RUN:1");
+  const job = request(app.texts());
+  expect(job.creativeHint).toBe(last.id);
+  expect(job.visualStyle).toBe(undefined);
+  expect(job.singleItemId).toBe("wind");
+  expect(app.texts().includes("PREF:editorial_ink")).toBe(true);
+});
 
 test("日报换风格只展开选项，选定和取消都不提交", async () => {
   using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
@@ -127,9 +215,12 @@ test("日报换风格在小窗口能确认新预设，已有任务时不重复�
   const confirm = "id:briefing-restyle-confirm";
   await app.waitFor(openPanel);
   await app.press(openPanel);
+  await app.press("id:briefing-restyle-刺绣定格");
+  expect(app.texts().includes("RUN:0")).toBe(true);
   expect(app.layout(comic)?.clipped).toBe(false);
   expect(app.layout(confirm)?.clipped).toBe(false);
   await app.press(comic);
+  expect(app.accessibility("id:briefing-restyle-刺绣定格")?.selected).toBe(false);
   expect(app.texts().includes("RUN:0")).toBe(true);
   await app.press(confirm);
   await app.waitFor("text:RUN:1");

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_custom 提供首帧前就已失败的作者 HTML。
- * [OUTPUT]: repair 返回仅改动明确数字和同名绘图函数的候选稿。
+ * [OUTPUT]: repair 为前导零、衰减公式的负号和同名绘图函数生成候选稿。
  * [POS]: 只识别单个严格模式脚本。此处不执行脚本。StagePreview 用原分镜逐镜裁定。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -113,6 +113,37 @@ fn single_digit(word: &str) -> bool {
 
 type Edit = (Range<usize>, &'static str);
 
+// ---- 指数衰减。只给 Math.exp 的完整负偶次幂参数加括号。 ----
+// JavaScript 禁止把负号直接放在幂的左侧。先算幂，再取负，保留衰减方向。
+// 不猜测普通负底数、连乘或组合曲线的运算顺序。
+fn decay_power(parts: &[Match<'_>]) -> Option<Range<usize>> {
+    let mut terms = parts.iter();
+    for expected in ["Math", ".", "exp", "(", "-", "("] {
+        if terms.next()?.as_str() != expected {
+            return None;
+        }
+    }
+    let mut depth = 1;
+    for term in terms.by_ref().take(48) {
+        match term.as_str() {
+            "(" => depth += 1,
+            ")" => depth -= 1,
+            _ => continue,
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    let (first, second, power) = (terms.next()?, terms.next()?, terms.next()?);
+    (depth == 0
+        && first.as_str() == "*"
+        && second.as_str() == "*"
+        && first.end() == second.start()
+        && matches!(power.as_str(), "2" | "4")
+        && terms.next()?.as_str() == ")")
+        .then(|| parts[5].start()..power.end())
+}
+
 // 只更名最外层声明和直接调用。遇到参数遮蔽或传递函数值就退出。
 fn rename(
     parts: &[Match<'_>],
@@ -175,9 +206,16 @@ pub(super) fn repair(raw: &str) -> Option<String> {
     }
     let mut edits = Vec::new();
     for (i, token) in parts.iter().enumerate() {
-        // 只去掉个位数前的零。不猜测有八进制歧义的写法。
         let prev = at(i.wrapping_sub(1));
         let next = at(i + 1);
+        if token.as_str() == "Math"
+            && prev != "."
+            && let Some(span) = decay_power(&parts[i..])
+        {
+            edits.push((span.start..span.start, "("));
+            edits.push((span.end..span.end, ")"));
+        }
+        // 只去掉个位数前的零。不猜测有八进制歧义的写法。
         if single_digit(token.as_str())
             && prev.len() == 1
             && "([=,:?+-*/%<>".contains(prev)
@@ -269,6 +307,45 @@ mod tests {
             assert!(
                 repair(&page(&format!("const x={value};"))).is_none(),
                 "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn fixes_only_the_sign_of_a_complete_exponential_decay() {
+        let raw = page(
+            r#"function paint(t){
+                const x=Math.exp(-((t-a)/.05)**4);
+                return x + Math.exp( - (shift(t)) ** 2 );
+            }"#,
+        );
+        let expected = raw
+            .replace("-((t-a)/.05)**4", "-(((t-a)/.05)**4)")
+            .replace("- (shift(t)) ** 2", "- ((shift(t)) ** 2)");
+        assert_eq!(repair(&raw), Some(expected.clone()));
+        assert!(repair(&expected).is_none());
+    }
+
+    #[test]
+    fn skips_other_powers_and_read_only_text() {
+        for expr in [
+            "Math.exp((-(t))**2)",
+            "Math.exp(-(t)**3)",
+            "Math.exp(-(t)**p)",
+            "Math.exp(-(t)**2 + a)",
+            "Math.exp(-(t)**2**4)",
+            "Math.exp(-(t)+(a)**2)",
+            "Math.exp(-(t) * * 4)",
+            "Math.exp(-(t)*t)",
+            "obj.Math.exp(-(t)**2)",
+            "Math.sin(-(t)**4)",
+            "-(t)**4",
+            "'Math.exp(-(t)**2)'",
+            "1 /* Math.exp(-(t)**2) */",
+        ] {
+            assert!(
+                repair(&page(&format!("const x={expr};"))).is_none(),
+                "{expr}"
             );
         }
     }

@@ -1,13 +1,53 @@
 /**
  * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的角标配色与位移。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原错置的宽度、字号和字色。同字阴影借用复原字号。单位避让数字。按镜号和位置校正角标。
- * [POS]: 容忍预检坐标的浮点舍入误差。录制不读取像素。拼图与跳帧使用相同的规则。
+ * [OUTPUT]: 复原缺少字号单位的画笔。修正模糊阴影文字的渐隐。单位避让数字。逐镜调整角标交接与入镜显字时机。
+ * [POS]: 安装时在空画布检测填字和描边。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 (draw, cues = [], inks = []) => {
   const proto = window.CanvasRenderingContext2D?.prototype;
   if (!proto?.measureText || !proto.getTransform || !proto.fillText) return draw;
+  // 部分 WebKit 画模糊阴影时忽略文字的 globalAlpha。每种画笔只在独立画布试画一次。
+  function ignoresFade(method) {
+    if (!proto[method] || !window.document) return false;
+    try {
+      const canvas = window.document.createElement('canvas');
+      canvas.width = canvas.height = 24;
+      const ctx = canvas.getContext('2d');
+      ctx.font = 'bold 18px sans-serif';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 2;
+      ctx.globalAlpha = .1;
+      ctx[method]('H', 4, 19);
+      return ctx.getImageData(0,0,24,24).data.some((v,i) => i%4 === 3 && v > 128);
+    } catch { return false; }
+  }
+  const fixFill = ignoresFade('fillText'), fixStroke = ignoresFade('strokeText');
+  // 将透明度只乘进实色一次。阴影自动取字形的透明度。保留渐变、纹理和非标准色域。
+  function fadeText(drawText, key) {
+    return function(...args) {
+      const a = this.globalAlpha;
+      if (!(a < 1 && this.shadowBlur > 0) || this.shadowColor === 'rgba(0, 0, 0, 0)' ||
+          this.globalCompositeOperation !== 'source-over') return drawText.apply(this,args);
+      const ink = this[key];
+      if (typeof ink !== 'string') return drawText.apply(this,args);
+      const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(ink);
+      const rgb = /^rgba?\((\d+,\s*\d+,\s*\d+)(?:,\s*([\d.]+))?\)$/i.exec(ink);
+      if (!hex && !rgb) return drawText.apply(this,args);
+      const channels = hex ? hex.slice(1).map(x => parseInt(x,16)).join(',') : rgb[1];
+      try {
+        this[key] = 'rgba('+channels+','+a*(rgb?.[2] ?? 1)+')';
+        this.globalAlpha = 1;
+        return drawText.apply(this,args);
+      } finally {
+        this.globalAlpha = a;
+        this[key] = ink;
+      }
+    };
+  }
   const widthAsFont = /^((?:(?:italic|oblique|normal|bold|[1-9]\d{0,2}|1000)\s+)*\d+(?:\.\d+)?px)\s+(\d+(?:\.\d+)?)$/i;
+  // 两位数后紧跟明确的字体族，才视作漏写 px。保留数值字重、相对字号与行高。
+  const unitlessSize = /^([1-9]\d(?:\.\d+)?)(?=\s+(?:"[^"]+"|'[^']+'|sans-serif|serif|monospace|system-ui)\s*(?:,|$))/i;
   const colorAsSize = /^(?:(?:italic|oblique|normal|bold|[1-9]\d{0,2}|1000)\s+)*(#[\da-f]{3,4}|#[\da-f]{6}(?:[\da-f]{2})?)px\s+\S/i;
   const numeric = /^[+\-−]?\d+(?:[.,]\d+)*$/;
   const unit = /^(?:个|次|人|件|台|张|条|只|份|倍|倍速|亿|万|年|月|日|天|周|小时|分钟|秒|毫秒|元|米|公里|千米|克|千克|吨|%|％|‰|°|℃|ms|fps|kg|km|[KMGT]B)$/;
@@ -43,14 +83,15 @@
 
   // 百分比坐标经过 WebKit、Rust、WebKit 两次 JSON 转换后，末位会有舍入差异。
   const sameCoordinate = (a,b) => Math.abs(a-b) <= 4 * Number.EPSILON * Math.max(1,Math.abs(a),Math.abs(b));
-  function matches(ctx, slot, x, y) {
+  function matches(ctx, rule, x, y) {
+    const slot = rule.slot;
     if (!ctx.canvas.isConnected || ctx.canvas.width !== slot.width || ctx.canvas.height !== slot.height ||
         ctx.font !== slot.font || ctx.textAlign !== slot.align || ctx.textBaseline !== slot.baseline ||
-        ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' ||
+        (rule.revealSec === undefined && ctx.globalAlpha !== 1) || ctx.globalCompositeOperation !== 'source-over' ||
         (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return false;
     const m = ctx.getTransform();
     return !m.b && !m.c && sameCoordinate(m.a,slot.sx) && sameCoordinate(m.d,slot.sy) &&
-      sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y);
+      (rule.revealSec !== undefined || (sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y)));
   }
   return t => {
     // 预检完成后才拍拼图。录制页始终用所选稿随页携带的规则。
@@ -58,11 +99,16 @@
     const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
       if (!cue || !c.slot || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
+      if (c.retireSec !== undefined) return Number.isFinite(c.retireSec) &&
+        c.retireSec > cue.startSec && c.retireSec < cue.endSec && t > c.retireSec;
+      if (c.revealSec !== undefined) return Number.isFinite(c.revealSec) && c.revealSec >= cue.startSec &&
+        c.revealSec < cue.endSec && t < c.revealSec+.14;
       if (c.to !== undefined) return /^#[\da-f]{6}$/i.test(c.to);
       return Number.isFinite(c.dx) && Number.isFinite(c.dy) && c.slot.sx > 0 && c.slot.sy > 0 &&
         Math.abs(c.dx) <= c.slot.width*.06 && Math.abs(c.dy) <= c.slot.height*.05;
     });
-    const fill = proto.fillText;
+    const originalFill = proto.fillText, originalStroke = proto.strokeText;
+    const fill = fixFill ? fadeText(originalFill,'fillStyle') : originalFill;
     const font = Object.getOwnPropertyDescriptor(proto, 'font');
     const canSet = font?.configurable && font.set && font.get;
     let previous, limit, paint, swapped, deferred;
@@ -107,9 +153,13 @@
     // 仅识别裸数字。带引号的数字字体名、合法小字和其余字体不动。
     if (canSet) Object.defineProperty(proto, 'font', {...font, set(value) {
       limit = swapped = undefined;
-      const color = typeof value === 'string' && value.includes('#') && colorAsSize.exec(value.trim());
+      if (typeof value !== 'string') return font.set.call(this,value);
+      const spec = value.trim();
+      const size = unitlessSize.exec(spec);
+      if (size) return font.set.call(this,size[1]+'px'+spec.slice(size[1].length));
+      const color = spec.includes('#') && colorAsSize.exec(spec);
       if (color) watchPaint(this, value, color[1]);
-      const match = typeof value === 'string' && widthAsFont.exec(value.trim());
+      const match = widthAsFont.exec(spec);
       if (!match) return font.set.call(this,value);
       font.set.call(this,match[1]+' sans-serif');
       if (+match[2] > 0) limit = {ctx:this, font:this.font, width:+match[2]};
@@ -138,8 +188,17 @@
         else if (prior && unit.test(value)) args[1] += shift(prior,bounds(this,value,x,y,max));
       }
       if (marks.length && args.length === 3) {
-        const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c.slot,x,y));
+        const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c,x,y));
         if (rule) {
+          if (rule.retireSec !== undefined) return;
+          if (rule.revealSec !== undefined) {
+            const p = (t-rule.revealSec)/.14;
+            if (p <= 0) return;
+            const alpha = this.globalAlpha;
+            this.globalAlpha = alpha*p*p*(3-2*p);
+            try { return fill.apply(this,args); }
+            finally { this.globalAlpha = alpha; }
+          }
           // 位移以画布像素保存。只改这次调用的坐标，保留作者原色和后续绘制矩阵。
           if (!rule.to) {
             if (Number.isFinite(x) && Number.isFinite(y)) {
@@ -155,9 +214,11 @@
       }
       return fill.apply(this,args);
     };
+    if (fixStroke) proto.strokeText = fadeText(originalStroke,'strokeStyle');
     try { return draw(t); }
     finally {
-      proto.fillText = fill;
+      proto.fillText = originalFill;
+      if (fixStroke) proto.strokeText = originalStroke;
       if (paint) Object.defineProperty(proto, 'fillStyle', paint);
       if (canSet) Object.defineProperty(proto, 'font', font);
       deferred?.();

@@ -1,11 +1,10 @@
 /**
- * [INPUT]: briefingVideo 提供偏好和任务。BRIEFING_STYLES 提供日报默认预设。
- * [OUTPUT]: 新建日报视频。选择画幅、素材、音色、片尾和预制设置，显示首镜与进度。
- * [POS]: 从今日细品报头或精读卡片打开。此处的风格选择写入每日偏好。
+ * [INPUT]: briefingVideo 提供每日偏好。VideoChoice 显示新建与重绘共用的画风。
+ * [OUTPUT]: 设置区滚动，确认按钮常驻。确认后提交本次画风、画幅、素材、音色和片尾。显示首镜与进度。
+ * [POS]: 整期和单篇共用。切换目标或关窗清除单次选择。BriefingVideoDefaults 写入每日偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, Image, Scroll, signal, Text, Video, View } from "nsh";
-import { Input } from "nsh/base";
 import {
   briefingAssetsByDate,
   briefingVideoJobsByDate,
@@ -33,9 +32,10 @@ import {
   ImageIcon,
   PenLine,
   Play,
-  SlidersHorizontal,
 } from "./Icons";
-import { BRIEFING_STYLES } from "./BriefingVideoStyles";
+import { BriefingVideoDefaults } from "./BriefingVideoDefaults";
+import { BRIEFING_CHOICES, briefingPreset } from "./BriefingVideoStyles";
+import { VideoChoice } from "./VideoChoices";
 import { SipButton } from "./SipButton";
 import { SipDialog } from "./SipDialog";
 import { SipSpinner } from "./SipArt";
@@ -93,7 +93,8 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
   const selectedIds = signal<string[]>([]);
   const aiOverrideIds = signal<string[]>([]);
   const showAllBriefs = signal(false);
-  const advancedOpen = signal(false);
+  const styleOverride = signal("");
+  const currentStyle = () => styleOverride() || briefingVideoPrefs().visualStyle;
   const submitting = signal(false);
   const hostInput = signal("");
   const sloganInput = signal("");
@@ -114,17 +115,25 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
     return briefingAssetsByDate()[b.date]?.items ?? {};
   };
 
-  // Re-initialize default selection whenever dialog opens or target briefing changes
+  // 切换画幅和成片形态保留画风。换日期或文章时不沿用临时选择。
   let lastInitKey = "";
+  let styleTarget = "";
   effect(() => {
     if (!briefingVideoSetupOpen()) {
       lastInitKey = "";
+      styleTarget = "";
+      styleOverride.set("");
       return;
     }
     const b = curBriefing();
     if (!b) return;
     const sid = singleId();
-    const key = `${b.date}|${sid ?? "issue"}|${briefingVideoPrefs().format}`;
+    const target = JSON.stringify([b.date, sid]);
+    if (target !== styleTarget) {
+      styleTarget = target;
+      styleOverride.set("");
+    }
+    const key = target + briefingVideoPrefs().format;
     if (key === lastInitKey) return;
     lastInitKey = key;
 
@@ -188,7 +197,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
 
   async function handleStart() {
     const b = curBriefing();
-    if (!b || submitting()) return;
+    if (!b || submitting() || liveJob()) return;
     const prefs = briefingVideoPrefs();
     const chosen = singleId() ? [singleId()!] : selectedIds();
     if (chosen.length === 0) return;
@@ -214,7 +223,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
           date: b.date,
           format: prefs.format,
           aspectRatio: prefs.aspectRatio,
-          visualStyle: prefs.visualStyle,
+          ...briefingPreset(currentStyle()),
           singleItemId: singleId(),
           selectedItemIds: chosen,
           aiOverrideItemIds: aiOverrideIds(),
@@ -233,10 +242,11 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
   }
 
   const estimateLabel = () => {
-    const fmt = briefingVideoPrefs().format;
-    if (singleId()) return "预计 45–75 秒 · 后台静默制片";
-    if (fmt === "full_edition") return "预计 2–3 分钟 · 双章节高配制片";
-    return "预计 60–90 秒 · 后台静默制片";
+    const full = !singleId() && briefingVideoPrefs().format === "full_edition";
+    const length = singleId() ? "45–75 秒" : full ? "2–3 分钟" : "60–90 秒";
+    const mode = briefingPreset(currentStyle()).creativeHint
+      ? "本次自由定制，制片较慢" : full ? "双章节制片" : "后台制片";
+    return `成片约 ${length} · ${mode}`;
   };
 
   function renderMaterialRow(params: {
@@ -358,6 +368,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
       onClose={closeBriefingVideoSetup}
       width={680}
       maxHeight="88%"
+      bodyClass="shrink min-h-0 px-5 py-4 gap-3.5"
       testID="briefing-video-setup-dialog"
       title={() =>
         liveJob()
@@ -495,7 +506,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
 
       {/* Setup Configuration View */}
       <If when={!liveJob()}>
-        <Scroll style={{ maxHeight: 520 }}>
+        <Scroll testID="briefing-setup-options" style={{ maxHeight: 520, flexShrink: 1, minHeight: 0 }}>
           <View class="gap-4 pr-1">
             {/* 1. Format & Aspect Ratio */}
             <If when={!singleId()}>
@@ -533,9 +544,13 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
               </View>
             </If>
 
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-[11.5px] text-muted-foreground">输出画幅</Text>
+            <View class="flex-row items-center justify-between gap-3 flex-wrap">
+              <View class="flex-row" style={{ width: 200 }}>
+                <VideoChoice label="本次风格" testID="briefing-create-style"
+                  items={BRIEFING_CHOICES} selected={currentStyle} onSelect={(id) => styleOverride.set(id)} />
+              </View>
               <View class="flex-row items-center gap-1.5">
+                <Text class="text-[11.5px] text-muted-foreground">输出画幅</Text>
                 {ASPECT_OPTIONS.map((opt) => {
                   const active = () => briefingVideoPrefs().aspectRatio === opt.id;
                   return (
@@ -704,217 +719,9 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
               </View>
             </View>
 
-            {/* 4. Collapsible Director / Voice / Brand Outro / L2 Auto-Prebuild */}
-            <View class="rounded-xl border border-border/80 bg-secondary/15 overflow-hidden">
-              <View
-                role="button"
-                onPress={() => advancedOpen.set(!advancedOpen())}
-                style={{ cursor: "pointer" }}
-                class="flex-row items-center justify-between px-3 py-2.5 hover:bg-secondary/40 active:opacity-75"
-              >
-                <View class="flex-row items-center gap-2">
-                  <Ico icon={SlidersHorizontal} size={12.5} class="text-muted-foreground" />
-                  <Text class="text-[11.5px] font-medium text-foreground">
-                    导演风格、音色、片尾名片与每日自动预制
-                  </Text>
-                </View>
-                <Ico
-                  icon={advancedOpen() ? ChevronUp : ChevronDown}
-                  size={13}
-                  class="text-muted-foreground"
-                />
-              </View>
-
-              <If when={advancedOpen()}>
-                <View class="gap-3 px-3 pb-3 pt-1 border-t border-border/60">
-                  {/* Visual Style */}
-                  <View class="gap-1.5">
-                    <Text class="text-[11px] text-muted-foreground">视觉气质</Text>
-                    <View class="flex-row gap-1.5">
-                      {BRIEFING_STYLES.map((st) => {
-                        const active = () => briefingVideoPrefs().visualStyle === st.id;
-                        return (
-                          <View
-                            role="button"
-                            tooltip={<SipTooltip label={st.desc} />}
-                            onPress={() => saveBriefingVideoPrefs({ visualStyle: st.id })}
-                            style={{ cursor: "pointer" }}
-                            class={
-                              active()
-                                ? "flex-1 rounded-lg border border-primary bg-primary/10 px-2 py-1.5 items-center"
-                                : "flex-1 rounded-lg border border-border bg-card px-2 py-1.5 items-center hover:bg-secondary active:opacity-75"
-                            }
-                          >
-                            <Text class="text-[11px] font-medium text-foreground">
-                              {st.label}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </View>
-
-                  {/* Subtitles + Source Badge + Voice */}
-                  <View class="flex-row items-center gap-2 flex-wrap">
-                    <SipButton
-                      size="xs"
-                      variant={briefingVideoPrefs().showSubtitles ? "primary" : "secondary"}
-                      label={() => (briefingVideoPrefs().showSubtitles ? "字幕已开" : "隐藏字幕")}
-                      onPress={() =>
-                        saveBriefingVideoPrefs({
-                          showSubtitles: !briefingVideoPrefs().showSubtitles,
-                        })
-                      }
-                    />
-                    <SipButton
-                      size="xs"
-                      variant={briefingVideoPrefs().bilingualSubtitles ? "primary" : "secondary"}
-                      label={() => (briefingVideoPrefs().bilingualSubtitles ? "双语字幕" : "单语字幕")}
-                      onPress={() =>
-                        saveBriefingVideoPrefs({
-                          bilingualSubtitles: !briefingVideoPrefs().bilingualSubtitles,
-                          showSubtitles: true,
-                        })
-                      }
-                    />
-                    <SipButton
-                      size="xs"
-                      variant={briefingVideoPrefs().showSourceBadge ? "primary" : "secondary"}
-                      label={() => (briefingVideoPrefs().showSourceBadge ? "显示图源角标" : "隐藏图源角标")}
-                      onPress={() =>
-                        saveBriefingVideoPrefs({
-                          showSourceBadge: !briefingVideoPrefs().showSourceBadge,
-                        })
-                      }
-                    />
-                  </View>
-
-                  <View class="gap-1">
-                    <Text class="text-[11px] text-muted-foreground">
-                      主播音色（留空默认跟随早报 TTS 设置）
-                    </Text>
-                    <View class="rounded-lg border border-border bg-background px-2.5 py-1.5">
-                      <Input
-                        value={voiceInput()}
-                        onChange={(e) => voiceInput.set(e.value)}
-                        placeholder="留空自动匹配，如 zh-CN-YunxiNeural"
-                        class="text-[11.5px] text-foreground"
-                      />
-                    </View>
-                  </View>
-
-                  {/* Brand Outro Card */}
-                  <View class="rounded-lg border border-border/70 bg-card p-2.5 gap-2">
-                    <View class="flex-row items-center justify-between">
-                      <Text class="text-[11.5px] font-medium text-foreground">
-                        主理人片尾名片
-                      </Text>
-                      <SipButton
-                        size="xs"
-                        variant={briefingVideoPrefs().brandOutro.enabled ? "primary" : "secondary"}
-                        label={() => (briefingVideoPrefs().brandOutro.enabled ? "已开启" : "未开启")}
-                        onPress={() =>
-                          saveBriefingVideoPrefs({
-                            brandOutro: {
-                              ...briefingVideoPrefs().brandOutro,
-                              enabled: !briefingVideoPrefs().brandOutro.enabled,
-                            },
-                          })
-                        }
-                      />
-                    </View>
-                    <If when={briefingVideoPrefs().brandOutro.enabled}>
-                      <View class="gap-1.5">
-                        <View class="flex-row gap-2">
-                          <View class="flex-1 rounded-md border border-border bg-background px-2 py-1">
-                            <Input
-                              value={hostInput()}
-                              onChange={(e) => hostInput.set(e.value)}
-                              placeholder="你的昵称 / 栏目名"
-                              class="text-[11px] text-foreground"
-                            />
-                          </View>
-                          <View class="flex-2 rounded-md border border-border bg-background px-2 py-1" style={{ flex: 2 }}>
-                            <Input
-                              value={sloganInput()}
-                              onChange={(e) => sloganInput.set(e.value)}
-                              placeholder="片尾口号，如：每天几分钟读懂世界"
-                              class="text-[11px] text-foreground"
-                            />
-                          </View>
-                        </View>
-                        <View
-                          role="button"
-                          onPress={() =>
-                            saveBriefingVideoPrefs({
-                              brandOutro: {
-                                ...briefingVideoPrefs().brandOutro,
-                                showSipColophon: !briefingVideoPrefs().brandOutro.showSipColophon,
-                              },
-                            })
-                          }
-                          style={{ cursor: "pointer" }}
-                          class="flex-row items-center gap-1.5 py-0.5"
-                        >
-                          <View
-                            class={
-                              briefingVideoPrefs().brandOutro.showSipColophon
-                                ? "w-3.5 h-3.5 items-center justify-center rounded border border-primary bg-primary"
-                                : "w-3.5 h-3.5 rounded border border-border bg-background"
-                            }
-                          >
-                            <If when={briefingVideoPrefs().brandOutro.showSipColophon}>
-                              <Ico icon={Check} size={9.5} class="text-primary-foreground" />
-                            </If>
-                          </View>
-                          <Text class="text-[10.5px] text-muted-foreground">
-                            片尾柔和标注「由 Sip 细品编排」（替代强制水印）
-                          </Text>
-                        </View>
-                      </View>
-                    </If>
-                  </View>
-
-                  {/* L2 Daily Auto-Prebuild Switch */}
-                  <View
-                    role="button"
-                    onPress={() =>
-                      saveBriefingVideoPrefs({
-                        autoPrebuildDaily: !briefingVideoPrefs().autoPrebuildDaily,
-                      })
-                    }
-                    style={{ cursor: "pointer" }}
-                    class="flex-row items-center justify-between gap-2 rounded-lg border border-border/70 bg-card px-2.5 py-2 hover:bg-secondary/40 active:opacity-75"
-                  >
-                    <View class="flex-1 min-w-0">
-                      <Text class="text-[11.5px] font-medium text-foreground">
-                        每日简报就绪后自动预制成片（L2）
-                      </Text>
-                      <Text class="text-[10px] text-muted-foreground">
-                        每天仅自动生成 1 次，重排不会重复消耗额度；适合日更创作者
-                      </Text>
-                    </View>
-                    <View
-                      class={
-                        briefingVideoPrefs().autoPrebuildDaily
-                          ? "rounded-full bg-primary px-2.5 py-0.5"
-                          : "rounded-full bg-secondary px-2.5 py-0.5"
-                      }
-                    >
-                      <Text
-                        class={
-                          briefingVideoPrefs().autoPrebuildDaily
-                            ? "text-[10.5px] font-medium text-primary-foreground"
-                            : "text-[10.5px] text-muted-foreground"
-                        }
-                      >
-                        {briefingVideoPrefs().autoPrebuildDaily ? "已开启" : "已关闭"}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </If>
-            </View>
+            <BriefingVideoDefaults
+              voiceInput={voiceInput} hostInput={hostInput} sloganInput={sloganInput}
+            />
           </View>
         </Scroll>
       </If>

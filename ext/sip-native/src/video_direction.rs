@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_pipeline 提供创意偏好。video_prompt 提供分镜和图源。video_alignment 提供实测起音。
- * [OUTPUT]: FREE_DIRECTOR 指导自由分镜。StageBrief 传递风格全文、实测起音与重复原话的定位规则。
+ * [OUTPUT]: FREE_DIRECTOR 设计关键动作。AUTO_MEDIUM 供自由导演选拍法。StageBrief 传递风格、起音、跨镜动作、比较尺度与标注时机。竖屏配音片用近景表现纵深。
  * [POS]: 带图镜头保留取景笔记。旧稿缺少独立事实时，将笔记移出新时间轴供查证。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,11 +9,14 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
+pub(super) const AUTO_MEDIUM: &str = "用户未限定风格。请为这篇内容发明一种看得出手艺的拍法。可以借一门工艺、一种摄影方法或从原文里找到自己的媒介。让材料和光线决定动作如何发生。想象一个观众从未站过的位置，从那里拍下最有意思的变化。把你的选择写进 visualDirection，具体到画面由什么做成、哪一个动作能讲清核心关系。让第一镜就能认出这门手艺。后面跟随动作，敢让局部占满画面，也敢退远看全貌。题材惯用的颜色、图表和版式本身不算拍法。";
+
 pub(crate) const FREE_DIRECTOR: &str = r#"你为这篇作品导演一部原创短片。尊重用户指定的风格、语言、时长与素材权限。
+把术语讲成白话时，核对对象的类别、时间范围与比较基准。不要把相对描述说成正式名称，或把阶段变化说成全部变化。
 找出原文中能改变观众直觉的具体细节。长文要看到后面的反例与限定。区分实拍、观察、解释和推测。先决定观众会记住哪一个画面，再从素材内部找到拍法。把概念写成可以看见的动作，写清视角、材质和光线如何让这篇内容有自己的气质。制作技术和风格术语不出现在台词里。
 比较候选概念时，改变观众站在哪里、看多大、跟随什么。若已指定媒介，就在这种媒介里尝试不同视点。否则也可以试一种意外而准确的比喻。选解释成本最低、最有视觉发现的一种。若隐喻本身需要再配一行图例才能懂，回到题材本身。近景看清一次动作，全景重新理解它的尺度。让这种材料特有的动作承担一处关键解释。想象拿掉背景和配色，观众是否仍能从动作认出这种拍法？
 一条 scenes 记录是一次口播，画面可以跨多句延续，也可以在一句中切换视点。要求准确同步时，highlightPhrase 逐字摘取 narration 中的关键词，数字也沿用口播写法。重要转折写进 visualBeat，说明说到哪个词、什么东西发生什么变化、观众因此看懂什么。相邻动作有关时，用 transitionToNext 写下留在画面里的对象、位置或运动方向，让下一镜接得住。证据、地点或观点跳变时可以直接切。shot 只供索引和故障恢复使用。无需给每句旁白配一张独立版面。
-静音连看关键画面。若换篇文章只换文字就能沿用，重新寻找题材特有的物体、关系或行为。让视觉揭示旁白没法直接传达的尺度、机制、情绪或反差。严谨图解、实拍剪辑、手作动画、表现性文字或未列出的拍法都欢迎。节奏由内容决定，可停留，可留白。"#;
+给最值得记住的动作设计一对能看出差别的画面。观众先看见什么，哪处细节改变了理解，变化后留下什么？让同一处有辨识度的细节带观众走过转折。若换篇文章只换文字就能沿用，重新寻找题材特有的物体、关系或行为。严谨图解、实拍剪辑、手作动画、表现性文字或未列出的拍法都欢迎。节奏由内容决定，可停留，可留白。"#;
 
 pub(crate) struct StageBrief<'a> {
     pub width: u32,
@@ -109,9 +112,12 @@ impl StageBrief<'_> {
 【先看整条片】
 从 insight、visualDirection、visualBeat 与素材找出一个值得观众追随的视点。用只属于这篇内容的形态、质地和光影设计画面。第一帧就让人遇见故事。最值得记住的瞬间要有明确轮廓、视觉重量和细节，heroSceneId 的中段可作封面。
 scenes 给出口播时间。一句结束时画面无须清场。按叙事把相连的句子合成段落，共用空间、对象与绝对时间。让上一动作造成下一画面，或让观众跟着视线、遮挡、形状、光线、速度进入下一处。转折时可以果断切断。给观众看清结果的时间。镜头远近和视角服从内容。
-headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐镜重放标题、角标、卡片、结论与进场动画。文字本身承担叙事时可大胆使用。{sound}内容需要对比时保留参照物，让变化由同一尺度下的长度、密度、速度或其他可辨线索显出。不同实验或口径分清条件和基线，只有真实可比的量才共用尺度。不能用虚构精度、沿途计数或想象的数据点代替观测。
-把镜头带进事件内部。可让一处细节大到占满画面，也可用远景给出前所未见的尺度。避免把世界一律缩进带边框的小舞台。不要重复盖章式的栏目名、来源脚注或小字图例。被放大的纸张、屏幕、印刷品要么有可读内容，要么用简洁的线条和质地概括，不画成排假字。替换同位置的数字时，先清除旧字再落下新字，避免叠印。
-提交前默看开头、转折前后和片尾。若几段只换字或只靠粒子漂移、装饰闪烁与整屏推拉来动，把篇幅还给有意义的主体变化。自由选择长镜、蒙太奇或其他剪辑方式。设计意图直接写进可运行的画面。
+headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐镜重放标题、角标、卡片、结论与进场动画。文字本身承担叙事时可大胆使用。{sound}
+比较时保留参照物，先让人看见差异怎样产生，再读数。需要图解时，试让刚才的运动直接留下痕迹，或从现场的一处细节进入测量，读完接回它带来的变化。分清条件和基线。真实可比的量共用尺度，用长度表示数值从零起算。微小差异可标差值或注明局部放大。不能用虚构精度、沿途计数或想象的数据点代替观测。
+任意一帧暂停时，读数都要和画中的对象、时间、条件、单位相符。新读数揭晓前留空或只画过程，别拿另一组的旧数占位。一个读数的各字段同帧就位。
+把镜头带进事件内部。可让一处细节大到占满画面，也可用远景给出前所未见的尺度。避免把世界一律缩进带边框的小舞台。不要重复盖章式的栏目名、来源脚注或小字图例。被放大的纸张、屏幕、印刷品要么有可读内容，要么用简洁的线条和质地概括，不画成排假字。
+印在物体上的字跟它走。外加的说明等物体进入画面、字与字分开再显现，出画前先收起。替换同位置的文字或数字时，先撤旧字再落新字。检查转场中途，避免叠印或切字。
+动作最密的地方，先想象停在转折前、发生时、结果出现后的画面。静音并遮住说明文字，靠什么看出哪件事改变了哪件事？把细节和绘制预算花在这里。若有接触，双方在同一时刻同一位置相遇，接着画出受影响一方的反应。若是观察或推断，拍清证据如何显现，别虚构因果。允许果断的剪切和充分的静止。避免全片只换字、飘粒子或推拉同一张画。
 
 【离线舞台】
 固定 {w}×{h}px（{aspect}），零边距，无滚动。{captions}把可读信息留在画内，允许前景和背景有意出画。检查文字实宽、对比、遮挡和连贯性。可用 PingFang SC、Hiragino Sans GB、SF Pro Display。{font}
@@ -122,6 +128,7 @@ headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐�
 • S.time(i,p=0,原话,出现次数) 取第 i 镜中这个词的全片起音秒数。重复时指定第几次（从 1 开始）。省略次数时，取最靠近镜内进度 p 的实测起音，缺实测取首次。缺词时按 p（0 到 1）定位，镜号不存在返回 null。beats[].atSec 同为全片秒数。
 • wordCues 按顺序列出 [旁白原话,实测全片起音秒数]。数字揭晓和关键动作请用 S.time(i,备用进度,"旁白原话") 驱动，不要按字数猜时间。原话沿用 narration 的写法，优先取能区分两次出现的完整短语，数字可带上单位。图上可简写。可以提前铺垫环境，在关键词附近完成变化并让结果停稳。
 • 主体跨句连续运动优先在初始化时用 const move=S.track([[S.time(0),x0,y0],[S.time(1,.4,"原话"),x1,y1],[S.time(2),x2,y2]])。每帧 const [x,y]=move(t)。每行是全片秒数和任意等长的数值属性。同向过点保持速度连续，折返或停留自然减速，区间外保持端点。用它调度主体、视角、光照或其他自创属性。
+• 同一运动可以反复取样。随动部件可参考 move(t-.12) 的旧姿势。需要定格质感时可用 move(S.stepTime(t,12)) 只给表演分拍，镜头与原话仍按 t。纹理跟随物体自身坐标，保留转身前后的辨识特征。
 • 还有 S.progress(t,start,duration)、S.rand(seed)、S.noise1D(x,seed)、S.spring(p,180,18)、S.beatPulse(t,atSec,duration)、S.worldCamera(el,t,[{{t,x,y,scale,rot}}])。
 只输出完整 <!DOCTYPE html>…</html>，包含所有镜头和 window.__sipVideoSeek(t)。"#
         );
@@ -136,9 +143,12 @@ headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐�
         }
         if !style.trim().is_empty() && style.trim() != "auto" {
             direction.push_str(&format!("用户指定的视觉方向为「{}」。\n", style.trim()));
-            direction.push_str("让选定的媒介参与解释。挑一处最难讲清的因果，拍清主体做了什么、周围怎样响应、留下什么可辨认的变化。镜头只在需要改变观察尺度时移动。留住同一对象和光源关系，动作停稳时让人看清证据。若换张底图就能改成别的风格，请重想这一段的动作和构图。\n");
+            direction.push_str("把所选媒介用在关键动作本身。选出一种只有这种拍法才有说服力的变化，让它讲清最难的一处。用动作快慢、轮廓和光影让人感到材质。看清反应后再把视线交给下一处。若换张底图就能改成别的风格，请重想动作和构图。画面忠于事实，示意和推测要能分清。\n");
         } else if self.exploration == "bold" {
             direction.push_str("自由选择最能讲清这篇作品的媒介与风格。\n");
+        }
+        if h > w && self.voiced {
+            direction.push_str("用竖屏的高度拍出纵深。选一个正在发生的动作，贴近到能看清它接触、牵动下一件东西的瞬间。让近景自然占满画面，跟着它从前景进入深处，或从局部退到全貌。给主体足够的路程，让理解发生在运动途中。方向、比例与参照物服从原文。解说转到证据时也别急着切成一页小图。手机上只留一眼读得清的必要标记。\n");
         }
         let (timeline, notes) = screen_plan(plan, restyle);
         let archive = if notes.is_empty() {
@@ -268,6 +278,20 @@ mod tests {
     use super::*;
     use crate::video_prompt::VideoSubBeat;
     use serde_json::json;
+
+    #[test]
+    fn only_an_unspecified_free_film_asks_the_director_to_invent_a_medium() {
+        use crate::video_prompt::build_director_guidance;
+        let brief = |style, studio| build_director_guidance("article", "16:9", style, &[], studio);
+        for style in ["", "  ", "auto", " auto "] {
+            assert!(brief(style, false).contains(AUTO_MEDIUM));
+            assert!(!brief(style, true).contains(AUTO_MEDIUM));
+        }
+        for studio in [false, true] {
+            let manual = brief(" 雨滴沿玻璃往下流 ", studio);
+            assert!(manual.contains("雨滴沿玻璃往下流") && !manual.contains(AUTO_MEDIUM));
+        }
+    }
 
     fn canvas() -> StageBrief<'static> {
         StageBrief {
@@ -446,7 +470,24 @@ mod tests {
         assert_eq!(s.safe(), 0);
         let (system, user) = s.prompts(&plan, &[], "水墨", true);
         assert!(system.contains("已关闭字幕") && system.contains("旁白承担解释"));
+        assert!(system.contains("字与字分开") && system.contains("出画前先收起"));
         assert!(user.contains("这次换风格") && user.contains("水墨"));
+        let depth = "用竖屏的高度拍出纵深";
+        assert!(!user.contains(depth));
+        let mut portrait = canvas();
+        portrait.width = 1080;
+        portrait.aspect = "1:1";
+        let (_, square) = portrait.prompts(&plan, &[], "auto", false);
+        assert!(!square.contains(depth));
+        portrait.height = 1920;
+        portrait.aspect = "9:16";
+        let (_, fresh) = portrait.prompts(&plan, &[], "auto", false);
+        assert!(fresh.contains(depth));
+        let (_, styled) = portrait.prompts(&plan, &[], "刺绣", true);
+        assert!(styled.contains(depth) && styled.contains("刺绣"));
+        portrait.voiced = false;
+        let (_, silent) = portrait.prompts(&plan, &[], "auto", false);
+        assert!(!silent.contains(depth));
         s.voiced = false;
         let (system, user) = s.prompts(&plan, &[], "auto", false);
         assert!(system.contains("无声片") && !system.contains("旁白承担解释"));
@@ -541,6 +582,19 @@ mod tests {
         let native = brief(true);
         assert!(native.contains("滚动计数大字") && native.contains(crate::video_editor::ART));
         assert!(!native.contains(FREE_DIRECTOR));
+    }
+
+    #[test]
+    fn key_art_uses_the_selected_medium_only_when_requested() {
+        for studio in [false, true] {
+            let brief = |enabled| {
+                crate::video_editor::brief("简体中文", "English", "auto", true, studio, 45, enabled)
+            };
+            let art = brief(true);
+            assert!(art.contains("每条都重述 visualDirection") && art.contains("NO watermark"));
+            assert!(!art.contains("统一杂志风格"));
+            assert!(brief(false).contains("无需生成插画提示"));
+        }
     }
 
     #[test]

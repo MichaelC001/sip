@@ -7,6 +7,8 @@ sample-books.json: 仅提供六条书目与统计值。不含书评与封面。
 dev.sh: 使用指定 Rust 工具链运行本地应用。
 install-local.sh: 本地 macOS 交付门禁脚本，打包前自动清理陈旧 `target/runner/` 与 `.built` 缓存、执行 `nsh package --target macos`、强制核验产物与最新 runner 的 SHA-256 及可选 `--verify-symbol`、构建并内嵌 `sip-cli`（`--target-dir ext/sip-cli/target`）及软链 `~/.local/bin/sip`、覆盖安装到 `/Applications/Sip.app` 并刷新启动。
 check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
+check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
+test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
 release_api.py: 统一 GitHub 仓库、包名和只读查询。并发核对线上文件大小及清单、签名原文。
 desktop_release.py: 统一三个平台的版本数据。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。
 release_transfer.py: 向指定草稿复制桌面候选包和镜像别名。按本地记录核对草稿和续传。仅本机公开。

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_stage_audit.js 提取舞台文字。video_prompt 给出原稿。
- * [OUTPUT]: StageAudit 区分时间轴未启动、采样失败、布局问题与标注疑点。角标配色与边注位移独立交给画布。
+ * [OUTPUT]: StageAudit 区分启动、采样、布局与标注问题。配色、位移和显字时机独立交给画布。
  * [POS]: video_custom 对疑点补采两帧。原文支持或仅一帧缺字时保留原作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,7 +13,7 @@ pub(super) struct StageAudit {
     pub issues: Vec<String>,
     #[serde(default)]
     pub failed: Vec<usize>,
-    // 配色与位移只在本稿的预检和录制脚本之间传递，不触发修订请求。
+    // 配色、位移和显字时机只在本稿的预检和录制脚本之间传递，不触发修订请求。
     #[serde(default)]
     pub inks: Vec<serde_json::Value>,
     labels: Vec<Vec<String>>,

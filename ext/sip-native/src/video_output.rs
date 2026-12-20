@@ -1,7 +1,7 @@
 /**
- * [INPUT]: video_pipeline 确定的分镜、素材、配音、画幅和渲染模式。
+ * [INPUT]: video_pipeline 提供制片动作、分镜、素材、配音和画幅。video_custom 限制整片替换。
  * [OUTPUT]: VideoOutput 录制成片，检查画面与音轨，再交付字幕和文案。
- * [POS]: 自由舞台优先保留其他镜头。局部修复再失败才替换全片。原生分镜按镜复检。
+ * [POS]: 自由舞台优先补画单镜。换风格时禁止用内置模板替换全片。原生分镜按镜复检。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
@@ -23,7 +23,12 @@ impl VideoOutput<'_> {
         Ok(())
     }
 
-    pub async fn render(&self, plan: &VideoDirectorPlan, notes: &mut Vec<String>) -> Result<()> {
+    pub async fn render(
+        &self,
+        plan: &VideoDirectorPlan,
+        mode: &str,
+        notes: &mut Vec<String>,
+    ) -> Result<()> {
         self.check_cancel()?;
         update_job(self.job_id, "rendering", "正在合成画面和音轨…", 0.50);
         #[cfg(target_os = "macos")]
@@ -95,6 +100,7 @@ impl VideoOutput<'_> {
         let adjusted = match result {
             Err(error) if error.to_string().starts_with("舞台脚本异常") => {
                 self.check_cancel()?;
+                check_full_fallback(mode, &error)?;
                 update_job(
                     self.job_id,
                     "rendering",
