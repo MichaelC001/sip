@@ -49,6 +49,7 @@ mod ffi {
         fn sip_close_native_login_window();
         fn sip_native_login_window_is_open() -> c_int;
         fn sip_native_login_last_error() -> *mut c_char;
+        fn sip_trash_file_at_path(path_cstr: *const c_char) -> c_int;
         fn sip_free_cstr(ptr: *mut c_char);
     }
 
@@ -150,6 +151,16 @@ mod ffi {
     pub fn native_login_current_url() -> Option<String> {
         None
     }
+
+    pub fn trash_file_at_path(path: &std::path::Path) -> bool {
+        let Some(s) = path.to_str() else {
+            return false;
+        };
+        let Ok(c_path) = std::ffi::CString::new(s) else {
+            return false;
+        };
+        unsafe { sip_trash_file_at_path(c_path.as_ptr()) != 0 }
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -232,6 +243,17 @@ pub fn native_login_last_error() -> Option<String> {
 
 pub fn native_login_current_url() -> Option<String> {
     ffi::native_login_current_url()
+}
+
+pub fn trash_file_at_path(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return ffi::trash_file_at_path(path);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::fs::remove_file(path).is_ok()
+    }
 }
 
 /// Formats an active proxy URL into a safe Chromium `--proxy-server="..."` argument for WebView2.

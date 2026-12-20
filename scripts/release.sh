@@ -548,6 +548,27 @@ if [[ "$MODE" == "app" ]]; then
       echo "    ↳ [arch=$arch] 已确认最新 runner 已打包（签名前 runner: $(basename "$NEWEST_RUNNER")）"
     fi
 
+    case "$arch" in
+      arm64) RUST_TARGET="aarch64-apple-darwin" ;;
+      x86_64) RUST_TARGET="x86_64-apple-darwin" ;;
+    esac
+    CLI_TARGET_DIR="$ROOT_DIR/ext/sip-cli/target"
+    echo "    ↳ [arch=$arch] 构建并签名内嵌 sip-cli ($RUST_TARGET)..."
+    cargo build --release --manifest-path "$ROOT_DIR/ext/sip-cli/Cargo.toml" --target "$RUST_TARGET" --target-dir "$CLI_TARGET_DIR"
+    CLI_BUILT="$CLI_TARGET_DIR/$RUST_TARGET/release/sip-cli"
+    if [[ ! -x "$CLI_BUILT" ]]; then
+      echo "❌ [arch=$arch] 缺少 sip-cli 构建产物：$CLI_BUILT" >&2
+      exit 1
+    fi
+    cp -f "$CLI_BUILT" "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    chmod +x "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    strip -x "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    if [[ -n "$SIGN_ID" ]]; then
+      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    else
+      codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    fi
+
     echo "    ↳ [arch=$arch] 剥离本地调试符号 (strip -x) 并重新签名..."
     strip -x "$APP_BUNDLE/Contents/MacOS/Sip"
     if [[ -n "$SIGN_ID" ]]; then

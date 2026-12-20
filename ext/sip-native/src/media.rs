@@ -839,7 +839,7 @@ fn build_guide_from_deep_read(
 
 /// Hydrates curated Qiaomu deep-read Markdown (`qiaomu-deep`) and instant reading guide (`summary`)
 /// directly from `*.qiaomu.ai` without requiring an LLM API key.
-async fn hydrate_qiaomu_deep_and_guide(state: &SipState, episode_id: &str) -> (bool, bool) {
+pub async fn hydrate_qiaomu_deep_and_guide(state: &SipState, episode_id: &str) -> (bool, bool) {
     let (ep_opt, existing_deep, existing_guide) = {
         let conn = state.subcast.db.lock();
         let ep = db::get_episode_resolved(&conn, episode_id).ok().flatten();

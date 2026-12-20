@@ -61,7 +61,6 @@ import {
 } from "../store/bookStore";
 import { xBookmarkCount } from "../store/xBookmarks";
 import { restartToApplyUpdate, updaterState } from "../store/updater";
-import { cliAvailableUpdateCount } from "../store/agentUpdates";
 import {
   failedActivityCount,
   openActivityCenter,
@@ -886,11 +885,11 @@ export function Sidebar() {
                             void openClipsHub({ kind: "obsidian", sourceId: obs.id }),
                         })),
                         {
-                          label: "链接导入",
+                          label: "音视频链接",
                           onSelect: () => void openClipsHub({ kind: "link" }),
                         },
                         {
-                          label: "本地文件",
+                          label: "本地音视频",
                           onSelect: () => void openClipsHub({ kind: "local" }),
                         },
                         { type: "separator" },
@@ -1120,21 +1119,11 @@ export function Sidebar() {
                 label={() => t("nav.settings")}
                 kubai="settings"
                 active={() => activeChannel().mode === "settings"}
-                badge={() => {
-                  if (updaterState().phase === "available") return t("common.updateAvailable");
-                  const cliCount = cliAvailableUpdateCount();
-                  return cliCount > 0 ? String(cliCount) : "";
-                }}
-                accentBadge
-                onPress={() =>
-                  openSettingsPage(
-                    availableUpdate()
-                      ? "about"
-                      : cliAvailableUpdateCount() > 0
-                        ? "ai"
-                        : settingsSection()
-                  )
+                badge={() =>
+                  updaterState().phase === "available" ? t("common.updateAvailable") : ""
                 }
+                accentBadge
+                onPress={() => openSettingsPage(availableUpdate() ? "about" : settingsSection())}
               />
             </View>
             <View

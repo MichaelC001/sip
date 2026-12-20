@@ -7,6 +7,11 @@
 import { expect, open, test } from "nsh/test";
 import type { MediaShow, PersonalFeed, SipSettings } from "../src/types";
 import {
+  formatObsidianTabTooltip,
+  isWebClipperFolder,
+  looksLikeClipFolder,
+} from "../src/utils/clipsHub";
+import {
   buildHideModulePatch,
   DEFAULT_SIDEBAR_VISIBILITY_PATCH,
   hasVisibleStudySection,
@@ -85,7 +90,7 @@ test("sidebarVisibility 纯函数正确处理 auto 空集合、showHn 继承与�
   expect(hasVisibleStudySection(minimal)).toBe(false);
   expect(isChannelHiddenBySidebar({ mode: "qiaomu", label: "乔木精选" }, minimal)).toBe(true);
   expect(isChannelHiddenBySidebar({ mode: "obsidian", sourceId: "o1", label: "网页剪藏" }, minimal)).toBe(true);
-  expect(isChannelHiddenBySidebar({ mode: "media", collection: "link", label: "链接导入" }, minimal)).toBe(true);
+  expect(isChannelHiddenBySidebar({ mode: "media", collection: "link", label: "音视频链接" }, minimal)).toBe(true);
   expect(isSidebarKeyHidden(minimal, "folder:AI")).toBe(true);
   expect(isSidebarKeyHidden(minimal, "show:yt-1")).toBe(true);
   expect(isSidebarKeyHidden(minimal, "show:other")).toBe(false);
@@ -121,6 +126,50 @@ test("sidebarVisibility 纯函数正确处理 auto 空集合、showHn 继承与�
   expect(DEFAULT_SIDEBAR_VISIBILITY_PATCH.showHn).toBeNull();
 });
 
+test("clipsHub 纯函数准确识别网页剪藏目录、剪藏文件夹命名与 Tooltip 文案", () => {
+  expect(
+    isWebClipperFolder(
+      { folderPath: "/Users/joe/Documents/Sip Clippings", name: "我的目录", recursive: true },
+      ""
+    )
+  ).toBe(true);
+  expect(
+    isWebClipperFolder(
+      { folderPath: "/Users/joe/Documents/Notes", name: "网页剪藏", recursive: true },
+      ""
+    )
+  ).toBe(true);
+  expect(
+    isWebClipperFolder(
+      { folderPath: "/Users/joe/Vault", name: "Obsidian", recursive: true },
+      "/Users/joe/Vault/Clippings/"
+    )
+  ).toBe(true);
+  expect(
+    isWebClipperFolder(
+      { folderPath: "/Users/joe/Vault/Notes", name: "Notes", recursive: true },
+      "/Users/joe/Vault/Clippings"
+    )
+  ).toBe(false);
+
+  expect(looksLikeClipFolder("我的笔记", "/Users/joe/Obsidian/Clippings")).toBe(true);
+  expect(looksLikeClipFolder("本地剪藏", "/Users/joe/Documents/Archive")).toBe(true);
+  expect(looksLikeClipFolder("读书笔记", "/Users/joe/Documents/Notes")).toBe(false);
+
+  expect(
+    formatObsidianTabTooltip(
+      { name: "网页剪藏", folderPath: "/Users/joe/Documents/Sip Clippings", fileCount: 14, unreadCount: 2 },
+      true
+    )
+  ).toBe("Sip 网页剪藏目录 · /Users/joe/Documents/Sip Clippings（共 14 篇，2 未读）");
+  expect(
+    formatObsidianTabTooltip(
+      { name: "读书笔记", folderPath: "/Users/joe/Documents/Notes", fileCount: 8, unreadCount: 0 },
+      false
+    )
+  ).toBe("本地 Markdown 文件夹 · /Users/joe/Documents/Notes（共 8 篇）");
+});
+
 test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组、空分区收起及恢复默认", async () => {
   using app = await open("./SidebarOrder.tsx", { platform: "macos" });
   await app.setViewport(1180, 820);
@@ -137,11 +186,15 @@ test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组�
   // Duplicate top「精选栏目」entry removed (unified into 乔木精选)
   expect(app.shows("id:sidebar-featured-btn")).toBe(false);
 
-  // Clicking「剪藏与导入」opens unified segmented hub tabs (链接导入 / 本地文件)
+  // Clicking「剪藏与导入」opens unified segmented hub tabs (音视频链接 / 本地音视频)
   await app.press("id:sidebar-clips-btn");
   await app.waitFor("id:clips-hub-tabs");
+  await app.waitFor("id:stream-header-title");
+  expect(app.shows("text:剪藏与导入")).toBe(true);
   await app.waitFor("id:clips-tab-link");
   await app.waitFor("id:clips-tab-local");
+  await app.waitFor("text:音视频链接");
+  await app.waitFor("text:本地音视频");
 
   // Enter in-place edit mode via global bottom-bar「编辑侧栏」button
   await app.waitFor("id:sidebar-edit-btn");

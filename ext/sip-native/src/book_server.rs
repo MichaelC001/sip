@@ -79,6 +79,14 @@ impl BookAssetServer {
         })
     }
 
+    pub fn noop() -> Self {
+        Self {
+            port: 0,
+            token: String::new(),
+            vault_roots: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
     pub fn set_vault_roots(&self, roots: Vec<String>) {
         *self.vault_roots.lock() = roots;
     }

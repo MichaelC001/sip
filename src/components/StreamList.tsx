@@ -8,7 +8,7 @@ import {enqueue,upNext} from "../store/study";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { cleanup, computed, effect, Image, type InputRef, List, type ListRef, openUrl, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
@@ -47,6 +47,7 @@ import {
   relocateLocalMediaViaPicker,
   renameMediaEpisodeById,
   rerankRecommendedStream,
+  requestDeleteArticle,
   rescanObsidianSource,
   revealLocalMediaById,
   searchOpen,
@@ -69,6 +70,8 @@ import {
   subscribedShows,
   subscribeSmart,
   supportsRecommendedSort,
+  toggleArticleBookmark,
+  toggleArticleRead,
   toggleSidebarPin,
   retranslateTitles,
   translatedTitles,
@@ -89,7 +92,9 @@ import {
 } from "../utils/socialMeta";
 import { PlatformIcon } from "./PlatformIcon";
 import { SocialAvatar } from "./SocialAvatar";
-import { SipTooltip } from "./SipTooltip";
+import { SipTooltip, isMacPlatform } from "./SipTooltip";
+import { buildArticleContextMenu } from "../utils/articleContextMenu";
+import { sipApi } from "../api/client";
 import { EpubMakerDialog } from "./EpubMakerDialog";
 import {
   addEpubBasketItems,
@@ -112,7 +117,10 @@ import {
   Ellipsis,
   ExternalLink,
   Feather,
+  FileAudio,
+  Folder,
   FolderSync,
+  Globe,
   Headphones,
   Highlighter,
   Ico,
@@ -135,6 +143,7 @@ import { MediaDeleteDialog, MediaLinkImportDialog, MediaRenameDialog } from "./M
 import { SipEmptyState } from "./SipEmptyState";
 import { xBookmarkCount, xDeleteDialogTarget, xFolders } from "../store/xBookmarks";
 import { makeSubKey } from "../utils/sidebarOrder";
+import { formatObsidianTabTooltip, isWebClipperFolder } from "../utils/clipsHub";
 import { showFolderDialog } from "./SettingsObsidianPanel";
 
 export function StreamList() {
@@ -483,6 +492,14 @@ export function StreamList() {
     return parts.length > 0 ? t("stream.filterActive", { items: parts.join(" · ") }) : t("stream.filterList");
   });
 
+  const isClipsHub = computed(() => {
+    const ch = activeChannel();
+    return (
+      ch.mode === "obsidian" ||
+      (ch.mode === "media" && (ch.collection === "link" || ch.collection === "local"))
+    );
+  });
+
   const streamCountText = computed(() =>
     streamLoading()
       ? t("stream.syncing")
@@ -490,7 +507,12 @@ export function StreamList() {
         ? t("stream.episodesCount", { n: filteredEpisodes().length })
         : isSocial()
           ? t("stream.postsCount", { n: visibleArticles().length })
-          : t("stream.articlesCount", { n: visibleArticles().length })
+          : activeChannel().mode === "obsidian" &&
+              unreadArticleCount() > 0 &&
+              streamFilter() === "all" &&
+              !searchQuery().trim()
+            ? `${t("stream.articlesCount", { n: visibleArticles().length })} · ${unreadArticleCount()} 未读`
+            : t("stream.articlesCount", { n: visibleArticles().length })
   );
 
   function FilterMenuRow(props: {
@@ -548,8 +570,11 @@ export function StreamList() {
             paddingLeft: sidebarVisible() ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
           }}
         >
-          <Text class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground flex-1">
-            {activeChannel().label}
+          <Text
+            testID="stream-header-title"
+            class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground flex-1"
+          >
+            {isClipsHub() ? "剪藏与导入" : activeChannel().label}
           </Text>
           <View class="flex-row items-center gap-0.5">
             <If when={mediaCollection() === "link" || mediaCollection() === "local"}>
@@ -867,16 +892,8 @@ export function StreamList() {
           </View>
         </If>
 
-        {/* Clips & Imports Hub Tabs (本地/网页剪藏文件夹 | 链接导入 | 本地文件) */}
-        <If
-          when={(() => {
-            const ch = activeChannel();
-            return (
-              ch.mode === "obsidian" ||
-              (ch.mode === "media" && (ch.collection === "link" || ch.collection === "local"))
-            );
-          })()}
-        >
+        {/* Clips & Imports Hub Tabs (本地/网页剪藏文件夹 | 音视频链接 / 本地音视频) */}
+        <If when={isClipsHub()}>
           <View
             testID="clips-hub-tabs"
             class="px-3 py-1.5 border-b border-border bg-sidebar/50"
@@ -888,10 +905,18 @@ export function StreamList() {
                     const ch = activeChannel();
                     return ch.mode === "obsidian" && ch.sourceId === src().id;
                   };
+                  const isClipper = () =>
+                    isWebClipperFolder(src(), sipSettings().clipFolderPath);
                   return (
                     <View
                       testID={`clips-tab-obsidian-${idx()}`}
                       role="button"
+                      tooltip={
+                        <SipTooltip
+                          label={() => formatObsidianTabTooltip(src(), isClipper())}
+                          placement="bottom"
+                        />
+                      }
                       onPress={() =>
                         void selectChannel({
                           mode: "obsidian",
@@ -927,6 +952,11 @@ export function StreamList() {
                           : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
                       }
                     >
+                      <Ico
+                        icon={isClipper() ? Globe : Folder}
+                        size={11.5}
+                        class={isActive() ? "text-foreground/80" : "text-muted-foreground/80"}
+                      />
                       <Text
                         class={
                           isActive()
@@ -936,15 +966,22 @@ export function StreamList() {
                       >
                         {src().name}
                       </Text>
-                      <If when={(src().unreadCount || 0) > 0}>
+                      <If when={(src().fileCount || 0) > 0}>
                         <Text class="text-[10px] tabular-nums text-muted-foreground/80">
-                          {String(src().unreadCount)}
+                          {String(src().fileCount)}
                         </Text>
                       </If>
                     </View>
                   );
                 }}
               </Each>
+              <If when={obsidianSources().length > 0}>
+                <View
+                  testID="clips-hub-divider"
+                  class="mx-0.5 bg-border/80"
+                  style={{ width: 1, height: 14, flexShrink: 0 }}
+                />
+              </If>
               {(() => {
                 const isLinkTabActive = () => {
                   const ch = activeChannel();
@@ -959,8 +996,14 @@ export function StreamList() {
                     <View
                       testID="clips-tab-link"
                       role="button"
+                      tooltip={
+                        <SipTooltip
+                          label="粘贴单条视频或播客链接导入（YouTube、B站、小宇宙等）"
+                          placement="bottom"
+                        />
+                      }
                       onPress={() =>
-                        void selectChannel({ mode: "media", collection: "link", label: "链接导入" })
+                        void selectChannel({ mode: "media", collection: "link", label: "音视频链接" })
                       }
                       style={{ cursor: "pointer", minHeight: 24 }}
                       class={
@@ -969,6 +1012,11 @@ export function StreamList() {
                           : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
                       }
                     >
+                      <Ico
+                        icon={Link2}
+                        size={11.5}
+                        class={isLinkTabActive() ? "text-foreground/80" : "text-muted-foreground/80"}
+                      />
                       <Text
                         class={
                           isLinkTabActive()
@@ -976,7 +1024,7 @@ export function StreamList() {
                             : "text-[11.5px] text-muted-foreground"
                         }
                       >
-                        链接导入
+                        音视频链接
                       </Text>
                       <If when={mediaCollections().linkCount > 0}>
                         <Text class="text-[10px] tabular-nums text-muted-foreground/80">
@@ -987,8 +1035,14 @@ export function StreamList() {
                     <View
                       testID="clips-tab-local"
                       role="button"
+                      tooltip={
+                        <SipTooltip
+                          label="从电脑导入本地音频或视频文件（支持离线播放与字幕转写）"
+                          placement="bottom"
+                        />
+                      }
                       onPress={() =>
-                        void selectChannel({ mode: "media", collection: "local", label: "本地文件" })
+                        void selectChannel({ mode: "media", collection: "local", label: "本地音视频" })
                       }
                       style={{ cursor: "pointer", minHeight: 24 }}
                       class={
@@ -997,6 +1051,11 @@ export function StreamList() {
                           : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
                       }
                     >
+                      <Ico
+                        icon={FileAudio}
+                        size={11.5}
+                        class={isLocalTabActive() ? "text-foreground/80" : "text-muted-foreground/80"}
+                      />
                       <Text
                         class={
                           isLocalTabActive()
@@ -1004,7 +1063,7 @@ export function StreamList() {
                             : "text-[11.5px] text-muted-foreground"
                         }
                       >
-                        本地文件
+                        本地音视频
                       </Text>
                       <If when={mediaCollections().localCount > 0}>
                         <Text class="text-[10px] tabular-nums text-muted-foreground/80">
@@ -1701,9 +1760,29 @@ export function StreamList() {
                         }}
                         onContextMenu={(e) => {
                           const art = item();
-                          const epubMenuItem: MenuItem = {
-                            label: "制作电子书（EPUB）…",
-                            onSelect: () =>
+                          const canRetranslate =
+                            !art.titleZh &&
+                            Boolean(translatedTitles()[art.id] || /[A-Za-z]{4,}/.test(art.title));
+                          const items = buildArticleContextMenu(art, {
+                            activeChannelMode: activeChannel().mode,
+                            isMac: isMacPlatform(),
+                            canRetranslateTitle: canRetranslate,
+                            onToggleRead: () => void toggleArticleRead(art),
+                            onToggleBookmark: () => void toggleArticleBookmark(art),
+                            onOpenExternal: () => {
+                              if (art.link) void openUrl(art.link);
+                            },
+                            onCopyLink: () => {
+                              if (!art.link) return;
+                              void Clipboard.write({ text: art.link });
+                              notify("已复制链接");
+                            },
+                            onRevealFile: () => {
+                              if (art.localPath) void sipApi.revealPath(art.localPath);
+                            },
+                            onRetranslateTitle: () =>
+                              void retranslateTitles([{ id: art.id, text: art.title }]),
+                            onStartEpub: () =>
                               startEpubSelectMode({
                                 kind: "article",
                                 id: art.id,
@@ -1712,63 +1791,13 @@ export function StreamList() {
                                 publishedTs: art.publishedTs || 0,
                                 badge: "文章",
                               }),
-                          };
-                          if (art.origin === "x_bookmark") {
-                            const items: MenuItem[] = [
-                              epubMenuItem,
-                              { type: "separator" },
-                              {
-                                label: "在 X 查看原帖",
-                                onSelect: () => {
-                                  if (art.link) void openUrl(art.link);
-                                },
-                              },
-                              { type: "separator" },
-                              {
-                                label: "移除 / 取消 X 书签…",
-                                onSelect: () => xDeleteDialogTarget.set(art),
-                              },
-                              { type: "separator" },
-                              {
-                                label: "X 书签同步设置…",
-                                onSelect: () => openSettingsPage("x_bookmarks"),
-                              },
-                            ];
-                            void Menu.popup(items, e.pagePosition);
-                            return;
-                          }
-                          const items: MenuItem[] = [
-                            epubMenuItem,
-                            { type: "separator" },
-                            {
-                              label: "多看这类内容",
-                              onSelect: () => void feedbackStreamArticle(art, "more_like"),
-                            },
-                            {
-                              label: "少看这类 / 隐藏此条",
-                              onSelect: () => void feedbackStreamArticle(art, "not_interested"),
-                            },
-                            {
-                              label: `暂不看「${art.sourceName}」`,
-                              onSelect: () => void muteSourceForRecommendation(art),
-                            },
-                          ];
-                          if (!art.titleZh && (translatedTitles()[art.id] || /[A-Za-z]{4,}/.test(art.title))) {
-                            items.push({
-                              label: "重新翻译标题",
-                              onSelect: () =>
-                                void retranslateTitles([{ id: art.id, text: art.title }]),
-                            });
-                          }
-                          if (art.link) {
-                            items.push(
-                              { type: "separator" },
-                              {
-                                label: "在浏览器打开原文",
-                                onSelect: () => void openUrl(art.link),
-                              }
-                            );
-                          }
+                            onMoreLike: () => void feedbackStreamArticle(art, "more_like"),
+                            onNotInterested: () =>
+                              void feedbackStreamArticle(art, "not_interested"),
+                            onMuteSource: () => void muteSourceForRecommendation(art),
+                            onOpenXSettings: () => openSettingsPage("x_bookmarks"),
+                            onDelete: () => requestDeleteArticle(art),
+                          });
                           void Menu.popup(items, e.pagePosition);
                         }}
                         role="button"
@@ -2145,7 +2174,7 @@ export function StreamList() {
                           mediaCollection() === "local"
                             ? "还没有本地音视频"
                             : mediaCollection() === "link"
-                              ? "还没有链接导入单集"
+                              ? "还没有导入的音视频链接"
                               : "暂无节目单集"
                         }
                         hint={
@@ -2175,7 +2204,7 @@ export function StreamList() {
                             {mediaCollection() === "local"
                               ? "选择本地音视频…"
                               : mediaCollection() === "link"
-                                ? "粘贴链接导入…"
+                                ? "粘贴音视频链接…"
                                 : "探索发现"}
                           </Text>
                         </View>
@@ -2330,10 +2359,89 @@ export function StreamList() {
                         const isLocal = item.origin === "local" || item.guid.startsWith("local:");
                         const isSingle = item.showId === "single";
                         const inQueue = upNext().some((e) => e.id === item.id);
-                        const menuItems: MenuItem[] = [];
+                        const mac = isMacPlatform();
+                        const groups: MenuItem[][] = [];
+
+                        // Group 1: Queue
+                        const queueGroup: MenuItem[] = [];
+                        if (!selected()) {
+                          queueGroup.push({
+                            label: inQueue ? "移出待播队列" : "加入待播队列",
+                            symbol: inQueue ? "text.badge.minus" : "text.badge.plus",
+                            onSelect: () => {
+                              if (inQueue) {
+                                upNext.set(upNext().filter((e) => e.id !== item.id));
+                              } else {
+                                enqueue({ id: item.id, title: item.title }, true);
+                              }
+                            },
+                          });
+                        }
+                        if (queueGroup.length > 0) groups.push(queueGroup);
+
+                        // Group 2: Link / File Location
+                        const locGroup: MenuItem[] = [];
+                        if (isLocal) {
+                          locGroup.push(
+                            {
+                              label: mac ? "在访达中显示文件" : "在文件管理器中显示",
+                              symbol: "folder",
+                              onSelect: () => void revealLocalMediaById(item.id),
+                            },
+                            {
+                              label: "重新定位本地文件…",
+                              symbol: "arrow.triangle.2.circlepath",
+                              onSelect: () => void relocateLocalMediaViaPicker(item.id),
+                            }
+                          );
+                        } else if (item.link) {
+                          locGroup.push(
+                            {
+                              label: "在浏览器打开原链接",
+                              symbol: "safari",
+                              onSelect: () => {
+                                if (item.link) void openUrl(item.link);
+                              },
+                            },
+                            {
+                              label: "复制链接",
+                              symbol: "link",
+                              onSelect: () => {
+                                if (!item.link) return;
+                                void Clipboard.write({ text: item.link });
+                                notify("已复制链接");
+                              },
+                            }
+                          );
+                        }
+                        if (locGroup.length > 0) groups.push(locGroup);
+
+                        // Group 3: Tools
+                        const toolGroup: MenuItem[] = [
+                          {
+                            label: "重命名标题…",
+                            symbol: "pencil",
+                            onSelect: () => {
+                              renameTarget.set(item);
+                              renameDraft.set(item.title);
+                            },
+                          },
+                        ];
+                        if (
+                          translatedTitles()[item.id] ||
+                          /[A-Za-z]{4,}/.test(item.title)
+                        ) {
+                          toolGroup.push({
+                            label: "重新翻译标题",
+                            symbol: "character.book.closed",
+                            onSelect: () =>
+                              void retranslateTitles([{ id: item.id, text: item.title }]),
+                          });
+                        }
                         if (item.deep || item.hasTranscript) {
-                          menuItems.push({
+                          toolGroup.push({
                             label: "制作电子书（EPUB）…",
+                            symbol: "book",
                             onSelect: () =>
                               startEpubSelectMode({
                                 kind: "episode",
@@ -2345,59 +2453,15 @@ export function StreamList() {
                               }),
                           });
                         }
-                        if (!selected()) {
-                          menuItems.push({
-                            label: inQueue ? "移出待播队列" : "加入待播队列",
-                            onSelect: () => {
-                              if (inQueue) {
-                                upNext.set(upNext().filter((e) => e.id !== item.id));
-                              } else {
-                                enqueue({ id: item.id, title: item.title }, true);
-                              }
-                            },
-                          });
-                        }
-                        menuItems.push({
-                          label: "重命名标题…",
-                          onSelect: () => {
-                            renameTarget.set(item);
-                            renameDraft.set(item.title);
-                          },
-                        });
-                        if (
-                          translatedTitles()[item.id] ||
-                          /[A-Za-z]{4,}/.test(item.title)
-                        ) {
-                          menuItems.push({
-                            label: "重新翻译标题",
-                            onSelect: () =>
-                              void retranslateTitles([{ id: item.id, text: item.title }]),
-                          });
-                        }
-                        if (isLocal) {
-                          menuItems.push(
-                            {
-                              label: "在 Finder 中显示文件",
-                              onSelect: () => void revealLocalMediaById(item.id),
-                            },
-                            {
-                              label: "重新定位本地文件…",
-                              onSelect: () => void relocateLocalMediaViaPicker(item.id),
-                            }
-                          );
-                        } else if (item.link) {
-                          menuItems.push({
-                            label: "在浏览器打开原链接",
-                            onSelect: () => {
-                              if (item.link) void openUrl(item.link);
-                            },
-                          });
-                        }
+                        groups.push(toolGroup);
+
+                        // Group 4: Destructive Delete
                         if (isSingle) {
-                          menuItems.push(
-                            { type: "separator" },
+                          groups.push([
                             {
-                              label: isLocal ? "移除本地条目…" : "从链接导入中移除",
+                              label: isLocal ? "移除本地音视频…" : "从音视频链接中移除",
+                              symbol: "trash",
+                              destructive: true,
                               onSelect: () => {
                                 if (isLocal) {
                                   deleteTarget.set(item);
@@ -2405,8 +2469,14 @@ export function StreamList() {
                                   void deleteMediaEpisodeById(item.id, false);
                                 }
                               },
-                            }
-                          );
+                            },
+                          ]);
+                        }
+
+                        const menuItems: MenuItem[] = [];
+                        for (let i = 0; i < groups.length; i += 1) {
+                          if (i > 0) menuItems.push({ type: "separator" });
+                          menuItems.push(...groups[i]);
                         }
                         void Menu.popup(menuItems, e.pagePosition);
                       }}

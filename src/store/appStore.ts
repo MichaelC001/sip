@@ -102,6 +102,7 @@ import {
   refreshXStatus,
   startXBookmarksWatcher,
   xBookmarkCount,
+  xDeleteDialogTarget,
 } from "./xBookmarks";
 
 export const INSPECTOR_MIN_WIDTH = 310;
@@ -1976,9 +1977,126 @@ export function openDiscoverBookFromCommand(bookQuery: string) {
   void selectChannel({ mode: "discover", tab: "books", label: "探索发现" });
 }
 
-export async function openHighlightFromCommand(highlightId: string, rawQuery = "") {
+export interface ForYouReadingTarget {
+  kind: "deep" | "hot" | "brief";
+  id: string;
+  title: string;
+  badge: string;
+}
+
+export interface ReaderReturnEntry {
+  articleId: string;
+  title: string;
+  channel: ChannelSelection;
+  scrollY?: number;
+  forYouTarget?: ForYouReadingTarget | null;
+}
+
+export const readerReturnStack = signal<ReaderReturnEntry[]>([]);
+export const pendingArticleScrollRestore = signal<{ articleId: string; y: number } | null>(null);
+export const activeForYouReadingTarget = signal<ForYouReadingTarget | null>(null);
+
+const MAX_READER_RETURN_STACK = 15;
+
+export function pushReaderReturn(entry: ReaderReturnEntry) {
+  const cleanId = (entry.articleId || "").trim();
+  if (!cleanId) return;
+  const normalized: ReaderReturnEntry = {
+    ...entry,
+    articleId: cleanId,
+    title: (entry.title || "").trim(),
+  };
+  readerReturnStack.update((prev) => {
+    if (prev.length > 0 && prev[prev.length - 1].articleId === cleanId) {
+      const next = prev.slice();
+      next[next.length - 1] = normalized;
+      return next;
+    }
+    const next = [...prev, normalized];
+    return next.length > MAX_READER_RETURN_STACK
+      ? next.slice(next.length - MAX_READER_RETURN_STACK)
+      : next;
+  });
+}
+
+export function clearReaderReturnStack() {
+  if (readerReturnStack().length > 0) {
+    readerReturnStack.set([]);
+  }
+  if (pendingArticleScrollRestore() !== null) {
+    pendingArticleScrollRestore.set(null);
+  }
+}
+
+export async function openAmbientArticle(
+  articleId: string,
+  sourceKind?: string,
+  returnEntry?: ReaderReturnEntry
+) {
+  if (returnEntry && returnEntry.articleId && returnEntry.articleId !== articleId) {
+    pushReaderReturn(returnEntry);
+  }
+  const cur = activeChannel();
+  const inPlaceModes = new Set([
+    "all",
+    "qiaomu",
+    "personal",
+    "social",
+    "obsidian",
+    "x_bookmarks",
+    "bookmarks",
+    "recommend",
+  ]);
+  const isSocialCards = cur.mode === "social" && sipSettings().socialViewMode === "cards";
+  if (inPlaceModes.has(cur.mode) && !isSocialCards && !isEffectiveMediaView()) {
+    await openArticle(articleId, { keepReturnStack: true });
+    return;
+  }
+  await openArticleFromCommand(articleId, sourceKind, { keepReturnStack: true });
+}
+
+export async function returnToPreviousArticle(): Promise<boolean> {
+  const stack = readerReturnStack();
+  if (stack.length === 0) return false;
+  const entry = stack[stack.length - 1];
+  readerReturnStack.set(stack.slice(0, -1));
+  if (typeof entry.scrollY === "number" && entry.scrollY > 0) {
+    pendingArticleScrollRestore.set({ articleId: entry.articleId, y: entry.scrollY });
+  } else {
+    pendingArticleScrollRestore.set(null);
+  }
+  const cur = activeChannel();
+  if (entry.channel.mode === "recommend" && entry.forYouTarget) {
+    activeForYouReadingTarget.set(entry.forYouTarget);
+    if (cur.mode !== "recommend") {
+      activeChannel.set(entry.channel);
+    }
+    await openArticle(entry.articleId, { keepReturnStack: true });
+    return true;
+  }
+  const needChannelSwitch =
+    cur.mode !== entry.channel.mode ||
+    (entry.channel.mode === "social" && sipSettings().socialViewMode === "cards");
+  if (needChannelSwitch) {
+    if (entry.channel.mode === "social" && sipSettings().socialViewMode === "cards") {
+      void updateSipTypography({ socialViewMode: "split" });
+    }
+    activeChannel.set(entry.channel);
+    await openArticle(entry.articleId, { keepReturnStack: true });
+    void loadCurrentStream(false, entry.articleId);
+    return true;
+  }
+  await openArticle(entry.articleId, { keepReturnStack: true });
+  return true;
+}
+
+export async function openHighlightFromCommand(
+  highlightId: string,
+  rawQuery = "",
+  opts?: { keepReturnStack?: boolean }
+) {
   pendingHighlightFocus.set({ id: highlightId, query: rawQuery.trim() });
-  await selectChannel({ mode: "highlights", label: t("nav.highlightsFull") });
+  await selectChannel({ mode: "highlights", label: t("nav.highlightsFull") }, opts);
 }
 
 export async function openArticleNotesFromKnowledge(articleId: string, sourceKind?: string) {
@@ -1987,10 +2105,13 @@ export async function openArticleNotesFromKnowledge(articleId: string, sourceKin
   inspectorTab.set("notes");
 }
 
-export async function openEpisodeFromCommand(episodeId: string) {
+export async function openEpisodeFromCommand(
+  episodeId: string,
+  opts?: { keepReturnStack?: boolean }
+) {
   selectedEpisodeId.set(episodeId);
   if (activeChannel().mode !== "media") {
-    await selectChannel({ mode: "media", label: "全部音视频" });
+    await selectChannel({ mode: "media", label: "全部音视频" }, opts);
   }
   await openEpisode(episodeId);
 }
@@ -2006,7 +2127,14 @@ export async function searchLibraryFromCommand(rawQuery: string) {
   await loadCurrentStream(false);
 }
 
-export async function openArticleFromCommand(articleId: string, sourceKind?: string) {
+export async function openArticleFromCommand(
+  articleId: string,
+  sourceKind?: string,
+  opts?: { keepReturnStack?: boolean }
+) {
+  if (!opts?.keepReturnStack) {
+    clearReaderReturnStack();
+  }
   previewSession.set(null);
   const cur = activeChannel();
   const streamModes = new Set(["all", "qiaomu", "personal", "social", "obsidian", "x_bookmarks", "bookmarks"]);
@@ -2030,7 +2158,7 @@ export async function openArticleFromCommand(articleId: string, sourceKind?: str
     moreArticles.set(false);
     pagingArticles.set(false);
   }
-  await openArticle(articleId);
+  await openArticle(articleId, { keepReturnStack: opts?.keepReturnStack });
   if (switched) {
     void loadCurrentStream(false, articleId);
   }
@@ -2365,21 +2493,21 @@ export async function openClipsHub(
         return;
       }
     } else if (choice.kind === "link") {
-      await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+      await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
       return;
     } else if (choice.kind === "local") {
-      await selectChannel({ mode: "media", collection: "local", label: "本地文件" });
+      await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
       return;
     }
   }
   if (obsList.length > 0) {
     await selectChannel({ mode: "obsidian", sourceId: obsList[0].id, label: obsList[0].name });
   } else if (cols.linkCount > 0) {
-    await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+    await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
   } else if (cols.localCount > 0) {
-    await selectChannel({ mode: "media", collection: "local", label: "本地文件" });
+    await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
   } else {
-    await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+    await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
   }
 }
 
@@ -2406,7 +2534,16 @@ export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "sta
   }
 }
 
-export async function selectChannel(next: ChannelSelection) {
+export async function selectChannel(
+  next: ChannelSelection,
+  opts?: { keepReturnStack?: boolean }
+) {
+  if (!opts?.keepReturnStack) {
+    clearReaderReturnStack();
+    if (next.mode !== "recommend") {
+      activeForYouReadingTarget.set(null);
+    }
+  }
   const current = activeChannel();
   flushActiveReadTracker();
   pausedReadTracker = null;
@@ -3522,7 +3659,10 @@ export async function markShowAllWatched(showId: string, label: string, isVideo 
 
 let articleReqSeq = 0;
 
-export async function openArticle(id: string) {
+export async function openArticle(id: string, opts?: { keepReturnStack?: boolean }) {
+  if (!opts?.keepReturnStack && selectedArticleId() && selectedArticleId() !== id) {
+    clearReaderReturnStack();
+  }
   const reqSeq = ++articleReqSeq;
   cancelScheduledPrefetch();
   pausedReadTracker = null;
@@ -3716,6 +3856,100 @@ export async function toggleArticleRead(article: RssArticle) {
     }
   } catch (e) {
     notify(`更新状态失败：${String(e)}`, "error");
+  }
+}
+
+export const articleDeleteDialogTarget = signal<RssArticle | null>(null);
+export const articleDeleteBusy = signal(false);
+
+export function requestDeleteArticle(article: RssArticle) {
+  if (article.origin === "x_bookmark") {
+    xDeleteDialogTarget.set(article);
+    return;
+  }
+  if (article.origin === "obsidian") {
+    articleDeleteDialogTarget.set(article);
+    return;
+  }
+  void deleteArticleById(article, { trashFile: false });
+}
+
+export async function restoreDeletedArticle(snapshot: unknown) {
+  if (!snapshot) return false;
+  try {
+    const res = await sipApi.restoreArticle(snapshot);
+    if (res.sources) {
+      obsidianSources.set(res.sources);
+    }
+    const restored = res.article;
+    if (restored) {
+      articles.update((list) => {
+        if (list.some((a) => a.id === restored.id)) return list;
+        const next = [restored, ...list];
+        next.sort((a, b) => (b.publishedTs || 0) - (a.publishedTs || 0));
+        return next;
+      });
+      if (!restored.isRead) {
+        adjustSourceUnread(restored.origin, restored.sourceId, 1);
+      }
+      if (!selectedArticleId()) {
+        void openArticle(restored.id);
+      }
+    } else {
+      void loadCurrentStream(false);
+    }
+    notify("已恢复文章");
+    return true;
+  } catch (e) {
+    notify(`恢复失败：${String(e)}`, "error");
+    return false;
+  }
+}
+
+export async function deleteArticleById(
+  article: RssArticle,
+  opts?: { trashFile?: boolean }
+): Promise<boolean> {
+  const trashFile = Boolean(opts?.trashFile);
+  const prevList = articles();
+  const idx = prevList.findIndex((a) => a.id === article.id);
+  const neighbor =
+    idx >= 0 ? (prevList[idx + 1] ?? prevList[idx - 1] ?? null) : null;
+  try {
+    const res = await sipApi.deleteArticle(article.id, trashFile);
+    if (!res.deleted) {
+      notify("文章已不存在或已被移除", "info");
+      return false;
+    }
+    articles.update((list) => list.filter((a) => a.id !== article.id));
+    if (!article.isRead) {
+      adjustSourceUnread(article.origin, article.sourceId, -1);
+    }
+    if (res.sources) {
+      obsidianSources.set(res.sources);
+    }
+    if (selectedArticleId() === article.id) {
+      if (neighbor) {
+        void openArticle(neighbor.id);
+      } else {
+        selectedArticleId.set(null);
+        activeArticle.set(null);
+      }
+    }
+    if (res.trashedFile) {
+      notify("已移入废纸篓");
+    } else if (res.snapshot) {
+      notify(article.origin === "obsidian" ? "已从列表移除" : "已删除文章", "info", {
+        label: "撤销",
+        onPress: () => void restoreDeletedArticle(res.snapshot),
+      });
+    } else {
+      notify("已删除文章");
+    }
+    return true;
+  } catch (e) {
+    notify(`删除失败：${String(e)}`, "error");
+    return false;
   }
 }
 
@@ -3977,7 +4211,7 @@ export const clipArrival = signal<ClipArrivalHighlight | null>(null);
 let clipArrivalTimer: ReturnType<typeof setTimeout> | null = null;
 let clipArrivalPulseInterval: ReturnType<typeof setInterval> | null = null;
 
-function triggerClipArrival(sourceId: string, sourceName: string, title: string, articleId?: string | null) {
+export function triggerClipArrival(sourceId: string, sourceName: string, title: string, articleId?: string | null) {
   if (clipArrivalTimer) clearTimeout(clipArrivalTimer);
   if (clipArrivalPulseInterval) clearInterval(clipArrivalPulseInterval);
 
@@ -4308,7 +4542,7 @@ export async function subscribeSmart(
       }
       notify(`已订阅视频/播客：${show.title}`);
     } else if (ep) {
-      await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+      await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
       await openEpisode(ep.id);
       notify(`已导入单集：${ep.title}`);
     }
@@ -4974,7 +5208,7 @@ export async function importLocalMediaViaPicker(mode: "managed" | "reference" = 
     const freshCount = res.imported.filter((i) => !i.duplicate).length;
     const dupCount = res.imported.filter((i) => i.duplicate).length;
     if (res.imported.length > 0) {
-      await selectChannel({ mode: "media", collection: "local", label: "本地文件" });
+      await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
       if (res.imported.length === 1) {
         void openEpisode(res.imported[0].episode.id);
       }

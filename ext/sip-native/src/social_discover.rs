@@ -679,15 +679,61 @@ async fn search_hn_content(query: &str, limit: usize) -> Vec<SocialContentItem> 
 }
 
 async fn search_reddit_content(state: &SipState, query: &str, limit: usize) -> Vec<SocialContentItem> {
+    search_reddit_posts(state, query, "relevance", None, limit).await
+}
+
+/// Fast sort-aware Reddit search with optional subreddit scope and ISO publication date.
+pub async fn search_reddit_posts(
+    state: &SipState,
+    query: &str,
+    sort: &str,
+    subreddit: Option<&str>,
+    limit: usize,
+) -> Vec<SocialContentItem> {
+    search_reddit_posts_with_notice(state, query, sort, subreddit, limit)
+        .await
+        .0
+}
+
+/// Same as `search_reddit_posts` but returns an actionable notice on HTTP 403/429/network failures.
+pub async fn search_reddit_posts_with_notice(
+    state: &SipState,
+    query: &str,
+    sort: &str,
+    subreddit: Option<&str>,
+    limit: usize,
+) -> (Vec<SocialContentItem>, Option<String>) {
+    let q = query.trim();
+    if q.is_empty() {
+        return (Vec::new(), None);
+    }
+    let reddit_sort = match sort.trim().to_ascii_lowercase().as_str() {
+        "latest" | "new" => "new",
+        "top" => "top",
+        "hot" => "hot",
+        _ => "relevance",
+    };
+    let clean_sub = subreddit
+        .map(str::trim)
+        .map(|s| s.trim_start_matches("r/").trim_start_matches("/r/").trim_end_matches('/'))
+        .filter(|s| !s.is_empty());
+    let cap = limit.clamp(1, 25);
+    let url = if let Some(sub) = clean_sub {
+        format!(
+            "https://www.reddit.com/r/{}/search.json?q={}&restrict_sr=1&sort={reddit_sort}&limit={cap}&include_over_18=false",
+            urlencoding::encode(sub),
+            urlencoding::encode(q),
+        )
+    } else {
+        format!(
+            "https://www.reddit.com/search.json?q={}&sort={reddit_sort}&limit={cap}&include_over_18=false",
+            urlencoding::encode(q),
+        )
+    };
     let client = http_client::client();
-    let url = format!(
-        "https://www.reddit.com/search.json?q={}&sort=relevance&limit={}&include_over_18=false",
-        urlencoding::encode(query),
-        limit.clamp(1, 25)
-    );
     let mut req = client
         .get(&url)
-        .timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(5))
         .header(
             "User-Agent",
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) SipReader/1.0",
@@ -700,20 +746,31 @@ async fn search_reddit_content(state: &SipState, query: &str, limit: usize) -> V
     }
     let resp = match req.send().await {
         Ok(r) if r.status().is_success() => r,
-        _ => return Vec::new(),
+        Ok(r) => {
+            let code = r.status().as_u16();
+            let note = if code == 403 || code == 429 {
+                format!(
+                    "Reddit 返回 HTTP {code}（限制匿名请求），请在 Sip「设置 → 社交平台 → Reddit」登录或填入 Cookie 后重试，或先用 --on hn,youtube,bluesky,github"
+                )
+            } else {
+                format!("Reddit 请求失败：HTTP {code}")
+            };
+            return (Vec::new(), Some(note));
+        }
+        Err(e) => return (Vec::new(), Some(format!("Reddit 网络错误：{e}"))),
     };
     let body: Value = match resp.json().await {
         Ok(v) => v,
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), Some("Reddit 返回内容不是有效 JSON".into())),
     };
     let Some(children) = body
         .get("data")
         .and_then(|d| d.get("children"))
         .and_then(Value::as_array)
     else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    children
+    let items = children
         .iter()
         .filter_map(|c| {
             let d = c.get("data")?;
@@ -740,10 +797,15 @@ async fn search_reddit_content(state: &SipState, query: &str, limit: usize) -> V
             let snippet = if selftext.is_empty() {
                 format!("发布于 r/{sub}")
             } else {
-                selftext.chars().take(160).collect()
+                selftext.chars().take(180).collect()
             };
             let score = d.get("score").and_then(Value::as_i64).unwrap_or(0);
             let comments = d.get("num_comments").and_then(Value::as_u64).unwrap_or(0);
+            let published_text = d
+                .get("created_utc")
+                .and_then(Value::as_f64)
+                .and_then(|ts| chrono::DateTime::from_timestamp(ts as i64, 0))
+                .map(|dt| dt.format("%Y-%m-%d").to_string());
             Some(SocialContentItem {
                 id: format!("reddit:post:{id}"),
                 platform: "reddit".to_string(),
@@ -752,13 +814,177 @@ async fn search_reddit_content(state: &SipState, query: &str, limit: usize) -> V
                 url: post_url,
                 author: format!("r/{sub}"),
                 author_url: Some(format!("https://www.reddit.com/r/{sub}")),
-                published_text: None,
+                published_text,
                 metrics_text: Some(format!("{score} 赞 · {comments} 评论")),
                 cover: None,
                 media_kind: "post".to_string(),
             })
         })
+        .collect();
+    (items, None)
+}
+
+/// Fast sort-aware Hacker News Algolia search (`latest`/`new` uses `search_by_date`).
+pub async fn search_hn_posts(query: &str, sort: &str, limit: usize) -> Vec<SocialContentItem> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let endpoint = match sort.trim().to_ascii_lowercase().as_str() {
+        "latest" | "new" => "search_by_date",
+        _ => "search",
+    };
+    let client = http_client::client();
+    let url = format!(
+        "https://hn.algolia.com/api/v1/{endpoint}?query={}&tags=story&hitsPerPage={}",
+        urlencoding::encode(q),
+        limit.clamp(1, 25)
+    );
+    let resp = match client.get(&url).timeout(Duration::from_secs(5)).send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Vec::new(),
+    };
+    let body: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let Some(hits) = body.get("hits").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    hits.iter()
+        .filter_map(|h| {
+            let obj_id = h.get("objectID").and_then(Value::as_str)?;
+            let title = h.get("title").and_then(Value::as_str)?;
+            let target_url = h
+                .get("url")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("https://news.ycombinator.com/item?id={obj_id}"));
+            let author = h.get("author").and_then(Value::as_str).unwrap_or("HN");
+            let points = h.get("points").and_then(Value::as_u64).unwrap_or(0);
+            let comments = h.get("num_comments").and_then(Value::as_u64).unwrap_or(0);
+            let created = h
+                .get("created_at")
+                .and_then(Value::as_str)
+                .map(|s| s.chars().take(10).collect::<String>());
+            let domain = reqwest::Url::parse(&target_url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+                .unwrap_or_else(|| "news.ycombinator.com".to_string());
+            Some(SocialContentItem {
+                id: format!("hn:story:{obj_id}"),
+                platform: "hn".to_string(),
+                title: title.to_string(),
+                snippet: format!("{domain} · HN 讨论 https://news.ycombinator.com/item?id={obj_id}"),
+                url: target_url,
+                author: author.to_string(),
+                author_url: Some(format!("https://news.ycombinator.com/user?id={author}")),
+                published_text: created,
+                metrics_text: Some(format!("{points} 赞 · {comments} 评论")),
+                cover: None,
+                media_kind: "article".to_string(),
+            })
+        })
         .collect()
+}
+
+/// Fetches a full Reddit thread JSON (post selftext, optional external link, and flattened top comments).
+pub async fn fetch_reddit_thread(
+    state: &SipState,
+    url: &str,
+    max_comments: usize,
+) -> Result<Value> {
+    let base = url
+        .trim()
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .trim_end_matches('/')
+        .trim_end_matches(".json");
+    let json_url = format!("{base}.json?limit={}&depth=3&raw_json=1", max_comments.clamp(5, 50));
+    let client = http_client::client();
+    let mut req = client
+        .get(&json_url)
+        .timeout(Duration::from_secs(6))
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) SipReader/1.0",
+        )
+        .header("Accept", "application/json");
+    if let Some(cookie) = get_secret(state, KEY_REDDIT_COOKIE) {
+        if !cookie.trim().is_empty() {
+            req = req.header("Cookie", cookie);
+        }
+    }
+    let resp = req.send().await?;
+    if !resp.status().is_success() {
+        anyhow::bail!("Reddit 线程请求失败：HTTP {}", resp.status());
+    }
+    let body: Value = resp.json().await?;
+    let listings = body
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Reddit 线程 JSON 格式异常"))?;
+    let post = listings
+        .first()
+        .and_then(|v| v["data"]["children"].as_array())
+        .and_then(|a| a.first())
+        .map(|c| &c["data"])
+        .ok_or_else(|| anyhow::anyhow!("未找到 Reddit 帖子内容"))?;
+
+    let mut comments = Vec::new();
+    if let Some(children) = listings.get(1).and_then(|v| v["data"]["children"].as_array()) {
+        flatten_reddit_comments(children, max_comments, &mut comments, 0);
+    }
+
+    let created_utc = post["created_utc"].as_f64().map(|ts| ts as i64);
+    let published = created_utc
+        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+        .map(|dt| dt.format("%Y-%m-%d").to_string());
+    let ext_url = post["url"]
+        .as_str()
+        .filter(|u| !u.contains("reddit.com/r/") && !u.trim().is_empty())
+        .map(str::to_string);
+
+    Ok(json!({
+        "title": post["title"].as_str().unwrap_or(""),
+        "subreddit": post["subreddit"].as_str().unwrap_or(""),
+        "author": post["author"].as_str().unwrap_or(""),
+        "selftext": post["selftext"].as_str().unwrap_or(""),
+        "externalUrl": ext_url,
+        "score": post["score"].as_i64().unwrap_or(0),
+        "numComments": post["num_comments"].as_u64().unwrap_or(0),
+        "createdUtc": created_utc,
+        "published": published,
+        "comments": comments,
+    }))
+}
+
+fn flatten_reddit_comments(children: &[Value], max: usize, out: &mut Vec<String>, depth: usize) {
+    if depth > 2 || out.len() >= max {
+        return;
+    }
+    for c in children {
+        if out.len() >= max {
+            break;
+        }
+        if c["kind"].as_str() != Some("t1") {
+            continue;
+        }
+        let d = &c["data"];
+        let body = d["body"].as_str().unwrap_or("").trim();
+        if body.is_empty() || body == "[deleted]" || body == "[removed]" {
+            continue;
+        }
+        let author = d["author"].as_str().unwrap_or("anon");
+        let score = d["score"].as_i64().unwrap_or(0);
+        let indent = if depth > 0 { "  ".repeat(depth) } else { String::new() };
+        let snippet: String = body.chars().take(500).collect();
+        out.push(format!("{indent}@{author} ({score}↑): {snippet}"));
+        if let Some(replies) = d["replies"]["data"]["children"].as_array() {
+            flatten_reddit_comments(replies, max, out, depth + 1);
+        }
+    }
 }
 
 async fn search_bluesky_content(query: &str, limit: usize) -> Vec<SocialContentItem> {

@@ -7,6 +7,8 @@
 import { computed, Text, View } from "nsh";
 import {
   activeChannel,
+  readerReturnStack,
+  returnToPreviousArticle,
   selectChannel,
   sidebarVisible,
   sipSettings,
@@ -14,6 +16,7 @@ import {
 } from "../store/appStore";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
+import { ReaderReturnButton } from "./AmbientRecallCards";
 import { HighlightsView } from "./HighlightsView";
 import {
   BarChart3,
@@ -81,6 +84,16 @@ export function KnowledgeHub() {
                 class="text-muted-foreground"
               />
             </View>
+            <If when={readerReturnStack().length > 0}>
+              <ReaderReturnButton
+                title={() => {
+                  const s = readerReturnStack();
+                  return s.length > 0 ? s[s.length - 1].title : "";
+                }}
+                depth={() => readerReturnStack().length}
+                onPress={() => void returnToPreviousArticle()}
+              />
+            </If>
             <View class="flex-row items-center gap-1.5">
               <Ico icon={BookMarked} size={15} class={SIP_ACCENT.icon} />
               <Text class="text-[14.5px] font-semibold text-foreground">{t("knowledge.title")}</Text>

@@ -5,11 +5,13 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT } from "../utils/tokens";
-import { computed, effect, Image, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
+  activeForYouReadingTarget,
+  clearReaderReturnStack,
   escapeDismissTick,
   notify,
   openArticle,
@@ -65,7 +67,7 @@ export function ForYouView() {
   const briefingDate = signal<string | null>(null);
   const briefingLoading = signal(false);
   const briefingAiUpgrading = signal(false);
-  const readingTarget = signal<BriefingOpenTarget | null>(null);
+  const readingTarget = activeForYouReadingTarget;
   const kindFilter = signal<KindFilter>("all");
   const loading = signal(false);
   const data = signal<RecommendFeedPayload | null>(null);
@@ -82,6 +84,7 @@ export function ForYouView() {
         previewTarget.set(null);
       } else if (readingTarget()) {
         readingTarget.set(null);
+        clearReaderReturnStack();
       }
     }
   });
@@ -368,11 +371,45 @@ export function ForYouView() {
 
   function openCardContextMenu(it: RecommendedItem, pos: { x: number; y: number }) {
     const items: MenuItem[] = [
-      { label: "打开阅读 / 精听", onSelect: () => void openItem(it) },
-      { type: "separator" },
-      { label: "显示更多类似内容", onSelect: () => void markMoreLike(it) },
-      { label: "不感兴趣（减少此类推荐）", onSelect: () => void markNotInterested(it) },
+      {
+        label: "打开阅读 / 精听",
+        symbol: "book.open",
+        onSelect: () => void openItem(it),
+      },
     ];
+    if (it.actionUrl) {
+      const targetUrl = it.actionUrl;
+      items.push(
+        { type: "separator" },
+        {
+          label: "在浏览器打开原文",
+          symbol: "safari",
+          onSelect: () => void openUrl(targetUrl),
+        },
+        {
+          label: "复制链接",
+          symbol: "link",
+          onSelect: () => {
+            void Clipboard.write({ text: targetUrl });
+            notify("已复制链接");
+          },
+        }
+      );
+    }
+    items.push(
+      { type: "separator" },
+      {
+        label: "显示更多类似内容",
+        symbol: "hand.thumbsup",
+        onSelect: () => void markMoreLike(it),
+      },
+      { type: "separator" },
+      {
+        label: "不感兴趣（隐藏此条）",
+        symbol: "eye.slash",
+        onSelect: () => void markNotInterested(it),
+      }
+    );
     void Menu.popup(items, pos);
   }
 
@@ -423,7 +460,10 @@ export function ForYouView() {
 
                 <View
                   testID="briefing-reader-back-btn"
-                  onPress={() => readingTarget.set(null)}
+                  onPress={() => {
+                    readingTarget.set(null);
+                    clearReaderReturnStack();
+                  }}
                   role="button"
                   accessibilityLabel="返回今日细品"
                   style={{ cursor: "pointer" }}

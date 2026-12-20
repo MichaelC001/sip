@@ -38,6 +38,8 @@ import {
   inspectorWidth,
   notify,
   pendingChatFocus,
+  readerReturnStack,
+  returnToPreviousArticle,
   saveHighlight,
   sidebarVisible,
   sipSettings,
@@ -79,6 +81,7 @@ import {
   systemFonts,
 } from "../utils/fonts";
 import { parseHighlightColor } from "../utils/textHighlights";
+import { ReaderReturnButton } from "./AmbientRecallCards";
 import { BookReadAlongBar } from "./BookReadAlongBar";
 import {
   BookReaderInspector,
@@ -1190,6 +1193,20 @@ export function BookReaderWorkspace() {
                 <Ico icon={ArrowLeft} size={14} class={hudMutedClass()} />
                 <Text class="text-[12.5px] font-medium" style={{ color: hudMuted() }}>电子书架</Text>
               </View>
+              <If when={readerReturnStack().length > 0}>
+                <ReaderReturnButton
+                  darkHud={activeTheme().dark}
+                  title={() => {
+                    const s = readerReturnStack();
+                    return s.length > 0 ? s[s.length - 1].title : "";
+                  }}
+                  depth={() => readerReturnStack().length}
+                  onPress={() => {
+                    stopTtsPlayback();
+                    void returnToPreviousArticle();
+                  }}
+                />
+              </If>
               <View
                 onPress={() => sidebarVisible.update((v) => !v)}
                 role="button"

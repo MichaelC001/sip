@@ -18,9 +18,14 @@ test("本地文件夹共用订阅入口，支持建议、浏览、改名和取�
   await app.waitFor("id:folder-suggestion-0");
   await app.press("id:folder-suggestion-0");
   await app.waitFor("id:folder-name");
+  await app.waitFor("id:folder-set-clip-target");
   await app.clear("id:folder-name");
   await app.type("id:folder-name","我的剪藏");
   await app.press("id:folder-confirm");
+  await app.waitFor("id:clips-tab-obsidian-0");
+  await app.waitFor("id:clips-hub-divider");
+  await app.waitFor("id:stream-header-title");
+  expect(app.shows("text:剪藏与导入")).toBe(true);
   await app.waitFor("id:stream-filter-btn");
   await app.press("id:stream-filter-btn");
   await app.waitFor("text:有划线");

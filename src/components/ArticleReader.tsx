@@ -90,6 +90,7 @@ import {
   selectChannel,
   selectedArticleId,
   resetTypographyScope,
+  requestDeleteArticle,
   returnFromPreview,
   saveArticleMeta,
   saveHighlight,
@@ -97,10 +98,17 @@ import {
   sidebarVisible,
   sipSettings,
   openArticleFromCommand,
+  openAmbientArticle,
   openEpisodeFromCommand,
   openHighlightFromCommand,
+  activeForYouReadingTarget,
+  pendingArticleScrollRestore,
   pendingChatFocus,
+  pushReaderReturn,
+  readerReturnStack,
   requestChatFocus,
+  returnToPreviousArticle,
+  type ReaderReturnEntry,
   subscribeSmart,
   tryPromptSocialLogin,
   toggleArticleBookmark,
@@ -178,6 +186,7 @@ import {
   AmbientRecallEndSection,
   AmbientRecallPill,
   AmbientRecallSection,
+  ReaderReturnButton,
 } from "./AmbientRecallCards";
 import { AiArtifactMessage } from "./AiArtifactCard";
 import {
@@ -221,6 +230,7 @@ import {
   ExternalLink,
   Feather,
   FileText,
+  FolderOpen,
   FolderSync,
   Headphones,
   Highlighter,
@@ -278,6 +288,32 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
   const sendingEpubKindle = signal(false);
   const savingManualHighlight = signal(false);
   let articleScrollRef: ScrollRef | null = null;
+  let currentArticleScrollY = 0;
+  let scrollRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearScrollRestoreTimer() {
+    if (scrollRestoreTimer) {
+      clearTimeout(scrollRestoreTimer);
+      scrollRestoreTimer = null;
+    }
+  }
+  function scheduleScrollRestore(targetId: string, targetY: number) {
+    clearScrollRestoreTimer();
+    currentArticleScrollY = targetY;
+    scrollRestoreTimer = setTimeout(() => {
+      scrollRestoreTimer = null;
+      if (activeArticle()?.id === targetId && articleScrollRef) {
+        articleScrollRef.scrollTo({ y: targetY, animated: false });
+        currentArticleScrollY = targetY;
+        const p = pendingArticleScrollRestore();
+        if (p && p.articleId === targetId) {
+          pendingArticleScrollRestore.set(null);
+        }
+      }
+    }, 60);
+  }
+  cleanup(() => {
+    clearScrollRestoreTimer();
+  });
   const isThisArticleChatBusy = () => {
     const id = activeArticle()?.id;
     return Boolean(id && articleChatBusyId() === id);
@@ -442,6 +478,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
   const ambientRefining = signal(false);
   const ambientEngine = signal<"cache" | "ai" | "local">("local");
   const ambientAiReady = signal(false);
+  const openingAmbientKey = signal<string | null>(null);
   const expandedQuoteId = signal<string | null>(null);
   let pillHovered = false;
   let dismissTimer: ReturnType<typeof setTimeout> | null = null;
@@ -528,8 +565,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       void saveArticleMeta(flushId, { docNote: flushText });
     }
     lastResetArticleId = nextId;
-    articleScrollRef?.scrollTo({ y: 0, animated: false });
-    readProgress.set(0);
+    const pendingScroll = nextId ? pendingArticleScrollRestore() : null;
+    if (pendingScroll && pendingScroll.articleId === nextId) {
+      if (!articleLoading()) {
+        scheduleScrollRestore(nextId, pendingScroll.y);
+      }
+    } else {
+      clearScrollRestoreTimer();
+      currentArticleScrollY = 0;
+      articleScrollRef?.scrollTo({ y: 0, animated: false });
+      readProgress.set(0);
+    }
     selectedText.set("");
     selectionAnchor.set(null);
     selectionNoteOpen.set(false);
@@ -1022,7 +1068,22 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     const v = articleVersion();
     if (v !== lastScrollVersion) {
       lastScrollVersion = v;
+      const curId = activeArticle()?.id;
+      const pending = pendingArticleScrollRestore();
+      if (pending && curId && pending.articleId === curId) {
+        return;
+      }
+      currentArticleScrollY = 0;
       articleScrollRef?.scrollTo({ y: 0, animated: false });
+    }
+  });
+
+  effect(() => {
+    const loading = articleLoading();
+    const curId = activeArticle()?.id;
+    const pending = pendingArticleScrollRestore();
+    if (!loading && curId && pending && pending.articleId === curId) {
+      scheduleScrollRestore(curId, pending.y);
     }
   });
 
@@ -1522,51 +1583,113 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     void submitAiQuestion(`请帮我深入解读并延伸这段原文：\n「${quote.slice(0, 600)}」`);
   }
 
-  function openAmbientSource(conn: AmbientConnection) {
-    const mk = (conn.memoryKind || "").toLowerCase();
-    const kind = (conn.sourceKind || "").toLowerCase();
-    if (mk === "book" && !conn.highlightId && conn.sourceId) {
-      void openBookReader(conn.sourceId);
-      return;
-    }
-    if (
-      mk === "episode" ||
-      mk === "extension_episode" ||
-      kind === "media" ||
-      kind === "episode" ||
-      kind === "podcast" ||
-      kind === "video"
-    ) {
-      if (conn.sourceId) {
-        void openEpisodeFromCommand(conn.sourceId);
+  async function openAmbientSource(conn: AmbientConnection) {
+    const key = conn.targetKey || conn.sourceId || conn.highlightId || conn.sourceUrl || "";
+    if (key && openingAmbientKey() === key) return;
+    if (key) openingAmbientKey.set(key);
+
+    try {
+      const mk = (conn.memoryKind || "").toLowerCase();
+      const kind = (conn.sourceKind || "").toLowerCase();
+      const curArt = activeArticle();
+      const curCh = activeChannel();
+      const returnEntry: ReaderReturnEntry | undefined = curArt?.id
+        ? {
+            articleId: curArt.id,
+            title: (curArt.rewriteTitle || curArt.titleZh || curArt.title || "").trim(),
+            channel: curCh,
+            scrollY: currentArticleScrollY,
+            forYouTarget: curCh.mode === "recommend" ? activeForYouReadingTarget() : null,
+          }
+        : undefined;
+
+      // 1. Ebooks / WeRead books
+      if (
+        (mk === "book" ||
+          ((kind === "book" || kind === "ebook" || kind === "weread") && !conn.highlightId)) &&
+        conn.sourceId
+      ) {
+        if (returnEntry) pushReaderReturn(returnEntry);
+        await openBookReader(conn.sourceId);
         return;
       }
-    }
-    if (
-      mk === "clip" ||
-      mk === "bookmark" ||
-      mk === "read_article" ||
-      mk === "extension_article" ||
-      kind === "article" ||
-      kind === "rss" ||
-      kind === "social" ||
-      kind === "obsidian"
-    ) {
-      if (!conn.highlightId && conn.sourceId) {
-        void openArticleFromCommand(conn.sourceId, kind);
+
+      // 2. Podcast / Video episodes
+      if (
+        (mk === "episode" ||
+          mk === "extension_episode" ||
+          kind === "media" ||
+          kind === "episode" ||
+          kind === "podcast" ||
+          kind === "video") &&
+        conn.sourceId
+      ) {
+        if (returnEntry) pushReaderReturn(returnEntry);
+        await openEpisodeFromCommand(conn.sourceId, { keepReturnStack: true });
+        return;
+      }
+
+      // 3. Whole-document notes -> open article in-place & focus Notes tab
+      if ((mk === "doc_note" || conn.highlightId?.startsWith("docnote:")) && conn.sourceId) {
+        await openAmbientArticle(conn.sourceId, kind, returnEntry);
+        inspectorVisible.set(true);
+        inspectorTab.set("notes");
+        return;
+      }
+
+      // 4. Articles, Clips, Bookmarks, Social, Obsidian, Extensions
+      if (
+        mk === "clip" ||
+        mk === "bookmark" ||
+        mk === "read_article" ||
+        mk === "extension_article" ||
+        kind === "article" ||
+        kind === "rss" ||
+        kind === "social" ||
+        kind === "obsidian" ||
+        kind === "web_clip" ||
+        kind === "x_bookmark"
+      ) {
+        if (!conn.highlightId && conn.sourceId) {
+          await openAmbientArticle(conn.sourceId, kind, returnEntry);
+          return;
+        }
+        if (conn.highlightId) {
+          if (returnEntry) pushReaderReturn(returnEntry);
+          await openHighlightFromCommand(conn.highlightId, conn.sourceTitle || "", {
+            keepReturnStack: true,
+          });
+          return;
+        }
+        if (conn.sourceId) {
+          await openAmbientArticle(conn.sourceId, kind, returnEntry);
+          return;
+        }
+      }
+
+      // 5. Fallbacks
+      if (conn.sourceId) {
+        await openAmbientArticle(conn.sourceId, kind, returnEntry);
         return;
       }
       if (conn.highlightId) {
-        void openHighlightFromCommand(conn.highlightId, conn.sourceTitle || "");
+        if (returnEntry) pushReaderReturn(returnEntry);
+        await openHighlightFromCommand(conn.highlightId, conn.sourceTitle || "", {
+          keepReturnStack: true,
+        });
         return;
       }
-      if (conn.sourceId) {
-        void openArticleFromCommand(conn.sourceId, kind);
+      if (conn.sourceUrl) {
+        await openUrl(conn.sourceUrl);
         return;
       }
-    }
-    if (conn.highlightId) {
-      void openHighlightFromCommand(conn.highlightId, conn.sourceTitle || "");
+      notify("未找到可打开的原内容", "error");
+    } catch (e) {
+      notify(`打开关联内容失败：${String(e)}`, "error");
+    } finally {
+      if (!key || openingAmbientKey() === key) {
+        openingAmbientKey.set(null);
+      }
     }
   }
 
@@ -1756,6 +1879,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
           <If when={isFromWalk()}>
             <WalkReturn />
+          </If>
+
+          <If when={readerReturnStack().length > 0}>
+            <ReaderReturnButton
+              title={() => {
+                const s = readerReturnStack();
+                return s.length > 0 ? s[s.length - 1].title : "";
+              }}
+              depth={() => readerReturnStack().length}
+              onPress={() => void returnToPreviousArticle()}
+            />
           </If>
 
           {/* Conditional Version Switcher: only rendered when >= 2 versions actually exist */}
@@ -2295,20 +2429,20 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                   {enrichingXLink() ? "正在抓取外链全文…" : "抓取关联外链全文并归档"}
                 </Text>
               </View>
+            </If>
+            <If when={activeArticle()?.origin === "obsidian" && Boolean(activeArticle()?.localPath)}>
               <View
                 onPress={() => {
-                  const art = activeArticle();
                   moreOpen.set(false);
-                  if (art) xDeleteDialogTarget.set(art);
+                  const path = activeArticle()?.localPath;
+                  if (path) void sipApi.revealPath(path);
                 }}
                 role="button"
                 style={{ cursor: "pointer" }}
                 class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-accent active:opacity-75"
               >
-                <Ico icon={Trash2} size={13} class="text-[#DC2626]" />
-                <Text class="text-[12px] text-[#DC2626] dark:text-[#F87171]">
-                  移除 / 取消 X 书签…
-                </Text>
+                <Ico icon={FolderOpen} size={13} class="text-muted-foreground" />
+                <Text class="text-[12px] text-foreground">在访达中显示文件</Text>
               </View>
             </If>
             <If when={Boolean(activeArticle()?.link)}>
@@ -2324,6 +2458,29 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               >
                 <Ico icon={ExternalLink} size={13} class="text-muted-foreground" />
                 <Text class="text-[12px] text-foreground">在浏览器打开原文</Text>
+              </View>
+            </If>
+            <If when={!previewSession() && Boolean(activeArticle())}>
+              <View class="my-1 border-t border-border" />
+              <View
+                testID="article-menu-delete"
+                onPress={() => {
+                  const art = activeArticle();
+                  moreOpen.set(false);
+                  if (art) requestDeleteArticle(art);
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="flex-row items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-accent active:opacity-75"
+              >
+                <Ico icon={Trash2} size={13} class="text-[#DC2626]" />
+                <Text class="text-[12px] text-[#DC2626] dark:text-[#F87171]">
+                  {activeArticle()?.origin === "x_bookmark"
+                    ? "移除 / 取消 X 书签…"
+                    : activeArticle()?.origin === "obsidian"
+                      ? "删除文章…"
+                      : "删除文章"}
+                </Text>
               </View>
             </If>
           </View>
@@ -2431,6 +2588,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
         }
         contentClass="px-12 py-10 items-center"
         onScroll={(e) => {
+          currentArticleScrollY = e.offset.y;
           const maxY = Math.max(1, e.contentSize.height - e.size.height);
           readProgress.set(Math.min(1, Math.max(0, e.offset.y / maxY)));
         }}
@@ -3441,6 +3599,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                   refining={ambientRefining}
                   engine={ambientEngine}
                   aiReady={ambientAiReady}
+                  openingKey={openingAmbientKey}
                   onOpenSource={openAmbientSource}
                   onCompareWithAi={compareAmbientWithAi}
                   onDismiss={dismissAmbientItem}
@@ -4703,6 +4862,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                       refining={ambientRefining}
                       engine={ambientEngine}
                       aiReady={ambientAiReady}
+                      openingKey={openingAmbientKey}
                       onOpenSource={openAmbientSource}
                       onCompareWithAi={compareAmbientWithAi}
                       onDismiss={dismissAmbientItem}

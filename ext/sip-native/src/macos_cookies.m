@@ -644,3 +644,15 @@ void sip_close_native_login_window(void) {
         }
     });
 }
+
+int sip_trash_file_at_path(const char *path_cstr) {
+    if (!path_cstr || !path_cstr[0]) return 0;
+    @autoreleasepool {
+        NSString *path = [NSString stringWithUTF8String:path_cstr];
+        if (!path || path.length == 0) return 0;
+        NSURL *url = [NSURL fileURLWithPath:path];
+        NSError *err = nil;
+        BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:url resultingItemURL:nil error:&err];
+        return ok ? 1 : 0;
+    }
+}

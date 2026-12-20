@@ -698,6 +698,7 @@ export interface BrainSearchHit {
   sourceKind: string;
   score: number;
   matchedTerms: string[];
+  publishedAt?: number;
 }
 
 export interface McpToolItem {
@@ -1053,6 +1054,20 @@ export interface SipSettings {
   prefetchEnabled?: boolean;
   globalClipEnabled?: boolean;
   globalClipShortcut?: string;
+  globalShortcutsEnabled?: boolean;
+  globalShortcuts?: Partial<Record<GlobalShortcutActionId, GlobalShortcutBinding>>;
+}
+
+export type GlobalShortcutActionId =
+  | "clipClipboard"
+  | "openClipboard"
+  | "toggleWindow"
+  | "openCommand"
+  | "togglePlayback";
+
+export interface GlobalShortcutBinding {
+  shortcut: string;
+  enabled: boolean;
 }
 
 export interface ProviderPreset {
@@ -1217,6 +1232,7 @@ export type SettingsPrimarySectionId =
   | "voice"
   | "integrations"
   | "general"
+  | "shortcuts"
   | "about";
 
 export type SettingsSectionId =

@@ -278,6 +278,26 @@ export const sipApi = {
   setArticleBookmark: (id: string, bookmarked: boolean) =>
     rpc<{ ok: boolean }>("/rss/bookmark", { id, bookmarked }),
 
+  deleteArticle: (id: string, trashFile = false) =>
+    rpc<{
+      ok: boolean;
+      deleted: boolean;
+      trashedFile: boolean;
+      origin?: RssArticle["origin"];
+      sourceId?: string;
+      wasUnread?: boolean;
+      snapshot?: unknown;
+      sources?: ObsidianSource[] | null;
+    }>("/article/delete", { id, trashFile }),
+
+  restoreArticle: (snapshot: unknown) =>
+    rpc<{
+      ok: boolean;
+      restored: boolean;
+      article?: RssArticle | null;
+      sources?: ObsidianSource[] | null;
+    }>("/article/restore", { snapshot }),
+
   markAllRead: (opts: { origin?: string; sourceId?: string }) =>
     rpc<{ count: number }>("/rss/mark-all-read", opts),
 

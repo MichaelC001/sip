@@ -1,10 +1,10 @@
 /**
- * [INPUT]: tagSuggestions.ts helpers and AmbientRecallCards modality classifiers
- * [OUTPUT]: verifies lazy tag picker prioritization/dedup, docnote projection helper, and WeRead vs audio modality classification
+ * [INPUT]: tagSuggestions.ts helpers, AmbientRecallCards modality classifiers, AmbientRecall.tsx UI harness, and appStore return stack helpers
+ * [OUTPUT]: verifies lazy tag picker prioritization/dedup, docnote projection helper, WeRead vs audio modality classification, full-card click & dismiss isolation, and multi-hop reader return stack lifecycle
  * [POS]: Regression tests for Readwise/Matter-aligned Notes UX & Ambient Recall fixes
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { test, expect } from "nsh/test";
+import { test, expect, open } from "nsh/test";
 import {
   filterExistingTags,
   hasExactTagMatch,
@@ -16,6 +16,13 @@ import {
   ambientSourceActionLabel,
   isAmbientAudioSource,
 } from "../src/components/AmbientRecallCards";
+import {
+  clearReaderReturnStack,
+  pendingArticleScrollRestore,
+  pushReaderReturn,
+  readerReturnStack,
+  returnToPreviousArticle,
+} from "../src/store/appStore";
 import type { AmbientConnection } from "../src/types";
 
 function makeConn(partial: Partial<AmbientConnection>): AmbientConnection {
@@ -131,4 +138,66 @@ test("AmbientRecallCards distinguishes clip, bookmark, read_article and extensio
   });
   expect(ambientModalityLabel(ext)).toBe("相关延伸");
   expect(ambientSourceActionLabel(ext)).toBe("阅读延伸");
+});
+
+test("AmbientRecallEndSection makes card body and action clickable while dismiss stays isolated", async () => {
+  using app = await open("./AmbientRecall.tsx", { locale: "zh-CN" });
+  await app.setViewport(900, 720);
+  await app.waitFor("id:ambient-card-open-end");
+
+  // Click card body (reason / snippet region)
+  await app.press("id:ambient-card-open-end");
+  await app.waitFor('text:OPENED:["obsdoc:demo-clip-1"]');
+  // Opening spinner state should update action label
+  await app.waitFor("text:打开中…");
+
+  // Return button fires cleanly
+  await app.press("id:reader-return-btn");
+  await app.waitFor("text:RETURNED:1");
+
+  // Dismiss button should NOT trigger onOpenSource
+  await app.press("id:ambient-card-dismiss-end");
+  await app.waitFor('text:DISMISSED:["art:obsdoc:demo-clip-1"]');
+  expect(app.texts()).toContain('OPENED:["obsdoc:demo-clip-1"]');
+});
+
+test("readerReturnStack deduplicates consecutive entries, pops multi-hop history, and restores scroll", async () => {
+  clearReaderReturnStack();
+  expect(readerReturnStack().length).toBe(0);
+
+  pushReaderReturn({
+    articleId: "art-a",
+    title: "Article A",
+    channel: { mode: "qiaomu", label: "精选栏目" },
+    scrollY: 320,
+  });
+  // Pushing same articleId updates top entry instead of duplicating
+  pushReaderReturn({
+    articleId: "art-a",
+    title: "Article A Updated",
+    channel: { mode: "qiaomu", label: "精选栏目" },
+    scrollY: 540,
+  });
+  expect(readerReturnStack().length).toBe(1);
+  expect(readerReturnStack()[0].title).toBe("Article A Updated");
+  expect(readerReturnStack()[0].scrollY).toBe(540);
+
+  pushReaderReturn({
+    articleId: "art-b",
+    title: "Article B",
+    channel: { mode: "social", label: "全部动态" },
+    scrollY: 180,
+  });
+  expect(readerReturnStack().length).toBe(2);
+
+  // Pop B -> schedules scroll restore for B
+  const poppedB = await returnToPreviousArticle();
+  expect(poppedB).toBe(true);
+  expect(readerReturnStack().length).toBe(1);
+  expect(pendingArticleScrollRestore()).toEqual({ articleId: "art-b", y: 180 });
+
+  // Clear wipes both stack and pending scroll restore
+  clearReaderReturnStack();
+  expect(readerReturnStack().length).toBe(0);
+  expect(pendingArticleScrollRestore()).toBeNull();
 });

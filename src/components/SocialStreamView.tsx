@@ -4,20 +4,25 @@
  * [POS]: Full-width calm social stream workspace inside SipShell when activeChannel().mode === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
   applyHydratedArticle,
   articles,
+  feedbackStreamArticle,
   loadCurrentStream,
+  muteSourceForRecommendation,
   notify,
   openArticle,
   openDiscoverPage,
   openImageLightbox,
   openPosterForQuote,
   openSettingsPage,
+  requestDeleteArticle,
+  retranslateTitles,
   saveHighlight,
   selectChannel,
   sidebarVisible,
@@ -27,6 +32,8 @@ import {
   streamFilter,
   streamLoading,
   toggleArticleBookmark,
+  toggleArticleRead,
+  translatedTitles,
   tryPromptSocialLogin,
   updateSipTypography,
 } from "../store/appStore";
@@ -45,6 +52,9 @@ import {
 } from "../utils/socialMeta";
 import { SocialAvatar } from "./SocialAvatar";
 import { PlatformIcon } from "./PlatformIcon";
+import { isMacPlatform } from "./SipTooltip";
+import { buildArticleContextMenu } from "../utils/articleContextMenu";
+import { startEpubSelectMode } from "../store/epubBasket";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import {
   Bookmark,
@@ -691,6 +701,48 @@ export function SocialStreamView() {
                   return (
                     <View
                       testID={`social-post-${art().id}`}
+                      onContextMenu={(e) => {
+                        const a = art();
+                        const canRetranslate =
+                          !a.titleZh &&
+                          Boolean(translatedTitles()[a.id] || /[A-Za-z]{4,}/.test(a.title));
+                        const items = buildArticleContextMenu(a, {
+                          activeChannelMode: activeChannel().mode,
+                          isMac: isMacPlatform(),
+                          canRetranslateTitle: canRetranslate,
+                          onToggleRead: () => void toggleArticleRead(a),
+                          onToggleBookmark: () => void toggleArticleBookmark(a),
+                          onOpenExternal: () => {
+                            if (a.link) void openUrl(a.link);
+                          },
+                          onCopyLink: () => {
+                            if (!a.link) return;
+                            void Clipboard.write({ text: a.link });
+                            notify("已复制链接");
+                          },
+                          onRevealFile: () => {
+                            if (a.localPath) void sipApi.revealPath(a.localPath);
+                          },
+                          onRetranslateTitle: () =>
+                            void retranslateTitles([{ id: a.id, text: a.title }]),
+                          onStartEpub: () =>
+                            startEpubSelectMode({
+                              kind: "article",
+                              id: a.id,
+                              title: a.titleZh || a.title,
+                              sourceName: a.sourceName || "动态",
+                              publishedTs: a.publishedTs || 0,
+                              badge: "文章",
+                            }),
+                          onMoreLike: () => void feedbackStreamArticle(a, "more_like"),
+                          onNotInterested: () =>
+                            void feedbackStreamArticle(a, "not_interested"),
+                          onMuteSource: () => void muteSourceForRecommendation(a),
+                          onOpenXSettings: () => openSettingsPage("x_bookmarks"),
+                          onDelete: () => requestDeleteArticle(a),
+                        });
+                        void Menu.popup(items, e.pagePosition);
+                      }}
                       class="rounded-2xl border border-border bg-card p-5 flex-col gap-3.5"
                     >
                       {/* Post Author Header */}

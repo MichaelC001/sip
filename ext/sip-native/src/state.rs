@@ -146,6 +146,17 @@ fn save_local_keys_file(data_dir: &std::path::Path, map: &HashMap<String, String
 }
 
 static STATE: OnceCell<Arc<SipState>> = OnceCell::new();
+static HEADLESS_CLI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enables headless CLI mode before `SipState::global()` is initialized:
+/// skips loopback HTTP/MCP listeners, Obsidian file watchers, and redundant read-only DB pools.
+pub fn set_headless_cli_mode(enabled: bool) {
+    HEADLESS_CLI.store(enabled, Ordering::SeqCst);
+}
+
+pub fn is_headless_cli_mode() -> bool {
+    HEADLESS_CLI.load(Ordering::SeqCst)
+}
 
 pub fn sip_data_dir() -> Result<PathBuf> {
     if let Ok(v) = std::env::var("SIP_DATA_DIR") {
@@ -201,21 +212,29 @@ impl SipState {
                 }
                 let rss_db_path = data_dir.join("sip-rss.db");
                 let rss_db = RssDb::open(&rss_db_path)?;
-                let mut rss_readers = Vec::with_capacity(3);
-                for _ in 0..3 {
-                    if let Ok(reader) = RssDb::open_readonly(&rss_db_path) {
-                        rss_readers.push(Mutex::new(reader));
+                let headless = is_headless_cli_mode();
+                let mut rss_readers = Vec::new();
+                if !headless {
+                    rss_readers.reserve(3);
+                    for _ in 0..3 {
+                        if let Ok(reader) = RssDb::open_readonly(&rss_db_path) {
+                            rss_readers.push(Mutex::new(reader));
+                        }
                     }
                 }
                 let book_db = Arc::new(Mutex::new(BookDb::open(
                     &data_dir.join("sip-books.db"),
                     &data_dir,
                 )?));
-                let book_server = BookAssetServer::start(
-                    &rt,
-                    Arc::clone(&book_db),
-                    data_dir.clone(),
-                )?;
+                let book_server = if headless {
+                    BookAssetServer::noop()
+                } else {
+                    BookAssetServer::start(
+                        &rt,
+                        Arc::clone(&book_db),
+                        data_dir.clone(),
+                    )?
+                };
                 // Store Sip's media/AI/vocab core independently under `<sip_data_dir>/media-core`
                 // while performing a one-time, non-destructive import from legacy SubCast data
                 // if present (preserving subscriptions, transcripts, ASR models, and vocab).
@@ -298,7 +317,7 @@ impl SipState {
                             .flatten()
                     })
                 }));
-                if !cfg!(test) {
+                if !cfg!(test) && !headless {
                     crate::obsidian_source::start_or_refresh_watcher(Arc::clone(&arc));
                     crate::mcp_server::start_mcp_server(Arc::clone(&arc));
                 }

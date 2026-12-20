@@ -82,7 +82,19 @@ if [[ ${#VERIFY_SYMBOLS[@]} -gt 0 ]]; then
   done
 fi
 
+echo "▶ 构建原生 sip-cli（Release）..."
+CLI_TARGET_DIR="$ROOT_DIR/ext/sip-cli/target"
+cargo build --release --manifest-path "$ROOT_DIR/ext/sip-cli/Cargo.toml" --target-dir "$CLI_TARGET_DIR"
+CLI_BUILT="$CLI_TARGET_DIR/release/sip-cli"
+if [[ ! -x "$CLI_BUILT" ]]; then
+  echo "❌ 缺少 sip-cli 构建产物：$CLI_BUILT" >&2
+  exit 1
+fi
 echo "▶ 退出运行中的 Sip 并覆盖安装到 /Applications/Sip.app..."
+cp -f "$CLI_BUILT" "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli"
+chmod +x "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli"
+codesign --force --sign - "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli" >/dev/null 2>&1 || true
+CLI_SHA="$(shasum -a 256 "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli" | awk '{print $1}')"
 osascript -e 'quit app "Sip"' 2>/dev/null || true
 sleep 1
 rm -rf /Applications/Sip.app
@@ -94,7 +106,17 @@ if [[ "$INSTALLED_SHA" != "$PACKAGED_SHA" ]]; then
   echo "❌ 安装校验失败：/Applications/Sip.app 二进制 SHA-256 与打包产物不一致！" >&2
   exit 1
 fi
+INSTALLED_CLI="/Applications/Sip.app/Contents/MacOS/sip-cli"
+INSTALLED_CLI_SHA="$(shasum -a 256 "$INSTALLED_CLI" | awk '{print $1}')"
+if [[ "$INSTALLED_CLI_SHA" != "$CLI_SHA" ]]; then
+  echo "❌ 安装校验失败：/Applications/Sip.app/Contents/MacOS/sip-cli SHA-256 与构建产物不一致！" >&2
+  exit 1
+fi
+
+mkdir -p "$HOME/.local/bin"
+ln -sf "$INSTALLED_CLI" "$HOME/.local/bin/sip"
 
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Sip.app
 open /Applications/Sip.app
 echo "✓ 已安装并启动最新 /Applications/Sip.app（SHA-256: ${INSTALLED_SHA}）"
+echo "✓ 已安装 sip CLI：$(readlink "$HOME/.local/bin/sip") -> $HOME/.local/bin/sip（SHA-256: ${INSTALLED_CLI_SHA}）"

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Clipboard, Text, View), AmbientConnection from ../types, formatRelativeTime from ../utils/format, SIP_ACCENT/SIP_LAYOUT from ../utils/tokens, Icons (no sparkles), SipArt (SipSpinner), and SipTooltip
- * [OUTPUT]: exports AmbientRecallPill (quiet top-bar active-recall indicator with edge-safe tooltip), AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
+ * [OUTPUT]: exports AmbientRecallPill (quiet top-bar active-recall indicator with edge-safe tooltip), AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
  * [POS]: Active Recall ("记忆闪电") experience inside ArticleReader surfacing multi-source personal memories (highlights, doc notes, clippings, bookmarks, genuinely read articles, episodes, books) and clearly labeled library extensions with one-sentence AI connection reasons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,8 +9,10 @@ import type { AmbientConnection } from "../types";
 import { formatRelativeTime } from "../utils/format";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import {
+  ArrowLeft,
   Bookmark,
   BookOpen,
+  ChevronRight,
   Compass,
   Copy,
   FileText,
@@ -183,11 +185,16 @@ export function AmbientRecallPill(props: {
   );
 }
 
+function ambientConnKey(conn: AmbientConnection): string {
+  return conn.targetKey || conn.sourceId || conn.highlightId || conn.sourceUrl || "";
+}
+
 interface SharedCardListProps {
   connections: () => AmbientConnection[];
   refining?: () => boolean;
   engine?: () => "cache" | "ai" | "local";
   aiReady?: () => boolean;
+  openingKey?: () => string | null;
   onOpenSource: (conn: AmbientConnection) => void;
   onCompareWithAi: (conn: AmbientConnection) => void;
   onDismiss?: (conn: AmbientConnection) => void;
@@ -197,6 +204,7 @@ interface SharedCardListProps {
 
 function AmbientCard(props: {
   conn: () => AmbientConnection;
+  openingKey?: () => string | null;
   onOpenSource: (conn: AmbientConnection) => void;
   onCompareWithAi: (conn: AmbientConnection) => void;
   onDismiss?: (conn: AmbientConnection) => void;
@@ -212,6 +220,10 @@ function AmbientCard(props: {
   const conn = props.conn;
   const audio = () => isAmbientAudioSource(conn());
   const isExt = () => isAmbientExtension(conn());
+  const isOpening = () => {
+    const k = props.openingKey?.();
+    return Boolean(k && k === ambientConnKey(conn()));
+  };
   const whenText = () => (conn().createdAt > 0 ? formatRelativeTime(conn().createdAt) : "");
   const quoteText = () => (conn().quoteOrig || conn().quoteZh || "").trim();
   const primaryText = () =>
@@ -225,11 +237,16 @@ function AmbientCard(props: {
   return (
     <View
       testID={props.compact ? "ambient-recall-card-side" : "ambient-recall-card-end"}
-      class="rounded-xl border border-border bg-card p-3.5 gap-2.5"
+      class="rounded-xl border border-border bg-card hover:border-foreground/20 hover:bg-accent/20 p-3.5 gap-2.5"
     >
-      {/* Meta row: Identity badge + relation tag + time + dismiss button */}
+      {/* Meta row: Clickable identity cluster + sibling dismiss button */}
       <View class="flex-row items-center justify-between gap-2">
-        <View class="flex-row items-center gap-1.5 flex-wrap flex-1 min-w-0">
+        <View
+          onPress={() => props.onOpenSource(conn())}
+          role="button"
+          style={{ cursor: "pointer" }}
+          class="flex-row items-center gap-1.5 flex-wrap flex-1 min-w-0 active:opacity-75"
+        >
           <View
             class={
               isExt()
@@ -259,11 +276,12 @@ function AmbientCard(props: {
         </View>
         <If when={Boolean(props.onDismiss && conn().targetKey)}>
           <View
+            testID={props.compact ? "ambient-card-dismiss-side" : "ambient-card-dismiss-end"}
             onPress={() => props.onDismiss?.(conn())}
             role="button"
             accessibilityLabel="不相关，不再提示"
             tooltip={<SipTooltip align="end" label="不相关，不再提示" />}
-            style={{ cursor: "pointer" }}
+            style={{ cursor: "pointer", flexShrink: 0 }}
             class="p-1 rounded-md text-muted-foreground hover:bg-accent active:opacity-75"
           >
             <Ico icon={X} size={12} class="text-muted-foreground" />
@@ -271,94 +289,114 @@ function AmbientCard(props: {
         </If>
       </View>
 
-      {/* Source Title (clickable) */}
+      {/* Whole clickable card body (Title + Reason + Snippet + Thought + Tags) */}
       <View
+        testID={props.compact ? "ambient-card-open-side" : "ambient-card-open-end"}
         onPress={() => props.onOpenSource(conn())}
         role="button"
+        accessibilityLabel={`${ambientSourceActionLabel(conn())}：${conn().sourceTitle || "历史记录"}`}
         style={{ cursor: "pointer" }}
-        class="hover:opacity-80 active:opacity-70"
+        class="gap-2.5 active:opacity-75"
       >
-        <Text
-          class="font-medium text-foreground line-clamp-2"
-          style={{ fontSize: props.titleFs(), lineHeight: Math.round(props.titleFs() * 1.4) }}
-        >
-          《{conn().sourceTitle || "历史记录"}》
-        </Text>
+        <View class="flex-row items-start justify-between gap-2">
+          <Text
+            class="font-medium text-foreground line-clamp-2 flex-1 min-w-0"
+            style={{ fontSize: props.titleFs(), lineHeight: Math.round(props.titleFs() * 1.4) }}
+          >
+            《{conn().sourceTitle || "历史记录"}》
+          </Text>
+          <View class="pt-0.5" style={{ flexShrink: 0 }}>
+            <Ico icon={ChevronRight} size={14} class="text-muted-foreground/70" />
+          </View>
+        </View>
+
+        {/* One-sentence AI Connection Reason (soft rounded card, ZERO left accent bar) */}
+        <If when={reasonText() !== ""}>
+          <View class="rounded-lg bg-secondary/85 px-3 py-2">
+            <Text
+              class="text-foreground/90 font-medium"
+              style={{ fontSize: props.noteFs(), lineHeight: noteLh() }}
+            >
+              {reasonText()}
+            </Text>
+          </View>
+        </If>
+
+        {/* Quote / Summary Snippet */}
+        <If when={primaryText() !== ""}>
+          <Text
+            class={
+              reasonText() !== ""
+                ? "text-muted-foreground line-clamp-3"
+                : "text-foreground/90 line-clamp-4"
+            }
+            style={{
+              fontSize: props.bodyFs(),
+              lineHeight: bodyLh(),
+              fontFamily: props.fontFamily?.(),
+            }}
+          >
+            {primaryText()}
+          </Text>
+        </If>
+
+        {/* User's original thought */}
+        <If when={thoughtText() !== ""}>
+          <View class="rounded-lg bg-muted/60 px-2.5 py-1.5">
+            <Text
+              class="text-muted-foreground line-clamp-3"
+              style={{ fontSize: props.noteFs(), lineHeight: noteLh() }}
+            >
+              当时想法：{thoughtText()}
+            </Text>
+          </View>
+        </If>
+
+        {/* Fallback matched terms ONLY when AI connectionReason is absent */}
+        <If when={reasonText() === "" && conn().matchedTerms.length > 0}>
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={conn().matchedTerms.slice(0, 3)}>
+              {(term) => (
+                <View class="rounded-md bg-muted px-2 py-0.5">
+                  <Text class="text-muted-foreground" style={{ fontSize: props.chipFs() }}>
+                    #{term()}
+                  </Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
       </View>
 
-      {/* One-sentence AI Connection Reason (soft rounded card, ZERO left accent bar) */}
-      <If when={reasonText() !== ""}>
-        <View class="rounded-lg bg-secondary/85 px-3 py-2">
-          <Text
-            class="text-foreground/90 font-medium"
-            style={{ fontSize: props.noteFs(), lineHeight: noteLh() }}
-          >
-            {reasonText()}
-          </Text>
-        </View>
-      </If>
-
-      {/* Quote / Summary Snippet */}
-      <If when={primaryText() !== ""}>
-        <Text
-          class={
-            reasonText() !== ""
-              ? "text-muted-foreground line-clamp-3"
-              : "text-foreground/90 line-clamp-4"
-          }
-          style={{
-            fontSize: props.bodyFs(),
-            lineHeight: bodyLh(),
-            fontFamily: props.fontFamily?.(),
-          }}
-        >
-          {primaryText()}
-        </Text>
-      </If>
-
-      {/* User's original thought */}
-      <If when={thoughtText() !== ""}>
-        <View class="rounded-lg bg-muted/60 px-2.5 py-1.5">
-          <Text
-            class="text-muted-foreground line-clamp-3"
-            style={{ fontSize: props.noteFs(), lineHeight: noteLh() }}
-          >
-            当时想法：{thoughtText()}
-          </Text>
-        </View>
-      </If>
-
-      {/* Fallback matched terms ONLY when AI connectionReason is absent */}
-      <If when={reasonText() === "" && conn().matchedTerms.length > 0}>
-        <View class="flex-row flex-wrap gap-1.5">
-          <Each of={conn().matchedTerms.slice(0, 3)}>
-            {(term) => (
-              <View class="rounded-md bg-muted px-2 py-0.5">
-                <Text class="text-muted-foreground" style={{ fontSize: props.chipFs() }}>
-                  #{term()}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      {/* Footer Actions */}
+      {/* Footer Actions (siblings, never nested inside clickable card body) */}
       <View class="flex-row items-center justify-between gap-1.5 pt-2 border-t border-border/60">
         <View class="flex-row items-center gap-1.5 flex-wrap flex-1 min-w-0">
           <View
+            testID={props.compact ? "ambient-card-action-side" : "ambient-card-action-end"}
+            disabled={isOpening()}
             onPress={() => props.onOpenSource(conn())}
             role="button"
-            style={{ cursor: "pointer" }}
-            class="flex-row items-center gap-1 rounded-md bg-secondary px-2.5 py-1 hover:bg-muted active:opacity-75"
+            style={{ cursor: isOpening() ? "default" : "pointer" }}
+            class={
+              isOpening()
+                ? "flex-row items-center gap-1 rounded-md bg-secondary px-2.5 py-1 opacity-65"
+                : "flex-row items-center gap-1 rounded-md bg-secondary px-2.5 py-1 hover:bg-muted active:opacity-75"
+            }
           >
-            <Ico
-              icon={ambientActionIcon(conn())}
-              size={11}
-              class={audio() ? SIP_ACCENT.text : "text-foreground"}
-            />
+            <If
+              when={isOpening()}
+              else={
+                <Ico
+                  icon={ambientActionIcon(conn())}
+                  size={11}
+                  class={audio() ? SIP_ACCENT.text : "text-foreground"}
+                />
+              }
+            >
+              <SipSpinner size={11} />
+            </If>
             <Text class="font-medium text-foreground" style={{ fontSize: props.metaFs() }}>
-              {ambientSourceActionLabel(conn())}
+              {isOpening() ? "打开中…" : ambientSourceActionLabel(conn())}
             </Text>
           </View>
 
@@ -467,6 +505,7 @@ export function AmbientRecallSection(
           {(conn) => (
             <AmbientCard
               conn={conn}
+              openingKey={props.openingKey}
               onOpenSource={props.onOpenSource}
               onCompareWithAi={props.onCompareWithAi}
               onDismiss={props.onDismiss}
@@ -553,6 +592,7 @@ export function AmbientRecallEndSection(props: SharedCardListProps) {
             {(conn) => (
               <AmbientCard
                 conn={conn}
+                openingKey={props.openingKey}
                 onOpenSource={props.onOpenSource}
                 onCompareWithAi={props.onCompareWithAi}
                 onDismiss={props.onDismiss}
@@ -568,5 +608,68 @@ export function AmbientRecallEndSection(props: SharedCardListProps) {
         </View>
       </View>
     </If>
+  );
+}
+
+/** Compact top-bar pill to return to the previous article after jumping via Ambient Recall */
+export function ReaderReturnButton(props: {
+  title: () => string;
+  depth?: () => number;
+  onPress: () => void;
+  darkHud?: boolean;
+  testID?: string;
+}) {
+  const fullTitle = () => (props.title() || "").trim();
+  const label = () => (fullTitle() ? `返回：${fullTitle()}` : "返回上一篇");
+  const tooltipText = () =>
+    fullTitle() ? `返回《${fullTitle()}》` : "返回上一篇";
+  const depthCount = () => props.depth?.() ?? 1;
+
+  return (
+    <View
+      testID={props.testID ?? "reader-return-btn"}
+      onPress={props.onPress}
+      role="button"
+      accessibilityLabel={tooltipText()}
+      tooltip={<SipTooltip label={tooltipText} shortcut="⌘[" />}
+      style={{
+        cursor: "pointer",
+        height: SIP_LAYOUT.TOOLBAR_BTN_H,
+        maxWidth: 220,
+        flexShrink: 0,
+      }}
+      class={
+        props.darkHud
+          ? "flex-row items-center gap-1 rounded-md bg-white/10 px-2 hover:bg-white/15 active:opacity-75"
+          : "flex-row items-center gap-1 rounded-md bg-secondary/90 px-2 hover:bg-accent active:opacity-75"
+      }
+    >
+      <Ico
+        icon={ArrowLeft}
+        size={13}
+        class={props.darkHud ? "text-white/85" : SIP_ACCENT.text}
+      />
+      <Text
+        class={
+          props.darkHud
+            ? "line-clamp-1 text-[12px] font-medium text-white/90"
+            : "line-clamp-1 text-[12px] font-medium text-foreground"
+        }
+      >
+        {label()}
+      </Text>
+      <If when={depthCount() > 1}>
+        <Text
+          class={
+            props.darkHud
+              ? "text-[10.5px] text-white/60 tabular-nums"
+              : "text-[10.5px] text-muted-foreground tabular-nums"
+          }
+          style={{ flexShrink: 0 }}
+        >
+          {depthCount()}
+        </Text>
+      </If>
+    </View>
   );
 }

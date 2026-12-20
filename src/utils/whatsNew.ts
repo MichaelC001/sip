@@ -15,6 +15,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ITEMS: readonly ChangelogEntry[] = [
   {
+    ver: "v0.4.5",
+    date: "2026-12-20",
+    notes: [
+      "新增独立高速原生命令行工具 sip CLI（随 App 打包签名，支持流式 AI 总结、跨模态检索、抓取剪藏与自然语言路由）",
+      "升级内嵌 Sip MCP Server 至 40+ 项全能跨模态工具，支持多平台并发检索、深度研究、翻译与卡片管道",
+      "新增「设置 › 快捷键」全局快捷键录制与冲突互换，配备后台静默剪藏非激活桌面悬浮 HUD 反馈",
+      "重构文章右键菜单并支持本地剪藏文章安全移入废纸篓，优化记忆闪现阅读返回体验并移除侧栏设置数字角标",
+    ],
+  },
+  {
     ver: "v0.4.4",
     date: "2026-12-19",
     notes: [

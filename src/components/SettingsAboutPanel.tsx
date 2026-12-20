@@ -12,6 +12,7 @@ import wechatQr from "../../assets/about-wechat-qr.jpg";
 import { clearWalkPopular } from "../store/walk";
 import { sipApi } from "../api/client";
 import {
+  navigateSettings,
   notify,
   openCurrentVersionWhatsNew,
   openReadingGuide,
@@ -58,29 +59,6 @@ import { SipTooltip } from "./SipTooltip";
 import { bilibiliAuth, openBilibiliLogin, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { openYouTubeLogin, refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
 import { isLabEnabled, LAB_ITEMS, labsUnlocked, setLabEnabled, unlockLabs } from "../utils/labs";
-
-const SHORTCUTS = [
-  ["⌘,", "打开设置"],
-  ["⌘K", "命令面板"],
-  ["⌘V", "剪贴板链接直读或预览"],
-  ["⌘F", "字幕内搜索"],
-  ["T", "切换双语 / 中文 / 原文"],
-  ["j / k", "下一篇 / 上一篇（含漫步）"],
-  ["e", "归档并切下一篇"],
-  ["s / m", "收藏 / 已读"],
-  ["F / Esc", "视频全屏 / 退出全屏"],
-  ["J / K / L", "后退 15 秒 / 播放暂停 / 前进 30 秒"],
-  ["↑ / ↓", "上一句 / 下一句"],
-  ["C / M", "切换字幕 / 静音"],
-  ["r / o", "朗读 / 打开原文"],
-  ["1 / 2 / 3", "改写 / 翻译 / 原文"],
-  ["[ / ]", "切换侧栏 / AI 助手"],
-  ["← / →", "电子书翻页 / 灯箱 / 卡片 / 漫步"],
-  ["Space / ⇧Space", "电子书下/上一页 / 播放暂停 / 漫步"],
-  ["PgUp / PgDn", "电子书上一页 / 下一页"],
-  ["= / - / 0", "灯箱与 PDF 缩放 / 还原大小"],
-  ["Esc", "关闭弹层 / 退出全屏"],
-] as const;
 
 function ReadingCache(){
   const sizes=signal<{images:number;books:number}|null>(null);
@@ -428,31 +406,26 @@ export function SettingsGeneralSection() {
         </View>
       </View>
 
-      {/* Keyboard Shortcuts Reference (compact 2-column grid) */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-3">
-        <View class="flex-row items-center gap-2">
-          <Ico icon={Keyboard} size={14} class={SIP_ACCENT.icon} />
-          <Text class="text-[14px] font-semibold text-foreground">
-            快捷键
+      {/* Shortcuts Entry Card */}
+      <View class="rounded-2xl border border-border bg-card p-5 flex-row items-center justify-between gap-4">
+        <View class="flex-1 min-w-0 gap-1">
+          <View class="flex-row items-center gap-2">
+            <Ico icon={Keyboard} size={14} class={SIP_ACCENT.icon} />
+            <Text class="text-[14px] font-semibold text-foreground">
+              快捷键
+            </Text>
+          </View>
+          <Text class="text-[12px] text-muted-foreground">
+            支持系统级全局快捷键录制与自定义，前往「快捷键」分页管理。
           </Text>
         </View>
-        <View class="flex-row flex-wrap gap-x-6 gap-y-1">
-          <Each of={[...SHORTCUTS]}>
-            {(row) => (
-              <View
-                class="flex-row items-center justify-between py-1.5 border-b border-[#F2EFE8] dark:border-[#22201C]"
-                style={{ width: "47%" }}
-              >
-                <Text class="text-[12px] text-muted-foreground">{row()[1]}</Text>
-                <View class="rounded-md bg-muted px-2 py-0.5">
-                  <Text class="text-[11px] font-mono text-foreground">
-                    {row()[0]}
-                  </Text>
-                </View>
-              </View>
-            )}
-          </Each>
-        </View>
+        <SipButton
+          testID="general-open-shortcuts-btn"
+          size="sm"
+          variant="secondary"
+          label="前往设置"
+          onPress={() => navigateSettings("shortcuts")}
+        />
       </View>
 
       <ReadingCache/>

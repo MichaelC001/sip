@@ -25,6 +25,7 @@ import {
   Globe,
   Ico,
   Info,
+  Keyboard,
   Link2,
   MessageCircle,
   Mic,
@@ -44,6 +45,7 @@ import { SettingsFeedsSection } from "./SettingsFeedsPanel";
 import { SettingsIntegrationsPanel } from "./SettingsIntegrationsPanel";
 import { SettingsObsidianSection } from "./SettingsObsidianPanel";
 import { SettingsReadingSection } from "./SettingsReadingPanel";
+import { SettingsShortcutsPanel } from "./SettingsShortcutsPanel";
 import { SettingsSocialPanel } from "./SettingsSocialPanel";
 import { SettingsVoicePanel } from "./SettingsVoicePanel";
 import { SipTooltip } from "./SipTooltip";
@@ -66,6 +68,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "voice", label: () => t("settings.nav.voice"), icon: Mic },
   { id: "integrations", label: () => t("settings.nav.integrations"), icon: Link2 },
   { id: "general", label: () => t("settings.nav.general"), icon: Globe, groupTitle: () => t("settings.group.system") },
+  { id: "shortcuts", label: () => t("settings.nav.shortcuts"), icon: Keyboard },
   { id: "about", label: () => t("settings.nav.about"), icon: Info },
 ];
 
@@ -287,9 +290,15 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "general",
-    title: "快捷键与本地缓存",
-    desc: "全局与播放快捷键、图片/微信读书缓存清理、数据目录在访达打开",
-    keywords: "shortcut cache clear data dir finder 快捷键 缓存 清理 目录 访达",
+    title: "本地缓存与数据目录",
+    desc: "图片/微信读书缓存清理、数据目录在访达打开",
+    keywords: "cache clear data dir finder 缓存 清理 目录 访达",
+  },
+  {
+    section: "shortcuts",
+    title: "全局与应用内快捷键",
+    desc: "自定义系统级全局快捷键录制、冲突检测与互换、应用内快捷键速查",
+    keywords: "shortcut hotkey global clip 快捷键 全局 剪藏 录制 ⌘⌥O ⌘⌥R ⌥⇧S ⌘V ⌘K",
   },
   {
     section: "about",
@@ -524,6 +533,9 @@ export function SettingsView() {
             </If>
             <If when={settingsSection() === "general"}>
               <SettingsGeneralSection />
+            </If>
+            <If when={settingsSection() === "shortcuts"}>
+              <SettingsShortcutsPanel />
             </If>
             <If when={settingsSection() === "about"}>
               <SettingsAboutSection />

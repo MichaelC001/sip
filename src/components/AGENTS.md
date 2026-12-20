@@ -22,7 +22,7 @@ Sidebar.tsx: 三抽屉左栏导航壳（组1高频阅读：今日细品/全部�
 SidebarEditRow.tsx: 侧栏原地编辑模式共用勾选行组件（保留左侧原图标，右侧 16×16 轻量圆形勾选指示器，零布局抖动与零左竖线）。
 SidebarSubscriptions.tsx: 侧栏纯粹「订阅」区块（不再混入全部订阅/链接导入/本地文件与未分组本地剪藏目录），极简 2 按钮顶栏（`+` 新增菜单 / `···` 含排序与 `flat`/`kind` 按形态分组二级子菜单及统一「管理订阅与分组…」，编辑态自动隐藏），极简右键菜单（频道收敛为 7 项含 `移至分组`/`更多` 二级子菜单与 SF Symbols，分组收敛为 5 项，移除上移/下移与批量管理冗余项），支持 `sidebarHiddenKeys` 单项与分组从侧栏隐藏（不退订）、原地编辑态全量勾选与按类型快切、星标置顶、自定义分组与跨组拖拽，并在「更多」子菜单为 YouTube 订阅提供「加载更早的历史视频」「拉取全部历史视频…」。
 KnowledgeHub.tsx: 「知识本」统一工作台壳，顶部单行分段 Tab 栏切换金句（`HighlightsView`）、生词本（`VocabView`）与学习统计（`StatsView`），仅开启单项时自动隐藏 Tab 栏。
-StreamList.tsx: 新增 `clips-hub-tabs` 聚合「剪藏与导入」分页栏（本地/网页剪藏目录 | 链接导入 | 本地文件，支持右键星标置顶/重新扫描/编辑）。只滚动到未充分可见的条目。搜索可直接回车和清除。菜单仅标记当前列表。非当前单集通过右键菜单加入或移出待播队列（列表行不常驻待播按钮）。全频道文章流支持默认「最新」与本地个性化「推荐」排序切换、换一批重排、曝光批量上报、推荐理由微标及右键「多看这类 / 少看这类」即时反馈。二级工具栏全模态极简收口为排序分段（`最新 | 推荐` 或 HN `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口全部/仅未读/已收藏/有划线/有字幕/仅原创及一键重置，启用任意筛选时亮起角标）。「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏，链接平台筛选条与动态/书签统一为低干扰卡片芯片，音视频单集封面按视/音比例自适应并走防盗链代理与图标兜底。文章/动态/收藏/X书签与音视频列表均采用原生虚拟 `<List>` 按视口渲染，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`）。 菜单由 Popup 绘制，顶栏与 HN 图标按钮统一接入自定义 `SipTooltip`。在「收藏」模式下顶部提供「站内收藏 | X 书签」分段 Tab 切换（关闭 X 书签开关时自动隐藏）。仅在聚合「全部动态」呈现轻量化发现博主 `+` 按钮；动态模式下按已订阅平台动态呈现带未读数筛选芯片、`SocialAvatar`/`PlatformIcon` 头像与矢量品牌角标、去重短博摘要、论坛/视觉/短博体裁自适应与 6 级缩略图兜底。文章与节目列表、筛选和搜索。
+StreamList.tsx: 新增 `clips-hub-tabs` 聚合「剪藏与导入」分页栏（顶栏标题固定「剪藏与导入」，本地/网页剪藏目录配 Globe/Folder 图标与路径 Tooltip、统一总条数口径，竖向细分隔线后为 `音视频链接` / `本地音视频` 配 Link2/FileAudio 图标，支持右键星标置顶/重新扫描/编辑；二级工具栏在本地目录态补充未读数）。只滚动到未充分可见的条目。搜索可直接回车和清除。菜单仅标记当前列表。非当前单集通过右键菜单加入或移出待播队列（列表行不常驻待播按钮）。全频道文章流支持默认「最新」与本地个性化「推荐」排序切换、换一批重排、曝光批量上报、推荐理由微标及右键「多看这类 / 少看这类」即时反馈。二级工具栏全模态极简收口为排序分段（`最新 | 推荐` 或 HN `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口全部/仅未读/已收藏/有划线/有字幕/仅原创及一键重置，启用任意筛选时亮起角标）。「音视频链接 / 本地音视频」将轻量 `+ 导入` 入口收口至顶栏，链接平台筛选条与动态/书签统一为低干扰卡片芯片，音视频单集封面按视/音比例自适应并走防盗链代理与图标兜底。文章/动态/收藏/X书签与音视频列表均采用原生虚拟 `<List>` 按视口渲染，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`）。 菜单由 Popup 绘制，顶栏与 HN 图标按钮统一接入自定义 `SipTooltip`。在「收藏」模式下顶部提供「站内收藏 | X 书签」分段 Tab 切换（关闭 X 书签开关时自动隐藏）。仅在聚合「全部动态」呈现轻量化发现博主 `+` 按钮；动态模式下按已订阅平台动态呈现带未读数筛选芯片、`SocialAvatar`/`PlatformIcon` 头像与矢量品牌角标、去重短博摘要、论坛/视觉/短博体裁自适应与 6 级缩略图兜底。文章与节目列表、筛选和搜索。
 ArticleReader.tsx: 长文逐批显示并缓存译文。重试只补缺段。切回原文后停止排队。按文章 ID 区分问答忙碌状态。保存划线和导出 PDF 时阻止重复提交。视频使用文章原文和来源。等信息流加载完再显示选文提示。顶栏与伴读栏图标按钮统一接入自定义 `SipTooltip`；动态头卡自动隐藏 `uid:...`/UUID 等内部技术 ID 并去除重复平台小徽标。显示 RSS、本地 Markdown 与全平台社交动态（Hacker News 条目路由至 `HnReaderPane` 原文×速读×评论双核阅读，其余平台保持短博 / 论坛标题优先 / 小红书视觉图集置顶三体裁自适应、`SocialAvatar` 头卡、微博截断长文与引用按需「展开完整微博」/「展开完整引用」及登录重拉闭环、非中文按行 AI 语境自动双语对照与 `双语 | 中文 | 原文` + 强制重译/`T` 快捷键 + 失败/空返回行内重试与 AI 设置恢复横幅、`BilingualArticleBody` 4 套排印样式、`SocialVideoPlayer` 内嵌视频、多图灯箱、外链卡+`抓全文阅读`、无左竖线完整包边自动折叠引用卡及完整 Aa/TTS/划线/AI 能力）。右键菜单和浮条共享工具设置。选文记录原文链接、版本与位置。漫步返回按钮内嵌顶栏，右侧伴读栏最小宽 310pt 并保护右内边距。
 HnReaderPane.tsx: Hacker News 精简双核精读组件（顶栏零冗余灰框，标题直跳 HN 原讨论、标题下紧凑展示 Lucide 点赞与评论计数），默认自动抓取「原文正文」（YouTube 链接直连免 Cookie 字幕抓取并支持独立 AI 字幕总结卡与跳转视频页观看；保留双语/Aa/划线/查词），平级切换「讨论速读」（导语/要点/分歧/可定位评论观点/本机 AI 结合视频字幕与评论总结）与「评论区」（进入双语/中文模式自动批量翻译评论、最佳/全部筛选、收金句与做海报）。
 SelectionTools.tsx: SelectionBar 渲染常用工具（含英文长句自动浮现的「析句」）、更多菜单、颜色和笔记。SelectionSettings 编辑位置。SelectionTranslation 使用 SipDialog 呈现分段引擎/语种切换（默认引擎自动跟随「双语对照与划词翻译」场景配置）、所在段落语境消歧、译文复制与收藏。
@@ -52,7 +52,7 @@ BriefingVideoStyles.tsx: 共用日报预设。放映室重绘可选讲解视频�
 BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按当前版本换画幅、重做单镜或重绘。切换作品或页签时丢弃草稿。仅提交时的重绘面板响应回执。导出视频、封面和发布资料。
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
 BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
-AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallPill` 顶栏克制胶囊含防裁切右对齐 Tooltip + `AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片），支持剪藏/收藏/真实已读/划线/播客/电子书/库内延伸身份区分、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
+AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallPill` 顶栏克制胶囊含防裁切右对齐 Tooltip + `AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
 BriefingQuickSection.tsx: 每日简报 Section 02「速览摘要」独立模块：罗马数字分节头、精致圆角 2 列杂志短波卡片（整卡可点 + 100×72 配图）与极简目录微图模式一键切换。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
@@ -131,12 +131,16 @@ subscriptionManagerModel.ts: createRowSearch 在筛选或排序变化后重建�
 SettingsObsidianPanel.tsx: 发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
 WeReadSettings.tsx: 书架弹窗与设置复用同步配置。列出暂停和隐藏的书并提供恢复。
 SettingsBrainMcpPanel.tsx: 复制连接指引与各工具示例。手动配置和测试默认收起。
-SettingsAboutPanel.tsx: 显示图片与书籍资料占用。分开清理。区分阅读和音视频快捷键。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts incl. T/⌘V/⌘F, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
+SettingsAboutPanel.tsx: 显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
+ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`、`ShortcutPillSwitch`、`ShortcutRecorderControl`），支持点击录制、固定槽位零抖动清空/重置与冲突互换提示栏。
+SettingsShortcutsPanel.tsx: 独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
+ArticleDeleteDialog.tsx: 本地 Markdown / 网页剪藏文章删除确认弹窗（`仅从列表移除` 写入 tombstone vs `移入废纸篓` 调用 macOS 原生废纸篓 API）。
+GlobalShortcutHud.tsx: 后台触发全局快捷键时的非抢焦点悬浮 HUD 轻提示窗（`Window kind="overlay"`，仅在桌面端且 Sip 非聚焦时展示）。
 UpdateWhatsNewCard.tsx: 右下角非模态「Sip 已更新」亮点说明浮窗，按 `version#build` 每版严格只弹一次、支持 Esc 关闭、自动避让 Toast 与随机漫步底部栏、提供「完整更新日志」外链与「知道了」确认。
 OnboardingArt.tsx: 原生画布叠加热气、水光、银杏叶和窗外雪。WGSL 绘制翻页。
 OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位。离页释放。
 OnboardingOverlay.tsx: 关于页手动打开四季指南。提供播客试听、海外资讯双语试读、AI 伴读与主题对照。仅点击下载时获取离线模型。
-SettingsView.tsx: 搜索框回车直达首项。4 组 10 项全屏设置中心（外观与阅读 / 内容与书库 / AI 与连接 / 系统），顶部内置全局设置搜索索引与一键跳转。
+SettingsView.tsx: 搜索框回车直达首项。4 组 12 项全屏设置中心（外观与阅读 / 内容与书库 / AI 与连接 / 系统，含独立「快捷键」分页），顶部内置全局设置搜索索引与一键跳转。
 SipShell.tsx: 文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
 
 WatchFolders.tsx: 浏览并选择多个目录（支持递归扫描子文件夹）。SipShell 启动定时检查，手动扫描共用去重逻辑。

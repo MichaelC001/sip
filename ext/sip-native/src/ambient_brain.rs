@@ -72,6 +72,18 @@ pub struct BrainSearchHit {
     pub source_kind: String,
     pub score: f64,
     pub matched_terms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<i64>,
+}
+
+fn normalize_epoch_ms(ts: i64) -> Option<i64> {
+    if ts <= 0 {
+        None
+    } else if ts < 10_000_000_000 {
+        Some(ts.saturating_mul(1000))
+    } else {
+        Some(ts)
+    }
 }
 
 const STOPWORDS: &[&str] = &[
@@ -2288,6 +2300,16 @@ pub fn hybrid_search_knowledge(
     source_types: Option<&[String]>,
     limit: usize,
 ) -> Result<Value> {
+    hybrid_search_knowledge_sorted(state, query, source_types, limit, "relevance")
+}
+
+pub fn hybrid_search_knowledge_sorted(
+    state: &SipState,
+    query: &str,
+    source_types: Option<&[String]>,
+    limit: usize,
+    sort: &str,
+) -> Result<Value> {
     let clean_q = query.trim();
     if clean_q.is_empty() {
         return Ok(json!({ "hits": [], "total": 0 }));
@@ -2352,6 +2374,7 @@ pub fn hybrid_search_knowledge(
                     source_kind: h.source_kind,
                     score: 0.0,
                     matched_terms: Vec::new(),
+                    published_at: normalize_epoch_ms(h.created_at),
                 },
                 text,
             ));
@@ -2405,6 +2428,7 @@ pub fn hybrid_search_knowledge(
                     source_kind: a.origin,
                     score: 0.0,
                     matched_terms: Vec::new(),
+                    published_at: normalize_epoch_ms(a.published_ts),
                 },
                 text,
             ));
@@ -2424,6 +2448,7 @@ pub fn hybrid_search_knowledge(
             duration: f64,
             is_video: bool,
             link: String,
+            published: Option<i64>,
         }
 
         let (all_eps, tr_map, title_zh_blobs, content_snippets) = {
@@ -2431,7 +2456,7 @@ pub fn hybrid_search_knowledge(
             let mut eps_out: Vec<LightEpisode> = Vec::new();
             if let Ok(mut st) = conn.prepare(
                 "SELECT e.id, e.show_id, e.title, COALESCE(s.title, ''), COALESCE(e.duration, 0.0),
-                        (e.video_id IS NOT NULL AND e.video_id != ''), COALESCE(e.link, '')
+                        (e.video_id IS NOT NULL AND e.video_id != ''), COALESCE(e.link, ''), e.published
                  FROM episodes e
                  LEFT JOIN shows s ON s.id = e.show_id
                  ORDER BY e.published DESC",
@@ -2445,6 +2470,7 @@ pub fn hybrid_search_knowledge(
                         duration: r.get(4)?,
                         is_video: r.get(5)?,
                         link: r.get(6)?,
+                        published: r.get(7)?,
                     })
                 }) {
                     eps_out.extend(rows.flatten());
@@ -2495,7 +2521,7 @@ pub fn hybrid_search_knowledge(
                 }
                 if let Ok(mut st) = conn.prepare(
                     "SELECT episode_id, kind, data FROM blobs
-                     WHERE kind IN ('zh:zh-CN', 'article', 'guide') AND data LIKE ?1 LIMIT 60",
+                     WHERE kind IN ('zh', 'zh:zh-CN', 'article', 'qiaomu-deep', 'summary', 'guide') AND data LIKE ?1 LIMIT 60",
                 ) {
                     if let Ok(rows) = st.query_map([&like_pat], |r| {
                         Ok((
@@ -2508,7 +2534,7 @@ pub fn hybrid_search_knowledge(
                             if snippets.contains_key(&eid) {
                                 continue;
                             }
-                            if kind.starts_with("zh:") {
+                            if kind == "zh" || kind.starts_with("zh:") {
                                 if let Ok(lines) = serde_json::from_str::<Vec<Option<String>>>(&data) {
                                     if let Some(line) = lines
                                         .into_iter()
@@ -2609,6 +2635,7 @@ pub fn hybrid_search_knowledge(
                     source_kind,
                     score: 0.0,
                     matched_terms: Vec::new(),
+                    published_at: ep.published.and_then(normalize_epoch_ms),
                 },
                 combined,
             ));
@@ -2630,6 +2657,7 @@ pub fn hybrid_search_knowledge(
                     source_kind: "book".to_string(),
                     score: 0.0,
                     matched_terms: Vec::new(),
+                    published_at: normalize_epoch_ms(b.last_read_at.max(b.added_at)),
                 },
                 text,
             ));
@@ -2693,7 +2721,16 @@ pub fn hybrid_search_knowledge(
     }
 
     let mut ranked: Vec<(usize, f64)> = rrf_scores.into_iter().collect();
-    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    if sort.trim().eq_ignore_ascii_case("recent") {
+        ranked.sort_by(|a, b| {
+            let ta = raw_docs[a.0].0.published_at.unwrap_or(0);
+            let tb = raw_docs[b.0].0.published_at.unwrap_or(0);
+            tb.cmp(&ta)
+                .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+    } else {
+        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    }
 
     let cap = limit.clamp(1, 50);
     let total = ranked.len();

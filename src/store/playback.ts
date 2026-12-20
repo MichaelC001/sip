@@ -10,6 +10,9 @@ import { mediaFullscreen } from "./appStore";
 
 export type PlayerAction = "find"|"toggle"|"back"|"forward"|"shortBack"|"shortForward"|"previous"|"next"|"full"|"captions"|"faster"|"slower"|"mute"|"louder"|"quieter"|"larger"|"smaller"|"exit";
 let receiver:((action:PlayerAction)=>void)|null=null;
+let playingGetter:(()=>boolean)|null=null;
+export function hasMediaPlayer(): boolean { return receiver !== null; }
+export function isMediaPlaying(): boolean { return Boolean(playingGetter?.()); }
 export function playerAction(action:PlayerAction){receiver?.(action);}
 
 export function mediaSurface(handle:(action:PlayerAction)=>void, playing:()=>boolean, video:()=>boolean){
@@ -52,9 +55,11 @@ export function mediaSurface(handle:(action:PlayerAction)=>void, playing:()=>boo
     else handle(action);
   };
   receiver=receive;
+  playingGetter=playing;
   effect(wake);
   cleanup(()=>{
     if(receiver===receive)receiver=null;
+    if(playingGetter===playing)playingGetter=null;
     unsubscribe?.();
     cancelClick(); clearTimeout(hide);
     fullscreen(false);

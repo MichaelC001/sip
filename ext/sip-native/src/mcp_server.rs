@@ -170,11 +170,15 @@ pub fn mcp_tools_schema() -> Value {
     capabilities::mcp_tools_schema(true)
 }
 
-pub fn handle_mcp_jsonrpc(state: &SipState, req: &Value) -> Value {
+pub fn handle_mcp_jsonrpc(state: &Arc<SipState>, req: &Value) -> Value {
     handle_mcp_jsonrpc_with_scope(state, req, true)
 }
 
-pub fn handle_mcp_jsonrpc_with_scope(state: &SipState, req: &Value, allow_write: bool) -> Value {
+pub fn handle_mcp_jsonrpc_with_scope(
+    state: &Arc<SipState>,
+    req: &Value,
+    allow_write: bool,
+) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -185,8 +189,13 @@ pub fn handle_mcp_jsonrpc_with_scope(state: &SipState, req: &Value, allow_write:
             "id": id,
             "result": {
                 "protocolVersion": "2025-03-26",
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": "sip-mcp", "version": "0.2.0" }
+                "capabilities": {
+                    "tools": { "listChanged": false },
+                    "resources": { "subscribe": false, "listChanged": false },
+                    "prompts": { "listChanged": false }
+                },
+                "serverInfo": { "name": "sip-mcp", "version": "0.4.0" },
+                "instructions": "Sip is an omnimodal personal knowledge hub (RSS, Social, Podcasts, YouTube, Bilibili, TED, HN, Obsidian, WeRead, Local Ebooks, Vocab). Fast workflows: (1) One-shot fetch: sip_fetch_content accepts 'Show:latest', 'Show:#506', ep:/art:/book: IDs, Reddit threads (+ top comments), HN discussions, YouTube/Bilibili/Social/Web URLs, and local files. (2) Cross-platform research: sip_research fans out in parallel across local, reddit, hn, youtube, github, bluesky, podcast, blogs, enriches top Reddit/HN threads, and returns a [S1]..[Sn] evidence pack (synthesize=false by default for zero extra LLM latency). (3) Multi-platform discovery: sip_discover_web supports platforms=[...], sort='latest|top|hot|relevance', subreddit filtering, plus 'radar', 'blogs', 'wechat_catalog', and 'packs'. (4) Publishing & pipelines: sip_export_epub compiles articles/episodes/URLs into EPUB 3 (+ Bookshelf/Kindle), sip_run_pipeline chains fetch->translate->summarize->cards->epub->obsidian->kindle in one call. (5) Resources & Prompts: read sip://briefing/today, sip://subscriptions, sip://stats/month, sip://highlights/recent, sip://vocab/due; use prompts research_topic, podcast_digest, compile_topic_epub, weekly_review."
             }
         }),
         "notifications/initialized" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
@@ -196,6 +205,45 @@ pub fn handle_mcp_jsonrpc_with_scope(state: &SipState, req: &Value, allow_write:
             "id": id,
             "result": { "tools": capabilities::mcp_tools_schema(allow_write) }
         }),
+        "resources/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "resources": mcp_resources_list() }
+        }),
+        "resources/read" => {
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+            match read_mcp_resource(state, uri) {
+                Ok((mime, text)) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "contents": [{ "uri": uri, "mimeType": mime, "text": text }]
+                    }
+                }),
+                Err(e) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32002, "message": format!("Resource error: {e}") }
+                }),
+            }
+        }
+        "prompts/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "prompts": mcp_prompts_list() }
+        }),
+        "prompts/get" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            match get_mcp_prompt(name, &args) {
+                Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
+                Err(e) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32602, "message": format!("{e}") }
+                }),
+            }
+        }
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
@@ -228,6 +276,135 @@ pub fn handle_mcp_jsonrpc_with_scope(state: &SipState, req: &Value, allow_write:
             "error": { "code": -32601, "message": format!("Method not found: {method}") }
         }),
     }
+}
+
+pub fn mcp_resources_list() -> Value {
+    json!([
+        {
+            "uri": "sip://briefing/today",
+            "name": "Today's Daily Briefing",
+            "description": "Sip curated cross-modal Daily Briefing for today",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "sip://subscriptions",
+            "name": "All Subscriptions",
+            "description": "Subscribed Qiaomu featured feeds, RSS/social feeds, podcast/video shows, and Obsidian folders",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "sip://stats/month",
+            "name": "Monthly Learning Stats",
+            "description": "Cross-modal reading, listening, watching, and highlighting overview for the past month",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "sip://highlights/recent",
+            "name": "Recent Highlights (Markdown)",
+            "description": "Latest 30 highlights and doc notes exported as Markdown",
+            "mimeType": "text/markdown"
+        },
+        {
+            "uri": "sip://vocab/due",
+            "name": "Due Vocabulary Cards",
+            "description": "FSRS vocabulary cards due for review today",
+            "mimeType": "application/json"
+        }
+    ])
+}
+
+fn read_mcp_resource(state: &Arc<SipState>, uri: &str) -> Result<(&'static str, String)> {
+    match uri.trim() {
+        "sip://briefing/today" => {
+            let v = crate::mcp_handlers::handle_get_daily_briefing(state, &json!({}))?;
+            Ok(("application/json", serde_json::to_string_pretty(&v)?))
+        }
+        "sip://subscriptions" => {
+            let v = crate::mcp_handlers::handle_list_subscriptions(state, &json!({ "kind": "all" }))?;
+            Ok(("application/json", serde_json::to_string_pretty(&v)?))
+        }
+        "sip://stats/month" => {
+            let v = crate::mcp_handlers::handle_get_learning_stats(state, &json!({ "range": "month" }))?;
+            Ok(("application/json", serde_json::to_string_pretty(&v)?))
+        }
+        "sip://highlights/recent" => {
+            let v = crate::mcp_handlers::handle_list_highlights(
+                state,
+                &json!({ "limit": 30, "format": "markdown" }),
+            )?;
+            let md = v["markdown"].as_str().unwrap_or("").to_string();
+            Ok(("text/markdown", md))
+        }
+        "sip://vocab/due" => {
+            let v = crate::mcp_handlers::handle_list_vocab(
+                state,
+                &json!({ "filter": "due", "limit": 30 }),
+            )?;
+            Ok(("application/json", serde_json::to_string_pretty(&v)?))
+        }
+        other => Err(anyhow::anyhow!("Unknown resource URI: {other}")),
+    }
+}
+
+pub fn mcp_prompts_list() -> Value {
+    json!([
+        {
+            "name": "research_topic",
+            "description": "Run a cited cross-platform intelligence brief using Sip's local library + Reddit/HN/YouTube/GitHub",
+            "arguments": [
+                { "name": "topic", "description": "Topic or question to research", "required": true }
+            ]
+        },
+        {
+            "name": "podcast_digest",
+            "description": "Fetch and summarize the latest episode of any subscribed podcast or YouTube show in one shot",
+            "arguments": [
+                { "name": "show", "description": "Show name (e.g. 'Lex Fridman')", "required": true }
+            ]
+        },
+        {
+            "name": "compile_topic_epub",
+            "description": "Gather the best local articles/episodes on a topic and compile them into a styled EPUB 3 ebook",
+            "arguments": [
+                { "name": "topic", "description": "Topic for the EPUB anthology", "required": true },
+                { "name": "title", "description": "Optional book title", "required": false }
+            ]
+        },
+        {
+            "name": "weekly_review",
+            "description": "Synthesize weekly learning stats, recent highlights, and due vocabulary into a personal review",
+            "arguments": []
+        }
+    ])
+}
+
+fn get_mcp_prompt(name: &str, args: &Value) -> Result<Value> {
+    let text = match name.trim() {
+        "research_topic" => {
+            let topic = args["topic"].as_str().unwrap_or("AI agents");
+            format!("请调用 sip_research(topic=\"{topic}\", sources=[\"local\",\"reddit\",\"hn\",\"youtube\",\"github\"], sort=\"latest\", enrich_threads=true, synthesize=false) 获取跨平台证据包 [S1]..[Sn]，然后为我输出一份中文情报简报：一句话结论、核心共识与最新进展（标注 [S#]）、社区分歧与踩坑、值得深挖的链接与推荐订阅源。")
+        }
+        "podcast_digest" => {
+            let show = args["show"].as_str().unwrap_or("Lex Fridman");
+            format!("请调用 sip_fetch_content(target=\"{show}:latest\", excerpt_mode=\"smart\", max_chars=40000) 一次性获取该节目最新一期的导读、精读与双语时间戳逐字稿，然后总结核心论点、最精彩的 3 个时间节点和值得保存的金句原话。")
+        }
+        "compile_topic_epub" => {
+            let topic = args["topic"].as_str().unwrap_or("AI Engineering");
+            let title = args["title"].as_str().unwrap_or(topic);
+            format!("请先用 sip_search_knowledge(query=\"{topic}\", sort=\"recent\", limit=10) 挑选最有深度的 5–8 篇文章或播客单集，再调用 sip_export_epub(items=..., title=\"{title}\", cover_theme=\"paper\", include_highlights=true, add_to_bookshelf=true) 编译成 EPUB 3 电子书并告诉我导出路径与章节清单。")
+        }
+        "weekly_review" => {
+            "请依次读取 sip://stats/month、sip://highlights/recent 和 sip://vocab/due 资源，为我生成一份本周学习复盘：投入分布与亮点、近期划线折射的核心主题、以及 3 个待复习生词的语境造句练习。".to_string()
+        }
+        other => return Err(anyhow::anyhow!("Unknown prompt: {other}")),
+    };
+    Ok(json!({
+        "description": name,
+        "messages": [{
+            "role": "user",
+            "content": { "type": "text", "text": text }
+        }]
+    }))
 }
 
 pub fn get_mcp_status_payload(state: &SipState) -> Value {
@@ -473,17 +650,55 @@ async fn handle_mcp_conn(
         return Ok(());
     };
 
+    if method == "GET" && path_only == "/mcp" {
+        let resp = format!(
+            "HTTP/1.1 405 Method Not Allowed\r\nAllow: POST, OPTIONS\r\nAccess-Control-Allow-Origin: {cors_origin}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
     if method == "POST" && path_only == "/mcp" {
         let body_bytes = &buf[he..buf.len().min(he + content_len)];
-        let reply = match serde_json::from_slice::<Value>(body_bytes) {
-            Ok(req_val) => handle_mcp_jsonrpc_with_scope(&state, &req_val, scope == McpAuthScope::ReadWrite),
-            Err(e) => json!({
-                "jsonrpc": "2.0",
-                "id": null,
-                "error": { "code": -32700, "message": format!("Parse error: {e}") }
-            }),
-        };
-        write_json_response(&mut stream, "200 OK", cors_origin, &reply).await?;
+        let allow_write = scope == McpAuthScope::ReadWrite;
+        match serde_json::from_slice::<Value>(body_bytes) {
+            Ok(req_val) => {
+                let is_notification = req_val
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("notifications/"))
+                    && req_val.get("id").is_none_or(Value::is_null);
+                if is_notification {
+                    let resp = format!(
+                        "HTTP/1.1 202 Accepted\r\nAccess-Control-Allow-Origin: {cors_origin}\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Qiaomu-Clipper\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    stream.write_all(resp.as_bytes()).await?;
+                    return Ok(());
+                }
+                let st = Arc::clone(&state);
+                let reply = match tokio::task::spawn_blocking(move || {
+                    handle_mcp_jsonrpc_with_scope(&st, &req_val, allow_write)
+                })
+                .await
+                {
+                    Ok(v) => v,
+                    Err(e) => json!({
+                        "jsonrpc": "2.0",
+                        "id": null,
+                        "error": { "code": -32603, "message": format!("Internal error: {e}") }
+                    }),
+                };
+                write_json_response(&mut stream, "200 OK", cors_origin, &reply).await?;
+            }
+            Err(e) => {
+                let reply = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                });
+                write_json_response(&mut stream, "200 OK", cors_origin, &reply).await?;
+            }
+        }
         return Ok(());
     }
 
@@ -683,17 +898,54 @@ fn published_tools_match_available_features() {
     let tools = mcp_tools_schema();
     let names: Vec<_> = tools.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, [
+        // 20 Read
         "sip_search_knowledge",
         "sip_list_highlights",
         "sip_get_document",
         "sip_get_ambient_connections",
-        "sip_add_highlight",
-        "sip_add_rss_subscription",
-        "sip_add_vocab",
-        "sip_save_url",
-        "sip_send_feedback",
-        "sip_trigger_sync",
+        "sip_discover_web",
+        "sip_preview_source",
+        "sip_get_hn",
+        "sip_list_subscriptions",
+        "sip_list_articles",
+        "sip_list_shows",
+        "sip_list_episodes",
+        "sip_get_episode",
+        "sip_list_books",
+        "sip_get_book",
+        "sip_list_vocab",
+        "sip_lookup_word",
+        "sip_get_daily_briefing",
+        "sip_get_recommendations",
+        "sip_get_learning_stats",
         "sip_run_diagnostics",
+        // 20 Write
+        "sip_add_highlight",
+        "sip_manage_highlight",
+        "sip_subscribe",
+        "sip_unsubscribe",
+        "sip_manage_subscription",
+        "sip_add_rss_subscription",
+        "sip_refresh_feeds",
+        "sip_update_article",
+        "sip_save_url",
+        "sip_clip_social",
+        "sip_update_episode",
+        "sip_episode_ai_action",
+        "sip_download_book",
+        "sip_export_epub",
+        "sip_export_knowledge",
+        "sip_add_vocab",
+        "sip_rate_vocab",
+        "sip_ask_content",
+        "sip_trigger_sync",
+        "sip_send_feedback",
+        // 5 CLI-Converged Omnichannel Superpowers
+        "sip_fetch_content",
+        "sip_research",
+        "sip_translate",
+        "sip_generate_cards",
+        "sip_run_pipeline",
     ]);
 }
 

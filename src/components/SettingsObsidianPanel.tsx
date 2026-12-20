@@ -8,8 +8,9 @@ import { Clipboard, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
-  addLocalFolder, editLocalFolder, notify, obsidianSources, selectChannel, unmountObsidianSource,
+  addLocalFolder, editLocalFolder, notify, obsidianSources, selectChannel, sipSettings, unifiedSettings, unmountObsidianSource,
 } from "../store/appStore";
+import { looksLikeClipFolder } from "../utils/clipsHub";
 import type { ObsidianSource, SuggestedFolder } from "../types";
 import { Check, Copy, ExternalLink, FolderOpen, FolderPlus, Plus } from "./Icons";
 import { QIAOMU_CLIPPER_STORE_URL } from "./SettingsClipperCard";
@@ -26,6 +27,7 @@ const choices = signal<Choice[]>([]);
 const path = signal("");
 const name = signal("");
 const write = signal(false);
+const setAsClipFolder = signal(false);
 const error = signal("");
 let request = 0;
 
@@ -46,6 +48,7 @@ export function showFolderDialog(source?: ObsidianSource, remove = false) {
   path.set(source?.folderPath ?? "");
   name.set(source?.name ?? "");
   write.set(source?.writebackMode === "managed_block");
+  setAsClipFolder.set(false);
   error.set("");
   choices.set([]);
   visible.set(true);
@@ -73,6 +76,7 @@ function choose(folder: string) {
   const existing = obsidianSources().find(s => s.folderPath === clean && s.id !== editingId);
   if (existing) { error.set(`已订阅「${existing.name}」`); return; }
   path.set(clean);
+  setAsClipFolder.set(false);
   if (!editingId || !name().trim()) {
     const leaf = clean.split(/[\\/]/).filter(Boolean).pop() ?? clean;
     name.set(leaf);
@@ -89,6 +93,20 @@ async function browse() {
   }
 }
 
+function syncClipFolderSetting(folderPath: string, isDefault: boolean) {
+  unifiedSettings.update((u) =>
+    u
+      ? {
+          ...u,
+          sip: {
+            ...sipSettings(),
+            clipFolderPath: isDefault ? "" : folderPath,
+          },
+        }
+      : u
+  );
+}
+
 async function save() {
   if (busy()) return;
   busy.set(true);
@@ -102,6 +120,11 @@ async function save() {
       await editLocalFolder({ id:src.id, name:name().trim(), writebackMode:write() ? "managed_block" : "readonly", folderPath: path() });
     } else {
       await addLocalFolder(path(), name().trim());
+      if (setAsClipFolder()) {
+        const clipRes = await sipApi.setClipFolder(path());
+        obsidianSources.set(clipRes.sources);
+        syncClipFolderSetting(clipRes.folderPath, clipRes.isDefault);
+      }
     }
     done = true;
   } catch (e) {
@@ -191,6 +214,21 @@ export function LocalFolderDialog() {
           </View>
           <If when={!editing()}>
             <Text class={hint}>含子文件夹；仅读取文件，笔记保存在 Sip。</Text>
+            <If when={looksLikeClipFolder(name(), path())}>
+              <View testID="folder-set-clip-target" class={row}>
+                <View class="flex-1 gap-1">
+                  <Text class={title}>同时设为 Sip 网页剪藏保存位置</Text>
+                  <Text class={hint}>开启后，快捷键与扩展剪藏的网页将直接存入此文件夹，避免出现两个剪藏目录。</Text>
+                </View>
+                <SipButton
+                  testID="folder-set-clip-target-toggle"
+                  size="xs"
+                  label={() => (setAsClipFolder() ? "已开启" : "未开启")}
+                  variant={() => (setAsClipFolder() ? "primary" : "secondary")}
+                  onPress={() => setAsClipFolder.update((v) => !v)}
+                />
+              </View>
+            </If>
           </If>
           <If when={editing()}>
             <View class={row}>
@@ -255,6 +293,7 @@ export function SettingsObsidianSection(props:{compact?:boolean}={}) {
       clipFolderPath.set(res.folderPath);
       clipIsDefault.set(res.isDefault);
       obsidianSources.set(res.sources);
+      syncClipFolderSetting(res.folderPath, res.isDefault);
       notify(`已保存至「${res.source.name}」`);
     } catch (e) {
       notify(`设置剪藏位置失败：${String(e)}`, "error");
@@ -271,6 +310,7 @@ export function SettingsObsidianSection(props:{compact?:boolean}={}) {
       clipFolderPath.set(res.folderPath);
       clipIsDefault.set(res.isDefault);
       obsidianSources.set(res.sources);
+      syncClipFolderSetting(res.folderPath, res.isDefault);
       notify("已恢复默认网页剪藏存储位置");
     } catch (e) {
       notify(`恢复默认位置失败：${String(e)}`, "error");

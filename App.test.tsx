@@ -205,6 +205,15 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay,
   await app.waitFor("id:watch-add");
   await app.press("id:settings-nav-general");
   await app.waitFor("text:一键网络诊断");
+  await app.press("id:general-open-shortcuts-btn");
+  await app.waitFor("text:静默剪藏剪贴板");
+  expect(app.shows("text:剪贴板链接直读")).toBe(true);
+  expect(app.shows("text:唤起 / 隐藏 Sip")).toBe(true);
+  expect(app.shows("text:全局速搜与命令面板")).toBe(true);
+  expect(app.shows("text:后台播放 / 暂停音视频")).toBe(true);
+  await app.press("id:shortcut-toggle-clipClipboard");
+  await app.waitFor("text:已停用");
+  await app.press("id:shortcuts-reset-all-btn");
 
   await app.press("id:settings-nav-about");
   await app.waitFor("text:检查更新");

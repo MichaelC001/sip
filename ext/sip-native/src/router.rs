@@ -427,6 +427,116 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             state.rss_db.lock().set_bookmark(id, bookmarked)?;
             json!({ "ok": true })
         }
+        "/article/delete" => {
+            let id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| anyhow!("缺少 id"))?;
+            let trash_file = payload
+                .get("trashFile")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+            let (origin, source_id, local_path, was_unread, allowed_roots) = {
+                let db = state.rss_db.lock();
+                let Some(art) = db.get_article(id)? else {
+                    return Ok(json!({
+                        "ok": true,
+                        "deleted": false,
+                        "trashedFile": false,
+                    }).to_string());
+                };
+                let roots: Vec<std::path::PathBuf> = if art.origin == "obsidian" {
+                    db.list_obsidian_sources()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|s| {
+                            let p = std::path::PathBuf::from(s.folder_path);
+                            std::fs::canonicalize(&p).unwrap_or(p)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (
+                    art.origin,
+                    art.source_id,
+                    art.local_path,
+                    !art.is_read,
+                    roots,
+                )
+            };
+
+            let mut trashed_file = false;
+            if trash_file && origin == "obsidian" {
+                if let Some(raw_path) = local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    let p = std::path::Path::new(raw_path);
+                    let ext_ok = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"))
+                        .unwrap_or(false);
+                    if ext_ok && p.is_file() {
+                        if let Ok(canon) = std::fs::canonicalize(p) {
+                            let inside_root = allowed_roots.iter().any(|root| canon.starts_with(root));
+                            if inside_root {
+                                trashed_file = crate::wk_cookies::trash_file_at_path(&canon);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let record_tombstone = !trashed_file;
+            let (snapshot, sources) = {
+                let mut db = state.rss_db.lock();
+                let snap = db.delete_article(id, record_tombstone)?;
+                let srcs = if origin == "obsidian" {
+                    Some(db.list_obsidian_sources()?)
+                } else {
+                    None
+                };
+                (snap, srcs)
+            };
+            let deleted = snapshot.is_some();
+            json!({
+                "ok": true,
+                "deleted": deleted,
+                "trashedFile": trashed_file,
+                "origin": origin,
+                "sourceId": source_id,
+                "wasUnread": was_unread,
+                "snapshot": snapshot,
+                "sources": sources,
+            })
+        }
+        "/article/restore" => {
+            let snap_val = payload
+                .get("snapshot")
+                .cloned()
+                .ok_or_else(|| anyhow!("缺少 snapshot"))?;
+            let snap: crate::rss_db::DeletedArticleSnapshot = serde_json::from_value(snap_val)?;
+            let is_obsidian = snap.origin == "obsidian";
+            let (restored, article, sources) = {
+                let mut db = state.rss_db.lock();
+                let ok = db.restore_article(&snap)?;
+                let art = db.get_article(&snap.id)?;
+                let srcs = if is_obsidian {
+                    Some(db.list_obsidian_sources()?)
+                } else {
+                    None
+                };
+                (ok, art, srcs)
+            };
+            json!({
+                "ok": true,
+                "restored": restored,
+                "article": article,
+                "sources": sources,
+            })
+        }
         "/article/meta" => {
             let id = payload
                 .get("id")

@@ -100,7 +100,12 @@ fn subscribed_yt_channel_ids(state: &SipState) -> HashSet<String> {
 }
 
 async fn fetch_yt_initial_data(url: &str, require_auth: bool) -> Result<Value> {
-    let cookie = wk_cookies::extract_youtube_cookie_header();
+    let headless = crate::state::is_headless_cli_mode();
+    let cookie = if headless {
+        None
+    } else {
+        wk_cookies::extract_youtube_cookie_header()
+    };
     if require_auth && cookie.is_none() {
         return Err(anyhow!("请先登录 YouTube 账号"));
     }
@@ -124,6 +129,10 @@ async fn fetch_yt_initial_data(url: &str, require_auth: bool) -> Result<Value> {
                 }
             }
         }
+    }
+
+    if headless {
+        return Err(anyhow!("YouTube 页面请求未返回 ytInitialData"));
     }
 
     // Fallback to offscreen WKWebView on macOS (reuses exact WebKit login session)
@@ -270,7 +279,11 @@ fn collect_videos(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<Value>, m
 
 pub async fn search(state: &SipState, query: &str, mode: &str, limit: usize) -> Result<Value> {
     let q = query.trim();
-    let signed_in = wk_cookies::youtube_signed_in();
+    let signed_in = if crate::state::is_headless_cli_mode() {
+        false
+    } else {
+        wk_cookies::youtube_signed_in()
+    };
     if q.is_empty() {
         return Ok(json!({ "results": [], "signedIn": signed_in }));
     }

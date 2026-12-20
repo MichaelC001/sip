@@ -5,15 +5,18 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, cleanup, colorScheme, createMotion, effect, keymap, lifecycle, openUrl, signal, Text, View } from "nsh";
+import { Window } from "nsh/desktop";
 import { activeThemePalette } from "../utils/tokens";
 import { classifyClipboardUrl, type ClassifiedClipboardUrl } from "../utils/format";
 import { configuringTools } from "../store/selection";
 import { finding,pane } from "../store/study";
-import { playerAction, type PlayerAction } from "../store/playback";
+import { hasMediaPlayer, isMediaPlaying, playerAction, type PlayerAction } from "../store/playback";
+import { showGlobalFeedback } from "../store/globalHud";
 import { triggerBookReaderNav } from "../store/bookStore";
 import {
   activeArticle,
   activeChannel,
+  activeEpisodeDetail,
   aiArtifactModal,
   archiveAndAdvance,
   articleReadAloudTick,
@@ -36,9 +39,11 @@ import {
   lightboxActionTick,
   lightboxActive,
   lightboxNavTick,
+  loadCurrentStream,
   mediaFullscreen,
   navigateStream,
   notify,
+  obsidianSources,
   onboardingOpen,
   openSettingsPage,
   openSingleUrlInReader,
@@ -47,9 +52,11 @@ import {
   dismissPostUpdateNotice,
   postUpdateNotice,
   posterDraft,
+  readerReturnStack,
   registerDialogEpochReader,
   resumeToastTimer,
   returnFromSettings,
+  returnToPreviousArticle,
   saveHighlight,
   searchOpen,
   selectChannel,
@@ -66,6 +73,7 @@ import {
   toastMessage,
   toggleArticleBookmark,
   toggleArticleRead,
+  triggerClipArrival,
   updateSipTypography,
 } from "../store/appStore";
 import { bilingualToggleTick } from "../utils/bilingual";
@@ -82,13 +90,15 @@ import { WebDavBrowserModal } from "./WebDavBrowserModal";
 import { CommandModal, dismissCommandStep } from "./CommandModal";
 import { closeTopPopup, openPopupCount } from "./Popup";
 import { dismissTopSipDialog, openSipDialogCount, sipDialogEpoch, activeDialogToastSlot, SipToastLayer } from "./SipDialog";
-import { SipTooltip } from "./SipTooltip";
+import { SipTooltip, isMacPlatform } from "./SipTooltip";
 import { DiscoverView } from "./DiscoverView";
 import { ForYouView } from "./ForYouView";
 import { KnowledgeHub } from "./KnowledgeHub";
 import { MediaLightbox } from "./MediaLightbox";
 import { MediaWorkspace } from "./MediaWorkspace";
 import { OnboardingOverlay } from "./OnboardingOverlay";
+import { ArticleDeleteDialog } from "./ArticleDeleteDialog";
+import { GlobalShortcutHud } from "./GlobalShortcutHud";
 import { XBookmarkDeleteDialog } from "./XBookmarkDeleteDialog";
 import { useFolderScan } from "./WatchFolders";
 import { useWebDavSync } from "./WebDavSettings";
@@ -100,10 +110,16 @@ import { BriefingMiniPlayer } from "./BriefingMiniPlayer";
 import { BriefingPictorialDialog } from "./BriefingPictorialDialog";
 import { openActivityCenter } from "../store/activity";
 import {
-  DEFAULT_GLOBAL_CLIP_SHORTCUT,
-  syncGlobalClipShortcut,
-  unregisterGlobalClipShortcut,
+  triggerGlobalClipboardClip,
+  triggerGlobalClipboardOpen,
 } from "../utils/globalClipper";
+import {
+  cancelActiveShortcutRecording,
+  feedRecordedKeystroke,
+  isRecordingShortcut,
+  syncAllGlobalShortcuts,
+  unregisterAllGlobalShortcuts,
+} from "../utils/globalShortcuts";
 import { useNativeAppMenu } from "../utils/appMenu";
 import { sipApi } from "../api/client";
 import { SettingsView } from "./SettingsView";
@@ -163,36 +179,132 @@ export function SipShell(props: PosterOptions = {}) {
       clearTimeout(magicClipTimer);
       magicClipTimer = null;
     }
-    unregisterGlobalClipShortcut();
+    unregisterAllGlobalShortcuts();
   });
+
+  function focusMainWindow() {
+    try {
+      Window.get("main")?.focus();
+    } catch {
+      // ignore in headless or unsupported environments
+    }
+  }
+
+  function toggleMainWindowVisibility() {
+    try {
+      const win = Window.get("main");
+      if (!win) return;
+      const st = win.state();
+      if (st?.visible && st?.focused) {
+        if (isMacPlatform()) {
+          win.hide();
+        } else {
+          win.minimize();
+        }
+        return;
+      }
+      win.focus();
+    } catch {
+      // ignore in headless or unsupported environments
+    }
+  }
 
   effect(() => {
     const s = sipSettings();
-    const enabled = s.globalClipEnabled !== false;
-    const shortcut = s.globalClipShortcut || DEFAULT_GLOBAL_CLIP_SHORTCUT;
-    void syncGlobalClipShortcut(enabled, shortcut, {
-      notify,
-      saveSnippet: async (text: string) => {
-        await saveHighlight(
-          {
-            sourceKind: "web_clip",
-            sourceId: `clip-${Date.now()}`,
-            sourceTitle: "随手闪念",
-            sourceAuthor: "全局剪藏",
-            sourceUrl: "",
-            quoteOrig: text,
-            quoteZh: "",
-            note: "",
-            color: "amber",
+    // Narrow reactive tracking so unrelated setting mutations don't churn OS hotkey sync
+    const _sig = JSON.stringify({
+      m: s.globalShortcutsEnabled,
+      g: s.globalShortcuts,
+      ce: s.globalClipEnabled,
+      cs: s.globalClipShortcut,
+    });
+    void _sig;
+    void syncAllGlobalShortcuts(s, {
+      clipClipboard: () => {
+        void triggerGlobalClipboardClip({
+          notify,
+          saveSnippet: async (text: string) => {
+            await saveHighlight(
+              {
+                sourceKind: "web_clip",
+                sourceId: `clip-${Date.now()}`,
+                sourceTitle: "随手闪念",
+                sourceAuthor: "全局剪藏",
+                sourceUrl: "",
+                quoteOrig: text,
+                quoteZh: "",
+                note: "",
+                color: "amber",
+              },
+              "已收入随手闪念到金句本"
+            );
           },
-          "已收入随手闪念到金句本"
-        );
+          subscribeMediaUrl: async (url: string) => {
+            await subscribeSmart(url, "media");
+          },
+          onClippedResult: (res) => {
+            if (res.sources) obsidianSources.set(res.sources);
+            const ch = activeChannel();
+            if (res.source && ch.mode === "obsidian" && ch.sourceId === res.source.id) {
+              void loadCurrentStream(false);
+            }
+            if (res.source) {
+              triggerClipArrival(
+                res.source.id,
+                res.source.name,
+                res.title || res.url,
+                res.article?.id ?? null
+              );
+            }
+          },
+          onClippedFolderReady: async () => {
+            await sipApi.listObsidianSources().catch(() => {});
+          },
+        });
       },
-      subscribeMediaUrl: async (url: string) => {
-        await subscribeSmart(url, "media");
+      openClipboard: () => {
+        void triggerGlobalClipboardOpen({
+          notify,
+          focusWindow: focusMainWindow,
+          routeClipboardHit: (hit) => routeClipboardHit(hit, false),
+          openRawUrl: (url) => void openSingleUrlInReader(url),
+        });
       },
-      onClippedFolderReady: async () => {
-        await sipApi.listObsidianSources().catch(() => {});
+      toggleWindow: () => {
+        toggleMainWindowVisibility();
+      },
+      openCommand: () => {
+        const win = (() => {
+          try {
+            return Window.get("main");
+          } catch {
+            return null;
+          }
+        })();
+        if (win?.state()?.focused && commandOpen()) {
+          commandOpen.set(false);
+          return;
+        }
+        focusMainWindow();
+        commandOpen.set(true);
+      },
+      togglePlayback: () => {
+        if (hasMediaPlayer()) {
+          const wasPlaying = isMediaPlaying();
+          const epTitle = activeEpisodeDetail()?.episode.title;
+          playerAction("toggle");
+          showGlobalFeedback({
+            tone: "info",
+            title: wasPlaying ? "已暂停播放" : "继续播放",
+            detail: epTitle || undefined,
+          });
+        } else {
+          showGlobalFeedback({
+            tone: "info",
+            title: "当前没有可控制的音视频",
+            detail: "先在 Sip 中打开任意播客或视频",
+          });
+        }
       },
     });
   });
@@ -285,6 +397,7 @@ export function SipShell(props: PosterOptions = {}) {
   const isStreamNavigableView = () => !isStudioMode() && !isEffectiveMediaView();
   const overlayBlocked = () =>
     Boolean(
+      isRecordingShortcut() ||
       lightboxActive() ||
       openPopupCount() > 0 ||
       openSipDialogCount() > 0 ||
@@ -306,15 +419,31 @@ export function SipShell(props: PosterOptions = {}) {
     if(!overlayBlocked())playerAction(action);
     return true;
   }
-  // Global Readwise-style keyboard shortcuts (safely ignored while editing inputs)
-  keymap.bind("mod+f", () => {
+  // Global Readwise-style keyboard shortcuts (safely ignored while editing inputs or recording shortcuts)
+  keymap.bind("mod+f", ({ keystroke }) => {
+    if (isRecordingShortcut()) {
+      feedRecordedKeystroke(keystroke);
+      return;
+    }
     if (overlayBlocked()) return;
     if (isStreamNavigableView()) searchOpen.set(true);
     else if (!pane()) media("find");
   }, { when: "notEditing" });
+  keymap.bind("mod+[", ({ keystroke }) => {
+    if (isRecordingShortcut()) {
+      feedRecordedKeystroke(keystroke);
+      return;
+    }
+    if (overlayBlocked() || readerReturnStack().length === 0) return;
+    void returnToPreviousArticle();
+  }, { when: "notEditing" });
   keymap.bind(
     "mod+v",
-    () => {
+    ({ keystroke }) => {
+      if (isRecordingShortcut()) {
+        feedRecordedKeystroke(keystroke);
+        return;
+      }
       if (lightboxActive() || commandOpen() || settingsOpen() || onboardingOpen()) return;
       void Clipboard.readText()
         .then((text) => {
@@ -328,11 +457,27 @@ export function SipShell(props: PosterOptions = {}) {
     },
     { when: "notEditing" }
   );
-  keymap.bind("mod+k", () => commandOpen.update((v) => !v), { when: "always" });
-  keymap.bind("mod+shift+a", () => openActivityCenter(), { when: "always" });
+  keymap.bind("mod+k", ({ keystroke }) => {
+    if (isRecordingShortcut()) {
+      feedRecordedKeystroke(keystroke);
+      return;
+    }
+    commandOpen.update((v) => !v);
+  }, { when: "always" });
+  keymap.bind("mod+shift+a", ({ keystroke }) => {
+    if (isRecordingShortcut()) {
+      feedRecordedKeystroke(keystroke);
+      return;
+    }
+    openActivityCenter();
+  }, { when: "always" });
   keymap.bind(
     "mod+,",
-    () => {
+    ({ keystroke }) => {
+      if (isRecordingShortcut()) {
+        feedRecordedKeystroke(keystroke);
+        return;
+      }
       commandOpen.set(false);
       openSettingsPage(settingsSection());
     },
@@ -341,6 +486,7 @@ export function SipShell(props: PosterOptions = {}) {
   keymap.bind(
     "escape",
     () => {
+      if (cancelActiveShortcutRecording()) return;
       if (lightboxActive()) {
         if (imageLightbox()) {
           closeImageLightbox();
@@ -790,7 +936,9 @@ export function SipShell(props: PosterOptions = {}) {
       <WebDavBrowserModal />
       <BookMetaScraperModal />
       <SystemFontModal />
+      <ArticleDeleteDialog />
       <XBookmarkDeleteDialog />
+      <GlobalShortcutHud />
       <OnboardingOverlay />
       <MediaLightbox
         open={() => Boolean(imageLightbox())}

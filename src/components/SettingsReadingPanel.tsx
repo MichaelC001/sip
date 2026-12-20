@@ -9,6 +9,7 @@ import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   invalidateTranslatedTitles,
+  navigateSettings,
   notify,
   sipSettings,
   unifiedSettings,
@@ -36,12 +37,14 @@ import {
   normalizeCardTargetCount,
 } from "./ArtControls";
 import {
-  DEFAULT_GLOBAL_CLIP_SHORTCUT,
-  GLOBAL_CLIP_SHORTCUT_PRESETS,
-  formatShortcutLabel,
-  globalClipError,
-  globalClipRegistered,
-} from "../utils/globalClipper";
+  buildGlobalShortcutsPatch,
+  findGlobalShortcutConflict,
+  formatGlobalShortcutLabel,
+  globalShortcutStatuses,
+  resolveGlobalShortcuts,
+} from "../utils/globalShortcuts";
+import { DEFAULT_GLOBAL_CLIP_SHORTCUT } from "../utils/globalClipper";
+import { ShortcutRecorderControl, type ShortcutConflictInfo } from "./ShortcutRecorderControl";
 import {
   Check,
   Columns2,
@@ -1095,73 +1098,105 @@ export function SettingsReadingSection() {
 
         <View class="h-[1px] bg-border" />
 
-        <View class="gap-1">
+        <View class="gap-2.5">
           <ArtToggle
             id="reading-global-clip-toggle"
             label="全局快捷键静默剪藏"
-            value={() => s().globalClipEnabled !== false}
-            change={(v) => void updateSipTypography({ globalClipEnabled: v })}
+            value={() => {
+              const r = resolveGlobalShortcuts(s());
+              return r.masterEnabled && r.bindings.clipClipboard.enabled;
+            }}
+            change={(v) =>
+              void updateSipTypography(
+                buildGlobalShortcutsPatch(s(), {
+                  masterEnabled: v ? true : resolveGlobalShortcuts(s()).masterEnabled,
+                  binding: { clipClipboard: { enabled: v } },
+                })
+              )
+            }
           />
           <Text class="text-[11px] text-muted-foreground">
-            复制链接或文本后，按快捷键后台收入 Sip
+            复制链接或文本后，按快捷键后台收入 Sip，不打断当前窗口
           </Text>
-        </View>
 
-        <If when={s().globalClipEnabled !== false}>
-          <View class="gap-2 pl-0.5">
-            <View class="flex-row items-center justify-between gap-2">
-              <Text class="text-[11.5px] font-medium text-muted-foreground">触发快捷键</Text>
-              <Text
-                class={
-                  globalClipError()
-                    ? "text-[11px] text-red-500"
-                    : "text-[11px] text-muted-foreground"
-                }
-              >
-                {globalClipError()
-                  ? globalClipError()!
-                  : globalClipRegistered()
-                    ? `已生效 · ${formatShortcutLabel(globalClipRegistered()!)}`
-                    : "待生效"}
-              </Text>
-            </View>
-            <View class="flex-row flex-wrap gap-1.5">
-              <Each of={GLOBAL_CLIP_SHORTCUT_PRESETS}>
-                {(preset) => {
-                  const active = () =>
-                    (s().globalClipShortcut || DEFAULT_GLOBAL_CLIP_SHORTCUT).toLowerCase() ===
-                    preset().value;
-                  return (
-                    <View
-                      onPress={() =>
-                        void updateSipTypography({
-                          globalClipShortcut: preset().value,
-                        })
-                      }
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        active()
-                          ? "rounded-lg border border-sip-accent bg-sip-accent/10 px-2.5 py-1"
-                          : "rounded-lg border border-border bg-sidebar px-2.5 py-1 hover:bg-accent"
-                      }
-                    >
-                      <Text
-                        class={
-                          active()
-                            ? "text-[11.5px] font-medium text-sip-accent"
-                            : "text-[11.5px] text-foreground"
-                        }
-                      >
-                        {preset().label}
-                      </Text>
-                    </View>
-                  );
+          <If when={resolveGlobalShortcuts(s()).bindings.clipClipboard.enabled}>
+            <View class="flex-row items-center justify-between gap-3 pt-0.5">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[11.5px] font-medium text-muted-foreground">触发快捷键</Text>
+                <View
+                  class={
+                    !resolveGlobalShortcuts(s()).masterEnabled
+                      ? "rounded-full bg-muted px-2 py-0.5"
+                      : globalShortcutStatuses().clipClipboard.error
+                        ? "rounded-full bg-amber-500/12 px-2 py-0.5"
+                        : "rounded-full bg-emerald-500/12 px-2 py-0.5"
+                  }
+                >
+                  <Text
+                    class={
+                      !resolveGlobalShortcuts(s()).masterEnabled
+                        ? "text-[10.5px] text-muted-foreground"
+                        : globalShortcutStatuses().clipClipboard.error
+                          ? "text-[10.5px] text-amber-700 dark:text-amber-300"
+                          : "text-[10.5px] text-emerald-700 dark:text-emerald-400"
+                    }
+                  >
+                    {!resolveGlobalShortcuts(s()).masterEnabled
+                      ? "全局已暂停"
+                      : globalShortcutStatuses().clipClipboard.error
+                        ? "需处理"
+                        : globalShortcutStatuses().clipClipboard.registered
+                          ? "已生效"
+                          : "待生效"}
+                  </Text>
+                </View>
+              </View>
+              <ShortcutRecorderControl
+                actionId="clipClipboard"
+                value={() => resolveGlobalShortcuts(s()).bindings.clipClipboard.shortcut}
+                defaultShortcut={DEFAULT_GLOBAL_CLIP_SHORTCUT}
+                disabled={() => !resolveGlobalShortcuts(s()).masterEnabled}
+                issue={(): ShortcutConflictInfo | null => {
+                  const err = globalShortcutStatuses().clipClipboard.error;
+                  if (resolveGlobalShortcuts(s()).masterEnabled && err) {
+                    return { message: err };
+                  }
+                  return null;
                 }}
-              </Each>
+                onChange={(next) => {
+                  const cur = s();
+                  const r = resolveGlobalShortcuts(cur);
+                  if (next) {
+                    const conflict = findGlobalShortcutConflict("clipClipboard", next, r);
+                    if (conflict) {
+                      notify(`与「${conflict.title}」快捷键冲突，请在快捷键设置中互换`, "error");
+                      return;
+                    }
+                  }
+                  void updateSipTypography(
+                    buildGlobalShortcutsPatch(cur, {
+                      binding: { clipClipboard: { shortcut: next } },
+                    })
+                  ).then(() => {
+                    notify(next ? `已更新剪藏快捷键为 ${formatGlobalShortcutLabel(next)}` : "已清空剪藏快捷键");
+                  });
+                }}
+              />
+            </View>
+          </If>
+
+          <View class="flex-row justify-end">
+            <View
+              testID="reading-manage-all-shortcuts-btn"
+              role="button"
+              style={{ cursor: "pointer" }}
+              onPress={() => navigateSettings("shortcuts")}
+              class="rounded-md px-2 py-0.5 hover:bg-accent active:opacity-75"
+            >
+              <Text class="text-[11px] font-medium text-sip-accent">管理全部快捷键</Text>
             </View>
           </View>
-        </If>
+        </View>
       </View>
     </View>
   );

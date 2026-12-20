@@ -115,6 +115,7 @@
       "voice": "语音与朗读",
       "integrations": "外部连接",
       "general": "网络与通用",
+      "shortcuts": "快捷键",
       "about": "关于与更新"
     },
     "search": {
@@ -212,12 +213,12 @@
     "quickRead": "速读",
     "localTag": "本地",
     "emptyLocalMediaTitle": "还没有本地音视频",
-    "emptyUrlMediaTitle": "还没有链接导入单集",
+    "emptyUrlMediaTitle": "还没有导入的音视频链接",
     "emptyMediaTitle": "暂无节目单集",
     "emptyLocalMediaHint": "导入本地音视频，支持离线播放与转写",
     "emptyUrlMediaHint": "粘贴视频或播客链接即可导入",
     "emptyMediaHint": "去「探索发现」订阅 YouTube 或播客",
-    "pasteLinkImport": "粘贴链接导入…",
+    "pasteLinkImport": "粘贴音视频链接…",
     "removeFromQueue": "移出待播队列",
     "addToQueue": "加入待播队列",
     "renameTitle": "重命名标题…",
@@ -225,7 +226,7 @@
     "relocateLocalFile": "重新定位本地文件…",
     "openOriginalUrl": "在浏览器打开原链接",
     "removeLocalItem": "移除本地条目…",
-    "removeUrlItem": "从链接导入中移除",
+    "removeUrlItem": "从音视频链接中移除",
     "episodeFallback": "单集"
   },
   "foryou": {

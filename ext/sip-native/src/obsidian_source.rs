@@ -771,7 +771,10 @@ pub fn index_single_markdown_file(
         Err(_) => return Ok(None),
     };
     let abs_str = file_path.to_string_lossy().to_string();
-    let article_id = format!("obsdoc:{}", &sha256_hex(&abs_str)[..20]);
+    let article_id = obsidian_article_id_for_path(file_path);
+    if state.rss_db.lock().is_article_tombstoned(&article_id) {
+        return Ok(None);
+    }
     let content_hash = format!("md2:{}", sha256_hex(&raw));
 
     // Skip unchanged files for instant incremental scans
@@ -1063,6 +1066,11 @@ pub fn start_or_refresh_watcher(state: Arc<SipState>) {
         }
         *WATCHER_HANDLE.lock() = Some(watcher);
     }
+}
+
+pub(crate) fn obsidian_article_id_for_path(file_path: &Path) -> String {
+    let abs_str = file_path.to_string_lossy();
+    format!("obsdoc:{}", &sha256_hex(&abs_str)[..20])
 }
 
 /// Non-destructive atomic write-back of Sip highlights, docNote, labels, and read status into an Obsidian `.md` file.

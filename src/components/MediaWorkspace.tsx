@@ -61,7 +61,9 @@ import {
   openEpisode,
   pendingChatFocus,
   previewSession,
+  readerReturnStack,
   returnFromPreview,
+  returnToPreviousArticle,
   sidebarVisible,
   sipSettings,
   syncEpisodeProgressResult,
@@ -130,6 +132,7 @@ import { SipPixelFriend } from "./SipPixelFriend";
 import { SipLiveEq, SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 import { Splitter } from "./Splitter";
+import { ReaderReturnButton } from "./AmbientRecallCards";
 import { isFromWalk, WalkReturn } from "./WalkView";
 
 const MIN_STAGE_WIDTH = 380;
@@ -2273,6 +2276,16 @@ export function MediaWorkspace() {
                   />
                 </View>
                 <WalkReturn />
+                <If when={readerReturnStack().length > 0}>
+                  <ReaderReturnButton
+                    title={() => {
+                      const s = readerReturnStack();
+                      return s.length > 0 ? s[s.length - 1].title : "";
+                    }}
+                    depth={() => readerReturnStack().length}
+                    onPress={() => void returnToPreviousArticle()}
+                  />
+                </If>
               </View>
             </If>
             <View class="flex-1 items-center justify-center px-8 gap-4">
@@ -2325,6 +2338,16 @@ export function MediaWorkspace() {
                     </View>
                     <If when={isFromWalk()}>
                       <WalkReturn />
+                    </If>
+                    <If when={readerReturnStack().length > 0}>
+                      <ReaderReturnButton
+                        title={() => {
+                          const s = readerReturnStack();
+                          return s.length > 0 ? s[s.length - 1].title : "";
+                        }}
+                        depth={() => readerReturnStack().length}
+                        onPress={() => void returnToPreviousArticle()}
+                      />
                     </If>
                     <Text class="line-clamp-1 text-[12px] text-muted-foreground">
                       {[

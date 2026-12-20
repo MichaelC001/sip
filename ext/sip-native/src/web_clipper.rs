@@ -385,6 +385,13 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
     std::fs::write(&md_path, final_md.as_bytes())?;
 
     let source = ensure_clip_folder_mounted(state, &clip_dir, is_default)?;
+    {
+        let db = state.rss_db.lock();
+        let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&md_path));
+        if let Ok(canon) = std::fs::canonicalize(&md_path) {
+            let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&canon));
+        }
+    }
     let _ = obsidian_source::scan_obsidian_source(state, &source.id)?;
 
     let canon_md = std::fs::canonicalize(&md_path)
@@ -475,10 +482,39 @@ pub async fn clip_url_for_mcp(state: &SipState, url: &str, extra_tags: &[&str]) 
         };
         state.rss_db.lock().upsert_obsidian_source(&name, &canon_str, &vault_root, true, "managed_block")?
     };
+    {
+        let db = state.rss_db.lock();
+        let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&md_path));
+        if let Ok(canon) = std::fs::canonicalize(&md_path) {
+            let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&canon));
+        }
+    }
     let _ = obsidian_source::scan_obsidian_source(state, &source.id);
-    let canon_md = std::fs::canonicalize(&md_path).unwrap_or(md_path).to_string_lossy().to_string();
+    let canon_md_pb = std::fs::canonicalize(&md_path).unwrap_or(md_path);
+    let norm_md_path = obsidian_source::normalize_folder_path(&canon_md_pb);
+    let canon_md = canon_md_pb.to_string_lossy().to_string();
+    let article_id: Option<String> = {
+        let db = state.rss_read();
+        db.conn()
+            .query_row(
+                "SELECT article_id FROM article_meta WHERE local_path = ?1 LIMIT 1",
+                [&norm_md_path],
+                |r| r.get(0),
+            )
+            .ok()
+            .or_else(|| {
+                db.conn()
+                    .query_row(
+                        "SELECT id FROM articles WHERE link = ?1 ORDER BY published_ts DESC LIMIT 1",
+                        [&extracted.url],
+                        |r| r.get(0),
+                    )
+                    .ok()
+            })
+    };
     Ok(json!({
         "ok": true,
+        "articleId": article_id,
         "title": extracted.title,
         "url": extracted.url,
         "engine": extracted.engine,
@@ -639,6 +675,13 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     std::fs::write(&md_path, final_md.as_bytes())?;
 
     let source = ensure_clip_folder_mounted(state, &clip_dir, is_default)?;
+    {
+        let db = state.rss_db.lock();
+        let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&md_path));
+        if let Ok(canon) = std::fs::canonicalize(&md_path) {
+            let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&canon));
+        }
+    }
     let _ = obsidian_source::scan_obsidian_source(state, &source.id)?;
 
     let canon_md = std::fs::canonicalize(&md_path)

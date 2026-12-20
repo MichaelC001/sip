@@ -229,6 +229,59 @@ fn default_auto() -> String { "auto".to_string() }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeletedArticleSnapshot {
+    pub id: String,
+    pub source_id: String,
+    pub source_name: String,
+    pub origin: String,
+    pub title: String,
+    pub title_zh: Option<String>,
+    pub summary: String,
+    pub link: String,
+    pub image: Option<String>,
+    pub audio_url: Option<String>,
+    pub video_url: Option<String>,
+    pub published: Option<String>,
+    pub published_ts: i64,
+    pub content_html: Option<String>,
+    pub rewrite_title: Option<String>,
+    pub rewrite_body: Option<String>,
+    pub translation_md: Option<String>,
+    pub fetched_at: i64,
+    pub social_meta_json: Option<String>,
+    #[serde(default)]
+    pub read_at: Option<i64>,
+    #[serde(default)]
+    pub bookmark_saved_at: Option<i64>,
+    #[serde(default)]
+    pub bookmark_note: Option<String>,
+    #[serde(default)]
+    pub meta_local_path: Option<String>,
+    #[serde(default)]
+    pub meta_labels_json: Option<String>,
+    #[serde(default)]
+    pub meta_doc_note: Option<String>,
+    #[serde(default)]
+    pub meta_triage_status: Option<String>,
+    #[serde(default)]
+    pub meta_reading_minutes: Option<i64>,
+    #[serde(default)]
+    pub meta_content_hash: Option<String>,
+    #[serde(default)]
+    pub meta_updated_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalShortcutConfig {
+    #[serde(default)]
+    pub shortcut: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SipSettings {
     #[serde(default = "default_rss_origin")]
     pub rss_origin: String,
@@ -400,10 +453,14 @@ pub struct SipSettings {
     pub global_clip_enabled: bool,
     #[serde(default = "default_global_clip_shortcut")]
     pub global_clip_shortcut: String,
+    #[serde(default = "default_true")]
+    pub global_shortcuts_enabled: bool,
+    #[serde(default)]
+    pub global_shortcuts: std::collections::BTreeMap<String, GlobalShortcutConfig>,
 }
 
 fn default_global_clip_shortcut() -> String {
-    "alt+shift+s".to_string()
+    "mod+alt+o".to_string()
 }
 
 fn default_ui_language() -> String {
@@ -495,6 +552,8 @@ impl Default for SipSettings {
             prefetch_enabled: true,
             global_clip_enabled: true,
             global_clip_shortcut: default_global_clip_shortcut(),
+            global_shortcuts_enabled: true,
+            global_shortcuts: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1031,7 +1090,7 @@ impl RssDb {
         Ok(())
     }
 
-    pub(crate) fn conn(&self) -> &Connection {
+    pub fn conn(&self) -> &Connection {
         &self.conn
     }
 
@@ -1823,7 +1882,13 @@ impl RssDb {
         {
             let mut exists_stmt =
                 tx.prepare_cached("SELECT 1 FROM articles WHERE id = ?1 LIMIT 1")?;
+            let mut tombstone_stmt = tx.prepare_cached(
+                "SELECT 1 FROM rss_sync_tombstones WHERE scope = 'article' AND item_id = ?1 LIMIT 1",
+            )?;
             for a in articles {
+                if tombstone_stmt.exists(params![a.id])? {
+                    continue;
+                }
                 let existed = exists_stmt.exists(params![a.id])?;
                 tx.execute(
                 "INSERT INTO articles(
@@ -2268,6 +2333,245 @@ impl RssDb {
                 .execute("DELETE FROM read_state WHERE article_id = ?1", params![id])?;
         }
         Ok(())
+    }
+
+    pub fn is_article_tombstoned(&self, article_id: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM rss_sync_tombstones WHERE scope = 'article' AND item_id = ?1 LIMIT 1",
+                params![article_id],
+                |_| Ok(true),
+            )
+            .optional()
+            .unwrap_or(None)
+            .unwrap_or(false)
+    }
+
+    pub fn clear_article_tombstone(&self, article_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM rss_sync_tombstones WHERE scope = 'article' AND item_id = ?1",
+            params![article_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_article(
+        &mut self,
+        article_id: &str,
+        record_tombstone: bool,
+    ) -> Result<Option<DeletedArticleSnapshot>> {
+        let mut snap: Option<DeletedArticleSnapshot> = self
+            .conn
+            .query_row(
+                "SELECT id, source_id, source_name, origin, title, title_zh, summary, link,
+                        image, audio_url, video_url, published, published_ts,
+                        content_html, rewrite_title, rewrite_body, translation_md, fetched_at,
+                        social_meta_json
+                 FROM articles WHERE id = ?1",
+                params![article_id],
+                |r| {
+                    Ok(DeletedArticleSnapshot {
+                        id: r.get(0)?,
+                        source_id: r.get(1)?,
+                        source_name: r.get(2)?,
+                        origin: r.get(3)?,
+                        title: r.get(4)?,
+                        title_zh: r.get(5)?,
+                        summary: r.get(6)?,
+                        link: r.get(7)?,
+                        image: r.get(8)?,
+                        audio_url: r.get(9)?,
+                        video_url: r.get(10)?,
+                        published: r.get(11)?,
+                        published_ts: r.get(12)?,
+                        content_html: r.get(13)?,
+                        rewrite_title: r.get(14)?,
+                        rewrite_body: r.get(15)?,
+                        translation_md: r.get(16)?,
+                        fetched_at: r.get(17)?,
+                        social_meta_json: r.get(18)?,
+                        read_at: None,
+                        bookmark_saved_at: None,
+                        bookmark_note: None,
+                        meta_local_path: None,
+                        meta_labels_json: None,
+                        meta_doc_note: None,
+                        meta_triage_status: None,
+                        meta_reading_minutes: None,
+                        meta_content_hash: None,
+                        meta_updated_at: None,
+                    })
+                },
+            )
+            .optional()?;
+
+        let Some(ref mut s) = snap else {
+            return Ok(None);
+        };
+
+        s.read_at = self
+            .conn
+            .query_row(
+                "SELECT read_at FROM read_state WHERE article_id = ?1",
+                params![article_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        if let Some((saved_at, note)) = self
+            .conn
+            .query_row(
+                "SELECT saved_at, note FROM bookmarks WHERE article_id = ?1",
+                params![article_id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+        {
+            s.bookmark_saved_at = Some(saved_at);
+            s.bookmark_note = note;
+        }
+
+        if let Some((local_path, labels_json, doc_note, triage_status, reading_minutes, content_hash, updated_at)) =
+            self.conn
+                .query_row(
+                    "SELECT local_path, labels_json, doc_note, triage_status, reading_minutes, content_hash, updated_at
+                     FROM article_meta WHERE article_id = ?1",
+                    params![article_id],
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, i64>(6)?,
+                        ))
+                    },
+                )
+                .optional()?
+        {
+            s.meta_local_path = local_path;
+            s.meta_labels_json = Some(labels_json);
+            s.meta_doc_note = Some(doc_note);
+            s.meta_triage_status = Some(triage_status);
+            s.meta_reading_minutes = Some(reading_minutes);
+            s.meta_content_hash = Some(content_hash);
+            s.meta_updated_at = Some(updated_at);
+        }
+
+        let origin = s.origin.clone();
+        let source_id = s.source_id.clone();
+        let now = chrono::Utc::now().timestamp_millis();
+
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM articles WHERE id = ?1", params![article_id])?;
+        tx.execute("DELETE FROM read_state WHERE article_id = ?1", params![article_id])?;
+        tx.execute("DELETE FROM bookmarks WHERE article_id = ?1", params![article_id])?;
+        tx.execute("DELETE FROM article_meta WHERE article_id = ?1", params![article_id])?;
+        tx.execute(
+            "DELETE FROM ambient_recall_cache WHERE article_id = ?1",
+            params![article_id],
+        )?;
+        if record_tombstone {
+            tx.execute(
+                "INSERT INTO rss_sync_tombstones(scope, item_id, deleted_at) VALUES('article', ?1, ?2)
+                 ON CONFLICT(scope, item_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                params![article_id, now],
+            )?;
+        }
+        if origin == "obsidian" {
+            tx.execute(
+                "UPDATE obsidian_sources
+                 SET file_count = (SELECT COUNT(*) FROM articles WHERE source_id = ?1 AND origin = 'obsidian')
+                 WHERE id = ?1",
+                params![source_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(snap)
+    }
+
+    pub fn restore_article(&mut self, snap: &DeletedArticleSnapshot) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM rss_sync_tombstones WHERE scope = 'article' AND item_id = ?1",
+            params![snap.id],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO articles(
+                id, source_id, source_name, origin, title, title_zh, summary, link,
+                image, audio_url, video_url, published, published_ts,
+                content_html, rewrite_title, rewrite_body, translation_md, fetched_at,
+                social_meta_json
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+            params![
+                snap.id,
+                snap.source_id,
+                snap.source_name,
+                snap.origin,
+                snap.title,
+                snap.title_zh,
+                snap.summary,
+                snap.link,
+                snap.image,
+                snap.audio_url,
+                snap.video_url,
+                snap.published,
+                snap.published_ts,
+                snap.content_html,
+                snap.rewrite_title,
+                snap.rewrite_body,
+                snap.translation_md,
+                snap.fetched_at,
+                snap.social_meta_json,
+            ],
+        )?;
+        if let Some(read_at) = snap.read_at {
+            tx.execute(
+                "INSERT OR REPLACE INTO read_state(article_id, read_at) VALUES(?1, ?2)",
+                params![snap.id, read_at],
+            )?;
+        }
+        if let Some(saved_at) = snap.bookmark_saved_at {
+            tx.execute(
+                "INSERT OR REPLACE INTO bookmarks(article_id, saved_at, note) VALUES(?1, ?2, ?3)",
+                params![snap.id, saved_at, snap.bookmark_note],
+            )?;
+        }
+        if snap.meta_local_path.is_some()
+            || snap.meta_labels_json.is_some()
+            || snap.meta_doc_note.is_some()
+            || snap.meta_triage_status.is_some()
+            || snap.meta_reading_minutes.is_some()
+            || snap.meta_content_hash.is_some()
+        {
+            tx.execute(
+                "INSERT OR REPLACE INTO article_meta(
+                    article_id, local_path, labels_json, doc_note, triage_status, reading_minutes, content_hash, updated_at
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![
+                    snap.id,
+                    snap.meta_local_path,
+                    snap.meta_labels_json.as_deref().unwrap_or("[]"),
+                    snap.meta_doc_note.as_deref().unwrap_or(""),
+                    snap.meta_triage_status.as_deref().unwrap_or(""),
+                    snap.meta_reading_minutes.unwrap_or(0),
+                    snap.meta_content_hash.as_deref().unwrap_or(""),
+                    snap.meta_updated_at.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()),
+                ],
+            )?;
+        }
+        if snap.origin == "obsidian" {
+            tx.execute(
+                "UPDATE obsidian_sources
+                 SET file_count = (SELECT COUNT(*) FROM articles WHERE source_id = ?1 AND origin = 'obsidian')
+                 WHERE id = ?1",
+                params![snap.source_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn set_bookmark(&self, id: &str, bookmarked: bool) -> Result<()> {
@@ -4520,6 +4824,134 @@ fn sip_settings_sidebar_visibility_roundtrip() -> Result<()> {
         vec!["show:yt-1".to_string(), "folder:AI".to_string()]
     );
     assert_eq!(loaded.sidebar_sub_grouping, "kind");
+
+    let _ = std::fs::remove_file(&dir);
+    Ok(())
+}
+
+#[test]
+fn global_shortcuts_settings_roundtrip_and_backcompat() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "sip_global_shortcuts_test_{}.db",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let db = RssDb::open(&dir)?;
+
+    // Backward-compatible deserialization when new fields are absent
+    let legacy: SipSettings = serde_json::from_str(r#"{"fontSize": 16}"#)?;
+    assert!(legacy.global_shortcuts_enabled);
+    assert!(legacy.global_shortcuts.is_empty());
+    assert_eq!(legacy.global_clip_shortcut, "mod+alt+o");
+
+    let mut s = db.get_sip_settings();
+    s.global_shortcuts_enabled = false;
+    s.global_shortcuts.insert(
+        "clipClipboard".to_string(),
+        GlobalShortcutConfig {
+            shortcut: "mod+alt+o".to_string(),
+            enabled: true,
+        },
+    );
+    s.global_shortcuts.insert(
+        "openCommand".to_string(),
+        GlobalShortcutConfig {
+            shortcut: "alt+shift+space".to_string(),
+            enabled: false,
+        },
+    );
+
+    let json_val = serde_json::to_value(&s)?;
+    assert_eq!(
+        json_val.get("globalShortcutsEnabled").and_then(|v| v.as_bool()),
+        Some(false)
+    );
+    let decoded: SipSettings = serde_json::from_value(json_val)?;
+    db.save_sip_settings(&decoded)?;
+
+    let loaded = db.get_sip_settings();
+    assert!(!loaded.global_shortcuts_enabled);
+    assert_eq!(loaded.global_shortcuts.len(), 2);
+    assert_eq!(
+        loaded.global_shortcuts.get("clipClipboard"),
+        Some(&GlobalShortcutConfig {
+            shortcut: "mod+alt+o".to_string(),
+            enabled: true,
+        })
+    );
+    assert_eq!(
+        loaded.global_shortcuts.get("openCommand"),
+        Some(&GlobalShortcutConfig {
+            shortcut: "alt+shift+space".to_string(),
+            enabled: false,
+        })
+    );
+
+    let _ = std::fs::remove_file(&dir);
+    Ok(())
+}
+
+#[test]
+fn delete_and_restore_article_respects_tombstone() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "sip_delete_restore_test_{}.db",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let mut db = RssDb::open(&dir)?;
+
+    let art = RssArticle {
+        id: "rss:del-test-1".to_string(),
+        source_id: "feed:1".to_string(),
+        source_name: "Test Feed".to_string(),
+        origin: "personal".to_string(),
+        title: "Deletable Article".to_string(),
+        title_zh: None,
+        summary: "Summary".to_string(),
+        link: "https://example.com/del".to_string(),
+        image: None,
+        audio_url: None,
+        video_url: None,
+        published: None,
+        published_ts: 1700000000000,
+        content_html: Some("<p>Body</p>".to_string()),
+        rewrite_title: None,
+        rewrite_body: None,
+        translation_md: None,
+        is_read: false,
+        is_bookmarked: false,
+        has_rewrite: false,
+        has_translation: false,
+        local_path: None,
+        labels: Vec::new(),
+        doc_note: None,
+        triage_status: String::new(),
+        reading_minutes: 0,
+        highlight_count: 0,
+        social_meta_json: None,
+    };
+
+    assert_eq!(db.upsert_articles(&[art.clone()])?, 1);
+    db.set_read(&art.id, true)?;
+    db.set_bookmark(&art.id, true)?;
+    db.upsert_article_meta(&art.id, None, Some(&vec!["ai".into()]), Some("my note"), Some("inbox"), Some(3), Some("h1"))?;
+
+    let snap = db.delete_article(&art.id, true)?.expect("snapshot returned");
+    assert!(db.get_article(&art.id)?.is_none());
+    assert!(db.is_article_tombstoned(&art.id));
+    assert!(snap.read_at.is_some());
+    assert!(snap.bookmark_saved_at.is_some());
+
+    // Re-upserting a tombstoned article must be ignored
+    assert_eq!(db.upsert_articles(&[art.clone()])?, 0);
+    assert!(db.get_article(&art.id)?.is_none());
+
+    // Restoring clears tombstone and restores article + read/bookmark/meta
+    assert!(db.restore_article(&snap)?);
+    assert!(!db.is_article_tombstoned(&art.id));
+    let restored = db.get_article(&art.id)?.expect("restored article");
+    assert!(restored.is_read);
+    assert!(restored.is_bookmarked);
+    assert_eq!(restored.doc_note.as_deref(), Some("my note"));
+    assert_eq!(restored.labels, vec!["ai".to_string()]);
 
     let _ = std::fs::remove_file(&dir);
     Ok(())
