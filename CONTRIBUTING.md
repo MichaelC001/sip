@@ -24,7 +24,7 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 ## 本机 CLI Agent
 
-`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 本机客户端](https://github.com/botiverse/oar-rs/tree/f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6/src/local)。首次构建需要 Cargo 能访问 GitHub。Sip 关闭 OAR 的默认功能，启用 `local`。它包含 `text`，用 `tempfile` 隔离工作目录，用 `semver` 比较版本。无需启动 OAR 服务或安装 Node.js 版 SDK。各厂商 CLI 仍有各自的运行环境要求。
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 本机客户端](https://github.com/botiverse/oar-rs/tree/b031cf7fa07dbc8342b21dfe6f4a868e39ec7970/src/local)。首次构建需要 Cargo 能访问 GitHub。Sip 关闭 OAR 的默认功能，启用 `local`。它包含 `text`，用 `tempfile` 隔离工作目录，用 `semver` 比较版本。无需启动 OAR 服务或安装 Node.js 版 SDK。各厂商 CLI 仍有各自的运行环境要求。
 
 更新 OAR 时同步三个锁文件和 `licenses/oar-NOTICE.txt`。用下面的命令确认三个入口都只启用了 OAR 的 `local` 和 `text`。
 
