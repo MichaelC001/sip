@@ -1830,7 +1830,7 @@ pub fn pick_agent_executable(prompt: &str) -> Result<Value> {
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
         return Ok(json!({ "path": if path.is_empty() { Value::Null } else { json!(path) } }));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let title = prompt.to_string();
         let picked = std::thread::spawn(move || {
@@ -1841,6 +1841,11 @@ pub fn pick_agent_executable(prompt: &str) -> Result<Value> {
         .flatten();
         let path = picked.map(|p| p.display().to_string());
         return Ok(json!({ "path": path }));
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = prompt;
+        return Ok(json!({ "path": Value::Null }));
     }
 }
 
