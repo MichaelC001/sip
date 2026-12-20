@@ -48,8 +48,9 @@ src/video_studio.rs: macOS 原生渲染最多并行编码三镜。按绘制代�
 src/macos_video_canvas.h: 计算标题与图片边界、取景和纸色渐变。提供 sRGB 绘图和字色校正。
 src/macos_video_layers.h: SipStudioPlate 的图层绘制。向量图避让文字。插图和媒体使用画布边界。
 src/macos_video_studio.m: `sip_studio_clip` 编排标题和双语时间窗。跨画幅时保护原图。合成图层后编码 H.264。单独绘制封面。
-src/video_custom.rs: `design_stage` 按 StageBrief 生成或重绘舞台。作品卡只用风格短名。StagePreview 合并补画并复检故障时刻。只把选定稿的角标配色写入录制页。
-src/video_stage_audit.rs: 记录失败采样序号。比对可见文字与分镜。核实多帧重复的日期和计量疑点。单独传递本稿的角标配色。
+src/video_custom.rs: `design_stage` 按 StageBrief 生成或重绘舞台。作品卡只用风格短名。新稿启动失败时本机复检一次。复检不通过仍走原修订流程。StagePreview 合并补画并复检故障时刻。只把选定稿的角标配色写入录制页。
+src/video_stage_startup.rs: 只为单个严格模式脚本生成候选稿。消除个位数前导零和浏览器对象同名绘图函数冲突。跳过歧义语法。原稿取舍由 WebKit 逐镜预检决定。
+src/video_stage_audit.rs: 区分时间轴未启动与采样失败。记录失败采样序号。比对可见文字与分镜。核实多帧重复的日期和计量疑点。单独传递本稿的角标配色。
 src/video_captions.rs: 按起音配对完整语句与分句停顿。旧稿按唯一原话或唯一问句定位。自由舞台与 SRT 共用译文配对判定。舞台为未配对长单句保留整句、分段和主字幕省略的尾标点。
 src/video_stage_runtime.rs: 在作者脚本前注入 `SipStage` 轨迹与图表。只给可见字幕预留空间。转义角标配色和图片数据。补画层记录镜号。
 src/video_stage_seek.js: 只在录制出错时试绘同镜前后时刻。两侧都成功才在一帧内重采样。

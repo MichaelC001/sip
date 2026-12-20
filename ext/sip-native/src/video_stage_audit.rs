@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_stage_audit.js 提取舞台文字。video_prompt 给出原稿。
- * [OUTPUT]: StageAudit 区分失败采样、布局问题与待核实的日期和计量标注。角标配色独立交给画布。
+ * [OUTPUT]: StageAudit 区分时间轴未启动、采样失败、布局问题与标注疑点。角标配色独立交给画布。
  * [POS]: video_custom 对疑点补采两帧。原文支持或仅一帧缺字时保留原作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -27,6 +27,11 @@ impl StageAudit {
         // 缺少 seek 时检查会直接结束。其他报告必须覆盖全部镜头。
         (report.labels.len() == count || (report.fatal && !report.issues.is_empty()))
             .then_some(report)
+    }
+
+    // 只有时间轴未载入才会在第一帧之前结束。画面空白也会留下采样记录。
+    pub fn failed_at_start(&self) -> bool {
+        self.fatal && self.labels.is_empty() && self.failed.is_empty() && !self.issues.is_empty()
     }
 
     pub fn compare(&mut self, plan: &VideoDirectorPlan) {
@@ -265,7 +270,15 @@ mod tests {
         assert!(StageAudit::parse(r#"{"fatal":false,"issues":[],"labels":[[]]}"#, 2).is_none());
         let fatal =
             StageAudit::parse(r#"{"fatal":true,"issues":["缺少 seek"],"labels":[]}"#, 2).unwrap();
+        assert!(fatal.failed_at_start());
+        let broken_frame = StageAudit::parse(
+            r#"{"fatal":true,"issues":["空白"],"labels":[[],[]],"failed":[0]}"#,
+            2,
+        )
+        .unwrap();
+        assert!(!broken_frame.failed_at_start());
         let clean = StageAudit::default();
+        assert!(!clean.failed_at_start());
         let layout = StageAudit {
             issues: vec!["横向溢出".into()],
             ..Default::default()

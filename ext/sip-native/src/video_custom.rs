@@ -1,10 +1,12 @@
 /**
- * [INPUT]: StageBrief 绑定画幅、配音、字幕和创意偏好。WebKit 提供可见文字。
+ * [INPUT]: StageBrief 绑定画幅、配音、字幕和创意偏好。startup 提供候选脚本。WebKit 逐镜预检。
  * [OUTPUT]: design_stage 生成、检查并修复离线 HTML。重绘只给成片写入本次风格名。
- * [POS]: StagePreview 复检补画和故障时刻。只将所选稿的角标配色写入录制页。原稿保持可编辑。
+ * [POS]: StagePreview 复检启动修复、补画和故障时刻。只将所选稿的角标配色写入录制页。原稿保持可编辑。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
+#[path = "video_stage_startup.rs"]
+mod startup;
 
 pub(super) struct StagePreview<'a> {
     pub plan: &'a VideoDirectorPlan,
@@ -76,6 +78,30 @@ impl StagePreview<'_> {
             audit.compare(self.plan);
         }
         Ok(report)
+    }
+
+    // 每份新稿最多本机复检一次。超时、空帧或画面问题都交回原修订流程。
+    async fn check_draft(
+        &self,
+        raw: &mut String,
+        frames: &ReviewFrames,
+        sheet: Option<PathBuf>,
+    ) -> Result<Option<(StageAudit, bool)>> {
+        let Some(original) = self.check(raw, frames, sheet.clone()).await? else {
+            return Ok(None);
+        };
+        if original.failed_at_start()
+            && !self.cancel.load(Ordering::Relaxed)
+            && let Some(candidate) = startup::repair(raw)
+            && let Some(checked) = self.check(&candidate, frames, sheet).await?
+            && !checked.fatal
+            && checked.failed.is_empty()
+            && checked.issues.is_empty()
+        {
+            *raw = candidate;
+            return Ok(Some((checked, true)));
+        }
+        Ok(Some((original, false)))
     }
 
     // 只能在完整原稿上合并补画镜号。避免多次补画叠加画布或丢失上次修复。
@@ -317,7 +343,10 @@ pub(super) async fn design_stage(
     let mut selected = None;
     if let Some(mut raw) = proposed {
         let sheet = enable_vlm_critique.then(|| work_dir.join("contact_sheet.jpg"));
-        if let Some(mut audit) = preview.check(&raw, &frames, sheet.clone()).await? {
+        if let Some((mut audit, mut recovered)) = preview
+            .check_draft(&mut raw, &frames, sheet.clone())
+            .await?
+        {
             let mut vision = vec![];
             if !audit.fatal
                 && !cancel.load(Ordering::Relaxed)
@@ -362,12 +391,14 @@ pub(super) async fn design_stage(
                     cancel,
                 )
                 .await;
-                if let Some(candidate) = response.ok().and_then(|s| extract_html_document(&s))
-                    && let Some(review) = preview.check(&candidate, &frames, None).await?
+                if let Some(mut candidate) = response.ok().and_then(|s| extract_html_document(&s))
+                    && let Some((review, fixed)) =
+                        preview.check_draft(&mut candidate, &frames, None).await?
                     && audit.accepts(&review, !vision.is_empty())
                 {
                     raw = candidate;
                     audit = review;
+                    recovered = fixed;
                 } else if !audit.fatal {
                     notes.push("舞台修订未通过复检，已保留原稿".into());
                     notes.extend(vision.into_iter().take(1));
@@ -389,6 +420,9 @@ pub(super) async fn design_stage(
                 audit = checked;
             }
             if !audit.fatal {
+                if recovered {
+                    notes.push("已在本机修复画面脚本的启动错误并通过逐镜预检".into());
+                }
                 if mode == "create"
                     && let Some(note) = preview
                         .verify_shots(&mut raw, &mut audit, (source.0, source.1, prompt))
