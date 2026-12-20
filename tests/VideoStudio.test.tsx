@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 视频原文选择与编辑参数、历史作品记录及独立测试窗口。
- * [OUTPUT]: 验证默认制作模式、风格顺序、改写风格、单次重绘、来源授权、主副语言、字幕、重做与画幅。
+ * [OUTPUT]: 验证制作模式、风格卡片与重绘提示、来源授权、主副语言、字幕、重做与画幅。
  * [POS]: 保证旧作品可读，避免搜索词跨任务复用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -79,6 +79,12 @@ test("自动匹配仍是默认，前排提供不同媒介，旧预设继续可�
   for (const label of ["毛毡定格", "透明剖面", "逐格手绘", "像素漫游", "棚拍光影"]) {
     expect(labels.slice(0, 7).includes(label)).toBe(true);
   }
+  for (const label of ["立体书", "破格漫画", "第一视角", "轴测街区", "湿油彩", "黑白默剧", "风动雕塑", "图形接力"]) {
+    expect(labels.indexOf(label)).toBeGreaterThan(6);
+    const preset = VIDEO_CREATIVE_STYLES.find((s) => s.label === label)!;
+    expect(preset.id.startsWith(label + "｜")).toBe(true);
+    expect(readVideoDefaultsFromSettings({ videoCreativeStyle: preset.id }).creativeHint).toBe(preset.id);
+  }
   for (const label of ["黏土定格", "水墨长卷", "彩绘皮影"]) {
     expect(labels.indexOf(label)).toBeGreaterThan(6);
     const saved = VIDEO_CREATIVE_STYLES.find((style) => style.label === label)!.id;
@@ -94,6 +100,8 @@ test("换风格按次覆盖，旧作品和新作品保留完整提示", () => {
   const defaults = readVideoDefaultsFromSettings({ videoCreativeStyle: custom, videoProductionMode: "preview" });
   const restyle = { mode: "restyle", sourceJobId: "test-clip" } as const;
   for (const style of VIDEO_CREATIVE_STYLES) {
+    expect(style.summary.trim().length).toBeGreaterThan(0);
+    expect(style.desc.trim().length).toBeGreaterThan(0);
     const result = videoRunOptions(defaults, { ...restyle, creativeHint: style.id });
     expect(result.creativeHint).toBe(style.id);
     expect(result.productionMode).toBe("custom");

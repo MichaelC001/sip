@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的角标配色。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 恢复误填宽度的字号。单位避让相邻大数字。仅在复核过的时间窗和位置替换角标色。
+ * [OUTPUT]: 复原错置的宽度、字号和字色。同字阴影借用复原字号。单位避让数字。按时间与位置替换角标色。
  * [POS]: 同步绘制时忽略预检坐标的浮点舍入误差。录制不读取像素。跳帧保持配色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@
   const proto = window.CanvasRenderingContext2D?.prototype;
   if (!proto?.measureText || !proto.getTransform || !proto.fillText) return draw;
   const widthAsFont = /^((?:(?:italic|oblique|normal|bold|[1-9]\d{0,2}|1000)\s+)*\d+(?:\.\d+)?px)\s+(\d+(?:\.\d+)?)$/i;
+  const colorAsSize = /^(?:(?:italic|oblique|normal|bold|[1-9]\d{0,2}|1000)\s+)*(#[\da-f]{3,4}|#[\da-f]{6}(?:[\da-f]{2})?)px\s+\S/i;
   const numeric = /^[+\-−]?\d+(?:[.,]\d+)*$/;
   const unit = /^(?:个|次|人|件|台|张|条|只|份|倍|倍速|亿|万|年|月|日|天|周|小时|分钟|秒|毫秒|元|米|公里|千米|克|千克|吨|%|％|‰|°|℃|ms|fps|kg|km|[KMGT]B)$/;
 
@@ -61,19 +62,69 @@
     const fill = proto.fillText;
     const font = Object.getOwnPropertyDescriptor(proto, 'font');
     const canSet = font?.configurable && font.set && font.get;
-    let previous, limit;
+    let previous, limit, paint, swapped, deferred;
+    // 颜色落到字号位置会让画布静默沿用小字。仅在下一次填色也误传正数时交换。
+    function watchPaint(ctx, spec, hex) {
+      if (!paint) {
+        const style = Object.getOwnPropertyDescriptor(proto, 'fillStyle');
+        if (!style?.configurable || !style.set) return;
+        paint = style;
+        Object.defineProperty(proto, 'fillStyle', {...style, set(value) {
+          const pair = swapped;
+          if (pair?.ctx === this && !pair.painted) {
+            pair.painted = true;
+            if (Number.isFinite(value) && value > 0) {
+              pair.corrected = pair.spec.replace(pair.hex, String(value));
+              font.set.call(this, pair.corrected);
+              return style.set.call(this, pair.hex);
+            }
+          }
+          return style.set.call(this, value);
+        }});
+      }
+      swapped = {ctx, spec, hex};
+    }
+    // 先画阴影时只有错误的字号。只等同一帧的下一笔文字，未配对就沿用原画笔。
+    function waitForFace(ctx, args, spec) {
+      const m = ctx.getTransform();
+      const {font:original, fillStyle, textAlign, textBaseline, globalAlpha, direction} = ctx;
+      return (next, text) => {
+        const same = next?.ctx === ctx && next.spec === spec && text === args[0];
+        ctx.save();
+        try {
+          ctx.setTransform(m);
+          font.set.call(ctx, same && next.corrected || original);
+          paint.set.call(ctx, fillStyle);
+          Object.assign(ctx, {textAlign, textBaseline, globalAlpha, direction});
+          fill.apply(ctx, args);
+        } finally { ctx.restore(); }
+      };
+    }
     // 绘制函数漏掉字体参数时，末尾的最大宽度会使整条 CSS 声明失效。
     // 仅识别裸数字。带引号的数字字体名、合法小字和其余字体不动。
     if (canSet) Object.defineProperty(proto, 'font', {...font, set(value) {
-      limit = undefined;
+      limit = swapped = undefined;
+      const color = typeof value === 'string' && value.includes('#') && colorAsSize.exec(value.trim());
+      if (color) watchPaint(this, value, color[1]);
       const match = typeof value === 'string' && widthAsFont.exec(value.trim());
       if (!match) return font.set.call(this,value);
       font.set.call(this,match[1]+' sans-serif');
       if (+match[2] > 0) limit = {ctx:this, font:this.font, width:+match[2]};
     }});
     proto.fillText = function(...args) {
+      const pair = swapped?.ctx === this ? swapped : undefined;
+      swapped = undefined;
       const prior = previous;
       previous = undefined;
+      if (deferred) {
+        const release = deferred;
+        deferred = undefined;
+        release(pair, args[0]);
+      }
+      if (pair?.painted && !pair.corrected && this.setTransform && this.save && this.restore) {
+        deferred = waitForFace(this, args, pair.spec);
+        return;
+      }
       if (limit?.ctx === this && args.length === 3 && this.font === limit.font) args.push(limit.width);
       limit = undefined;
       const [value,x,y,max] = args;
@@ -96,7 +147,9 @@
     try { return draw(t); }
     finally {
       proto.fillText = fill;
+      if (paint) Object.defineProperty(proto, 'fillStyle', paint);
       if (canSet) Object.defineProperty(proto, 'font', font);
+      deferred?.();
     }
   };
 }

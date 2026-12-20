@@ -1,9 +1,11 @@
 /**
- * [INPUT]: depends on state::SipState, daily_briefing::DailyBriefingPayload, video_assets helpers, video_gen::{start_video_job, get_video_job_status}, video_prompt::VideoDirectorPlan, book_server::allowed_proxy_referer, http_client::client, sha2, chrono, serde_json, tokio
- * [OUTPUT]: exports prewarm_briefing_assets() (L1 silent local image cache with Referer-aware fetch & body image extraction), get_briefing_video_state() (variant hydration + stale fingerprint + live activeJob), start_briefing_video() (fresh creation & reuse dispatch), export_briefing_cover(), record_completed_variant(), and record_job_stopped()
- * [POS]: Dedicated orchestrator linking "今日细品" (Daily Briefing) with Sip's native video engine, SQLite KV per-date persistence, and L1/L2/L3 pre-generation
+ * [INPUT]: daily_briefing 提供当期原文。briefing_video_reuse 将放映室选择转为制片参数。
+ * [OUTPUT]: 预热原图、查询当期作品、启动或重用视频、导出封面、记录完成与取消。
+ * [POS]: 按日期存储任务与版本。新建使用日报预设，重绘沿用原片和单次选择。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+#[path = "briefing_video_reuse.rs"]
+mod reuse;
 use crate::daily_briefing::DailyBriefingPayload;
 use crate::state::SipState;
 use crate::video_gen::assets::{
@@ -734,44 +736,10 @@ pub fn start_briefing_video(state: &Arc<SipState>, payload: Value) -> Result<Val
 
     // 1. Reuse mode path (reshoot / reframe / restyle / refine)
     if let Some(reuse_mode) = payload["reuseAction"]["mode"].as_str() {
-        let source_job_id = payload["reuseAction"]["sourceJobId"]
-            .as_str()
-            .unwrap_or("")
-            .trim();
-        let aspect_ratio = payload["reuseAction"]["aspectRatio"]
-            .as_str()
-            .or_else(|| payload["aspectRatio"].as_str())
-            .unwrap_or("9:16");
-        let variant_format = payload["format"]
-            .as_str()
-            .unwrap_or(if aspect_ratio == "16:9" {
-                "fast_landscape"
-            } else {
-                "fast_vertical"
-            });
         let briefing_fp = load_briefing(state, Some(&date_str))
             .map(|b| compute_briefing_fingerprint(&b))
             .unwrap_or_default();
-        let mut job_payload = json!({
-            "contentKind": "daily_briefing",
-            "mode": reuse_mode,
-            "sourceJobId": source_job_id,
-            "aspectRatio": aspect_ratio,
-            "quality": "1080p",
-            "briefingMeta": {
-                "date": date_str,
-                "format": variant_format,
-                "briefingFingerprint": briefing_fp,
-                "singleItemId": payload["singleItemId"],
-                "selectedItemIds": payload["selectedItemIds"],
-            }
-        });
-        if let Some(idx) = payload["reuseAction"]["sceneIndex"].as_u64() {
-            job_payload["sceneIndex"] = json!(idx);
-        }
-        if let Some(inst) = payload["reuseAction"]["refineInstruction"].as_str() {
-            job_payload["refineInstruction"] = json!(inst);
-        }
+        let job_payload = reuse::job_payload(&payload, reuse_mode, &date_str, &briefing_fp)?;
         let started = start_video_job(state, job_payload)?;
         if let Some(job_id) = started["jobId"].as_str() {
             let mut rec = load_record(state, &date_str);

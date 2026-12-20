@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on nsh primitives (effect, Image, Scroll, signal, Text, Video, View), nsh/base Input, SipDialog, SipButton, SipTooltip, SipSpinner, briefingVideo store, types (DailyBriefingPayload, BriefingVideoFormat, BriefingVideoVisualStyle), Icons (zero sparkles)
- * [OUTPUT]: exports BriefingVideoSetupDialog — centered modal for configuring 今日细品 video editions (3 formats, aspect ratio, per-item material picker with L1 prewarmed thumbnail & AI-illustration override toggle, visual strategy switches, collapsible director/voice/brand-outro/L2 auto-prebuild panel) plus non-blocking live progress view with first-scene preview
- * [POS]: Creation modal launched from DailyBriefingPanel masthead or deep-read cards (zero clutter inside the magazine page)
+ * [INPUT]: briefingVideo 提供偏好和任务。BRIEFING_STYLES 提供日报默认预设。
+ * [OUTPUT]: 新建日报视频。选择画幅、素材、音色、片尾和预制设置，显示首镜与进度。
+ * [POS]: 从今日细品报头或精读卡片打开。此处的风格选择写入每日偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, Image, Scroll, signal, Text, Video, View } from "nsh";
@@ -21,7 +21,6 @@ import {
 import type {
   BriefingPrewarmedImage,
   BriefingVideoFormat,
-  BriefingVideoVisualStyle,
   DailyBriefingPayload,
 } from "../types";
 import { SIP_ACCENT } from "../utils/tokens";
@@ -36,6 +35,7 @@ import {
   Play,
   SlidersHorizontal,
 } from "./Icons";
+import { BRIEFING_STYLES } from "./BriefingVideoStyles";
 import { SipButton } from "./SipButton";
 import { SipDialog } from "./SipDialog";
 import { SipSpinner } from "./SipArt";
@@ -80,13 +80,6 @@ const ASPECT_OPTIONS: ReadonlyArray<{ id: "9:16" | "3:4" | "16:9" | "1:1"; label
   { id: "3:4", label: "3:4" },
   { id: "16:9", label: "16:9" },
   { id: "1:1", label: "1:1" },
-];
-
-const VISUAL_STYLES: ReadonlyArray<{ id: BriefingVideoVisualStyle; label: string; desc: string }> = [
-  { id: "editorial_paper", label: "暖纸杂志", desc: "Monocle 暖纸 + 霞鹜文楷" },
-  { id: "editorial_ink", label: "深墨影院", desc: "胶片微粒 + 思源宋体" },
-  { id: "modern_news", label: "现代速报", desc: "明快浅底 + 信息图动效" },
-  { id: "auto", label: "导演自由", desc: "按当期题材自动定调" },
 ];
 
 const STAGE_STEPS = [
@@ -738,7 +731,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
                   <View class="gap-1.5">
                     <Text class="text-[11px] text-muted-foreground">视觉气质</Text>
                     <View class="flex-row gap-1.5">
-                      {VISUAL_STYLES.map((st) => {
+                      {BRIEFING_STYLES.map((st) => {
                         const active = () => briefingVideoPrefs().visualStyle === st.id;
                         return (
                           <View

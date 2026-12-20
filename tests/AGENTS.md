@@ -41,12 +41,14 @@ ArticleFulltext.test.ts: 验证纯图 RSS 载荷的可见文本长度判定、�
 Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官方 `auth.ted.com/session/new` 登录入口契约。
 
 VideoSetupDialog.tsx: 独立挂载讲解视频配置弹窗。隔离模型和真实制片任务。
-VideoSetupDialog.test.tsx: 校验前排与展开风格、偏好写入和单次授权。
+VideoSetupDialog.test.tsx: 校验展开、收起与重开时的选中项。验证偏好写入和单次授权。
 VideoStudio.tsx: 窄栏挂载视频配置与作品卡。回显发往任务入口的风格和来源，隔离外部请求。
+videoStageFontCases.mjs: 在内存画布复核误填宽度和字号字色互换。仅同一标签的阴影共享复原字号。
 videoStageFixture.mjs: 用 Node 载入真实舞台脚本。模拟画布、坐标变换和像素。检查原型复原与拼图配色。
-VideoStage.test.mjs: 验证起音、跨镜速度、字体修复、数字单位避让、倒放、取景与补画。核对整句排版、双语停顿与窄屏回退。验证角标取色、跨镜过渡、百分比坐标与录制一致性。覆盖字幕遮挡、贴图灰底、读回上限、故障镜号与本镜重采样。
-VideoStudio.test.tsx: 验证自由定制、风格顺序与旧预设。重绘和改写均隔离单次偏好。覆盖原文、语言、字幕、联网、配图、发布素材、单镜重做与画幅复用。
+VideoStage.test.mjs: 验证脚本解析、起音、跨镜速度、字号字色互换、单位避让、倒放、取景与补画。核对整句排版、双语停顿与窄屏回退。验证角标取色、跨镜过渡、百分比坐标与录制一致性。覆盖字幕遮挡、贴图灰底、读回上限、故障镜号与本镜重采样。
+VideoStudio.test.tsx: 验证自由定制、预设提示与历史兼容。重绘和改写隔离单次偏好。覆盖原文、语言、字幕、联网、配图、发布素材、单镜重做与画幅复用。
 BriefingMiniPlayer.test.ts: 验证可拖拽悬浮播控条的持久化 JSON 解析、边界与标题栏安全区钳制、自由落点锚边记忆、缩放重钳制，以及早报口播段落封面与标签透传。
-BriefingVideo.test.ts: 验证今日细品视频早报偏好解析、L2 每日至多一次自动预制护栏、时长与制片阶段短文案格式化。
+BriefingStudio.tsx: 预载首访模块，供 macOS 和无头测试使用。以两版成片校验日报重绘请求和偏好。
+BriefingVideo.test.ts: 验证日报预制限制、偏好、进度文案和换风格的选择、取消与确认。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

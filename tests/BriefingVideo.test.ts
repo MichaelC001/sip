@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on expect/test from "nsh/test" and pure helpers from src/store/briefingVideo
- * [OUTPUT]: verifies briefing video preference parsing/defaults, L2 once-per-day auto-prebuild guards, duration formatting, and stage short labels
+ * [INPUT]: briefingVideo 的偏好、预制规则及 BriefingStudio 测试窗口。
+ * [OUTPUT]: 验证日报偏好、每日预制上限、进度文案和放映室风格确认。
  * [POS]: Unit and regression test suite for 今日细品 video edition orchestration
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import {
   DEFAULT_BRIEFING_VIDEO_PREFS,
   formatShortDuration,
@@ -12,6 +12,158 @@ import {
   shouldAutoPrebuildToday,
   videoStageShortLabel,
 } from "../src/store/briefingVideo";
+import { VIDEO_CREATIVE_STYLES } from "../src/utils/videoArtifacts";
+import type { StartBriefingVideoParams } from "../src/types";
+
+function request(texts: string[]): StartBriefingVideoParams {
+  const text = texts.find((t) => t.startsWith("SUBMITTED:"))!;
+  return JSON.parse(text.slice("SUBMITTED:".length));
+}
+
+test("日报换风格只展开选项，选定和取消都不提交", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("text:换风格重绘");
+  await app.press("text:换风格重绘");
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.waitFor("text:开始重绘");
+  const confirm = "id:briefing-restyle-confirm";
+  expect(app.accessibility(confirm)?.disabled).toBe(true);
+  expect(app.texts().includes(`共 ${VIDEO_CREATIVE_STYLES.length + 3} 种`)).toBe(true);
+  await app.press("text:黏土片场");
+  expect(app.accessibility(confirm)?.disabled).toBe(false);
+  expect(app.accessibility("id:briefing-restyle-黏土片场")?.selected).toBe(true);
+  const last = "id:briefing-restyle-" + VIDEO_CREATIVE_STYLES[VIDEO_CREATIVE_STYLES.length - 1]!.label;
+  await app.scroll("id:briefing-restyle-choices", 600);
+  await app.press(last);
+  expect(app.accessibility(last)?.selected).toBe(true);
+  expect(app.layout(confirm)?.clipped).toBe(false);
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.press("text:取消");
+  await app.waitFor("text:换风格重绘");
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
+
+test("日报换风格在确认时只提交选定版本和完整提示", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("text:换风格重绘");
+  await app.press("text:换风格重绘");
+  await app.press("id:briefing-restyle-暖纸杂志");
+  await app.press("id:briefing-restyle-黏土片场");
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.press("id:briefing-restyle-confirm");
+  await app.waitFor("text:RUN:1");
+  const job = request(app.texts());
+  expect(job.visualStyle).toBe(undefined);
+  expect(job.date).toBe("2026-05-10");
+  expect(job.format).toBe("full_edition");
+  expect(job.selectedItemIds).toEqual(["tide", "wind"]);
+  expect(job.reuseAction).toEqual({
+    mode: "restyle", sourceJobId: "vid-original",
+    creativeHint: VIDEO_CREATIVE_STYLES.find((s) => s.label === "黏土片场")!.id,
+  });
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
+
+test("日报换风格切换单篇或标签时丢弃草稿，单篇原有风格按次生效", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-黏土片场");
+  await app.press("text:单篇");
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  expect(app.texts().includes("请选择风格或手写提示")).toBe(true);
+  await app.press("id:briefing-restyle-现代速报");
+  await app.press("text:转发与发布");
+  await app.press("text:分镜与微调");
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  expect(app.texts().includes("请选择风格或手写提示")).toBe(true);
+  await app.press("id:briefing-restyle-深墨影院");
+  await app.press("id:briefing-restyle-confirm");
+  await app.waitFor("text:RUN:1");
+  const job = request(app.texts());
+  expect(job.visualStyle).toBe("editorial_ink");
+  expect(job.aspectRatio).toBe("3:4");
+  expect(job.singleItemId).toBe("wind");
+  expect(job.selectedItemIds).toEqual(["wind"]);
+  expect(job.reuseAction).toEqual({ mode: "restyle", sourceJobId: "vid-wind" });
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
+
+test("日报换风格可手写提示，关闭放映室后不带入上次草稿", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-edit");
+  await app.type("id:briefing-restyle-input", "不要沿用这句");
+  await app.press("id:briefing-video-studio-close");
+  await app.waitFor("id:open-edition");
+  await app.press("id:open-edition");
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-edit");
+  expect(app.accessibility("id:briefing-restyle-confirm")?.disabled).toBe(true);
+  await app.type("id:briefing-restyle-input", "  跟着潮水进入海湾  ");
+  await app.press("id:briefing-restyle-edit");
+  await app.press("id:briefing-restyle-edit");
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.press("id:briefing-restyle-confirm");
+  await app.waitFor("text:RUN:1");
+  expect(request(app.texts()).reuseAction?.creativeHint).toBe("跟着潮水进入海湾");
+});
+
+test("日报换风格在小窗口能确认新预设，已有任务时不重复提交", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(980, 720);
+  const openPanel = "id:briefing-restyle-open";
+  const comic = "id:briefing-restyle-破格漫画";
+  const confirm = "id:briefing-restyle-confirm";
+  await app.waitFor(openPanel);
+  await app.press(openPanel);
+  expect(app.layout(comic)?.clipped).toBe(false);
+  expect(app.layout(confirm)?.clipped).toBe(false);
+  await app.press(comic);
+  expect(app.texts().includes("RUN:0")).toBe(true);
+  await app.press(confirm);
+  await app.waitFor("text:RUN:1");
+  expect(request(app.texts()).reuseAction?.creativeHint)
+    .toBe(VIDEO_CREATIVE_STYLES.find((s) => s.label === "破格漫画")!.id);
+  await app.press("id:open-edition");
+  await app.waitFor(openPanel);
+  await app.press(openPanel);
+  await app.press(comic);
+  expect(app.accessibility(confirm)?.disabled).toBe(true);
+  expect(app.texts().includes("RUN:1")).toBe(true);
+});
+
+test("日报换风格拒绝空白，提交失败保留草稿并允许改选", async () => {
+  using app = await open("./BriefingStudio.tsx", { locale: "zh-CN" });
+  await app.setViewport(1100, 820);
+  await app.waitFor("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-open");
+  await app.press("id:briefing-restyle-edit");
+  const input = "id:briefing-restyle-input";
+  const confirm = "id:briefing-restyle-confirm";
+  await app.type(input, "   ");
+  expect(app.accessibility(confirm)?.disabled).toBe(true);
+  await app.type(input, "模拟离线");
+  await app.press(confirm);
+  await app.waitFor("text:RUN:1");
+  await app.waitUntil(() => app.accessibility(confirm)?.disabled === false);
+  expect(request(app.texts()).reuseAction?.creativeHint).toBe("模拟离线");
+  await app.type(input, "后重试");
+  await app.press(confirm);
+  await app.waitFor("text:RUN:2");
+  expect(request(app.texts()).reuseAction?.creativeHint).toBe("模拟离线后重试");
+  expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
+});
 
 test("parseBriefingVideoPrefs handles null, invalid JSON, and partial overrides", () => {
   expect(parseBriefingVideoPrefs(null)).toEqual(DEFAULT_BRIEFING_VIDEO_PREFS);

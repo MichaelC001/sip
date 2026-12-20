@@ -1,6 +1,6 @@
 /**
  * [INPUT]: none (pure TypeScript video artifact serialization, intent detection, and config defaults)
- * [OUTPUT]: 提供自由定制、可编辑的风格提示、偏好持久化补丁与单次授权。重绘可单独选择风格，保留原始配置。
+ * [OUTPUT]: 统一风格全文、名称、卡片短句与选用说明。保存偏好与单次授权。重绘保留原始配置。
  * [POS]: Shared frontend contract for conversational AI explainer videos across ArticleReader, MediaCompanionPanel, BookReaderInspector, AiArtifactCard, SettingsVideoGenCard, VideoGenPopover, and VideoGenSetupDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -134,122 +134,194 @@ export const VIDEO_DURATION_PRESETS: ReadonlyArray<{
 export const VIDEO_CREATIVE_STYLES: ReadonlyArray<{
   id: string;
   label: string;
+  summary: string;
   desc: string;
 }> = [
-  { id: "auto", label: "自动匹配", desc: "交给模型从原文里找画面，自由选择表现手法。" },
+  { id: "auto", label: "自动匹配", summary: "按原文自动选风格", desc: "交给模型从原文里找画面，自由选择表现手法。" },
   {
     id: "黏土片场｜把摄影机放到黏土主角眼睛的高度，想象自己真的站在故事里。开场从一件正在用力做事的实物旁边拍，让它大到超出画面。用有厚度的前景掠过镜头，侧后方擦亮指纹和手捏的接缝，暖色主光、冷色暗部、牢固的接触阴影。沿原文里一次尝试跟拍，遇到阻力时重量压进材料，等它留下痕迹才把视线交给下一件东西。让多个句子共用一座有纵深的布景。关键时刻出人意料地退远或换角度，才看清主角一直置身什么环境。多数时候让动作铺满镜头，短数字可留在故事中的实物上，给读数足够时间。",
     label: "黏土片场",
+    summary: "贴近主角 · 场景联动",
     desc: "与主角一般高，穿过布景，跟住动作。",
   },
   {
     id: "透明剖面｜拍一件能从外部进入内部的实体。先用不透明外壳交代外形和尺度，沿事件发生的位置切开一小段，让有厚度的透明材质露出切边高光和内部投影。让深处的关键对象保持实色和清晰轮廓，沿着它的运动逐步揭开遮挡。需要比较时，将同一位置的层片沿一根轴拉开再装回，保留彼此对应关系。光线和观察方向保持连贯，最后回到外部看结果。用材质和遮挡引导视线，少用界面线框。",
     label: "透明剖面",
+    summary: "打开外壳 · 观察内层",
     desc: "打开外壳，追踪藏在里面的变化，再看整体。",
   },
   {
     id: "毛毡定格｜用针毡羊毛搭起一处真实可触的微缩空间。选原文里能贯穿全片的东西，给它有分量的体积、细小毛边和能辨认的轮廓。近拍时用低侧光照出绒毛和压实的接缝，远看仍是一整块清楚的颜色。把一次关键变化拍成线头被牵动、纤维绷紧、散开或重新毡合的连续动作。保留动作造成的痕迹。逐格调整物件的姿态，视线沿纤维去到下一处，让远景交代它对周围的影响。",
     label: "毛毡定格",
+    summary: "纤维成形 · 牵线聚散",
     desc: "让绒线抽离、打结、聚成形，拍出变化的来路。",
   },
   {
     id: "逐格手绘｜画一部原创的赛璐璐短片。先把文章里的一次矛盾演成小小的无声戏，让一个有个性、有目标的主体经历尝试、误判或发现。动作有蓄势、出力、停顿和余势，角色神情或物体轮廓在关键姿势上就能让人读懂发生了什么。用干净手绘轮廓、平涂色块和清楚的两档阴影，把表演放进有纵深的手绘背景。大胆使用近到越出画框的特写和包含环境的远景。动作过门时接到新的角度，沿用先前的方向和光线。事实和读数保持准确，让动作承担叙事。",
     label: "逐格手绘",
+    summary: "手绘表情 · 姿势变化",
     desc: "让轮廓、表情和动作的余势讲完一段小故事。",
   },
   {
     id: "像素漫游｜把原文变成一片能亲自走进去的原创像素世界。挑一个有独特剪影和动作习惯的小角色，让观众跟随它的一次尝试，走、跑、碰撞、遇阻，再发现解决办法或代价。用少数明快颜色和有明暗的像素块塑造体积。近景遮挡，远处缓慢移动。机位跟随角色的行动，在它前方留出空间，等它通过关口再揭示新的环境。给重要物体清楚的姿态变化和落地回弹。数字靠近改变的对象，用高分辨率正常字体。让关卡本身解释原因，避免菜单、血条、积分榜和逐屏标题。",
     label: "像素漫游",
+    summary: "横向跟拍 · 像素场景",
     desc: "跟着一个小角色穿过连成一片的像素世界。",
   },
   {
     id: "棚拍光影｜像拍一支克制的静物短片。用一组有辨识度的日常物件承载故事，放进有纵深和接触阴影的真实空间。让一束受遮光板控制的侧光扫过物件边缘，借反射、投影或透射揭开肉眼原先看不清的关系。物体移动或转动时，亮斑和影子必须随表面和光源一起变化。让明暗有层次，暗部仍可辨形。动作到关键处才切换远近或焦点，留下一个清楚的结果。让物件占满镜头，少量文字留在安静处。",
     label: "棚拍光影",
+    summary: "静物表演 · 明暗揭示",
     desc: "让光掠过表面，用投影、反射和轮廓揭开线索。",
+  },
+  {
+    id: "立体书｜拍一部会动的立体书。机位放在纸面上，远处一排薄薄的纸边随着书页打开站成有纵深的实景，纸景一直伸出画框。让主角钻过一处会动的纸机关，拉动连杆，挡住天光，改变后面的故事。跟到背面，看清插舌、折痕和相互咬合的机关，再从一处镂空探出去。用不同景别看同一件事。读数印在停稳的物体上，文字留给需要比较的区别。避免正对摊开的书作左右分栏，直到片尾才拉远让人发现世界藏在书里。",
+    label: "立体书",
+    summary: "折页立起 · 机关展开",
+    desc: "牵动纸舌，折起一座能运转的纸上世界。",
+  },
+  {
+    id: "破格漫画｜拍一部会动的彩色漫画。用浓黑的笔锋、套色网点、大块明暗和紧张的斜线构图画出具体人物或物件。先用占满画面的一个姿势抓住目光。让主角发力前压低重心，动作最紧时把瞬间切成几道窄格，各格画同一动作的不同阶段或视角。到转折，让一件东西真的撞破格线，带着惯性闯进下一场全幅画面，让观众看见它造成的后果。跨格保留运动方向，偶尔停在表现力最强的一笔。字少而准，数字跟着当下的对象，读完再切。",
+    label: "破格漫画",
+    summary: "动作分格 · 冲出画框",
+    desc: "让动作冲破画格，让格子的大小决定节奏。",
+  },
+  {
+    id: "第一视角｜像把小摄影机装在一件即将经历变化的东西上。挑文章最有戏的一段路，从一个逼近的障碍开场。摄影机亲自穿过一个几乎擦到镜头的窄口，转身，抵达另一处开阔空间。想好脚下的材质、沿途标志和擦身而过的同伴，靠近时它们真的变大、越出画框，远处随视线改变方向。追求身体的惯性、刹住时的晃动与安静。直接看世界，去掉座舱边框、操作台和悬浮信息窗。关键时刻跳出主观镜头，让观众认出刚才的自己。画面读数只在动作停稳时出现。",
+    label: "第一视角",
+    summary: "亲历现场 · 转身发现",
+    desc: "借主角的眼睛前行，亲自遇到转折和阻力。",
+  },
+  {
+    id: "轴测街区｜设计一座密密生长到画面四边以外的轴测城市。让一位小居民带路，镜头贴着它经过的街角追到屋顶、楼道和地下，沿相同的三组平行轴保持方向。上方屋顶被一只吊钩提起，观众才发现这些人如何分工、哪里挤了起来。车轮碾过、窗户打开、同伴接手，远处稍迟才连锁响应。让一个重要的路口先后以局部特写和俯瞰全城的全景出现。观众可以从零件追到全局。读数落在建筑物外墙或地面，留够停稳时间，画外不设专门的标题区。",
+    label: "轴测街区",
+    summary: "沿街交接 · 屋顶揭开",
+    desc: "俯看同一座街区，沿街追到变化发生的地方。",
+  },
+  {
+    id: "湿油彩｜在透光玻璃上用湿油彩逐帧作画。选一位轮廓鲜明的主角，让观众先看见它用力。大块亮色与冷暗面撑起整个环境，刷痕顺着形体弯曲。转折时让一笔厚色挤走旧颜色，留下一道透光的刮痕。这笔颜色在下一场长成观众能指认的新物体。湿色推移带着故事走，关键处让轮廓停稳。用少量可复用的笔触表现肌理，把细节集中在动作发生处。读数清楚，少放牌子。",
+    label: "湿油彩",
+    summary: "推开湿色 · 留下笔迹",
+    desc: "用上一幕的颜料推开下一幕，留住动作的痕迹。",
+  },
+  {
+    id: "黑白默剧｜拍一段原创黑白默片的追逐喜剧。主角亲自闯入文章描写的机制，第一镜已经在狼狈地追、躲或搬东西。让它真的穿过画面，闯入下一个空间，抓住一端却被另外一端拖走。跟拍脚步和身体的重心，再切一个出乎意料的全景，让观众比主角早半拍看见即将发生的事。用银灰逆光、黑色剪影和长影子讲清力量的方向。数据可以随道具停住，数字出现时仍能看清角色的反应。舞台全部留给事件，去掉演示屏、讲解员和固定的黑板。让一个小动作引发最后的笑点。",
+    label: "黑白默剧",
+    summary: "黑白喜剧 · 道具出错",
+    desc: "跟着笨拙的主角试错，用道具和停顿揭开原因。",
+  },
+  {
+    id: "风动雕塑｜在一间有阳光的高挑展厅里，用一件会呼吸的活动雕塑讲原文。让一片有鲜明轮廓的彩色薄金属从镜前掠过，顺着它的钢丝看到一个支点、一根悬臂和另一端垂下的小世界。吊线绷紧，接头连着。每片零件的形状由文章里的具体事物决定。给它一阵风，让近处的部件先转过来，远处落后一拍，影子在墙上合成新的形象。让冲突、阻力、平衡和转折发生在同一件实物上。用动作解释关系，别把文字挂上天平。只把可验证的数字留在对象附近，别虚构配重比例。",
+    label: "风动雕塑",
+    summary: "悬臂摇摆 · 找回平衡",
+    desc: "轻碰悬臂，看一处变化怎样传到另一端。",
+  },
+  {
+    id: "图形接力｜让一次具体的动作走遍整部片。用原文的物件做原创几何动画，挑一件带有独特缺口、印记或形状的主角。它划过画面，沿运动方向切进另一处，变成另一件有相同轮廓的实物。前一拍的力还在，后一件东西立刻被改变。换一换镜头的远近，让一个小小的局部突然充满画框，下一拍显露它在另一处的用途。让观众看出事物间的联系，留出一刻安静来理解差别。整块专色、强剪影和大胆留白就够了。数字落在运动中的对象旁，在需要看的时刻停稳。避开重复的标题栏和图表页。",
+    label: "图形接力",
+    summary: "形状相接 · 动作延续",
+    desc: "让形状和动作跨镜头接上，在切换时发现联系。",
   },
   {
     id: "黏土定格｜把原文里的对象做成有手作痕迹的哑光黏土实物，近距离拍摄同一座微缩片场。侧向柔光擦过指纹、圆钝边缘与贴地投影。用几种大胆配色分清角色。主角受力时压扁、鼓起、分裂或留下凹痕，让变化的原因看得见。姿势可以每秒更新十二次，镜头和字幕仍流畅。用物体变形衔接下一场，让结论在动作完成处读清。",
     label: "黏土定格",
+    summary: "手作微缩 · 桌面小戏",
     desc: "捏、压、拉、拆，把抽象变化拍成有重量的桌面小戏。",
   },
   {
     id: "微缩机关｜像拍一座真正能运转的桌面机械装置。把原文最关键的一段因果做成看得见的传动，给输入、约束和结果各找合适的实物。用拉丝金属、染色木料、磨损的边缘和投影交代大小。跟着力或物件走，先看接触，再看延迟、阻滞与释放，动作遵守接触和重力。改变一个条件，让观众能对照前后结果。镜头可贴近接触点，再退到全景看它怎样影响整座装置。只保留真正参与传动的部件。",
     label: "微缩机关",
+    summary: "部件传动 · 接力因果",
     desc: "跟着一次传动，看哪里受阻、哪里改变了结果。",
   },
   {
     id: "流场追踪｜把原文中的一个过程化成占满画面的流场示意。先认出一条与众不同的示踪线，贴着它穿过收窄、分岔或汇流处，再拉远看到整体结构，最后找回它。深色空间里用细密而有方向的短尾迹塑形，近疏远密，亮点只给关键对象。粒子必须沿有意义的路径运动，离开数据的部分标示为示意。只用原文支持的比例和单位，数字在变化处短暂停稳，别把背景做成仪表盘。",
     label: "流场追踪",
+    summary: "深空示踪 · 系统流向",
     desc: "从一条可追踪的路径拉远，看到分流、汇聚和整个系统。",
   },
   {
     id: "微距穿行｜把镜头缩到原文中一件具体事物的尺度，置身事件内部。微距开场，轮廓越过画框，侧光掠过有厚度的表面。找一处缝隙、边缘或交接点，跟着动作穿进去，近物从镜头前掠过，远处仍有空间。让几句讲解发生在同一个立体场景里。到关键比较，始终看得见刚才的主角，后撤或绕行才发现它和周围的数量、距离或层次关系。把数字与条件短暂标在真实变化处，留下整幅画面给事件，避开左右分栏、仪表盘和横移展板。",
     label: "微距穿行",
+    summary: "细节潜入 · 远景揭示",
     desc: "从一个细节内部出发，退到远景才看清它在整个系统中的位置。",
   },
   {
     id: "背光沙画｜把故事放在一张下方透光的玻璃上。细沙铺厚变黑，薄处透出暖光，指腹扫过的沟槽留着微粒和积沙的边。让一处轮廓经推、抹、添、漏长成下一处，原来的痕迹仍能认出。选一个物件作为记忆，反复找到它，结尾让人看出什么消失了、什么留下来。关键时刻用被擦开的空白说话。少用浮字和边框，局部沙粒随力移动，别让满屏噪点替代表演。",
     label: "背光沙画",
+    summary: "推沙成形 · 擦亮留痕",
     desc: "推沙成形、擦亮留痕，适合讲历史、地貌和记忆。",
   },
   {
     id: "水墨长卷｜在同一幅宣纸手卷里移步换景。挑一个出自原文的具体事物，用有起收、干湿和飞白的笔势画活它。跟着一笔的去向穿过几句旁白，近看墨边洇开，退远才看清它构成了什么。让前景遮挡或留白带出下一处景物。淡墨分远近，焦墨交代轮廓，只给关键变化一笔朱色。重要数字随事件落在画中干净处，保留比较条件，避免固定左右分栏。",
     label: "水墨长卷",
+    summary: "宣纸移步 · 留白朱砂",
     desc: "跟着一笔墨走，浓淡、飞白和留白交代空间与时间。",
   },
   {
     id: "彩绘皮影｜把原文里的角色或力量化成有辨识度的原创镂空彩皮剪影。暖灯照亮绢幕，透色的薄皮叠合变深，铆接关节依次牵动。把一个抽象关系演成推拉、阻挡、交接或让路的动作，给反应留一拍。借近处影子放大遮幕完成换景，转到下一幕仍能认出主角。正文数字放在幕面明净处，装饰纹样不能代替表演。",
     label: "彩绘皮影",
+    summary: "镂空剪影 · 灯影因果",
     desc: "借彩皮、灯影和关节动作演出冲突与因果。",
   },
   {
     id: "Douyin/TikTok Viral Explainer: 0-2.5s pattern-interrupt Cold Open, high-contrast 3-color kinetic captions (white + canary-yellow highlightPhrase + black rounded stroke), Smiley Sans display, 9:16 golden safe-zone, 2.5s micro-cut cadence, punch/crashZoom camera, finish=viral, font=condensed",
     label: "抖音/TikTok 爆款",
+    summary: "强钩子 · 三色高亮字",
     desc: "黄金 3 秒反常识钩子、三色高亮粗字与伪多机位急推卡点",
   },
   {
     id: "王牌综艺感大后期（Variety Show）: bold bouncy 花字 captions with thick rounded black outline and canary-yellow keyword pops, playful tilted reaction OS sticker design.badge (e.g. 反直觉!/真相了), pseudo multi-cam punch-in jump-cuts, boing/ding/shutter comedic SFX timing, finish=variety, font=condensed, camera=punch",
     label: "王牌综艺感",
+    summary: "弹跳花字 · 吐槽贴纸",
     desc: "厚描边弹跳花字、OS 吐槽贴纸、伪多机位跳切与踩点音效",
   },
   {
     id: "BBC Horizon & Planet Earth grammar: Macro probe lens to 70mm IMAX scale shift, Chiaroscuro rim lighting, physical metaphor for invisible mechanisms, measured authoritative cadence, graphic match-cuts, finish=imax",
     label: "BBC 科学奇观",
+    summary: "物理隐喻 · 宏观尺度",
     desc: "微观探针到宏大尺度切换，用物理隐喻视觉化无形机制",
   },
   {
     id: "Higgsfield DoP Cinema Stack: 35mm Kodak Vision3 500T halation & fine silver grain, 2x Vintage Anamorphic streak flare, f/1.4 shallow isolation, Dolly-In & Crash-Zoom speed-ramp emphasis, moody low-key negative fill, finish=anamorphic",
     label: "Higgsfield 电影感",
+    summary: "35mm 胶片 · 推轨急推",
     desc: "35mm 胶片卤化、变形宽银幕光斑与推轨急推张力",
   },
   {
     id: "Apple Keynote & Industrial Film: Macro tactile studio lighting on obsidian ground, razor-sharp specular rim, Robot-Arm precision speed-ramp, Hero metric counter reveal, Swiss minimal typography, finish=imax",
     label: "Apple 极致广告",
+    summary: "工业微距 · 极简数字",
     desc: "工业微距光影、机械臂精准变速与高对比核心数据揭示",
   },
   {
     id: "BBC Adam Curtis Archival Montage: Kuleshov associative juxtaposition, documentary stills & B-roll footage, stark monospace/editorial kinetic slates, deadpan systemic thesis reveal, hypnotic pulse, finish=film35",
     label: "BBC 档案蒙太奇",
+    summary: "档案拼贴 · 冷峻字卡",
     desc: "库里肖夫档案拼贴、冷峻字卡与抽丝剥茧的系统真相",
   },
   {
     id: "Vox & NYT Visual Investigation: Warm tactile newsprint paper grain, spatial mechanism breakdown, voice-synced kinetic trend/bar charts, spotlight document callouts, crisp micro-editing, finish=paper, font=wenkai",
     label: "Vox 调查图解",
+    summary: "暖纸画报 · 动态图表",
     desc: "暖纸调查画报、声画咬合动态图表与聚光灯标注",
   },
   {
     id: "Denis Villeneuve & Nolan Brutalist Scale: 70mm Grand Format deep space, monolithic architectural geometry, desert-amber & slate-cyan color script, inexorable slow Dolly-In & Dolly-Zoom, sub-bass tension, finish=imax",
     label: "维伦纽瓦史诗",
+    summary: "巨物空间 · 史诗慢推",
     desc: "70mm 巨物空间构图、极简几何张力与史诗慢推",
   },
   {
     id: "Wes Anderson Symmetrical Tableau: Dead-center orthographic symmetry, flat stage planes, whip-pan lateral cuts, pastel-ochre & crimson color script, serif chapter slates, camera=whipPan, finish=paper, font=serif",
     label: "韦斯安德森对称",
+    summary: "中心对称 · 复古撞色",
     desc: "绝对中心对称、平面舞台景深、横摇急切与复古撞色",
   },
   {
     id: "Risograph Double-Ink Print: Warm cotton paper, expressive stick-figure acting, indigo & vermilion overprint, generous negative space, shape-match cuts, finish=paper, font=wenkai",
     label: "纸上孔版火柴人",
+    summary: "双色套印 · 火柴人戏",
     desc: "双色孔版套印、灵动火柴人表演与留白形状接剪",
   },
 ];

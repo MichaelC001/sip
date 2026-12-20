@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh primitives (effect, Scroll, signal, Text, Video, View), nsh/base Input, SipDialog, SipButton, SipTooltip, SipSpinner, Icons (zero sparkles), videoArtifacts 的有序风格预设与偏好函数, and ChatVideoJobState
- * [OUTPUT]: exports VideoGenSetupDialog — centered modal modeled after BriefingVideoSetupDialog for configuring explainer videos (preset style gallery + freeform custom style prompt, aspect ratio, duration, production mode, optional per-run topic focus, collapsible language/subtitle/audio/quality/research/source-image drawer) with persistent preferences and live non-blocking progress view
+ * [INPUT]: depends on nsh primitives (effect, Scroll, signal, Text, Video, View), nsh/base Input, SipDialog, SipButton, SipTooltip, SipSpinner, Icons (zero sparkles), videoArtifacts 的预设短句、完整风格提示和偏好函数, and ChatVideoJobState
+ * [OUTPUT]: exports VideoGenSetupDialog — centered modal modeled after BriefingVideoSetupDialog for configuring explainer videos (收起时保留已选预设和手写提示入口, aspect ratio, duration, production mode, optional per-run topic focus, collapsible language/subtitle/audio/quality/research/source-image drawer) with persistent preferences and live non-blocking progress view
  * [POS]: Shared creation modal mounted in ArticleReader, MediaCompanionPanel, and BookReaderInspector when clicking「生成讲解视频」or opening video setup (direct composer /视频 input bypasses it)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -81,33 +81,6 @@ const STAGE_STEPS = [
   { key: "review", label: "质检交付", threshold: 0.92 },
 ] as const;
 
-const SHORT_STYLE_SUB: Record<string, string> = {
-  "自动匹配": "按原文自动选风格",
-  "Vox 调查图解": "暖纸画报 · 动态图表",
-  "BBC 科学奇观": "物理隐喻 · 宏观尺度",
-  "水墨长卷": "宣纸移步 · 留白朱砂",
-  "黏土片场": "贴近主角 · 场景联动",
-  "毛毡定格": "纤维成形 · 牵线聚散",
-  "透明剖面": "打开外壳 · 观察内层",
-  "棚拍光影": "静物表演 · 明暗揭示",
-  "逐格手绘": "手绘表情 · 姿势变化",
-  "像素漫游": "横向跟拍 · 像素场景",
-  "微缩机关": "部件传动 · 接力因果",
-  "背光沙画": "推沙成形 · 擦亮留痕",
-  "黏土定格": "手作微缩 · 桌面小戏",
-  "抖音/TikTok 爆款": "强钩子 · 三色高亮字",
-  "Apple 极致广告": "工业微距 · 极简数字",
-  "流场追踪": "深空示踪 · 系统流向",
-  "微距穿行": "细节潜入 · 远景揭示",
-  "彩绘皮影": "镂空剪影 · 灯影因果",
-  "王牌综艺感": "弹跳花字 · 吐槽贴纸",
-  "Higgsfield 电影感": "35mm 胶片 · 推轨急推",
-  "BBC 档案蒙太奇": "档案拼贴 · 冷峻字卡",
-  "维伦纽瓦史诗": "巨物空间 · 史诗慢推",
-  "韦斯安德森对称": "中心对称 · 复古撞色",
-  "纸上孔版火柴人": "双色套印 · 火柴人戏",
-};
-
 function chunkRows<T>(items: readonly T[], cols: number): Array<Array<T | null>> {
   const rows: Array<Array<T | null>> = [];
   for (let i = 0; i < items.length; i += cols) {
@@ -156,7 +129,7 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
     const isPreset = isPresetVideoStyle(hint);
     customStyleMode.set(!isPreset);
     customStyleDraft.set(!isPreset ? hint : "");
-    showAllStyles.set(SECONDARY_STYLES.some((s) => s.id === hint));
+    showAllStyles.set(false);
     topicDraft.set(props.initialTopicPrompt?.()?.trim() ?? "");
     advancedOpen.set(false);
     researchMode.set("off");
@@ -243,16 +216,20 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
     ].join(" · ");
   };
 
-  function renderPresetCard(style: (typeof VIDEO_CREATIVE_STYLES)[number]) {
-    const active = () =>
-      !customStyleMode() && (props.options().creativeHint.trim() || "auto") === style.id;
-    const sub = SHORT_STYLE_SUB[style.label] ?? style.desc;
+  function renderPresetCard(slot: (typeof VIDEO_CREATIVE_STYLES)[number]) {
+    // 收起时让已选的扩展预设占据末格。展开后恢复原顺序，避免重复。
+    const style = () => {
+      if (slot !== PRIMARY_STYLES[PRIMARY_STYLES.length - 1] || showAllStyles()) return slot;
+      const chosen = activePreset();
+      return chosen && SECONDARY_STYLES.includes(chosen) ? chosen : slot;
+    };
+    const active = () => activePreset() === style();
     return (
       <View
         role="button"
-        testID={`video-setup-style-${style.label}`}
-        tooltip={<SipTooltip label={style.desc} />}
-        onPress={() => selectPresetStyle(style.id)}
+        testID={`video-setup-style-${style().label}`}
+        tooltip={<SipTooltip label={style().desc} />}
+        onPress={() => selectPresetStyle(style().id)}
         style={{ cursor: "pointer" }}
         class={
           active()
@@ -261,9 +238,9 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
         }
       >
         <Text class="text-[11.5px] font-semibold text-foreground line-clamp-1">
-          {style.label}
+          {style().label}
         </Text>
-        <Text class="text-[10px] text-muted-foreground line-clamp-1">{sub}</Text>
+        <Text class="text-[10px] text-muted-foreground line-clamp-1">{style().summary}</Text>
       </View>
     );
   }

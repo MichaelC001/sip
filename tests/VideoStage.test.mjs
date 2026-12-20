@@ -1,13 +1,34 @@
 /**
- * [INPUT]: videoStageFixture 提供画布。Node 验证实测起音、数字的单位避让与补画。
- * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验转场角标配色、字体、字距、取景、长译文合排、双语停顿切换、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
+ * [INPUT]: videoStageFixture 提供画布。videoStageFontCases 注册错参复原用例。
+ * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动语法错误、字号与字色互换、转场角标配色、字距、取景、长译文合排、双语停顿切换、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
  * [POS]: 用内存节点校验台词和绘制顺序。WebKit 负责最终排版。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import './videoStageFontCases.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runtime, typeStage, auditCaption } from './videoStageFixture.mjs'
 import { runInNewContext } from 'node:vm'
+
+test("时间轴未载入时区分语法错误和浏览器对象遮蔽，不重放脚本", () => {
+  const window = {__sipStageMissingSeek:true, __sipVideoSeek() {}}
+  const scripts = [
+    {src:'external.js',textContent:'!!!'},
+    {id:'sip-stage-primitives',textContent:'!!!'},
+    {type:'application/json',textContent:'{"sample": 3}'},
+    {type:'module',textContent:'export const data = 1;'},
+    {textContent:'window.executed = true'}
+  ]
+  const audit = runInNewContext(runtime('video_stage_audit.js'), {window, document:{scripts}})
+  const inspect = () => JSON.parse(audit({times:[0], width:1920, height:1080, safe:0}))
+  assert.match(inspect().issues[0], /缺少时间轴函数/)
+  scripts.push({textContent:"'use strict'; const x = 03; function document() {} document.createElement('canvas')"})
+  const failure = inspect()
+  assert.equal(failure.fatal, true)
+  assert.match(failure.issues[0], /SyntaxError/)
+  assert.match(failure.issues[1], /document.*遮蔽/)
+  assert.equal(window.executed, undefined)
+})
 
 function motion(cues) {
   return runInNewContext(runtime('video_stage_clock.js'))(cues)
@@ -16,27 +37,6 @@ function motion(cues) {
 function clock(cues) {
   return motion(cues).shot
 }
-
-test('恢复误填最大宽度的字号，保留合法小字、引号字体名和显式宽度', () => {
-  const {Canvas,wrap,ctx} = typeStage()
-  const initial = Object.getOwnPropertyDescriptor(Canvas.prototype,'font')
-  wrap(() => {
-    ctx.font = '750 88px 815'
-    assert.equal(ctx.font,'750 88px sans-serif')
-    ctx.fillText('哪里更快？',100,434)
-    ctx.fillText('下一行',100,566)
-    ctx.font = 'bold 42px 560'
-    ctx.fillText('总计',10,50,320)
-    for (const font of ['9px sans-serif','88px "815"','italic 600 18px A, serif']) {
-      ctx.font=font
-      assert.equal(ctx.font,font)
-    }
-  })(1)
-  assert.deepEqual(ctx.calls,[['哪里更快？',100,434,815],['下一行',100,566],['总计',10,50,320]])
-  assert.deepEqual(Object.getOwnPropertyDescriptor(Canvas.prototype,'font'),initial)
-  assert.throws(()=>wrap(()=>{throw Error('异常')})(2),/异常/)
-  assert.deepEqual(Object.getOwnPropertyDescriptor(Canvas.prototype,'font'),initial)
-})
 
 test('画布只移动遮住数字的小单位，保留数字与实测压缩宽度', () => {
   const {Canvas,wrap,ctx} = typeStage()

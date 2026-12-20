@@ -25,6 +25,8 @@ src/system_fonts.rs: 使用 `cosmic_text::fontdb` 扫描本机已安装字体，
 src/http_client.rs: 5 秒 TTL 动态系统代理感知 HTTP 客户端中心（对接 `subcast_core::net::effective_proxy`，`socks5`→`socks5h` 远端 DNS、`NoProxy` 与失效缓存刷新），供 RSS、社交、WebDAV、书籍刮削与卡片绘制共用。
 src/shadow_rpc.rs: 暴露 `/media/shadow/{status,start,level,clear,hear,stop,open-mic-settings}` 接口，桥接 `subcast_core::shadow` 本地与云端（DeepSeek/豆包/OpenAI）跟读打分。
 src/macos_pdf.m: macOS Objective-C 离屏 `WKWebView` + `NSPrintOperation` A4 PDF 渲染桥接（禁用脚本、44pt 页边距、主队列安全释放与 30s 超时保护）。
+src/briefing_video.rs: 预热日报素材。按日期启动制片、查询版本和导出封面。将复用请求交给 briefing_video_reuse。
+src/briefing_video_reuse.rs: 重绘、重做与换画幅保留原片身份。重绘校验单次风格并转交制片管线。
 src/video_gen.rs: `/ai/video-{start,status,cancel,export,reveal}` 的任务入口。按编号返回进度、预览和成片路径。
 src/video_pipeline.rs: `run_video_pipeline` 为分镜与舞台传入同一创意偏好。记录阶段耗时，验收后写入成片记录。
 src/video_output.rs: 统一录制、验收和交付。按出错时刻补画一镜。局部修复失败才改用内置舞台。
@@ -52,14 +54,14 @@ src/video_captions.rs: 按起音配对完整语句与分句停顿。旧稿按唯
 src/video_stage_runtime.rs: 在作者脚本前注入 `SipStage` 轨迹与图表。只给可见字幕预留空间。转义角标配色和图片数据。补画层记录镜号。
 src/video_stage_seek.js: 只在录制出错时试绘同镜前后时刻。两侧都成功才在一帧内重采样。
 src/video_stage_media.js: 对要求全图的本地图片校正取景和推近边界。其他镜头恢复原样。
-src/video_stage_text.js: 本帧修正误填的裸数字宽度。单位按字形共同高度避让斜切数字。拼图和录制按时间窗、位置和原色匹配角标。坐标容许浮点舍入误差。绘制后立即恢复字色。
+src/video_stage_text.js: 复原误填的宽度和成对写反的字号与字色。同帧相邻同字阴影共用复原字号。单位按字形共同高度避让斜切数字。拼图和录制按时间窗、位置和原色匹配角标。绘制结束后还原画布原型。
 src/video_stage_clock.js: `shot` 定位当前镜。 `time` 查询任一镜原词起音。 `track` 用保形三次插值维持跨镜速度。
 src/video_storyboard.js: 用分镜和本地插图补画指定镜头。其余镜头保持原时间轴。无可用舞台时绘制全片。
 src/video_caption_hud.js: 自由舞台逐帧绘制字幕和进度。未配对的长单句先试排整句。超限时按两种语言共有的唯一停顿和实测起音试排。译文超过两行或合排超高时保留原分段。字体加载后重测。译文退场时保留主字幕基线。
-src/video_stage_audit.js: 预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。三帧确认顶角小字对比度不足后，借用同位置的清晰字色。若角标跨镜延续，用剩余采样复核转场。每次预检最多读 12 次贴图和 64 次局部底色。
+src/video_stage_audit.js: 时间轴未载入时只解析内联脚本。区分语法错误和浏览器名称遮蔽。预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。三帧确认顶角小字对比度不足后，借用同位置的清晰字色。若角标跨镜延续，用剩余采样复核转场。每次预检最多读 12 次贴图和 64 次局部底色。
 src/video_webkit.rs: 多窗口录制与 FFmpeg 封装。Canvas 单窗口绘制。按实际写入帧统计重采样。传回脚本故障时刻。
 src/video_frame_pipe.rs: 后台按序写入 FFmpeg。跨窗口逐字节比对首尾帧与整秒帧。核对总帧数。
-src/macos_video_render.m: WKWebView 等待换镜图片解码。回传实际故障帧号。后台提交 RGBA 帧与重采样标记。
+src/macos_video_render.m: WKWebView 等待换镜图片解码。按进帧判断停滞，逐帧限制重载次数。编码排队时保留窗口。后台提交 RGBA 帧与重采样标记。
 src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰值。`deliver` 将单片 DESIGN.md、script.md、封面、字幕、旁白、分镜、来源、文案和检查结果写入 `kit/`。
 src/pdf_export.rs: 暴露 `/export/pdf` 串行化生成 A4 PDF 与 `/export/annotated-pdf` 保存无损增量带批注 PDF 至下载文件夹。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。

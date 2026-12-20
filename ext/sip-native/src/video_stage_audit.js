@@ -1,6 +1,6 @@
 /**
  * [INPUT]: WebKit 提供画布字形、离屏贴图和实际字幕位置。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 返回文字、失败采样和布局问题。复核字幕遮挡和纹理灰底。三次采样确认角标配色。相邻镜头使用同一角标时复查转场。
+ * [OUTPUT]: 报告脚本解析错误、同名遮蔽、文字与布局问题。复核字幕遮挡和纹理灰底。三次采样确认角标配色。相邻镜头使用同一角标时复查转场。
  * [POS]: 只在独立预检窗口读取底色。角标只借用同一位置在其他镜头中清晰可读的字色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,27 @@
   const result = () => JSON.stringify({ fatal, issues: issues.slice(0, 8), failed, labels, inks });
   if (window.__sipStageMissingSeek || typeof window.__sipVideoSeek !== "function") {
     fatal = true;
-    issues.push("缺少时间轴函数 window.__sipVideoSeek(t)");
+    // 本地 WebKit 把脚本错误隐藏为 Script error。仅解析作者的内联脚本，不调用函数。
+    for (const script of globalThis.document?.scripts ?? []) {
+      if (script.src || script.id?.startsWith("sip-") ||
+          (script.type && !/^(text|application)\/(java|ecma)script$/i.test(script.type))) continue;
+      const code = script.textContent ?? "";
+      try {
+        new Function(code);
+      } catch (e) {
+        if (e instanceof SyntaxError) {
+          issues.push("时间轴载入前脚本解析失败。请先修复 SyntaxError " + e.message.slice(0, 160));
+        }
+      }
+      // 声明提升会使同一作用域先前的 document.getElementById 等调用失败。
+      for (const name of ["document", "window"]) {
+        if (new RegExp("\\bfunction\\s+" + name + "\\s*\\(").test(code) && code.includes(name + ".")) {
+          issues.push("请检查同名绘图函数 " + name + " 是否遮蔽了浏览器对象，必要时改名并同步所有调用。");
+        }
+      }
+      if (issues.length >= 8) break;
+    }
+    if (!issues.length) issues.push("缺少时间轴函数 window.__sipVideoSeek(t)");
     return result();
   }
   delete window.__sipVideoSeek.previewInks;

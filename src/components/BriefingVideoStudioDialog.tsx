@@ -1,16 +1,16 @@
 /**
- * [INPUT]: depends on nsh primitives (Clipboard, computed, Image, Scroll, signal, Text, Video, View), nsh/base Input, sipApi, appStore (notify), briefingVideo store, Icons (zero sparkles), SipDialog, SipButton, SipTooltip
- * [OUTPUT]: exports BriefingVideoStudioDialog — Screening Room modal pairing adaptive <Video> playback, interactive news chapter strip, and one-click "跳进原文细品" on the left with a 2-tab right sidebar ("分镜与微调" with reshoot/reframe/restyle and "转发与发布" with MP4/cover export, Finder reveal, 5-platform social copy, and reference list copy)
- * [POS]: Post-generation review, surgical refinement, and publishing hub for 今日细品 video editions
+ * [INPUT]: briefingVideo 提供当期作品与制片任务。BriefingRestyle 只在确认后交回风格。
+ * [OUTPUT]: 放映室播放与定位原文。切换版本、重做单镜、换画幅、重绘和导出发布资料。
+ * [POS]: 每次打开重绘面板时绑定原片。关闭或切换作品、页签后，旧回执不关闭新面板。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, computed, Image, Scroll, signal, Text, Video, View } from "nsh";
+import { Clipboard, computed, Image, linkedSignal, Scroll, signal, Text, Video, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import { notify } from "../store/appStore";
 import {
   briefingVideoByDate,
-  briefingVideoPrefs,
+  briefingVideoJobsByDate,
   briefingVideoStudioOpen,
   briefingVideoStudioVariantKey,
   closeBriefingVideoStudio,
@@ -36,6 +36,7 @@ import {
   PenLine,
   RefreshCw,
 } from "./Icons";
+import { BriefingRestyle, type BriefingStyleSelection } from "./BriefingVideoStyles";
 import { SipButton } from "./SipButton";
 import { SipDialog } from "./SipDialog";
 
@@ -80,6 +81,13 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
     }
     return list.find((v) => !v.singleItemId) ?? list[0] ?? null;
   });
+
+  const restyleTarget = computed(() =>
+    briefingVideoStudioOpen() && rightTab() === "storyboard" ? activeVariant()?.jobId : undefined,
+  );
+  const restyle = linkedSignal(() => ({ source: restyleTarget(), open: false }));
+  const showRestyle = (open: boolean) => restyle.set({ source: restyleTarget(), open });
+  const busy = () => briefingVideoJobsByDate()[curBriefing()?.date ?? ""]?.status === "running";
 
   const isPortrait = () => {
     const v = activeVariant();
@@ -227,12 +235,12 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
     });
   }
 
-  async function handleRestyle() {
+  async function handleRestyle(choice: BriefingStyleSelection) {
     const v = activeVariant();
     const b = curBriefing();
-    if (!v || !b) return;
-    closeBriefingVideoStudio();
-    await launchBriefingVideo({
+    const panel = restyle();
+    if (!panel.open || !v || !b || v.jobId !== panel.source || busy()) return;
+    const jobId = await launchBriefingVideo({
       date: b.date,
       title: `${v.title} · 换风格`,
       params: {
@@ -245,13 +253,15 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
           : "9:16"),
         singleItemId: v.singleItemId ?? null,
         selectedItemIds: v.selectedItemIds,
-        visualStyle: briefingVideoPrefs().visualStyle,
+        visualStyle: choice.visualStyle,
         reuseAction: {
           mode: "restyle",
           sourceJobId: v.jobId,
+          creativeHint: choice.creativeHint,
         },
       },
     });
+    if (jobId && restyle() === panel) closeBriefingVideoStudio();
   }
 
   async function handleReshoot(sceneIndex: number) {
@@ -302,6 +312,7 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
       width={940}
       maxHeight="90%"
       testID="briefing-video-studio-dialog"
+      closeTestID="briefing-video-studio-close"
       title={() => activeVariant()?.title || "今日细品 · 放映室"}
       subtitle={() => {
         const v = activeVariant();
@@ -495,7 +506,14 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
             </View>
 
             {/* Tab A: Storyboard & Surgical Refinement */}
-            <If when={rightTab() === "storyboard"}>
+            <If when={rightTab() === "storyboard" && restyle().open}>
+              <BriefingRestyle
+                busy={busy}
+                onCancel={() => showRestyle(false)}
+                onConfirm={(choice) => void handleRestyle(choice)}
+              />
+            </If>
+            <If when={rightTab() === "storyboard" && !restyle().open}>
               <View class="flex-row flex-wrap items-center gap-1.5">
                 <SipButton
                   size="xs"
@@ -518,8 +536,9 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
                   variant="secondary"
                   icon={PenLine}
                   label="换风格重绘"
-                  tooltip="保留配音，使用当前风格重绘全片"
-                  onPress={() => void handleRestyle()}
+                  tooltip="先选择风格，确认后沿用原片脚本和配音重绘"
+                  testID="briefing-restyle-open"
+                  onPress={() => showRestyle(true)}
                 />
               </View>
 

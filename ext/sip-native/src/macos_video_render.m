@@ -1,7 +1,7 @@
 /**
  * [INPUT]: macOS AppKit (NSWindow, NSImage, NSBitmapImageRep), WebKit (WKWebView, WKSnapshotConfiguration, WKNavigationDelegate), CoreGraphics (sRGB + High interpolation), Foundation (NSProcessInfo App Nap guard)
  * [OUTPUT]: 等候换镜素材后回传 RGBA 和重采样标记。异常携带实际帧号。
- * [POS]: 主队列只驱动 WebKit。后台队列光栅化，Rust 按顺序编码。
+ * [POS]: 主队列驱动 WebKit。后台顺序编码。按实际进帧检测停滞，逐帧限制恢复次数。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #import <AppKit/AppKit.h>
@@ -49,7 +49,7 @@ typedef int (*SipVideoFrameCallback)(
 @property (nonatomic, assign) int height;
 @property (nonatomic, assign) int fps;
 @property (nonatomic, assign) int totalFrames;
-@property (nonatomic, assign) int currentFrame;
+@property (atomic, assign) int currentFrame;
 @property (nonatomic, assign) int posterFrame;
 @property (nonatomic, assign) double durationSec;
 @property (nonatomic, assign) SipVideoFrameCallback frameCb;
@@ -72,7 +72,7 @@ typedef int (*SipVideoFrameCallback)(
 @property (nonatomic, assign) int recoveryCount;
 @property (nonatomic, assign) BOOL recovering;
 @property (nonatomic, assign) uint64_t captureGeneration;
-@property (nonatomic, assign) CFAbsoluteTime lastProgressAt;
+@property (atomic, assign) NSTimeInterval lastProgressAt;
 @property (nonatomic, assign) BOOL finishing;
 @property (nonatomic, assign) BOOL aborted;
 - (void)start;
@@ -163,7 +163,7 @@ typedef int (*SipVideoFrameCallback)(
     self.captureGeneration += 1;
     self.started = NO;
     self.frameRetryCount = 0;
-    self.lastProgressAt = CFAbsoluteTimeGetCurrent();
+    self.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
 
     if (self.webView) {
         self.webView.navigationDelegate = nil;
@@ -204,7 +204,7 @@ typedef int (*SipVideoFrameCallback)(
     }
     self.recovering = YES;
     self.recoveryCount += 1;
-    self.lastProgressAt = CFAbsoluteTimeGetCurrent();
+    self.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(350 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
@@ -217,12 +217,10 @@ typedef int (*SipVideoFrameCallback)(
 
 - (void)triggerStallRecovery {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.finishing || self.finished) return;
-        if (self.recoveryCount < 2) {
-            [self recoverWebViewWithReason:@"视频离屏渲染卡顿超时"];
-        } else {
-            [self finishWithError:@"视频离屏渲染超时"];
-        }
+        // 两张截图都在等编码时，重载网页会让旧回调失去继续截图的机会。
+        if (self.finishing || self.finished || self.queued >= 2) return;
+        if (NSProcessInfo.processInfo.systemUptime - self.lastProgressAt <= 45.0) return;
+        [self recoverWebViewWithReason:@"视频离屏渲染超时"];
     });
 }
 
@@ -231,7 +229,7 @@ typedef int (*SipVideoFrameCallback)(
     self.processActivity = [[NSProcessInfo processInfo]
         beginActivityWithOptions:(NSActivityUserInitiated | NSActivityLatencyCritical)
                           reason:@"Sip offscreen video rendering"];
-    self.lastProgressAt = CFAbsoluteTimeGetCurrent();
+    self.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
 
     NSRect frame = NSMakeRect(-16000, -16000, (CGFloat)self.width, (CGFloat)self.height);
     NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
@@ -329,7 +327,7 @@ typedef int (*SipVideoFrameCallback)(
                 NSString *msg = snapErr ? snapErr.localizedDescription : @"截帧返回空图像";
                 if (s3.frameRetryCount < 3) {
                     s3.frameRetryCount += 1;
-                    s3.lastProgressAt = CFAbsoluteTimeGetCurrent();
+                    s3.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
                     int64_t delayMs = s3.frameRetryCount == 1 ? 120 : (s3.frameRetryCount == 2 ? 300 : 600);
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC),
                                    dispatch_get_main_queue(), ^{
@@ -339,16 +337,13 @@ typedef int (*SipVideoFrameCallback)(
                     });
                     return;
                 }
-                if (s3.recoveryCount < 2) {
-                    [s3 recoverWebViewWithReason:[NSString stringWithFormat:@"第 %d 帧渲染失败：%@", idx, msg]];
-                    return;
-                }
-                [s3 finishWithError:[NSString stringWithFormat:@"第 %d 帧渲染失败：%@", idx, msg]];
+                [s3 recoverWebViewWithReason:[NSString stringWithFormat:@"第 %d 帧渲染失败：%@", idx, msg]];
                 return;
             }
 
             s3.frameRetryCount = 0;
-            s3.lastProgressAt = CFAbsoluteTimeGetCurrent();
+            s3.recoveryCount = 0;
+            s3.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
 
             // 一个窗口最多两张在途截图。等待顺序写入时让主队列继续驱动其他窗口。
             s3.queued++;
@@ -370,7 +365,10 @@ typedef int (*SipVideoFrameCallback)(
                     }
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (s3.queued-- == 2 && s3.captureGeneration == gen) [s3 captureNextFrame];
+                    if (s3.queued-- == 2 && s3.captureGeneration == gen) {
+                        s3.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
+                        [s3 captureNextFrame];
+                    }
                 });
                 dispatch_group_leave(s3.encodeGroup);
             });
@@ -386,7 +384,7 @@ typedef int (*SipVideoFrameCallback)(
 - (void)waitForAssetsAndStartCapture {
     if (self.finished || self.finishing || self.started || !self.webView) return;
     self.started = YES;
-    self.lastProgressAt = CFAbsoluteTimeGetCurrent();
+    self.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
     uint64_t gen = self.captureGeneration;
     double resumeTime = (double)self.currentFrame / (double)MAX(1, self.fps);
     if (resumeTime > self.durationSec) resumeTime = self.durationSec;
@@ -501,7 +499,7 @@ char *sip_render_html_video_frames(
         renderer.userData = user_data;
         renderer.rgbaBuf = rgbaBuf;
         renderer.rgbaBufLen = rgbaLen;
-        renderer.lastProgressAt = CFAbsoluteTimeGetCurrent();
+        renderer.lastProgressAt = NSProcessInfo.processInfo.systemUptime;
 
         WKSnapshotConfiguration *snapCfg = [[WKSnapshotConfiguration alloc] init];
         snapCfg.rect = CGRectMake(0, 0, (CGFloat)width, (CGFloat)height);
@@ -522,16 +520,18 @@ char *sip_render_html_video_frames(
             [renderer start];
         });
 
-        // 总时限覆盖长片。45 秒无进展时仍触发恢复。
-        double maxTotalSec = fmax(240.0, (double)totalFrames * 0.25 + 90.0);
-        CFAbsoluteTime startedAt = CFAbsoluteTimeGetCurrent();
+        // 重载网页会刷新活动时间。只有帧号前进才能重置最终超时。
+        int lastFrame = 0;
+        NSTimeInterval advancedAt = NSProcessInfo.processInfo.systemUptime;
         while (YES) {
             dispatch_time_t slice = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC));
-            if (dispatch_semaphore_wait(sem, slice) == 0) {
-                break;
-            }
-            CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-            if (now - startedAt > maxTotalSec) {
+            if (dispatch_semaphore_wait(sem, slice) == 0) break;
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            int frame = renderer.currentFrame;
+            if (frame > lastFrame) {
+                lastFrame = frame;
+                advancedAt = now;
+            } else if (now - advancedAt >= 240.0) {
                 [renderer abortWithError:@"视频离屏渲染超时"];
                 // Rust 等所有帧回调退出后才能释放 userData。
                 dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
