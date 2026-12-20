@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的角标配色。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原错置的宽度、字号和字色。同字阴影借用复原字号。单位避让数字。按时间与位置替换角标色。
- * [POS]: 同步绘制时忽略预检坐标的浮点舍入误差。录制不读取像素。跳帧保持配色。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的角标配色与位移。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原错置的宽度、字号和字色。同字阴影借用复原字号。单位避让数字。按镜号和位置校正角标。
+ * [POS]: 容忍预检坐标的浮点舍入误差。录制不读取像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 (draw, cues = [], inks = []) => {
@@ -53,11 +53,14 @@
       sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y);
   }
   return t => {
-    // 预检页在取色完成后才拍拼图。录制页始终用所选稿随页携带的配色。
+    // 预检完成后才拍拼图。录制页始终用所选稿随页携带的规则。
     const rules = inks.length ? inks : window.__sipVideoSeek?.previewInks;
-    const colors = !Array.isArray(rules) ? [] : rules.filter(c => {
+    const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
-      return cue && t >= (c.startSec ?? cue.startSec) && t < cue.endSec && c.slot && /^#[\da-f]{6}$/i.test(c.to);
+      if (!cue || !c.slot || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
+      if (c.to !== undefined) return /^#[\da-f]{6}$/i.test(c.to);
+      return Number.isFinite(c.dx) && Number.isFinite(c.dy) && c.slot.sx > 0 && c.slot.sy > 0 &&
+        Math.abs(c.dx) <= c.slot.width*.06 && Math.abs(c.dy) <= c.slot.height*.05;
     });
     const fill = proto.fillText;
     const font = Object.getOwnPropertyDescriptor(proto, 'font');
@@ -134,9 +137,17 @@
         if (numeric.test(value)) previous = bounds(this,value,x,y,max);
         else if (prior && unit.test(value)) args[1] += shift(prior,bounds(this,value,x,y,max));
       }
-      if (colors.length && args.length === 3) {
-        const rule = colors.find(c => c.text === value && c.from === this.fillStyle && matches(this,c.slot,x,y));
+      if (marks.length && args.length === 3) {
+        const rule = marks.find(c => c.text === value && c.from === this.fillStyle && matches(this,c.slot,x,y));
         if (rule) {
+          // 位移以画布像素保存。只改这次调用的坐标，保留作者原色和后续绘制矩阵。
+          if (!rule.to) {
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+              args[1] += rule.dx/rule.slot.sx;
+              args[2] += rule.dy/rule.slot.sy;
+            }
+            return fill.apply(this,args);
+          }
           this.fillStyle = rule.to;
           try { return fill.apply(this,args); }
           finally { this.fillStyle = rule.from; }

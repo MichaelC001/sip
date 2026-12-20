@@ -1,7 +1,7 @@
 /**
  * [INPUT]: StageBrief 绑定画幅、配音、字幕和创意偏好。startup 提供候选脚本。WebKit 逐镜预检。
  * [OUTPUT]: design_stage 生成、检查并修复离线 HTML。重绘只给成片写入本次风格名。
- * [POS]: StagePreview 复检启动修复、补画和故障时刻。只将所选稿的角标配色写入录制页。原稿保持可编辑。
+ * [POS]: StagePreview 复检启动修复、补画和故障时刻。录制页只用所选稿的角标配色和边注位移。原稿保持可编辑。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;

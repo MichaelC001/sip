@@ -1,5 +1,5 @@
 /**
- * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。预检给出本稿角标配色。
+ * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。预检给出本稿角标配色和边注位移。
  * [OUTPUT]: 注入跨镜轨迹、配音时钟、完整取景、画布文字校正、字幕和单帧恢复。illustrate 记录补画镜号。
  * [POS]: video_storyboard.js 补画指定镜头。未选中的镜头仍调用原作者时间轴。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md

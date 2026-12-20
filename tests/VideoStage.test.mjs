@@ -1,10 +1,11 @@
 /**
- * [INPUT]: videoStageFixture 提供画布。videoStageFontCases 注册错参复原用例。
- * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动语法错误、字号与字色互换、转场角标配色、字距、取景、长译文合排、双语停顿切换、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
+ * [INPUT]: videoStageFixture 提供画布。videoStageFontCases 与 videoStageMarginCases 分别验证错参与边注。
+ * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动错误、字号字色、转场角标与边注位移。覆盖字距、取景、长译文合排、双语停顿、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
  * [POS]: 用内存节点校验台词和绘制顺序。WebKit 负责最终排版。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import './videoStageFontCases.mjs'
+import './videoStageMarginCases.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { runtime, typeStage, auditCaption } from './videoStageFixture.mjs'
