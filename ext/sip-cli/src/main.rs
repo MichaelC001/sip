@@ -1,6 +1,6 @@
 /**
- * [INPUT]: clap::Parser, sip_native::state::{set_headless_cli_mode, SipState}, subcast_core::asr, cmd::Commands
- * [OUTPUT]: `sip-cli` executable handling --asr-worker, instant completions, headless SipState boot, Ctrl+C cancel, and semantic exit codes
+ * [INPUT]: clap::Parser, sip_native::state::{set_headless_cli_mode, SipState}, subcast_core::{agents, asr}, cmd::Commands
+ * [OUTPUT]: `sip-cli` executable handling --asr-worker, instant completions, headless SipState boot, Ctrl+C cancel, warm agent cleanup and semantic exit codes
  * [POS]: Binary crate root of ext/sip-cli
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -151,6 +151,11 @@ fn main() {
     }
 
     let res = rt.block_on(cmd::dispatch(cli.command, &state, out));
+    // process::exit skips destructors. Close the process-wide agent pool on
+    // success, errors and cancellation while the runtime can still reap children.
+    rt.block_on(subcast_core::agents::shutdown_pool(
+        std::time::Duration::from_secs(2),
+    ));
     if cancelled.load(Ordering::SeqCst) {
         let ce = CliError::cancelled();
         out.print_error(ce.code, ce.kind, &ce.message);

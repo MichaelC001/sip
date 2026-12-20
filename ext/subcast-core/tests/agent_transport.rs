@@ -313,7 +313,7 @@ async fn resetting_during_initialization_or_model_selection_cancels_before_the_p
 }
 
 #[tokio::test]
-async fn claude_recycles_after_six_turns_and_keeps_model_and_instructions_separate() {
+async fn claude_recycles_after_six_turns_and_host_shutdown_drains_all_clients() {
     let _guard = SERIAL.lock().await;
     let peer = Peer::new("normal");
     let kind = Kind::Claude;
@@ -367,6 +367,31 @@ async fn claude_recycles_after_six_turns_and_keeps_model_and_instructions_separa
         fs::read_to_string(&all[3].1).unwrap(),
         "different instructions"
     );
-    agents::reset_pool(Some(kind)).await;
+    let other = Peer::new("normal");
+    assert_eq!(other.ask(Kind::Gemini, "sample").await, "s1好");
+    let workspace = PathBuf::from(other.log()[0]["cwd"].as_str().unwrap());
+    assert!(workspace.is_dir());
+    assert!(agents::shutdown_pool(Duration::from_secs(5)).await);
     assert!(all.iter().all(|(_, file)| !file.exists()));
+    assert!(!workspace.exists());
+    assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
+}
+
+#[tokio::test]
+async fn a_delayed_eof_does_not_keep_scratch_files_past_the_quit_budget() {
+    let _guard = SERIAL.lock().await;
+    let peer = Peer::new("stall-close");
+    assert_eq!(peer.ask(Kind::Claude, "sample").await, "claude");
+    let launch = &peer.log()[0];
+    let cwd = PathBuf::from(launch["cwd"].as_str().unwrap());
+    let args = launch["argv"].as_array().unwrap();
+    let flag = args
+        .iter()
+        .position(|v| v == "--system-prompt-file")
+        .unwrap();
+    let prompt = PathBuf::from(args[flag + 1].as_str().unwrap());
+    assert!(prompt.is_file() && cwd.is_dir());
+    assert!(!agents::shutdown_pool(Duration::from_millis(150)).await);
+    assert!(!prompt.exists() && !cwd.exists());
+    assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
 }

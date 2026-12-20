@@ -4,7 +4,7 @@
 Member list
 Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories.
 assets/logo.png: Bundled PNG watermark used by `src/render.rs` when rendering media cards.
-src/agents.rs: 本机 CLI 的检测、登录状态、模型目录和 FIFO 预热连接池。
+src/agents.rs: 本机 CLI 的检测、登录状态、模型目录、FIFO 预热连接池、进程退出归因和宿主退出时的资源清理。
 src/agents/transport.rs: 将厂商参数和模型配置交给固定版本的 OAR Rust 文本客户端，处理流式回复和取消。
 tests/agent_transport.rs、tests/fixtures/agent.py: 用合成 CLI 验证全部代理入口、权限、预热、换路径和异常退出。
 src/ai.rs: 生成播客导读、问答和译文。按模型限制字幕批次并保留原编号。

@@ -86,3 +86,8 @@ for line in sys.stdin:
              original, update(session, "too late"))
     elif m.get("type") == "user":
         send({"type": "result", "result": "claude"})
+
+# An uncooperative peer must not keep the host's quit listener waiting.
+if mode == "stall-close":
+    import time
+    time.sleep(5)

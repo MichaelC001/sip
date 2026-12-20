@@ -193,10 +193,6 @@ impl Conn {
                 anyhow!("本机 AI 超过 4 分钟没有新响应")
             }
             oar::Error::Timeout(_) => anyhow!("本机 AI 超过 10 分钟没有答完"),
-            oar::Error::Rejected {
-                code: oar::RejectionCode::RuntimeExited,
-                reason,
-            } => anyhow!("本机 AI 意外退出：{reason}"),
             _ => e.into(),
         })
     }

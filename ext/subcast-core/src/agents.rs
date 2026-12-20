@@ -1,6 +1,7 @@
 //! Local subscription agents. Sip owns discovery, login, vendor options, model selection and the FIFO pool.
 //! OAR's text clients supervise the subprocesses and speak Claude stream-json, Codex app-server and ACP.
-//! Each process gets a private temporary workspace. The host refuses tools, file and terminal requests.
+//! Each process gets a private temporary workspace. Hosts call shutdown_pool on exit.
+//! The host refuses tool, file and terminal requests.
 //! Only run trusted CLIs. The protocol restrictions do not sandbox an executable's own actions.
 mod transport;
 use transport::{Conn, cancelled};
@@ -777,6 +778,18 @@ pub async fn complete_with_status(
     }
 }
 
+/// Keep process exit attribution available to CLI callers even if a vendor
+/// diagnostic happens to contain a word like "disconnected".
+pub fn runtime_exit_reason(error: &anyhow::Error) -> Option<&str> {
+    match error.downcast_ref::<oar::Error>() {
+        Some(oar::Error::Rejected {
+            code: oar::RejectionCode::RuntimeExited,
+            reason,
+        }) => Some(reason.as_str()),
+        _ => None,
+    }
+}
+
 fn friendly(kind: Kind, e: anyhow::Error) -> anyhow::Error {
     let m = e.to_string();
     if kind == Kind::Antigravity { if let Some(f) = agy_friendly(&m) { return anyhow!(f); } }
@@ -790,6 +803,9 @@ fn friendly(kind: Kind, e: anyhow::Error) -> anyhow::Error {
         anyhow!("{name} 需要登录：在终端运行 {} 完成登录后，回到 SubCast 点「重新检测」", kind.exe())
     } else if l.contains("rate limit") || l.contains("usage limit") || l.contains("quota") || l.contains("429") || l.contains("limit reached") {
         anyhow!("{name} 的订阅额度暂时用完了（请求太频繁或额度不足）：{}", m.chars().take(160).collect::<String>())
+    } else if let Some(reason) = runtime_exit_reason(&e) {
+        let message = format!("本机 AI 意外退出：{reason}");
+        e.context(message)
     } else { e }
 }
 
@@ -1145,6 +1161,21 @@ pub fn pool_status() -> Vec<PoolStatus> {
 
 /// Cancels all active/queued tasks and terminates warm processes for `target` (or all CLI kinds if `None`).
 pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
+    drain_pool(target).await;
+    pool_status()
+}
+
+/// On host exit, cancel queued and active work and release warm processes.
+/// Avoid starting the pool or scanning PATH in commands that never used an agent.
+/// The return value reports whether the drain finished within the host's budget.
+pub async fn shutdown_pool(budget: Duration) -> bool {
+    if once_cell::sync::Lazy::get(&POOL).is_none() {
+        return true;
+    }
+    tokio::time::timeout(budget, drain_pool(None)).await.is_ok()
+}
+
+async fn drain_pool(target: Option<Kind>) {
     let mut waiters_to_fail: Vec<oneshot::Sender<Result<SlotGuard>>> = Vec::new();
     {
         let mut map = POOL.state.lock();
@@ -1174,10 +1205,9 @@ pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
         *idle = keep_list;
         drop_list
     };
-    for p in to_close {
-        p.conn.close().await;
-    }
-    pool_status()
+    // Release each connection independently. A slow CLI must not use up
+    // the entire quit deadline before another client even sees EOF.
+    futures_util::future::join_all(to_close.into_iter().map(|p| p.conn.close())).await;
 }
 
 /// Warms an agent up (opening the Q&A panel), so the first question doesn't wait for it to start.
