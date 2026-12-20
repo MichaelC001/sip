@@ -2,7 +2,7 @@
 > L2 | Parent: ../../AGENTS.md
 
 Member list
-Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories.
+Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories. Enables only the `text` feature of OAR at a pinned Git revision.
 assets/logo.png: Bundled PNG watermark used by `src/render.rs` when rendering media cards.
 src/agents.rs: 本机 CLI 的检测、登录状态、模型目录、FIFO 预热连接池、进程退出归因和宿主退出时的资源清理。
 src/agents/transport.rs: 将厂商参数和模型配置交给固定版本的 OAR Rust 文本客户端，处理流式回复和取消。

@@ -24,7 +24,9 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 ## 本机 CLI Agent
 
-`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 文本客户端](https://github.com/botiverse/oar-rs/tree/a853b5f83270b763f30afeb1486ecb6c381bdd70/src/runtimes/text)。首次构建需要 Cargo 能访问 GitHub。更新提交时同步检查 `subcast-core`、`sip-native` 和 `sip-cli` 的 Cargo.lock。Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与并发队列。OAR 管理子进程、协议和流式回复，不需要额外运行 OAR 服务。各厂商 CLI 仍有各自的运行环境要求。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 文本客户端](https://github.com/botiverse/oar-rs/tree/ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2/src/runtimes/text)。Sip 关闭 OAR 默认功能，只启用 `text`。首次构建需要 Cargo 能访问 GitHub。更新版本时同步检查 `subcast-core`、`sip-native` 和 `sip-cli` 的 `Cargo.lock`。用 `cargo tree --locked --manifest-path ext/subcast-core/Cargo.toml -e features -i oar` 确认 OAR 仅启用了 `text`。
+
+Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与并发队列。OAR 管理子进程、协议和流式回复，不需要额外运行 OAR 服务。各厂商 CLI 仍有各自的运行环境要求。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
 
 在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、取消、异常退出和预热连接复用。
 
