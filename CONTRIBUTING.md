@@ -34,9 +34,12 @@ Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与�
 cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --lib agents::
 cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
 cargo test --locked --manifest-path ext/sip-cli/Cargo.toml --test agent_exit
+python3 scripts/test-agent-shutdown.py
 ```
 
-最后一项测试直接运行 `sip ask`，检查退出后工作目录和系统提示文件是否清理，也验证进程断开时返回 `runtime_exited`。桌面端收到 `quit` 事件后会停止接收新请求，通知正在进行的探测、模型查询、预热和问答释放临时文件，并在退出时限内关闭空闲连接。macOS 仅隐藏窗口时保留连接。
+`agent_exit` 直接运行 `sip ask`，检查退出后工作目录和系统提示文件是否清理，也验证进程断开时返回 `runtime_exited`。最后一项测试通过 NSH 运行真实的应用入口，在模拟 CLI 尚未回答模型查询时关闭应用，检查子进程和工作目录是否已清理。
+
+桌面端收到 `quit` 事件后会停止接收新请求，通知正在进行的探测、模型查询、预热和问答释放临时文件，并在退出时限内关闭空闲连接。macOS 仅隐藏窗口时保留连接。
 
 协议层拒绝宿主工具请求，不能限制可执行文件自身的行为。只选择可信程序。Claude Code 在一次预热进程的生命周期内保留上下文，Codex 和 ACP 每次请求分别创建临时线程和独立会话。
 
