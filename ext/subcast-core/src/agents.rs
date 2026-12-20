@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, watch, Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -509,12 +509,34 @@ pub(crate) async fn version_output(path: &Path, secs: u64) -> String {
         .collect()
 }
 
+// A quit must also wake agents that are still starting, streaming or listing
+// models. The write lock excludes new work until every subscriber has dropped
+// its client and scratch files, or the host's exit deadline has expired.
+static QUIT: once_cell::sync::Lazy<RwLock<watch::Sender<()>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(watch::Sender::new(())));
+
+fn until_quit<T>(work: impl Future<Output = T>) -> impl Future<Output = Result<T>> {
+    // Register before spawning a background close. Otherwise the task may
+    // still own a workspace when shutdown observes no outstanding work.
+    let job = QUIT.try_read().ok().map(|tx| (tx.subscribe(), work));
+    async move {
+        let (mut quit, work) = job.ok_or_else(|| anyhow!("已取消"))?;
+        tokio::select! {
+            biased;
+            _ = quit.changed() => Err(anyhow!("已取消")),
+            value = work => Ok(value),
+        }
+    }
+}
+
 async fn output(path: &Path, args: &[&str], secs: u64) -> Option<String> {
-    let mut c = command(path);
-    let dir = work_dir().ok()?;
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(dir.path());
-    let out = tokio::time::timeout(Duration::from_secs(secs), c.output()).await.ok()?.ok()?;
-    Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    until_quit(async {
+        let mut c = command(path);
+        let dir = work_dir().ok()?;
+        c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(dir.path());
+        let out = tokio::time::timeout(Duration::from_secs(secs), c.output()).await.ok()?.ok()?;
+        Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }).await.ok().flatten()
 }
 
 /// Runs an agent's own command line (`claude mcp add …`) with the PATH and proxy it needs: success and its output.
@@ -589,20 +611,22 @@ pub async fn detect() -> Vec<Found> {
 
 /// Starts an agent's session once to see whether it answers (no model call): ready, needsLogin or an error.
 pub async fn probe(kind: Kind, path: &Path) -> Result<&'static str> {
-    match kind {
-        Kind::Claude | Kind::Codex | Kind::Antigravity => Ok(login(kind, path).await),
-        _ => {
-            let dir = work_dir()?;
-            let mut agent = transport::open_acp(kind, path, dir.path()).await?;
-            let r = agent.session().await.map(|_| ());
-            let _ = agent.close().await;
-            match r {
-                Ok(()) => Ok("ready"),
-                Err(e) if e.to_string().contains("auth") || e.to_string().contains("登录") => Ok("needsLogin"),
-                Err(e) => Err(e.into()),
+    until_quit(async {
+        match kind {
+            Kind::Claude | Kind::Codex | Kind::Antigravity => Ok(login(kind, path).await),
+            _ => {
+                let dir = work_dir()?;
+                let mut agent = transport::open_acp(kind, path, dir.path()).await?;
+                let r = agent.session().await.map(|_| ());
+                let _ = agent.close().await;
+                match r {
+                    Ok(()) => Ok("ready"),
+                    Err(e) if e.to_string().contains("auth") || e.to_string().contains("登录") => Ok("needsLogin"),
+                    Err(e) => Err(e.into()),
+                }
             }
         }
-    }
+    }).await?
 }
 
 /// A model the agent offers (its id, as passed back when asking, a display name, and optional native reasoning efforts).
@@ -619,23 +643,25 @@ pub struct AgentModel {
 
 /// The models the agent itself says it can use. Claude Code has no listing (its aliases are fixed in the app).
 pub async fn models(kind: Kind, path: &Path) -> Result<Vec<AgentModel>> {
-    match kind {
-        Kind::Claude => Ok(Vec::new()),
-        Kind::Codex => {
-            let dir = work_dir()?;
-            let mut agent = oar::text::Client::codex(transport::options(path, dir.path())).await?;
-            let models = agent.models().await;
-            let _ = agent.close().await;
-            Ok(parse_codex_models(&models?))
+    until_quit(async {
+        match kind {
+            Kind::Claude => Ok(Vec::new()),
+            Kind::Codex => {
+                let dir = work_dir()?;
+                let mut agent = oar::text::Client::codex(transport::options(path, dir.path())).await?;
+                let models = agent.models().await;
+                let _ = agent.close().await;
+                Ok(parse_codex_models(&models?))
+            }
+            _ => {
+                let dir = work_dir()?;
+                let mut agent = transport::open_acp(kind, path, dir.path()).await.map_err(|e| friendly(kind, e))?;
+                let models = agent.session().await.map(|s| parse_acp_models(s.metadata()));
+                let _ = agent.close().await;
+                models.map_err(|e| friendly(kind, e.into()))
+            }
         }
-        _ => {
-            let dir = work_dir()?;
-            let mut agent = transport::open_acp(kind, path, dir.path()).await.map_err(|e| friendly(kind, e))?;
-            let models = agent.session().await.map(|s| parse_acp_models(s.metadata()));
-            let _ = agent.close().await;
-            models.map_err(|e| friendly(kind, e.into()))
-        }
-    }
+    }).await?
 }
 
 fn parse_codex_models(list: &[Value]) -> Vec<AgentModel> {
@@ -760,16 +786,18 @@ pub async fn complete_with_status(
 ) -> Result<String> {
     let reminded;
     if req.json { reminded = format!("{}\n\n(Answer with the JSON only, no Markdown fences, no other text.)", req.user); req.user = &reminded; }
-    let _guard = POOL.acquire(kind, cancel.clone(), &on_status).await.map_err(|e| friendly(kind, e))?;
-    on_status("");
-    let mut pooled = tokio::select! {
-        biased;
-        _ = cancelled(&cancel) => return Err(anyhow!("已取消")),
-        result = POOL.take_conn(kind, path, req.system, req.model) => result.map_err(|e| friendly(kind, e))?,
-    };
-    let result = pooled.conn.ask(kind, &req, &cancel, on_delta).await;
-    POOL.return_idle(pooled, result.is_ok(), &cancel).await;
-    drop(_guard);
+    let result = until_quit(async {
+        let _guard = POOL.acquire(kind, cancel.clone(), &on_status).await?;
+        on_status("");
+        let mut pooled = tokio::select! {
+            biased;
+            _ = cancelled(&cancel) => return Err(anyhow!("已取消")),
+            result = POOL.take_conn(kind, path, req.system, req.model) => result?,
+        };
+        let result = pooled.conn.ask(kind, &req, &cancel, on_delta).await;
+        POOL.return_idle(pooled, result.is_ok(), &cancel).await;
+        result
+    }).await?;
     match result {
         // An agent can finish a turn with nothing to show (only thinking, a refusal, a cut-off): say so.
         Ok(text) if text.trim().is_empty() => Err(anyhow!("{} 没有给出回答（可能只输出了思考过程，或被中途打断），请重试或换一个模型", display(kind))),
@@ -968,13 +996,15 @@ static POOL: once_cell::sync::Lazy<Pool> = once_cell::sync::Lazy::new(|| {
         handle.spawn(async {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                let stale: Vec<Pooled> = {
-                    let mut v = POOL.idle.lock().await;
-                    let (old, keep) = v.drain(..).partition(|p| p.idle_since.elapsed() > IDLE);
-                    *v = keep;
-                    old
-                };
-                for p in stale { p.conn.close().await; }
+                let _ = until_quit(async {
+                    let stale: Vec<Pooled> = {
+                        let mut v = POOL.idle.lock().await;
+                        let (old, keep) = v.drain(..).partition(|p| p.idle_since.elapsed() > IDLE);
+                        *v = keep;
+                        old
+                    };
+                    for p in stale { p.conn.close().await; }
+                }).await;
             }
         });
     }
@@ -1124,7 +1154,7 @@ impl Pool {
         while idle.iter().filter(|x| x.kind == kind).count() > cap {
             if let Some(i) = idle.iter().position(|x| x.kind == kind) {
                 let old = idle.remove(i);
-                tokio::spawn(old.conn.close());
+                tokio::spawn(until_quit(old.conn.close()));
             } else {
                 break;
             }
@@ -1161,7 +1191,10 @@ pub fn pool_status() -> Vec<PoolStatus> {
 
 /// Cancels all active/queued tasks and terminates warm processes for `target` (or all CLI kinds if `None`).
 pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
-    drain_pool(target).await;
+    let _ = until_quit(async {
+        cancel_requests(target);
+        close_idle(target).await;
+    }).await;
     pool_status()
 }
 
@@ -1169,13 +1202,21 @@ pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
 /// Avoid starting the pool or scanning PATH in commands that never used an agent.
 /// The return value reports whether the drain finished within the host's budget.
 pub async fn shutdown_pool(budget: Duration) -> bool {
-    if once_cell::sync::Lazy::get(&POOL).is_none() {
-        return true;
-    }
-    tokio::time::timeout(budget, drain_pool(None)).await.is_ok()
+    tokio::time::timeout(budget, async {
+        let quit = QUIT.write().await;
+        let has_pool = once_cell::sync::Lazy::get(&POOL).is_some();
+        if has_pool {
+            cancel_requests(None);
+        }
+        quit.send_replace(());
+        if has_pool {
+            close_idle(None).await;
+        }
+        quit.closed().await;
+    }).await.is_ok()
 }
 
-async fn drain_pool(target: Option<Kind>) {
+fn cancel_requests(target: Option<Kind>) {
     let mut waiters_to_fail: Vec<oneshot::Sender<Result<SlotGuard>>> = Vec::new();
     {
         let mut map = POOL.state.lock();
@@ -1197,6 +1238,9 @@ async fn drain_pool(target: Option<Kind>) {
     for tx in waiters_to_fail {
         let _ = tx.send(Err(anyhow!("AI 连接已重置")));
     }
+}
+
+async fn close_idle(target: Option<Kind>) {
     let to_close: Vec<Pooled> = {
         let mut idle = POOL.idle.lock().await;
         let (drop_list, keep_list): (Vec<_>, Vec<_>) = idle
@@ -1212,16 +1256,18 @@ async fn drain_pool(target: Option<Kind>) {
 
 /// Warms an agent up (opening the Q&A panel), so the first question doesn't wait for it to start.
 pub async fn warm(kind: Kind, path: &Path) {
-    if kind == Kind::Claude { return; } // its process is bound to a system prompt; nothing to share yet
-    let cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(_guard) = POOL.acquire(kind, cancel.clone(), &|_| {}).await {
-        tokio::select! {
-            _ = cancelled(&cancel) => {}
-            result = POOL.take_conn(kind, path, "", None) => {
-                if let Ok(p) = result { POOL.return_idle(p, true, &cancel).await; }
+    let _ = until_quit(async {
+        if kind == Kind::Claude { return; } // its process is bound to a system prompt; nothing to share yet
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(_guard) = POOL.acquire(kind, cancel.clone(), &|_| {}).await {
+            tokio::select! {
+                _ = cancelled(&cancel) => {}
+                result = POOL.take_conn(kind, path, "", None) => {
+                    if let Ok(p) = result { POOL.return_idle(p, true, &cancel).await; }
+                }
             }
         }
-    }
+    }).await;
 }
 
 // ---- Vendor configuration and compatibility ---------------------------------------------------------------

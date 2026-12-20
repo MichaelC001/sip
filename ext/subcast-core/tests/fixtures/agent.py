@@ -85,6 +85,9 @@ for line in sys.stdin:
         send(update("other", "wrong answer"), update(session, session), update(session, "好"),
              original, update(session, "too late"))
     elif m.get("type") == "user":
+        if mode == "stall-prompt":
+            (base / "stalled").touch()
+            continue
         send({"type": "result", "result": "claude"})
 
 # An uncooperative peer must not keep the host's quit listener waiting.

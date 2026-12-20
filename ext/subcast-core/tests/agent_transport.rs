@@ -391,7 +391,76 @@ async fn a_delayed_eof_does_not_keep_scratch_files_past_the_quit_budget() {
         .unwrap();
     let prompt = PathBuf::from(args[flag + 1].as_str().unwrap());
     assert!(prompt.is_file() && cwd.is_dir());
-    assert!(!agents::shutdown_pool(Duration::from_millis(150)).await);
+    let next = Peer::new("normal");
+    // Poll shutdown first so we exercise admission while the old peer
+    // deliberately holds its end of the pipe open.
+    let (drained, listing) = tokio::join!(
+        biased;
+        agents::shutdown_pool(Duration::from_millis(150)),
+        agents::models(Kind::Gemini, &next.path)
+    );
+    assert!(!drained);
+    assert!(listing.unwrap_err().to_string().contains("取消"));
+    assert!(!next.dir.path().join("wire.jsonl").exists());
     assert!(!prompt.exists() && !cwd.exists());
+    assert_eq!(next.ask(Kind::Gemini, "sample").await, "s1好");
+    assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_active_workspaces_before_reporting_success() {
+    let _guard = SERIAL.lock().await;
+    let active = Peer::new("stall-prompt");
+    let warming = Peer::new("stall-init");
+    let listing = Peer::new("stall-init");
+    let probing = Peer::new("stall-init");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let ask = agents::complete(
+        Kind::Claude,
+        &active.path,
+        request("sample"),
+        cancel.clone(),
+        |_| {},
+    );
+    let warm = agents::warm(Kind::Kimi, &warming.path);
+    let models = agents::models(Kind::Gemini, &listing.path);
+    let probe = agents::probe(Kind::Qwen, &probing.path);
+    let quit = async {
+        let peers = [&active, &warming, &listing, &probing];
+        while peers.iter().any(|p| !p.dir.path().join("stalled").exists()) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut files: Vec<PathBuf> = peers
+            .iter()
+            .map(|p| PathBuf::from(p.log()[0]["cwd"].as_str().unwrap()))
+            .collect();
+        let args = active.log()[0]["argv"].as_array().unwrap().clone();
+        let i = args
+            .iter()
+            .position(|a| a == "--system-prompt-file")
+            .unwrap();
+        files.push(PathBuf::from(args[i + 1].as_str().unwrap()));
+        assert!(files.iter().all(|p| p.exists()));
+        let drained = agents::shutdown_pool(Duration::from_millis(150)).await;
+        let remaining: Vec<_> = files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.exists().then_some(i))
+            .collect();
+        assert!(
+            drained && remaining.is_empty(),
+            "drained={drained}, remaining={remaining:?}"
+        );
+    };
+    let (answer, (), models, probe, ()) = timeout(Duration::from_secs(6), async {
+        tokio::join!(ask, warm, models, probe, quit)
+    })
+    .await
+    .unwrap();
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(answer.is_err() && models.is_err() && probe.is_err());
+    // A later standalone invocation may reuse the same host runtime.
+    let next = Peer::new("normal");
+    assert_eq!(next.ask(Kind::Gemini, "sample").await, "s1好");
     assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
 }
