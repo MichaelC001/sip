@@ -24,7 +24,7 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 ## 本机 CLI Agent
 
-`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 本机客户端](https://github.com/botiverse/oar-rs/tree/43f44eacb2fda22f36a7527b957b95777414294a/src/local)。首次构建需要 Cargo 能访问 GitHub。Sip 关闭 OAR 的默认功能，启用 `local`。它包含 `text` 和 Sip 已使用的 `tempfile`。无需启动 OAR 服务或安装 Node.js 版 SDK。各厂商 CLI 仍有各自的运行环境要求。
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 本机客户端](https://github.com/botiverse/oar-rs/tree/f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6/src/local)。首次构建需要 Cargo 能访问 GitHub。Sip 关闭 OAR 的默认功能，启用 `local`。它包含 `text`，用 `tempfile` 隔离工作目录，用 `semver` 比较版本。无需启动 OAR 服务或安装 Node.js 版 SDK。各厂商 CLI 仍有各自的运行环境要求。
 
 更新 OAR 时同步三个锁文件和 `licenses/oar-NOTICE.txt`。用下面的命令确认三个入口都只启用了 OAR 的 `local` 和 `text`。
 
@@ -34,7 +34,9 @@ for crate in subcast-core sip-native sip-cli; do
 done
 ```
 
-Sip 保留用户选择的路径、代理设置、并发限制、升级方案和中文提示。OAR 管理命令发现、登录提示、厂商参数、模型协商、排队、预热和进程回收。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
+Sip 保留用户选择的路径、代理设置、并发限制和中文提示。OAR 提供安装与登录说明，管理程序查找、厂商参数、模型协商、排队、预热和进程回收。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
+
+OAR 根据程序的实际路径和版本选择更新来源和升级方式。Sip 使用自己的网络设置请求版本，缓存一小时。用户确认升级后，只有 `Upgrade::Invoke` 里的参数会交给选定程序。包管理器命令和桌面升级链接仅供显示。升级结束后重新读取版本。
 
 在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、排队取消、异常退出、预热连接复用和 Codex 生图隔离。
 

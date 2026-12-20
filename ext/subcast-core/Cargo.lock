@@ -1815,7 +1815,7 @@ dependencies = [
 [[package]]
 name = "oar"
 version = "0.155.4"
-source = "git+https://github.com/botiverse/oar-rs.git?rev=43f44eacb2fda22f36a7527b957b95777414294a#43f44eacb2fda22f36a7527b957b95777414294a"
+source = "git+https://github.com/botiverse/oar-rs.git?rev=f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6#f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6"
 dependencies = [
  "futures-util",
  "nix 0.30.1",
@@ -1823,6 +1823,7 @@ dependencies = [
  "percent-encoding",
  "process-wrap",
  "regex",
+ "semver",
  "serde",
  "serde_json",
  "serde_with",
@@ -2555,6 +2556,12 @@ name = "self_cell"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"

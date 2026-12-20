@@ -65,7 +65,7 @@ pub fn display(kind: Kind) -> &'static str {
     Agent::from(kind).name()
 }
 
-/// Static catalog metadata for a supported local CLI agent (aligned with Orca's setup registry).
+/// The settings page uses Sip's identifiers and localized descriptions.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCatalogItem {
@@ -84,179 +84,42 @@ pub struct AgentCatalogItem {
 }
 
 pub fn catalog_meta(kind: Kind) -> AgentCatalogItem {
-    let (login_command, login_slash, install_command, windows_install_command, docs_url, summary) = match kind {
-        Kind::Claude => (
-            "claude auth login", None,
-            "curl -fsSL https://claude.ai/install.sh | bash",
-            Some("irm https://claude.ai/install.ps1 | iex"),
-            "https://docs.anthropic.com/claude/docs/claude-code",
-            "Anthropic 官方编程助手，支持 stream-json 长连接",
-        ),
-        Kind::Codex => (
-            "codex login", None,
-            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-            Some("irm https://chatgpt.com/codex/install.ps1 | iex"),
-            "https://github.com/openai/codex",
-            "OpenAI Codex CLI，复用 ChatGPT 订阅额度",
-        ),
-        Kind::Antigravity => (
-            "agy", None,
-            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-            Some("irm https://antigravity.google/cli/install.ps1 | iex"),
-            "https://antigravity.google/docs/getting-started?tab=cli",
-            "Google Antigravity CLI（ACP 协议）",
-        ),
-        Kind::Gemini => (
-            "gemini", Some("/auth"),
-            "npm install -g @google/gemini-cli",
-            Some("npm install -g @google/gemini-cli"),
-            "https://github.com/google-gemini/gemini-cli",
-            "Google Gemini CLI（适合 API Key / 企业账号）",
-        ),
-        Kind::Qwen => (
-            "qwen", Some("/auth"),
-            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
-            Some("irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex"),
-            "https://github.com/QwenLM/qwen-code",
-            "阿里通义 Qwen Code CLI",
-        ),
-        Kind::Kimi => (
-            "kimi login", None,
-            "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
-            None,
-            "https://www.kimi.com/code/docs/en/kimi-code-cli/getting-started.html",
-            "月之暗面 Kimi Code CLI",
-        ),
-        Kind::Opencode => (
-            "opencode auth login", None,
-            "curl -fsSL https://opencode.ai/install | bash",
-            None,
-            "https://opencode.ai/docs/cli/",
-            "开源多模型编程助手 OpenCode（1.x / 2.x）",
-        ),
-        Kind::Copilot => (
-            "copilot login", None,
-            "curl -fsSL https://gh.io/copilot-install | bash",
-            None,
-            "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli",
-            "GitHub Copilot CLI，复用 GitHub 订阅",
-        ),
-        Kind::Cursor => (
-            "cursor-agent login", None,
-            "curl https://cursor.com/install -fsS | bash",
-            None,
-            "https://cursor.com/cli",
-            "Cursor CLI（cursor-agent ACP 模式）",
-        ),
-        Kind::Grok => (
-            "grok login", None,
-            "npm install -g @xai-org/grok-cli",
-            None,
-            "https://x.ai/cli",
-            "xAI Grok CLI",
-        ),
-        Kind::Dsh => (
-            "dsh web", None,
-            "npm install -g @deepseek-ai/dsh",
-            Some("npm install -g @deepseek-ai/dsh"),
-            "https://deepseek-harness.github.io/deepseek-harness/",
-            "DeepSeek Harness 官方 CLI（dsh --profile acp）",
-        ),
-        Kind::Codebuddy => (
-            "codebuddy", Some("/login"),
-            "npm install -g @tencent-ai/codebuddy-code",
-            Some("npm install -g @tencent-ai/codebuddy-code"),
-            "https://www.codebuddy.ai/cli",
-            "腾讯 CodeBuddy CLI",
-        ),
-        Kind::Kilo => (
-            "kilo auth login", None,
-            "curl -fsSL https://kilo.ai/cli/install | bash",
-            None,
-            "https://kilo.ai/docs/cli",
-            "Kilocode CLI（OpenCode 生态）",
-        ),
-        Kind::Mimo => (
-            "mimo auth login", None,
-            "curl -fsSL https://mimo.xiaomi.com/install | bash",
-            Some("irm https://mimo.xiaomi.com/install.ps1 | iex"),
-            "https://mimo.xiaomi.com",
-            "小米 MiMo Code CLI",
-        ),
-        Kind::Goose => (
-            "goose configure", None,
-            "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
-            Some("irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex"),
-            "https://goose-docs.ai/docs/quickstart/",
-            "Block 开源 Goose Agent CLI",
-        ),
-        Kind::Kiro => (
-            "kiro-cli login", None,
-            "curl -fsSL https://cli.kiro.dev/install | bash",
-            None,
-            "https://kiro.dev/docs/cli/",
-            "Kiro CLI（v3 ACP 引擎）",
-        ),
-        Kind::Auggie => (
-            "auggie auth login --headless", None,
-            "npm install -g @augmentcode/auggie",
-            Some("npm install -g @augmentcode/auggie"),
-            "https://docs.augmentcode.com/cli/overview",
-            "Augment Auggie CLI",
-        ),
-        Kind::Droid => (
-            "droid", Some("/login"),
-            "curl -fsSL https://app.factory.ai/cli | sh",
-            None,
-            "https://docs.factory.ai/cli/getting-started/quickstart",
-            "Factory Droid CLI",
-        ),
-        Kind::Cline => (
-            "cline auth", None,
-            "npm install -g cline",
-            Some("npm install -g cline"),
-            "https://docs.cline.bot/cline-cli/overview",
-            "Cline CLI（本地 ACP 会话）",
-        ),
-        Kind::Hermes => (
-            "hermes model", None,
-            "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
-            None,
-            "https://hermes-agent.nousresearch.com/docs/",
-            "NousResearch Hermes Agent CLI",
-        ),
-        Kind::Devin => (
-            "devin auth login", None,
-            "curl -fsSL https://cli.devin.ai/install.sh | bash",
-            Some("irm https://cli.devin.ai/install.ps1 | iex"),
-            "https://devin.ai/cli",
-            "Devin CLI（进程内 ACP 模式）",
-        ),
-        Kind::Omp => (
-            "omp", Some("/login"),
-            "npm install -g @oh-my-pi/pi-coding-agent",
-            Some("npm install -g @oh-my-pi/pi-coding-agent"),
-            "https://omp.sh",
-            "Oh My Pi（OMP）编码代理 CLI",
-        ),
-        Kind::QoderCn => (
-            "qoderclicn", Some("/login"),
-            "curl -fsSL https://qoder.com.cn/install | bash",
-            Some("irm https://qoder.com.cn/install.ps1 | iex"),
-            "https://docs.qoder.com/cli/overview",
-            "Qoder CLI（含中国版 qoderclicn）",
-        ),
+    let setup = Agent::from(kind).setup();
+    let summary = match kind {
+        Kind::Claude => "Anthropic 官方编程助手，支持 stream-json 长连接",
+        Kind::Codex => "OpenAI Codex CLI，复用 ChatGPT 订阅额度",
+        Kind::Antigravity => "Google Antigravity CLI（ACP 协议）",
+        Kind::Gemini => "Google Gemini CLI（适合 API Key / 企业账号）",
+        Kind::Qwen => "阿里通义 Qwen Code CLI",
+        Kind::Kimi => "月之暗面 Kimi Code CLI",
+        Kind::Opencode => "开源多模型编程助手 OpenCode（1.x / 2.x）",
+        Kind::Copilot => "GitHub Copilot CLI，复用 GitHub 订阅",
+        Kind::Cursor => "Cursor CLI（cursor-agent ACP 模式）",
+        Kind::Grok => "xAI Grok CLI",
+        Kind::Dsh => "DeepSeek Harness 官方 CLI（dsh --profile acp）",
+        Kind::Codebuddy => "腾讯 CodeBuddy CLI",
+        Kind::Kilo => "Kilocode CLI（OpenCode 生态）",
+        Kind::Mimo => "小米 MiMo Code CLI",
+        Kind::Goose => "Block 开源 Goose Agent CLI",
+        Kind::Kiro => "Kiro CLI（v3 ACP 引擎）",
+        Kind::Auggie => "Augment Auggie CLI",
+        Kind::Droid => "Factory Droid CLI",
+        Kind::Cline => "Cline CLI（本地 ACP 会话）",
+        Kind::Hermes => "NousResearch Hermes Agent CLI",
+        Kind::Devin => "Devin CLI（进程内 ACP 模式）",
+        Kind::Omp => "Oh My Pi（OMP）编码代理 CLI",
+        Kind::QoderCn => "Qoder CLI（含中国版 qoderclicn）",
     };
     AgentCatalogItem {
         id: format!("cli-{}", kind.id()),
         kind,
         name: display(kind),
         exe: kind.exe(),
-        login_command,
-        login_slash,
-        install_command,
-        windows_install_command,
-        docs_url,
+        login_command: setup.login,
+        login_slash: setup.slash,
+        install_command: setup.install,
+        windows_install_command: setup.windows,
+        docs_url: setup.docs,
         summary,
     }
 }
@@ -265,14 +128,16 @@ pub fn catalog() -> Vec<AgentCatalogItem> {
     Kind::ALL.into_iter().map(catalog_meta).collect()
 }
 
-static POOL: LazyLock<Pool> = LazyLock::new(|| Pool::new(PoolOptions {
-    client_name: "subcast".into(),
-    client_version: env!("CARGO_PKG_VERSION").into(),
-    max_parallel: 3,
-    // Preserve Sip's bounded history for matching Claude instructions and model.
-    claude_turns: 6,
-    ..PoolOptions::default()
-}));
+static POOL: LazyLock<Pool> = LazyLock::new(|| {
+    Pool::new(PoolOptions {
+        client_name: "subcast".into(),
+        client_version: env!("CARGO_PKG_VERSION").into(),
+        max_parallel: 3,
+        // Preserve Sip's bounded history for matching Claude instructions and model.
+        claude_turns: 6,
+        ..PoolOptions::default()
+    })
+});
 
 pub fn max_parallel_limit() -> usize {
     POOL.max_parallel()
@@ -294,13 +159,27 @@ pub struct PoolStatus {
 
 pub fn pool_status() -> Vec<PoolStatus> {
     let paths = search_path();
-    Kind::ALL.into_iter().filter_map(|kind| {
-        let local::Status { active, queued, idle, max_parallel } = POOL.status(kind.into());
-        if active + queued + idle == 0 && locate(&paths, kind).is_none() {
-            return None;
-        }
-        Some(PoolStatus { kind, active, queued, idle, max_parallel })
-    }).collect()
+    Kind::ALL
+        .into_iter()
+        .filter_map(|kind| {
+            let local::Status {
+                active,
+                queued,
+                idle,
+                max_parallel,
+            } = POOL.status(kind.into());
+            if active + queued + idle == 0 && locate(&paths, kind).is_none() {
+                return None;
+            }
+            Some(PoolStatus {
+                kind,
+                active,
+                queued,
+                idle,
+                max_parallel,
+            })
+        })
+        .collect()
 }
 
 pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
@@ -367,7 +246,10 @@ pub fn path_of(kind: Kind) -> Option<PathBuf> {
 // Refresh on each operation so a settings change also changes the pool key.
 fn environment(paths: &SearchPath) -> oar::Environment {
     let mut env = oar::Environment::new();
-    env.insert("PATH".into(), Some(paths.child_path().to_string_lossy().into_owned()));
+    env.insert(
+        "PATH".into(),
+        Some(paths.child_path().to_string_lossy().into_owned()),
+    );
     let proxy = crate::net::effective_proxy();
     if !proxy.is_empty() {
         env.insert("HTTP_PROXY".into(), Some(proxy.clone()));
@@ -388,7 +270,8 @@ pub(crate) fn command_env() -> oar::Environment {
 
 pub(crate) async fn version_output(path: &Path, secs: u64) -> String {
     POOL.version(path, &command_env(), Duration::from_secs(secs))
-        .await.unwrap_or_default()
+        .await
+        .unwrap_or_default()
 }
 
 /// Run a user-requested MCP configuration command in the user's home.
@@ -398,8 +281,14 @@ pub async fn run_cli(path: &Path, args: &[&str], secs: u64) -> Result<(bool, Str
         env.insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), Some("1".into()));
     }
     let result = local::run_command(
-        path, &env, dirs::home_dir().as_deref(), args.iter().copied(), Duration::from_secs(secs), None,
-    ).await?;
+        path,
+        &env,
+        dirs::home_dir().as_deref(),
+        args.iter().copied(),
+        Duration::from_secs(secs),
+        None,
+    )
+    .await?;
     if result.timed_out {
         return Err(anyhow!("{} 没有响应", path.display()));
     }
@@ -443,12 +332,16 @@ pub async fn detect() -> Vec<Found> {
 }
 
 pub async fn probe(kind: Kind, path: &Path) -> Result<&'static str> {
-    POOL.probe(&target(kind, path)).await.map(login_label)
+    POOL.probe(&target(kind, path))
+        .await
+        .map(login_label)
         .map_err(|e| agent_error(kind, path, e))
 }
 
 pub async fn models(kind: Kind, path: &Path) -> Result<Vec<AgentModel>> {
-    POOL.models(&target(kind, path)).await.map_err(|e| agent_error(kind, path, e))
+    POOL.models(&target(kind, path))
+        .await
+        .map_err(|e| agent_error(kind, path, e))
 }
 
 /// The image worker can write to Sip's output folder. OAR keeps it separate
@@ -466,10 +359,12 @@ pub async fn codex_image(
         service_name: Some("sip_imagegen"),
         timeout: Duration::from_secs(210),
     };
-    POOL.codex_image(&target(Kind::Codex, path), request).await.map_err(|e| match e {
-        oar::Error::Timeout(_) => anyhow!("Codex 生图超时（210 秒）"),
-        _ => agent_error(Kind::Codex, path, e),
-    })
+    POOL.codex_image(&target(Kind::Codex, path), request)
+        .await
+        .map_err(|e| match e {
+            oar::Error::Timeout(_) => anyhow!("Codex 生图超时（210 秒）"),
+            _ => agent_error(Kind::Codex, path, e),
+        })
 }
 
 pub struct Request<'a> {
@@ -484,7 +379,13 @@ pub struct Request<'a> {
 }
 
 /// One answer from a local agent, streamed through `on_delta`. Uses a warm process when one is free.
-pub async fn complete(kind: Kind, path: &Path, req: Request<'_>, cancel: Arc<AtomicBool>, on_delta: impl Fn(&str) + Send) -> Result<String> {
+pub async fn complete(
+    kind: Kind,
+    path: &Path,
+    req: Request<'_>,
+    cancel: Arc<AtomicBool>,
+    on_delta: impl Fn(&str) + Send,
+) -> Result<String> {
     complete_with_status(kind, path, req, cancel, on_delta, |_| {}).await
 }
 
@@ -499,18 +400,32 @@ pub async fn complete_with_status(
 ) -> Result<String> {
     let reminded;
     let text = if req.json {
-        reminded = format!("{}\n\n(Answer with the JSON only, no Markdown fences, no other text.)", req.user);
+        reminded = format!(
+            "{}\n\n(Answer with the JSON only, no Markdown fences, no other text.)",
+            req.user
+        );
         &reminded
     } else {
         req.user
     };
-    let effort = req.effort.map(str::trim)
+    let effort = req
+        .effort
+        .map(str::trim)
         .filter(|e| !matches!(*e, "" | "auto" | "default"))
         .or_else(|| (kind == Kind::Codex).then_some("low"));
-    let prompt = Prompt { text, instructions: req.system, model: req.model, effort };
+    let prompt = Prompt {
+        text,
+        instructions: req.system,
+        model: req.model,
+        effort,
+    };
     let mut queued = false;
     let report = |event| match event {
-        QueueEvent::Queued { position, active, limit } => {
+        QueueEvent::Queued {
+            position,
+            active,
+            limit,
+        } => {
             queued = true;
             on_status(&format!("排队中（前方第 {position} 位，并发 {active}/{limit}）…"));
         }
@@ -519,9 +434,14 @@ pub async fn complete_with_status(
             on_status("");
         }
     };
-    let result = POOL.complete(&target(kind, path), prompt, cancel, report, on_delta).await;
+    let result = POOL
+        .complete(&target(kind, path), prompt, cancel, report, on_delta)
+        .await;
     match result {
-        Ok(text) if text.trim().is_empty() => Err(anyhow!("{} 没有给出回答（可能只输出了思考过程，或被中途打断），请重试或换一个模型", display(kind))),
+        Ok(text) if text.trim().is_empty() => Err(anyhow!(
+            "{} 没有给出回答（可能只输出了思考过程，或被中途打断），请重试或换一个模型",
+            display(kind)
+        )),
         Ok(text) => Ok(text),
         Err(oar::Error::Cancelled) if queued => Err(anyhow!("AI 连接已重置或请求已取消")),
         Err(e) => Err(agent_error(kind, path, e)),
@@ -533,11 +453,15 @@ fn agent_error(kind: Kind, path: &Path, error: oar::Error) -> anyhow::Error {
         oar::Error::Cancelled => anyhow!("已取消"),
         oar::Error::Timeout(ref what) if what == "text activity" => anyhow!("本机 AI 超过 4 分钟没有新响应"),
         oar::Error::Timeout(_) => anyhow!("本机 AI 超过 10 分钟没有答完"),
-        oar::Error::ModelConfirmation(e) if kind == Kind::Antigravity =>
-            anyhow!("Antigravity CLI 现在不提供所选的模型「{}」，请在设置里重新选一个模型", e.requested),
+        oar::Error::ModelConfirmation(e) if kind == Kind::Antigravity => anyhow!(
+            "Antigravity CLI 现在不提供所选的模型「{}」，请在设置里重新选一个模型",
+            e.requested
+        ),
         oar::Error::UnsupportedOption { ref option, .. } if option == "acp" => match kind {
             Kind::Gemini | Kind::Qwen => too_old(kind, path),
-            Kind::Antigravity => anyhow!("Antigravity CLI 版本太旧，不支持 SubCast 的调用方式：在终端运行 agy update 升级后，回到 SubCast 点「重新检测」"),
+            Kind::Antigravity => anyhow!(
+                "Antigravity CLI 版本太旧，不支持 SubCast 的调用方式：在终端运行 agy update 升级后，回到 SubCast 点「重新检测」"
+            ),
             _ => error.into(),
         },
         _ => friendly(kind, error.into()),
@@ -558,23 +482,46 @@ pub fn runtime_exit_reason(error: &anyhow::Error) -> Option<&str> {
 
 fn friendly(kind: Kind, e: anyhow::Error) -> anyhow::Error {
     let m = e.to_string();
-    if kind == Kind::Antigravity && let Some(message) = agy_friendly(&m) {
+    if kind == Kind::Antigravity
+        && let Some(message) = agy_friendly(&m)
+    {
         return e.context(message);
     }
     let name = display(kind);
     let l = m.to_lowercase();
     if l.contains("no longer supported") || l.contains("migrate to") {
         e.context(format!("Google 已不再让个人账号使用 {name}。个人 Google 账号请改用 Antigravity CLI（agy）；{name} 只适用于 API Key 或企业版账号"))
-    } else if l.contains("model is unavailable") || l.contains("model not found") || l.contains("unknown model") {
+    } else if l.contains("model is unavailable")
+        || l.contains("model not found")
+        || l.contains("unknown model")
+    {
         e.context(format!("{name} 的默认模型不可用，请在 SubCast 里为它选一个模型"))
-    } else if l.contains("not logged in") || l.contains("login") || l.contains("unauthor") || l.contains("auth_required") || l.contains("authentication") {
-        e.context(format!("{name} 需要登录：在终端运行 {} 完成登录后，回到 SubCast 点「重新检测」", kind.exe()))
-    } else if l.contains("rate limit") || l.contains("usage limit") || l.contains("quota") || l.contains("429") || l.contains("limit reached") {
-        e.context(format!("{name} 的订阅额度暂时用完了（请求太频繁或额度不足）：{}", m.chars().take(160).collect::<String>()))
+    } else if l.contains("not logged in")
+        || l.contains("login")
+        || l.contains("unauthor")
+        || l.contains("auth_required")
+        || l.contains("authentication")
+    {
+        e.context(format!(
+            "{name} 需要登录：在终端运行 {} 完成登录后，回到 SubCast 点「重新检测」",
+            kind.exe()
+        ))
+    } else if l.contains("rate limit")
+        || l.contains("usage limit")
+        || l.contains("quota")
+        || l.contains("429")
+        || l.contains("limit reached")
+    {
+        e.context(format!(
+            "{name} 的订阅额度暂时用完了（请求太频繁或额度不足）：{}",
+            m.chars().take(160).collect::<String>()
+        ))
     } else if let Some(reason) = runtime_exit_reason(&e) {
         let message = format!("本机 AI 意外退出：{reason}");
         e.context(message)
-    } else { e }
+    } else {
+        e
+    }
 }
 
 /// What agy's own error words mean for the listener, in their words (agy's are Google's status lines). Matched as
@@ -804,11 +751,16 @@ mod catalog_tests {
             assert_eq!(item.name, display(kind));
         }
         for (alias, kind) in [
-            ("CLI-QWEN-CODE", Kind::Qwen), ("opencode2", Kind::Opencode),
-            ("mimo-code", Kind::Mimo), (" aug ", Kind::Auggie),
-            ("qoder", Kind::QoderCn), ("cli-qodercli", Kind::QoderCn),
-            ("qoderclicn", Kind::QoderCn), ("cli-agy", Kind::Antigravity),
-            ("cursor-agent", Kind::Cursor), ("kiro-cli", Kind::Kiro),
+            ("CLI-QWEN-CODE", Kind::Qwen),
+            ("opencode2", Kind::Opencode),
+            ("mimo-code", Kind::Mimo),
+            (" aug ", Kind::Auggie),
+            ("qoder", Kind::QoderCn),
+            ("cli-qodercli", Kind::QoderCn),
+            ("qoderclicn", Kind::QoderCn),
+            ("cli-agy", Kind::Antigravity),
+            ("cursor-agent", Kind::Cursor),
+            ("kiro-cli", Kind::Kiro),
         ] {
             assert_eq!(Kind::parse(alias), Some(kind));
         }
@@ -818,10 +770,19 @@ mod catalog_tests {
 
     #[test]
     fn host_status_and_hints_keep_their_frontend_shape() {
-        let status = PoolStatus { kind: Kind::QoderCn, active: 2, queued: 1, idle: 0, max_parallel: 3 };
-        assert_eq!(serde_json::to_value(status).unwrap(), serde_json::json!({
-            "kind":"qoder-cn", "active":2, "queued":1, "idle":0, "maxParallel":3
-        }));
+        let status = PoolStatus {
+            kind: Kind::QoderCn,
+            active: 2,
+            queued: 1,
+            idle: 0,
+            max_parallel: 3,
+        };
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({
+                "kind":"qoder-cn", "active":2, "queued":1, "idle":0, "maxParallel":3
+            })
+        );
         assert_eq!(login_label(Login::Ready), "ready");
         assert_eq!(login_label(Login::NeedsLogin), "needsLogin");
         assert_eq!(login_label(Login::Unknown), "unknown");

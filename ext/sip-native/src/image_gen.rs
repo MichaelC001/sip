@@ -556,7 +556,10 @@ fn find_codex_binary() -> Option<PathBuf> {
             [
                 "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
                 "/Applications/ChatGPT.app/Contents/Resources/codex",
-            ].into_iter().map(PathBuf::from).find(|p| p.is_absolute() && p.is_file())
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_absolute() && p.is_file())
         })
         .or_else(|| agents::path_of(agents::Kind::Codex))
 }
@@ -572,18 +575,23 @@ async fn generate_codex_builtin(
     let full_prompt = format!(
         "Please generate one high-quality image directly using your built-in image generation tool. Aspect ratio: {aspect_ratio}. Do not run shell commands or write code. Prompt:\n{prompt}"
     );
-    let model = model.map(str::trim).filter(|m| !m.is_empty() && *m != "codex-builtin");
+    let model = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && *m != "codex-builtin");
     let image = agents::codex_image(&bin, out_dir, &full_prompt, model).await?;
     save_codex_image(out_dir, image)
 }
 
-fn save_codex_image(
-    out_dir: &Path,
-    image: agents::ImageResponse,
-) -> Result<(PathBuf, Option<String>)> {
+fn save_codex_image(out_dir: &Path, image: agents::ImageResponse) -> Result<(PathBuf, Option<String>)> {
     let note = image.message.trim();
-    let revised = if note.is_empty() { image.revised_prompt } else { Some(note.to_owned()) };
-    if let Some(bytes) = image.base64.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+    let revised = if note.is_empty() {
+        image.revised_prompt
+    } else {
+        Some(note.to_owned())
+    };
+    if let Some(bytes) = image
+        .base64
+        .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
         && !bytes.is_empty()
     {
         return Ok((save_image_bytes(out_dir, &bytes, "png")?, revised));
@@ -591,11 +599,14 @@ fn save_codex_image(
     if let Some(path) = image.saved_path.filter(|p| p.is_absolute() && p.is_file()) {
         return Ok((path, revised));
     }
-    Err(anyhow!("{}", if note.is_empty() {
-        "Codex 未返回生成图片（请确认当前 ChatGPT/Codex 账号支持内置生图）"
-    } else {
-        note
-    }))
+    Err(anyhow!(
+        "{}",
+        if note.is_empty() {
+            "Codex 未返回生成图片（请确认当前 ChatGPT/Codex 账号支持内置生图）"
+        } else {
+            note
+        }
+    ))
 }
 
 fn should_enhance_image_prompt(raw: &str) -> bool {
@@ -878,7 +889,10 @@ mod tests {
             message: " 说明 ".into(),
             ..Default::default()
         };
-        assert_eq!(save_codex_image(dir.path(), fallback).unwrap(), (path, Some("说明".into())));
+        assert_eq!(
+            save_codex_image(dir.path(), fallback).unwrap(),
+            (path, Some("说明".into()))
+        );
     }
 
     #[test]
@@ -891,7 +905,10 @@ mod tests {
         let err = save_codex_image(dir.path(), Default::default()).unwrap_err();
         assert!(err.to_string().contains("账号支持内置生图"));
         image.message = " 不支持该模型 ".into();
-        assert_eq!(save_codex_image(dir.path(), image).unwrap_err().to_string(), "不支持该模型");
+        assert_eq!(
+            save_codex_image(dir.path(), image).unwrap_err().to_string(),
+            "不支持该模型"
+        );
     }
 
     #[test]

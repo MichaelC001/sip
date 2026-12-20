@@ -1,9 +1,14 @@
-//! Smart update checking and safe in-app upgrading for local third-party CLI agents.
-//! OAR supervises maintenance commands, deadlines and interactive prompt detection.
-//! Absorbs Orca's release-feed lookup, package-manager ownership detection, unwritable-directory
-//! guarding, interactive-prompt aborting, ANSI-stripped failure output, and post-update verification.
+//! [INPUT] OAR release plans, the selected executable and Sip's HTTP client.
+//! [OUTPUT] Available Agent updates and the result of an explicit upgrade.
+//! [POS] Sip owns caching, user consent, local write policy and version rechecks.
+//! [PROTOCOL] Keep this header and the subcast-core index in sync.
 use crate::agents::{self, Kind};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+pub use oar::local::maintenance::{
+    HomebrewKeg, ReleaseSource, compare_versions, homebrew_owner, is_codex_desktop_bundle,
+    is_dsh_desktop_bundle, winget_upgrade,
+};
+use oar::local::{Agent, maintenance::Upgrade};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::Serialize;
@@ -19,27 +24,6 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const UPDATER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const UNANSWERABLE_PROMPT: &str = "Install anyways?";
-const ACP_REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
-const AGY_MANIFESTS_BASE: &str =
-    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ReleaseSource {
-    Npm { package: &'static str },
-    Github { repo: &'static str, tag_prefix: &'static str },
-    HomebrewCask { cask: String },
-    HomebrewFormula { formula: String },
-    AcpRegistry { id: &'static str },
-    AgyManifest,
-    GrokCheck,
-    None,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HomebrewKeg {
-    pub keg: String,
-    pub cask: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdatePlan {
@@ -79,15 +63,36 @@ pub struct AgentCliUpdateRunResult {
     pub output: String,
 }
 
-struct CachedValue<T> {
-    value: T,
-    fetched_at: Instant,
+struct Versions {
+    checked: Instant,
+    values: HashMap<ReleaseSource, String>,
 }
 
-static RELEASE_CACHE: Lazy<Mutex<HashMap<String, CachedValue<Option<String>>>>> =
-    Lazy::new(Default::default);
-static ACP_REGISTRY_CACHE: Lazy<Mutex<Option<CachedValue<HashMap<String, String>>>>> =
-    Lazy::new(Default::default);
+impl Versions {
+    fn read(source: &ReleaseSource, doc: &Value) -> Option<Self> {
+        // Keep only the version strings. Release documents can include full
+        // release notes, asset inventories and unrelated agents.
+        let values = if matches!(source, ReleaseSource::AcpRegistry { .. }) {
+            Kind::ALL
+                .into_iter()
+                .map(|kind| ReleaseSource::AcpRegistry { id: kind.id() })
+                .filter_map(|feed| Some((feed.clone(), feed.version(doc)?)))
+                .collect()
+        } else {
+            HashMap::from([(source.clone(), source.version(doc)?)])
+        };
+        (!values.is_empty()).then(|| Self {
+            checked: Instant::now(),
+            values,
+        })
+    }
+}
+
+type CachedFeed = std::sync::Arc<Mutex<Option<Versions>>>;
+
+// All agents using the ACP registry share one request. Unrelated feeds can
+// still run concurrently. Never hold the map lock across HTTP or CLI calls.
+static RELEASE_CACHE: Lazy<parking_lot::Mutex<HashMap<String, CachedFeed>>> = Lazy::new(Default::default);
 static UPDATE_SEMAPHORE: Lazy<Semaphore> = Lazy::new(|| Semaphore::new(2));
 static IN_FLIGHT_UPDATES: Lazy<parking_lot::Mutex<HashSet<Kind>>> = Lazy::new(Default::default);
 
@@ -98,157 +103,12 @@ impl Drop for InFlightGuard {
     }
 }
 
-// ── Version Parsing & Semver Comparison ──────────────────────────────────────
-
-static SEMVER_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)").expect("valid semver regex")
-});
-
-/// Extracts a normalized semver string from CLI `--version` output or a release tag.
-/// For legacy Cursor calendar builds (`YYYY.MM.DD-<commit>`), strips the commit hash suffix.
 pub fn parse_cli_version(kind: Kind, raw: &str) -> Option<String> {
-    let cap = SEMVER_RE.captures(raw.trim())?;
-    let ver = cap.get(1)?.as_str().to_string();
-    if kind == Kind::Cursor {
-        if let Some(major_str) = ver.split('.').next() {
-            if let Ok(major) = major_str.parse::<u64>() {
-                if major >= 2000 {
-                    return ver.split('-').next().map(str::to_string);
-                }
-            }
-        }
-    }
-    Some(ver)
+    Agent::from(kind).parse_version(raw)
 }
 
-fn parse_core_and_pre(v: &str) -> Option<([u64; 3], Option<&str>)> {
-    let s = v.trim().strip_prefix('v').or_else(|| v.trim().strip_prefix('V')).unwrap_or(v.trim());
-    let (core, pre) = match s.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (s, None),
-    };
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next()?.parse::<u64>().ok()?;
-    let patch_raw = parts.next()?;
-    let patch = patch_raw.split('+').next()?.parse::<u64>().ok()?;
-    Some(([major, minor, patch], pre))
-}
-
-fn compare_prerelease(a: &str, b: &str) -> Ordering {
-    let a_parts: Vec<&str> = a.split('.').collect();
-    let b_parts: Vec<&str> = b.split('.').collect();
-    for i in 0..a_parts.len().max(b_parts.len()) {
-        match (a_parts.get(i), b_parts.get(i)) {
-            (Some(ap), Some(bp)) if ap == bp => continue,
-            (Some(ap), Some(bp)) => match (ap.parse::<u64>(), bp.parse::<u64>()) {
-                (Ok(an), Ok(bn)) => return an.cmp(&bn),
-                (Ok(_), Err(_)) => return Ordering::Less,
-                (Err(_), Ok(_)) => return Ordering::Greater,
-                (Err(_), Err(_)) => return ap.cmp(bp),
-            },
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (None, None) => break,
-        }
-    }
-    Ordering::Equal
-}
-
-/// Compares two semver strings (`prerelease < stable`).
-pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let Some((ac, ap)) = parse_core_and_pre(a) else {
-        return a.cmp(b);
-    };
-    let Some((bc, bp)) = parse_core_and_pre(b) else {
-        return a.cmp(b);
-    };
-    match ac.cmp(&bc) {
-        Ordering::Equal => match (ap, bp) {
-            (None, None) => Ordering::Equal,
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (Some(pa), Some(pb)) => compare_prerelease(pa, pb),
-        },
-        ord => ord,
-    }
-}
-
-// ── Install Ownership Detection ──────────────────────────────────────────────
-
-static HOMEBREW_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"/(Caskroom|Cellar)/([^/]+)/").expect("valid homebrew regex"));
-
-pub fn homebrew_owner(real_path: &str) -> Option<HomebrewKeg> {
-    let normalized = real_path.replace('\\', "/");
-    let cap = HOMEBREW_RE.captures(&normalized)?;
-    let kind = cap.get(1)?.as_str();
-    let keg = cap.get(2)?.as_str().to_string();
-    Some(HomebrewKeg { keg, cask: kind == "Caskroom" })
-}
-
-fn delivering_homebrew(
-    real_path: &str,
-    installed: &str,
-    casks: &[&str],
-    formulae: &[&str],
-    since: Option<&str>,
-) -> Option<HomebrewKeg> {
-    let owner = homebrew_owner(real_path)?;
-    let allowed = if owner.cask {
-        casks.contains(&owner.keg.as_str())
-    } else {
-        formulae.contains(&owner.keg.as_str())
-    };
-    if !allowed {
-        return None;
-    }
-    if let Some(min_ver) = since {
-        if compare_versions(installed, min_ver) == Ordering::Less {
-            return None;
-        }
-    }
-    Some(owner)
-}
-
-fn brew_upgrade_cmd(keg: &HomebrewKeg) -> String {
-    if keg.cask {
-        format!("brew upgrade --cask {}", keg.keg)
-    } else {
-        format!("brew upgrade {}", keg.keg)
-    }
-}
-
-fn brew_release_source(keg: &HomebrewKeg) -> ReleaseSource {
-    if keg.cask {
-        ReleaseSource::HomebrewCask { cask: keg.keg.clone() }
-    } else {
-        ReleaseSource::HomebrewFormula { formula: keg.keg.clone() }
-    }
-}
-
-pub fn winget_upgrade(real_path: &str, package_id: &str) -> Option<String> {
-    let lower = real_path.replace('\\', "/").to_lowercase();
-    let needle = format!("/winget/packages/{}_", package_id.to_lowercase());
-    lower
-        .contains(&needle)
-        .then(|| format!("winget upgrade --id {package_id} -e"))
-}
-
-pub fn is_codex_desktop_bundle(real_path: &str) -> bool {
-    let p = real_path.replace('\\', "/");
-    p.contains("/Codex.app/") || p.contains("/ChatGPT.app/")
-}
-
-pub fn is_dsh_desktop_bundle(real_path: &str) -> bool {
-    let p = real_path.replace('\\', "/").to_lowercase();
-    p.contains("/deepseek harness.app/contents/resources/runtime/cli/")
-        || p.contains("/deepseek harness/resources/runtime/cli/")
-}
-
-fn is_npm_install(real_path: &str) -> bool {
-    let p = real_path.replace('\\', "/");
-    p.contains("/node_modules/")
+pub fn release_source(kind: Kind, installed: &str, real_path: &str) -> ReleaseSource {
+    Agent::from(kind).maintenance(installed, real_path).source
 }
 
 fn is_unwritable_dir(real_path: &str) -> bool {
@@ -280,103 +140,6 @@ fn is_unwritable_dir(real_path: &str) -> bool {
     false
 }
 
-fn own_brew_on_macos_std(real_path: &str) -> bool {
-    let p = real_path.replace('\\', "/");
-    cfg!(target_os = "macos") && (p.starts_with("/opt/homebrew/") || p.starts_with("/usr/local/"))
-}
-
-// ── Per-Kind Release Sources & Update Plans ──────────────────────────────────
-
-pub fn release_source(kind: Kind, installed: &str, real_path: &str) -> ReleaseSource {
-    match kind {
-        Kind::Claude => {
-            if let Some(keg) =
-                delivering_homebrew(real_path, installed, &["claude-code", "claude-code@latest"], &[], None)
-            {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@anthropic-ai/claude-code" }
-        }
-        Kind::Codex => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["codex"], &[], None) {
-                return brew_release_source(&keg);
-            }
-            if is_codex_desktop_bundle(real_path) {
-                return ReleaseSource::None;
-            }
-            ReleaseSource::Github { repo: "openai/codex", tag_prefix: "rust-v" }
-        }
-        Kind::Antigravity => ReleaseSource::AgyManifest,
-        Kind::Gemini => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["gemini-cli"], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@google/gemini-cli" }
-        }
-        Kind::Qwen => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["qwen-code"], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@qwen-code/qwen-code" }
-        }
-        Kind::Kimi => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["kimi-code"], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@moonshot-ai/kimi-code" }
-        }
-        Kind::Opencode => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["opencode"], Some("2.0.0")) {
-                return brew_release_source(&keg);
-            }
-            if compare_versions(installed, "2.0.0") != Ordering::Less {
-                ReleaseSource::Npm { package: "@opencode/cli" }
-            } else {
-                ReleaseSource::Npm { package: "opencode-ai" }
-            }
-        }
-        Kind::Copilot => ReleaseSource::Npm { package: "@github/copilot" },
-        Kind::Cursor => ReleaseSource::AcpRegistry { id: "cursor" },
-        Kind::Grok => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["grok-build"], &[], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::GrokCheck
-        }
-        Kind::Dsh => {
-            if is_dsh_desktop_bundle(real_path) {
-                return ReleaseSource::None;
-            }
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["deepseek-harness"], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@deepseek-ai/dsh" }
-        }
-        Kind::Codebuddy => ReleaseSource::Npm { package: "@tencent-ai/codebuddy-code" },
-        Kind::Kilo => ReleaseSource::Npm { package: "@kilocode/cli" },
-        Kind::Mimo => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["mimo-code"], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::Npm { package: "@mimo-ai/cli" }
-        }
-        Kind::Goose => ReleaseSource::Github { repo: "aaif-goose/goose", tag_prefix: "v" },
-        Kind::Auggie => ReleaseSource::Npm { package: "@augmentcode/auggie" },
-        Kind::Hermes => ReleaseSource::Github { repo: "NousResearch/hermes-agent", tag_prefix: "v" },
-        Kind::Devin => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["devin-cli"], &[], None) {
-                return brew_release_source(&keg);
-            }
-            ReleaseSource::AcpRegistry { id: "devin" }
-        }
-        Kind::Omp => ReleaseSource::Npm { package: "@oh-my-pi/pi-coding-agent" },
-        Kind::Cline => ReleaseSource::Npm { package: "cline" },
-        Kind::Droid => ReleaseSource::AcpRegistry { id: "droid" },
-        Kind::Kiro => ReleaseSource::AcpRegistry { id: "kiro" },
-        Kind::QoderCn => ReleaseSource::None,
-    }
-}
-
 fn self_plan(exe: &str, args: &[&str]) -> UpdatePlan {
     let command = format!("{exe} {}", args.join(" "));
     UpdatePlan {
@@ -388,140 +151,28 @@ fn self_plan(exe: &str, args: &[&str]) -> UpdatePlan {
     }
 }
 
-fn manual_cmd(command: impl Into<String>) -> UpdatePlan {
-    UpdatePlan {
-        runnable: false,
-        args: Vec::new(),
-        command: command.into(),
-        url: None,
-        message: None,
-    }
-}
-
-fn manual_url(url: &str, label: &str) -> UpdatePlan {
-    UpdatePlan {
-        runnable: false,
-        args: Vec::new(),
-        command: label.to_string(),
-        url: Some(url.to_string()),
-        message: None,
-    }
-}
-
 pub fn update_plan(kind: Kind, installed: &str, real_path: &str, exe: &str) -> UpdatePlan {
-    let mut plan = match kind {
-        Kind::Claude => {
-            if let Some(keg) =
-                delivering_homebrew(real_path, installed, &["claude-code", "claude-code@latest"], &[], None)
-            {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            if let Some(cmd) = winget_upgrade(real_path, "Anthropic.ClaudeCode") {
-                return manual_cmd(cmd);
-            }
-            self_plan(exe, &["update"])
-        }
-        Kind::Codex => {
-            if is_codex_desktop_bundle(real_path) {
-                return manual_url("https://chatgpt.com/codex", "通过 Codex 桌面应用更新");
-            }
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["codex"], &[], None) {
-                if !own_brew_on_macos_std(real_path) {
-                    return manual_cmd(brew_upgrade_cmd(&keg));
-                }
-            }
-            if let Some(cmd) = winget_upgrade(real_path, "OpenAI.Codex") {
-                return manual_cmd(cmd);
-            }
-            if compare_versions(installed, "0.126.0") != Ordering::Less {
-                self_plan(exe, &["update"])
-            } else if is_npm_install(real_path) {
-                manual_cmd("npm install -g @openai/codex@latest")
-            } else if let Some(keg) = homebrew_owner(real_path) {
-                manual_cmd(brew_upgrade_cmd(&keg))
-            } else {
-                manual_cmd(agents::catalog_meta(kind).install_command)
-            }
-        }
-        Kind::Antigravity => self_plan(exe, &["update"]),
-        Kind::Gemini => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["gemini-cli"], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            manual_cmd("npm install -g @google/gemini-cli@latest")
-        }
-        Kind::Qwen => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["qwen-code"], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            if compare_versions(installed, "0.20.0") != Ordering::Less {
-                self_plan(exe, &["update"])
-            } else {
-                manual_cmd("npm install -g @qwen-code/qwen-code@latest")
-            }
-        }
-        Kind::Kimi => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["kimi-code"], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            if compare_versions(installed, "2.0.0") != Ordering::Less {
-                self_plan(exe, &["update", "--yes"])
-            } else {
-                manual_cmd(agents::catalog_meta(kind).install_command)
-            }
-        }
-        Kind::Opencode => self_plan(exe, &["upgrade"]),
-        Kind::Copilot => self_plan(exe, &["update"]),
-        Kind::Cursor => self_plan(exe, &["update"]),
-        Kind::Grok => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["grok-build"], &[], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            if let Some(cmd) = winget_upgrade(real_path, "xAI.GrokBuild") {
-                return manual_cmd(cmd);
-            }
-            self_plan(exe, &["update"])
-        }
-        Kind::Dsh => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["deepseek-harness"], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            if is_dsh_desktop_bundle(real_path) {
-                return manual_url(
-                    "https://deepseek-harness.github.io/deepseek-harness/",
-                    "通过 DeepSeek Harness 桌面应用更新",
-                );
-            }
-            manual_cmd("npm install -g @deepseek-ai/dsh@latest")
-        }
-        Kind::Codebuddy => self_plan(exe, &["update"]),
-        Kind::Kilo => self_plan(exe, &["upgrade"]),
-        Kind::Mimo => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &[], &["mimo-code"], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            self_plan(exe, &["upgrade"])
-        }
-        Kind::Goose => self_plan(exe, &["update"]),
-        Kind::Auggie => manual_cmd("npm install -g @augmentcode/auggie@latest"),
-        Kind::Hermes => {
-            if homebrew_owner(real_path).is_some_and(|k| k.keg == "hermes-agent") {
-                manual_cmd(agents::catalog_meta(kind).install_command)
-            } else {
-                manual_cmd("hermes update")
-            }
-        }
-        Kind::Devin => {
-            if let Some(keg) = delivering_homebrew(real_path, installed, &["devin-cli"], &[], None) {
-                return manual_cmd(brew_upgrade_cmd(&keg));
-            }
-            manual_cmd("devin update")
-        }
-        Kind::Omp => self_plan(exe, &["update"]),
-        Kind::Cline => manual_cmd("npm install -g cline@latest"),
-        Kind::Droid | Kind::Kiro | Kind::QoderCn => {
-            manual_cmd(agents::catalog_meta(kind).install_command)
-        }
+    let upgrade = Agent::from(kind).maintenance(installed, real_path).upgrade;
+    plan_for(kind, real_path, exe, upgrade)
+}
+
+fn plan_for(kind: Kind, real_path: &str, exe: &str, upgrade: Upgrade) -> UpdatePlan {
+    let mut plan = match upgrade {
+        Upgrade::Invoke(args) => self_plan(exe, args),
+        Upgrade::Manual(command) => UpdatePlan {
+            runnable: false,
+            args: Vec::new(),
+            command,
+            url: None,
+            message: None,
+        },
+        Upgrade::Desktop { product, url } => UpdatePlan {
+            runnable: false,
+            args: Vec::new(),
+            command: format!("通过 {product} 桌面应用更新"),
+            url: Some(url.into()),
+            message: None,
+        },
     };
 
     if plan.runnable && kind != Kind::Copilot && is_unwritable_dir(real_path) {
@@ -529,7 +180,10 @@ pub fn update_plan(kind: Kind, installed: &str, real_path: &str, exe: &str) -> U
             .parent()
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| real_path.to_string());
-        let msg = format!("{} 所在目录（{dir}）没有写入权限，请在终端使用管理员权限或原包管理器升级。", agents::display(kind));
+        let msg = format!(
+            "{} 所在目录（{dir}）没有写入权限，请在终端使用管理员权限或原包管理器升级。",
+            agents::display(kind)
+        );
         plan.runnable = false;
         plan.args.clear();
         plan.message = Some(msg);
@@ -539,17 +193,10 @@ pub fn update_plan(kind: Kind, installed: &str, real_path: &str, exe: &str) -> U
 
 // ── Release Feed Fetchers ────────────────────────────────────────────────────
 
-fn cache_key(source: &ReleaseSource) -> Option<String> {
-    match source {
-        ReleaseSource::Npm { package } => Some(format!("npm:{package}")),
-        ReleaseSource::Github { repo, tag_prefix } => Some(format!("gh:{repo}:{tag_prefix}")),
-        ReleaseSource::HomebrewCask { cask } => Some(format!("brew-cask:{cask}")),
-        ReleaseSource::HomebrewFormula { formula } => Some(format!("brew-formula:{formula}")),
-        ReleaseSource::AcpRegistry { id } => Some(format!("acp:{id}")),
-        ReleaseSource::AgyManifest => Some("agy-manifest".to_string()),
-        ReleaseSource::GrokCheck => Some("grok-check".to_string()),
-        ReleaseSource::None => None,
-    }
+fn feed_key(source: &ReleaseSource, binary: &Path) -> Option<String> {
+    source
+        .url()
+        .or_else(|| source.check_args().map(|_| format!("cli:{}", binary.display())))
 }
 
 async fn fetch_json_timeout(url: &str) -> Result<Value> {
@@ -567,149 +214,28 @@ async fn fetch_json_timeout(url: &str) -> Result<Value> {
     res.json::<Value>().await.map_err(crate::net::describe)
 }
 
-fn agy_manifest_platform() -> Option<&'static str> {
-    let os = if cfg!(target_os = "macos") {
-        "darwin"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else if cfg!(target_os = "windows") {
-        "windows"
+async fn fetch_release_version(source: &ReleaseSource, binary: &Path, force: bool) -> Option<String> {
+    let started = Instant::now();
+    let key = feed_key(source, binary)?;
+    let slot = RELEASE_CACHE.lock().entry(key.clone()).or_default().clone();
+    let mut cached = slot.lock().await;
+    if let Some(versions) = cached.as_ref()
+        && (versions.checked >= started || (!force && versions.checked.elapsed() < RELEASE_CACHE_TTL))
+    {
+        return versions.values.get(source).cloned();
+    }
+    let doc = if let Some(args) = source.check_args() {
+        let (_, output) = agents::run_cli(binary, args, HTTP_TIMEOUT.as_secs()).await.ok()?;
+        // Accept trailing diagnostics after the native version document.
+        serde_json::Deserializer::from_str(&output)
+            .into_iter::<Value>()
+            .next()?
+            .ok()?
     } else {
-        return None;
+        fetch_json_timeout(&key).await.ok()?
     };
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else if cfg!(target_arch = "x86_64") {
-        "amd64"
-    } else {
-        return None;
-    };
-    Some(match (os, arch) {
-        ("darwin", "arm64") => "darwin-arm64",
-        ("darwin", "amd64") => "darwin-amd64",
-        ("linux", "arm64") => "linux-arm64",
-        ("linux", "amd64") => "linux-amd64",
-        ("windows", "arm64") => "windows-arm64",
-        ("windows", "amd64") => "windows-amd64",
-        _ => return None,
-    })
-}
-
-async fn fetch_acp_registry_version(id: &str, force: bool) -> Option<String> {
-    if !force {
-        let guard = ACP_REGISTRY_CACHE.lock().await;
-        if let Some(cached) = guard.as_ref() {
-            if cached.fetched_at.elapsed() < RELEASE_CACHE_TTL {
-                return cached.value.get(id).cloned();
-            }
-        }
-    }
-    let json = fetch_json_timeout(ACP_REGISTRY_URL).await.ok()?;
-    let mut map = HashMap::new();
-    for entry in json["agents"].as_array().into_iter().flatten() {
-        if let (Some(aid), Some(ver)) = (entry["id"].as_str(), entry["version"].as_str()) {
-            if !ver.trim().is_empty() {
-                map.insert(aid.to_string(), ver.trim().to_string());
-            }
-        }
-    }
-    let result = map.get(id).cloned();
-    *ACP_REGISTRY_CACHE.lock().await = Some(CachedValue {
-        value: map,
-        fetched_at: Instant::now(),
-    });
-    result
-}
-
-async fn fetch_grok_latest(path: &Path) -> Option<String> {
-    let (_, text) = agents::run_cli(path, &["update", "--check", "--json"], HTTP_TIMEOUT.as_secs())
-        .await.ok()?;
-    // A CLI may print diagnostics on stderr following its JSON document.
-    let v = serde_json::Deserializer::from_str(&text).into_iter::<Value>().next()?.ok()?;
-    for key in ["latestVersion", "latest", "version"] {
-        if let Some(raw) = v[key].as_str() {
-            if let Some(ver) = parse_cli_version(Kind::Grok, raw) {
-                return Some(ver);
-            }
-        }
-    }
-    None
-}
-
-async fn fetch_release_version(source: &ReleaseSource, binary_path: &Path, force: bool) -> Option<String> {
-    let key = cache_key(source)?;
-    if !force && !matches!(source, ReleaseSource::AcpRegistry { .. }) {
-        let guard = RELEASE_CACHE.lock().await;
-        if let Some(c) = guard.get(&key) {
-            if c.fetched_at.elapsed() < RELEASE_CACHE_TTL {
-                return c.value.clone();
-            }
-        }
-    }
-
-    let fetched = match source {
-        ReleaseSource::Npm { package } => {
-            let encoded = package.replace('/', "%2f");
-            let url = format!("https://registry.npmjs.org/{encoded}/latest");
-            fetch_json_timeout(&url)
-                .await
-                .ok()
-                .and_then(|v| v["version"].as_str().map(str::to_string))
-        }
-        ReleaseSource::Github { repo, tag_prefix } => {
-            let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-            fetch_json_timeout(&url).await.ok().and_then(|v| {
-                let tag = v["tag_name"].as_str()?;
-                let trimmed = tag.strip_prefix(tag_prefix).unwrap_or(tag);
-                SEMVER_RE.captures(trimmed).and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
-            })
-        }
-        ReleaseSource::HomebrewCask { cask } => {
-            let url = format!("https://formulae.brew.sh/api/cask/{cask}.json");
-            fetch_json_timeout(&url)
-                .await
-                .ok()
-                .and_then(|v| v["version"].as_str().map(str::to_string))
-        }
-        ReleaseSource::HomebrewFormula { formula } => {
-            let url = format!("https://formulae.brew.sh/api/formula/{formula}.json");
-            fetch_json_timeout(&url)
-                .await
-                .ok()
-                .and_then(|v| v["versions"]["stable"].as_str().map(str::to_string))
-        }
-        ReleaseSource::AcpRegistry { id } => return fetch_acp_registry_version(id, force).await,
-        ReleaseSource::AgyManifest => {
-            let plat = agy_manifest_platform()?;
-            let url = format!("{AGY_MANIFESTS_BASE}/{plat}.json");
-            fetch_json_timeout(&url)
-                .await
-                .ok()
-                .and_then(|v| v["version"].as_str().map(str::to_string))
-        }
-        ReleaseSource::GrokCheck => fetch_grok_latest(binary_path).await,
-        ReleaseSource::None => return None,
-    };
-
-    if fetched.is_some() {
-        RELEASE_CACHE.lock().await.insert(
-            key,
-            CachedValue {
-                value: fetched.clone(),
-                fetched_at: Instant::now(),
-            },
-        );
-    }
-    fetched
-}
-
-async fn invalidate_cache(source: &ReleaseSource) {
-    if let Some(key) = cache_key(source) {
-        RELEASE_CACHE.lock().await.remove(&key);
-    }
-    if matches!(source, ReleaseSource::AcpRegistry { .. }) {
-        *ACP_REGISTRY_CACHE.lock().await = None;
-    }
+    let versions = Versions::read(source, &doc)?;
+    cached.insert(versions).values.get(source).cloned()
 }
 
 // ── Public Check API ─────────────────────────────────────────────────────────
@@ -723,8 +249,8 @@ pub async fn check_all_updates(force: bool) -> Vec<AgentCliUpdateInfo> {
             .unwrap_or_else(|_| bin_path.clone())
             .to_string_lossy()
             .into_owned();
-        let src = release_source(f.kind, &installed, &real_path);
-        let raw_latest = fetch_release_version(&src, &bin_path, force).await?;
+        let release = Agent::from(f.kind).maintenance(&installed, &real_path);
+        let raw_latest = fetch_release_version(&release.source, &bin_path, force).await?;
         let latest = parse_cli_version(f.kind, &raw_latest)?;
         if compare_versions(&installed, &latest) != Ordering::Less {
             return None;
@@ -733,7 +259,7 @@ pub async fn check_all_updates(force: bool) -> Vec<AgentCliUpdateInfo> {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(f.kind.exe());
-        let plan = update_plan(f.kind, &installed, &real_path, exe_name);
+        let plan = plan_for(f.kind, &real_path, exe_name, release.upgrade);
         Some(AgentCliUpdateInfo {
             id: format!("cli-{}", f.kind.id()),
             kind: f.kind,
@@ -785,9 +311,15 @@ pub fn plain_updater_output(raw: &str) -> String {
 /// Self-update is explicit. Leave the vendor's own update setting intact.
 async fn run_updater(path: &Path, plan: &UpdatePlan) -> Result<(bool, String)> {
     let result = oar::local::run_command(
-        path, &agents::command_env(), dirs::home_dir().as_deref(), plan.args.iter().cloned(),
-        UPDATER_TIMEOUT, Some(UNANSWERABLE_PROMPT),
-    ).await.map_err(|e| anyhow!("无法启动升级命令 `{}`：{e}", plan.command))?;
+        path,
+        &agents::command_env(),
+        dirs::home_dir().as_deref(),
+        plan.args.iter().cloned(),
+        UPDATER_TIMEOUT,
+        Some(UNANSWERABLE_PROMPT),
+    )
+    .await
+    .map_err(|e| anyhow!("无法启动升级命令 `{}`：{e}", plan.command))?;
     let start = result.output.len().saturating_sub(MAX_OUTPUT_BYTES);
     let output = &result.output[result.output.ceil_char_boundary(start)..];
     let mut cleaned = plain_updater_output(output);
@@ -814,8 +346,8 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
         .await
         .map_err(|_| anyhow!("更新队列不可用"))?;
 
-    let bin_path = agents::path_of(kind)
-        .ok_or_else(|| anyhow!("未找到 {} 可执行文件", agents::display(kind)))?;
+    let bin_path =
+        agents::path_of(kind).ok_or_else(|| anyhow!("未找到 {} 可执行文件", agents::display(kind)))?;
     let real_path = std::fs::canonicalize(&bin_path)
         .unwrap_or_else(|_| bin_path.clone())
         .to_string_lossy()
@@ -826,7 +358,8 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(kind.exe());
-    let plan = update_plan(kind, &installed_before, &real_path, exe_name);
+    let release = Agent::from(kind).maintenance(&installed_before, &real_path);
+    let plan = plan_for(kind, &real_path, exe_name, release.upgrade);
     if !plan.runnable {
         return Err(anyhow!(
             "{}",
@@ -834,8 +367,7 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
                 .unwrap_or_else(|| format!("请手动执行升级命令：{}", plan.command))
         ));
     }
-    let src = release_source(kind, &installed_before, &real_path);
-    let latest = fetch_release_version(&src, &bin_path, false)
+    let latest = fetch_release_version(&release.source, &bin_path, false)
         .await
         .and_then(|raw| parse_cli_version(kind, &raw));
 
@@ -855,10 +387,10 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
     };
 
     if ok {
-        invalidate_cache(&src).await;
-    } else if installed_after.as_deref() == Some(installed_before.as_str())
-        && !installed_before.is_empty()
-    {
+        if let Some(key) = feed_key(&release.source, &bin_path) {
+            RELEASE_CACHE.lock().remove(&key);
+        }
+    } else if installed_after.as_deref() == Some(installed_before.as_str()) && !installed_before.is_empty() {
         let loc = if real_path == bin_path.to_string_lossy() {
             bin_path.display().to_string()
         } else {
@@ -898,7 +430,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mock update");
-        std::fs::write(&path, r#"#!/usr/bin/env python3
+        std::fs::write(
+            &path,
+            r#"#!/usr/bin/env python3
 import sys, time
 if sys.argv[1] == "prompt":
     print("正在检查", flush=True)
@@ -909,17 +443,73 @@ if sys.argv[1] == "prompt":
 else:
     print("好" * 26001)
     print("完成")
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         let (ok, output) = tokio::time::timeout(
             Duration::from_secs(5),
             run_updater(&path, &self_plan("mock", &["prompt"])),
-        ).await.unwrap().unwrap();
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(!ok && output.contains("交互式确认") && output.contains("正在检查"));
         let (ok, output) = run_updater(&path, &self_plan("mock", &["finish"])).await.unwrap();
         assert!(ok && output.ends_with("完成"));
         assert!(output.starts_with('好') && !output.contains('�'));
         assert!(output.len() <= MAX_OUTPUT_BYTES);
+    }
+
+    #[test]
+    fn registry_queries_share_the_feed_but_return_the_requested_version() {
+        let cursor = release_source(Kind::Cursor, "1.2.3", "/bin/cursor-agent");
+        let droid = release_source(Kind::Droid, "1.2.3", "/bin/droid");
+        assert_eq!(cursor.url(), droid.url());
+        let versions = Versions::read(
+            &cursor,
+            &serde_json::json!({
+                "agents": [
+                    {"id":"cursor","version":"2.1.0"},
+                    {"id":"droid","version":"1.2.4"},
+                    {"id":"unrelated","version":"1.0.0"}
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(versions.values.len(), 2);
+        assert_eq!(versions.values[&cursor], "2.1.0");
+        assert_eq!(versions.values[&droid], "1.2.4");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn native_update_checks_coalesce_and_allow_a_forced_refresh() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("grok");
+        std::fs::write(
+            &exe,
+            r#"#!/bin/sh
+[ "$*" = "update --check --json" ] || exit 1
+echo hit >> "$0.count"
+echo '{"latestVersion":"2.0.0"}'
+echo 'update diagnostic' >&2
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let source = ReleaseSource::GrokCheck;
+        let read = |force| fetch_release_version(&source, &exe, force);
+        let (first, second) = tokio::join!(read(true), read(true));
+        assert_eq!(first.as_deref(), Some("2.0.0"));
+        assert_eq!(first, second);
+        assert_eq!(read(false).await, first);
+        assert_eq!(read(true).await, first);
+        assert_eq!(
+            std::fs::read_to_string(exe.with_extension("count")).unwrap(),
+            "hit\nhit\n"
+        );
     }
 
     #[test]

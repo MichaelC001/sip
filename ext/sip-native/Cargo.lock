@@ -2413,7 +2413,7 @@ dependencies = [
 [[package]]
 name = "oar"
 version = "0.155.4"
-source = "git+https://github.com/botiverse/oar-rs.git?rev=43f44eacb2fda22f36a7527b957b95777414294a#43f44eacb2fda22f36a7527b957b95777414294a"
+source = "git+https://github.com/botiverse/oar-rs.git?rev=f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6#f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6"
 dependencies = [
  "futures-util",
  "nix 0.30.1",
@@ -2421,6 +2421,7 @@ dependencies = [
  "percent-encoding",
  "process-wrap",
  "regex",
+ "semver",
  "serde",
  "serde_json",
  "serde_with",

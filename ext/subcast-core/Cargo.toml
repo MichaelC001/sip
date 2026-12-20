@@ -7,7 +7,7 @@ authors = ["Qiaomu"]
 edition = "2024"
 
 [dependencies]
-oar = { git = "https://github.com/botiverse/oar-rs.git", rev = "43f44eacb2fda22f36a7527b957b95777414294a", default-features = false, features = ["local"] }
+oar = { git = "https://github.com/botiverse/oar-rs.git", rev = "f75be8c03bdf5684fa1bbae2b023faa7ac9e47a6", default-features = false, features = ["local"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
