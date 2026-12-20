@@ -1,6 +1,6 @@
 /**
  * [INPUT]: videoStageFixture 提供画布。独立用例检验错参、边注及译文行框。
- * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动错误、字号字色、转场角标与边注位移。覆盖字距、取景、长译文合排、双语停顿、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
+ * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动错误、字号字色、转场角标与边注位移。覆盖字距、取景、长译文合排、双语停顿、字幕遮挡、贴图灰底、重复原话起音、跨镜轨迹与故障恢复。
  * [POS]: 用内存节点校验台词和绘制顺序。WebKit 负责最终排版。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -151,6 +151,38 @@ test('跨镜轨迹按实测起音过点，同向不停顿，停留和折返均�
   assert.deepEqual([...path(22)],[30,0])
   assert.deepEqual([...path(-1)],[0,5])
   assert.deepEqual([...path(2)],[60,10])
+})
+
+test('同镜两个数量共用开头时，按进度区分实测起音，指定次数优先', () => {
+  const {time, shot, track} = motion([{
+    id:'water',startSec:12,endSec:22,speech:8,parts:[
+      {text:'注入一千五百升',at:0,marks:[0,.1,.25,.3,.35,.4,.45]},
+      {text:'剩下一千升',at:.6,marks:[.6,.7,.75,.8,.9]}
+    ]
+  }])
+  const a = time(0,.7,'一千五百'), b = time(0,.59,'一千')
+  assert.deepEqual([a,b],[14,18])
+  assert.equal(time(0,.59,'一千',1),14)
+  assert.equal(time(0,.1,'一千',2),18)
+  assert.equal(time(0,.5,'一千',3),17)
+  assert.equal(time(0,.4,'一千'),14)
+  assert.equal(shot(21).at('一千'),14)
+  const move = track([[a,1],[b,2]])
+  for (const t of [18,16,14,16]) assert.equal(move(t)[0],1+(t-14)/4)
+})
+
+test('重复原话跨分句匹配，缺少完整起音或有效进度时保留首次出现', () => {
+  const parts = [
+    {text:'𠮷 AI，𠮷',at:0,marks:[0,.05,.05,.375]},
+    {text:'AI。𠮷 ai',at:.5,marks:[.5,.5,.875,.9,.9]}
+  ]
+  const build = () => motion([{id:'line',startSec:1,endSec:9,speech:8,parts}]).time
+  const time = build()
+  assert.equal(time(0,.42,'𠮷AI'),4)
+  assert.equal(time(0,.86,'𠮷AI'),8)
+  for (const p of [NaN,undefined,2,-1]) assert.equal(time(0,p,'𠮷AI'),1)
+  delete parts[1].marks
+  assert.equal(build()(0,.86,'𠮷AI'),1)
 })
 
 test('相同时间以最后一个有效点为准，反复跳转与调用者改值不会改变轨迹', () => {

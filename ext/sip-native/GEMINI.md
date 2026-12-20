@@ -31,7 +31,7 @@ src/video_gen.rs: `/ai/video-{start,status,cancel,export,reveal}` 的任务入�
 src/video_pipeline.rs: `run_video_pipeline` 为分镜与舞台传入同一创意偏好。记录阶段耗时，验收后写入成片记录。
 src/video_output.rs: 统一录制、验收和交付。按出错时刻补画一镜。局部修复失败才改用内置舞台。
 src/video_director.md: 指导原生分镜选题、取证、艺术定调和复核。由 video_editor 编译进提示词。
-src/video_direction.rs: 自由分镜按媒介设计动作。StageBrief 传递完整风格与实测起音。带图镜头保留取景。无图旧稿的笔记另列备查，脱离重绘时间轴。
+src/video_direction.rs: 自由分镜按媒介设计动作。StageBrief 传递完整风格与实测起音。重复原话优先用完整短语或出现次数定位。带图镜头保留取景。无图旧稿的笔记另列备查，脱离重绘时间轴。
 src/macos_video_figure.h: 用关节姿态和步态绘制原生线描人物。macos_video_studio.m 传入脚底坐标与动作。
 src/video_editor.rs: 提取正文。自由创作分开记录事实和拍法。校验引用、数值和素材。早报按条目绑定图片和片尾。
 src/video_prompt.rs: 镜号兼容非负整数，写回字符串。screenFacts 保存可选事实。visualBeat 保存拍法。定义素材、全图意图与封面时刻。`ReviewFrames` 统一抽帧时刻和原镜号。
@@ -56,7 +56,7 @@ src/video_stage_runtime.rs: 在作者脚本前注入 `SipStage` 轨迹与图表�
 src/video_stage_seek.js: 只在录制出错时试绘同镜前后时刻。两侧都成功才在一帧内重采样。
 src/video_stage_media.js: 对要求全图的本地图片校正取景和推近边界。其他镜头恢复原样。
 src/video_stage_text.js: 复原误填的宽度和成对写反的字号与字色。同帧相邻同字阴影共用复原字号。单位按字形共同高度避让斜切数字。拼图和录制按时间窗、位置和原色匹配角标。将边注位移换算成绘制坐标。绘制结束后还原画布原型。
-src/video_stage_clock.js: `shot` 定位当前镜。 `time` 查询任一镜原词起音。 `track` 用保形三次插值维持跨镜速度。
+src/video_stage_clock.js: `shot` 定位当前镜，原话默认取首次。`time` 优先使用指定次数。重复词未指定次数时，按镜内进度选择最近实测起音。缺实测保留首次。`track` 用保形三次插值维持跨镜速度。
 src/video_storyboard.js: 用分镜和本地插图补画指定镜头。其余镜头保持原时间轴。无可用舞台时绘制全片。
 src/video_caption_hud.js: 自由舞台逐帧绘制字幕和进度。未配对的长单句先试排整句。超限时按两种语言共有的唯一停顿和实测起音试排。译文超过两行或合排超高时保留原分段。双行拉丁字母译文按实测词宽保护专名和数量。仅在原框内调换断行点。字体加载后重测。译文退场时保留主字幕基线。
 src/video_stage_audit.js: 时间轴未载入时只解析内联脚本。区分语法错误和浏览器名称遮蔽。预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。顶角配色经三帧核对，跨镜时复核转场。下角独立边注用剩余预算补采至多 12 帧。五帧确认同一处留白才平移。每次预检最多读 12 次贴图和 64 次局部底色。

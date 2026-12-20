@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_pipeline 提供创意偏好。video_prompt 提供分镜和图源。video_alignment 提供实测起音。
- * [OUTPUT]: FREE_DIRECTOR 指导自由分镜。StageBrief 传递风格全文与配音时钟，重绘后重置旧片的美术说明。
+ * [OUTPUT]: FREE_DIRECTOR 指导自由分镜。StageBrief 传递风格全文、实测起音与重复原话的定位规则。
  * [POS]: 带图镜头保留取景笔记。旧稿缺少独立事实时，将笔记移出新时间轴供查证。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -119,8 +119,8 @@ headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐�
 必须实现同步、确定的 window.__sipVideoSeek(t)。对 0 至 {duration:.3} 秒任一顺序的 t 立即画出完整一帧。用时间求值，禁止累加状态、定时器、Math.random()、外部脚本和网络。可预绘静态细节。画面和 API 调用放在 body 内，避免初始化时空帧。
 <head> 已预置 SipStage，以下工具按需选用，亦可完全自写。
 • const S=window.SipStage。S.shot(t) 返回当前镜的 id、从 0 开始的 index、startSec、endSec、progress。shot.at("原话",1) 返回该词第 1 次起音的全片秒数，无词返回 null。
-• S.time(i,p=0,原话,出现次数=1) 取第 i 镜中这个词的全片起音秒数。缺词或省略原话时取本镜进度 p（0 到 1），镜号不存在返回 null。beats[].atSec 同为全片秒数。
-• wordCues 按顺序列出 [旁白原话,实测全片起音秒数]。数字揭晓和关键动作请直接用 S.time(i,备用进度,"旁白原话") 驱动，原话沿用 narration 的写法，图上可转为简短数字。不要按整句长度猜触发时间。相同词重复时指定第几次。可以提前铺垫环境，在关键词附近完成变化并让结果停稳。
+• S.time(i,p=0,原话,出现次数) 取第 i 镜中这个词的全片起音秒数。重复时指定第几次（从 1 开始）。省略次数时，取最靠近镜内进度 p 的实测起音，缺实测取首次。缺词时按 p（0 到 1）定位，镜号不存在返回 null。beats[].atSec 同为全片秒数。
+• wordCues 按顺序列出 [旁白原话,实测全片起音秒数]。数字揭晓和关键动作请用 S.time(i,备用进度,"旁白原话") 驱动，不要按字数猜时间。原话沿用 narration 的写法，优先取能区分两次出现的完整短语，数字可带上单位。图上可简写。可以提前铺垫环境，在关键词附近完成变化并让结果停稳。
 • 主体跨句连续运动优先在初始化时用 const move=S.track([[S.time(0),x0,y0],[S.time(1,.4,"原话"),x1,y1],[S.time(2),x2,y2]])。每帧 const [x,y]=move(t)。每行是全片秒数和任意等长的数值属性。同向过点保持速度连续，折返或停留自然减速，区间外保持端点。用它调度主体、视角、光照或其他自创属性。
 • 还有 S.progress(t,start,duration)、S.rand(seed)、S.noise1D(x,seed)、S.spring(p,180,18)、S.beatPulse(t,atSec,duration)、S.worldCamera(el,t,[{{t,x,y,scale,rot}}])。
 只输出完整 <!DOCTYPE html>…</html>，包含所有镜头和 window.__sipVideoSeek(t)。"#
@@ -568,6 +568,30 @@ mod tests {
         assert_eq!(word_cues(&scene).len(), 1);
         scene.spoken_at.pop();
         assert!(word_cues(&scene).is_empty());
+    }
+
+    #[test]
+    fn stage_keeps_distinct_onsets_for_numbers_with_a_shared_prefix() {
+        let plan = VideoDirectorPlan {
+            scenes: vec![VideoScene {
+                id: "water".into(),
+                start_sec: 12.,
+                end_sec: 22.,
+                narration: "注入一千五百升，剩下一千升。".into(),
+                spoken_at: vec![
+                    12., 12.8, 14., 14.4, 14.8, 15.2, 15.6, 16.8, 17.6, 18., 18.4, 19.2,
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for restyle in [false, true] {
+            let (data, _) = screen_plan(&plan, restyle);
+            assert_eq!(
+                data["scenes"][0]["wordCues"],
+                json!([["一千五百", 14.0], ["一千", 18.0]])
+            );
+        }
     }
 
     #[test]

@@ -1,25 +1,29 @@
 /**
- * [INPUT]: video_captions 提供原话、字幕分段和起音比例。
- * [OUTPUT]: shot 定位当前镜头。time 定位任一镜的动作。track 跨镜插值。
- * [POS]: 自由画布与补画共用字幕时钟。跨镜动作独立于播放顺序。
+ * [INPUT]: video_captions 提供原话、字幕分段和起音比例。画稿给出镜内进度和可选次序。
+ * [OUTPUT]: shot 定位当前镜头。time 按次序或就近实测起音定位动作。track 跨镜插值。
+ * [POS]: 自由画布与补画共用字幕时钟。只校准画面触发点，不改字幕和配音。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 cues => {
   const clean = text => String(text ?? '').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
   const scenes = cues.map(({id, startSec, endSec, parts, speech}, index) => {
     let words = '';
+    let measured = true;
     const times = [];
     for (const [k, part] of parts.entries()) {
       const chars = Array.from(clean(part.text));
+      if (part.marks?.length !== chars.length) measured = false;
       const span = (parts[k+1]?.at ?? 1) - part.at;
       chars.forEach((ch, i) => {
-        const ratio = part.marks?.[i] ?? (part.at + span * i / chars.length);
+        const mark = part.marks?.[i];
+        if (!Number.isFinite(mark)) measured = false;
+        const ratio = mark ?? (part.at + span * i / chars.length);
         // indexOf 以 UTF-16 码元定位，扩展汉字占两格但共用同一个起音。
         times[words.length] = startSec + ratio * speech;
         words += ch;
       });
     }
-    const at = (phrase, occurrence = 1) => {
+    const at = (phrase, occurrence = 1, near) => {
       const needle = clean(phrase);
       if (!needle || !Number.isInteger(occurrence) || occurrence < 1) return null;
       let pos = -needle.length;
@@ -27,7 +31,15 @@ cues => {
         pos=words.indexOf(needle,pos+needle.length);
         if (pos<0) return null;
       }
-      return times[pos] ?? null;
+      let best = times[pos];
+      // 短语也会命中更长的数量。进度只在实测起音之间选择，等距取先出现的词。
+      if (measured && near !== undefined) {
+        while ((pos = words.indexOf(needle, pos + needle.length)) >= 0) {
+          const t = times[pos];
+          if (Math.abs(t - near) + 1e-8 < Math.abs(best - near)) best = t;
+        }
+      }
+      return best ?? null;
     };
     return {index,id,startSec,endSec,at};
   });
@@ -39,12 +51,14 @@ cues => {
   };
 
   // 先锁定口播中的词。缺词时使用作者指定的镜内进度，保留首帧的 0。
-  const time = (index, progress = 0, phrase, occurrence = 1) => {
+  const time = (index, progress = 0, phrase, occurrence) => {
     if (!Number.isInteger(index)) return null;
     const s = scenes[index];
     if (!s) return null;
     const u = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
-    return s.at(phrase, occurrence) ?? s.startSec + u * (s.endSec - s.startSec);
+    const fallback = s.startSec + u * (s.endSec - s.startSec);
+    const near = occurrence === undefined && progress === u ? fallback : undefined;
+    return s.at(phrase, occurrence, near) ?? fallback;
   };
 
   // 每行是 [绝对秒, ...属性]。建轨时计算切线，逐帧求值时不依赖上一帧。
