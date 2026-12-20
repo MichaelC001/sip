@@ -8,6 +8,16 @@ import type { UnifiedSettings } from "../types";
 
 export const COHERE_ID = "cohere-transcribe-2.0-nano";
 
+export function supportsFastAlignToggle(engine: string, model: string): boolean {
+  if (engine === "deepseek") return true;
+  if (engine !== "local") return false;
+  return (
+    model === "qwen3-asr" ||
+    model === "qwen3-asr-q4" ||
+    model.startsWith("file:qwen3-asr")
+  );
+}
+
 export function recognition(settings:UnifiedSettings|null, override?:string) {
   const prefs=settings?.subcast;
   const catalog=settings?.localModels??[];
@@ -22,6 +32,14 @@ export function recognition(settings:UnifiedSettings|null, override?:string) {
   const local = preferred?.installed ? preferred : candidates.find(m=>m.installed) ?? preferred ?? candidates[0];
   const model = local?.id || "qwen3-asr";
   const language = typeof prefs?.asrLanguage==="string" && prefs.asrLanguage.trim()?prefs.asrLanguage.trim():"auto";
+  const fastMode = prefs?.asrAlign === false;
+  const autoProofread = prefs?.asrProofread === true;
+  const proofreadPid =
+    (typeof prefs?.proofreadProvider === "string" && prefs.proofreadProvider.trim()) ||
+    (typeof prefs?.defaultProvider === "string" && prefs.defaultProvider.trim()) ||
+    "";
+  const proofreadPreset = settings?.providers?.find((p) => p.id === proofreadPid);
+  const proofreadModelLabel = proofreadPreset?.name || (proofreadPid ? proofreadPid : "默认 AI");
   const cleanName = (s: string) => s.replace(/（[^）]*推荐[^）]*）/g, "").replace(/\s+/g, " ").trim();
   const localName = cleanName(local?.name || "Qwen3-ASR");
   const shortLabel = cloud ? cleanName(cloud.name) : localName;
@@ -31,6 +49,9 @@ export function recognition(settings:UnifiedSettings|null, override?:string) {
     engine,
     model,
     language,
+    fastMode,
+    autoProofread,
+    proofreadModelLabel,
     label,
     shortLabel,
     requestedName,

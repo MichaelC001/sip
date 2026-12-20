@@ -138,15 +138,17 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 
 ---
 
-### 4. 可选的 GitHub 草稿复制与续传
+### 4. GitHub 草稿复制、并发上传与续传
 
-网络上传慢时，在全平台正式发布命令前加 `SIP_GITHUB_COPIES=1`。默认仍从本机上传。
-此模式只在 `SIP_WAIT_FOR_DESKTOP=1` 的完整正式版生效。
+全平台正式发布（`SIP_WAIT_FOR_DESKTOP=1`）现已**默认开启云端草稿补齐（`SIP_GITHUB_COPIES=1`）**，避免从本机重复上传双架构镜像别名与 Windows/Linux 安装包。如需强制从本机直传全部文件，可显式设置 `SIP_GITHUB_COPIES=0`。
+本机与云端上传均默认并发执行（`SIP_UPLOAD_CONCURRENCY`，本机默认 4，CI 默认 6），并自动对临时网络错误/5xx 使用 `--clobber` 重试；macOS DMG 改用 `ULFO`（LZFSE）压缩并与 `tar.gz` 归档并行制作。
 仓库所有者须能手动触发 `copy-release-assets.yml` 和写入草稿。
 只读 `audit` 不上传文件。签名密钥始终留在本机。
 
 ```sh
-SIP_WAIT_FOR_DESKTOP=1 SIP_GITHUB_COPIES=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "$NOTES_EN"
+SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "$NOTES_EN"
+# 如需禁用云端草稿复制，改用本机并发直传：
+# SIP_WAIT_FOR_DESKTOP=1 SIP_GITHUB_COPIES=0 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "$NOTES_EN"
 ```
 
 1. 本机核对版本提交、两个候选任务和全部文件。创建未公开草稿。

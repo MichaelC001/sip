@@ -1,12 +1,12 @@
 /**
- * [INPUT]: study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。depends on nsh primitives (Clipboard, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
+ * [INPUT]: study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
  * [OUTPUT]: 支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "highlights"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { Clipboard, computed, effect, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, List, openUrl, signal, Text, View } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -556,12 +556,17 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
         </View>
       </If>
 
-      {/* Highlights Gallery */}
-      <Scroll class="flex-1" contentClass="px-8 py-6 items-center">
-        <View class="w-full gap-3" style={{ maxWidth: 880 }}>
-          <If
-            when={visibleHighlights().length > 0}
-            else={
+      {/* Highlights Gallery (Virtualized) */}
+      <List
+        class="flex-1"
+        smoothWheel
+        contentClass="px-8 py-6 gap-3"
+        each={pagedHighlights()}
+        keyExtractor={(h) => h.id}
+        estimatedItemSize={164}
+        empty={
+          <View class="w-full items-center">
+            <View class="w-full" style={{ maxWidth: 880 }}>
               <If
                 when={query().trim().length > 0 || filterKind() !== "all" || entryFilter() !== "all" || Boolean(activeTagFilter())}
                 else={
@@ -601,28 +606,48 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                   />
                 </SipEmptyState>
               </If>
-            }
-          >
-            <Each of={pagedHighlights()}>
-              {(h) => {
-                const isFocused = () => focusedHighlightId() === h().id;
-                const isDocNote = () => isDocNoteHighlight(h());
-                const pal = () => parseHighlightColor(h().color, h().note || "");
-                const cleanNote = () => stripHighlightColorTag(h().note || "");
-                const userTags = () =>
-                  (h().tags ?? [])
-                    .map((tg) => tg.trim().replace(/^#/, ""))
-                    .filter((tg) => Boolean(tg) && tg !== "金句");
-                const kindLabel = () => {
-                  if (isDocNote()) return "整篇笔记";
-                  switch (h().sourceKind) {
-                    case "media":
-                      return t("highlights.kindMedia");
-                    case "book":
-                      return t("highlights.kindBook");
-                    case "weread":
-                      return t("highlights.kindWeRead");
-                    case "obsidian":
+            </View>
+          </View>
+        }
+        footer={
+          <If when={remainingCount() > 0}>
+            <View class="w-full items-center pt-2 pb-4">
+              <View class="w-full items-center" style={{ maxWidth: 880 }}>
+                <View
+                  testID="highlights-load-more-btn"
+                  onPress={() => displayLimit.update((n) => n + PAGE_SIZE)}
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  class="rounded-lg border border-border/75 bg-card px-4 py-1.5 hover:bg-muted/60 active:opacity-75"
+                >
+                  <Text class="text-[12px] text-muted-foreground">
+                    {t("highlights.showMore", { n: remainingCount() })}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          </If>
+        }
+      >
+        {(h) => {
+          const isFocused = () => focusedHighlightId() === h().id;
+          const isDocNote = () => isDocNoteHighlight(h());
+          const pal = () => parseHighlightColor(h().color, h().note || "");
+          const cleanNote = () => stripHighlightColorTag(h().note || "");
+          const userTags = () =>
+            (h().tags ?? [])
+              .map((tg) => tg.trim().replace(/^#/, ""))
+              .filter((tg) => Boolean(tg) && tg !== "金句");
+          const kindLabel = () => {
+            if (isDocNote()) return "整篇笔记";
+            switch (h().sourceKind) {
+              case "media":
+                return t("highlights.kindMedia");
+              case "book":
+                return t("highlights.kindBook");
+              case "weread":
+                return t("highlights.kindWeRead");
+              case "obsidian":
                       return t("highlights.kindLocal");
                     case "web_clip":
                       return t("highlights.kindWebClip");
@@ -631,6 +656,8 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                   }
                 };
                 return (
+                  <View class="w-full items-center">
+                    <View class="w-full" style={{ maxWidth: 880 }}>
                   <View
                     testID={`highlight-card-${h().id}`}
                     class={
@@ -853,28 +880,11 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                       </View>
                     </View>
                   </View>
-                );
-              }}
-            </Each>
-
-            <If when={remainingCount() > 0}>
-              <View class="items-center pt-2 pb-4">
-                <View
-                  testID="highlights-load-more-btn"
-                  onPress={() => displayLimit.update((n) => n + PAGE_SIZE)}
-                  role="button"
-                  style={{ cursor: "pointer" }}
-                  class="rounded-lg border border-border/75 bg-card px-4 py-1.5 hover:bg-muted/60 active:opacity-75"
-                >
-                  <Text class="text-[12px] text-muted-foreground">
-                    {t("highlights.showMore", { n: remainingCount() })}
-                  </Text>
-                </View>
-              </View>
-            </If>
-          </If>
-        </View>
-      </Scroll>
+            </View>
+          </View>
+        );
+      }}
+      </List>
     </View>
   );
 }

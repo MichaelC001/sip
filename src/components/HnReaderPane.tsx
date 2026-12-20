@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh primitives (openUrl, signal, computed, effect, View, Text, Each, If), TextView/TextViewProps from "nsh/base", sipApi from ../api/client, appStore (notify, openPosterForQuote, patchArticleContentHtml, saveHighlight, sipSettings), articleImages (prepareDocumentImages, openDocumentImageLightbox), BilingualArticleBody, SipButton, SipArt, Icons, and formatRelativeTime
- * [OUTPUT]: exports HnReaderPane dual-core Hacker News reader (`原文正文` default tab with auto-fulltext / YouTube subtitle extraction & AI subtitle summary, bilingual & image Lightbox support + `讨论速读` + `评论区 (N)`)
+ * [INPUT]: depends on nsh primitives (openUrl, signal, computed, effect, View, Text, Each, If), TextView/TextViewProps from "nsh/base", sipApi from ../api/client, appStore (notify, openPosterForQuote, patchArticleContentHtml, saveHighlight, sipSettings), articleImages (prepareDocumentImages, openDocumentImageLightbox), socialMeta (looksLikeBinaryGarbage), hnSummaryStream (parsePartialHnSummaryStream), BilingualArticleBody, SipButton, SipArt, Icons, and formatRelativeTime
+ * [OUTPUT]: exports HnReaderPane dual-core Hacker News reader (`原文正文` with community radar banner + `讨论速读` V2 magazine flow with streaming preview, stance bar, fact-check alert, inline `@author` proof expansion, resources & dynamic follow-up chips + `评论区 (N)` with OP/replyTo badges)
  * [POS]: Specialized reading stage mounted inside ArticleReader when active article's socialMeta.platform === "hn"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -27,9 +27,15 @@ import { formatRelativeTime } from "../utils/format";
 import { openDocumentImageLightbox, prepareDocumentImages } from "../utils/articleImages";
 import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
 import { resolveEnglishFontFamily, resolveEnglishFontSize } from "../utils/fonts";
+import {
+  parsePartialHnSummaryStream,
+  type PartialHnSummaryPreview,
+} from "../utils/hnSummaryStream";
+import { looksLikeBinaryGarbage } from "../utils/socialMeta";
 import { SIP_ACCENT } from "../utils/tokens";
 import { BilingualArticleBody } from "./BilingualArticleBody";
 import {
+  AlertCircle,
   BookOpen,
   Check,
   ExternalLink,
@@ -39,6 +45,8 @@ import {
   Ico,
   ImageIcon,
   Languages,
+  Link2,
+  MessageCircle,
   MessageSquare,
   Play,
   RefreshCw,
@@ -69,6 +77,7 @@ export interface HnReaderPaneProps {
   onImagePress?: TextViewProps["onImagePress"];
   onOpenInMedia?: (url: string) => void | Promise<void>;
   mediaBridgeBusy?: () => boolean;
+  onAskFollowUp?: (question: string) => void;
 }
 
 function isYoutubeLink(url?: string): boolean {
@@ -94,6 +103,8 @@ export function HnReaderPane(props: HnReaderPaneProps) {
   const discussionError = signal<string | null>(null);
   const discussion = signal<HnDiscussionBundle | null>(null);
   const summaryGenerating = signal(false);
+  const streamPreview = signal<PartialHnSummaryPreview | null>(null);
+  const expandedProof = signal<{ key: string; author: string } | null>(null);
   const ytSummary = signal<YoutubeVideoSummary | null>(null);
   const ytSummaryBusy = signal(false);
   const ytSummaryError = signal<string | null>(null);
@@ -210,6 +221,8 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     ytSummaryBusy.set(false);
     commentFilter.set("all");
     focusedAuthor.set(null);
+    expandedProof.set(null);
+    streamPreview.set(null);
     commentLang.set((sipSettings().bilingualDefaultMode as BilingualDisplayMode) || "bilingual");
 
     const hnId = extractHnId(art, meta);
@@ -217,7 +230,10 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     if (isYoutubeLink(art.link)) {
       void loadCachedYtSummary(art);
     }
-    if (!isSelf && (!art.contentHtml || art.contentHtml.trim().length < 180)) {
+    const curHtml = art.contentHtml?.trim() || "";
+    const hasUsableBody =
+      !looksLikeBinaryGarbage(curHtml) && (curHtml.length >= 180 || /<img\b/i.test(curHtml));
+    if (!isSelf && !hasUsableBody) {
       void fetchFulltextForArticle(art);
     } else {
       fulltextBusy.set(false);
@@ -244,8 +260,26 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     return Boolean(
       a &&
         (a.status === "generated" || a.status === "cached") &&
-        (a.lead?.trim() || a.highlights?.length)
+        (a.bodyMd?.trim() || a.verdict?.trim() || a.lead?.trim() || a.highlights?.length || a.topics?.length)
     );
+  });
+  const isV3Summary = computed(() => Boolean(summaryArticle()?.bodyMd?.trim()));
+  const isV2Summary = computed(() => {
+    const a = summaryArticle();
+    return Boolean(a && ((a.schemaVersion ?? 0) >= 2 || (a.topics?.length ?? 0) > 0));
+  });
+  const hasOpComment = computed(() =>
+    Boolean(discussion()?.comments.some((c) => c.isOp))
+  );
+  const heatUpMeta = computed(() => {
+    const a = summaryArticle();
+    if (!a) return null;
+    const base = a.sourceCommentCount || 0;
+    const liveTotal = Math.max(totalComments(), discussion()?.story.comments ?? 0);
+    if (base > 0 && liveTotal >= base * 2 && liveTotal - base >= 20) {
+      return { base, liveTotal };
+    }
+    return null;
   });
   const totalComments = computed(
     () => discussion()?.comments.length ?? props.meta().hn?.commentsCount ?? props.meta().replies ?? 0
@@ -281,17 +315,70 @@ export function HnReaderPane(props: HnReaderPaneProps) {
   async function handleGenerateSummary(force = false) {
     const id = hnId();
     if (!id || summaryGenerating()) return;
+    const streamKey = `hn-sum-${id}-${Date.now()}`;
     summaryGenerating.set(true);
+    streamPreview.set(null);
+    expandedProof.set(null);
+
+    let stopped = false;
+    let accumulated = "";
+    let offset = 0;
+    const pollStream = async () => {
+      while (!stopped) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (stopped) break;
+        try {
+          const res = await sipApi.readAiStream(streamKey, offset);
+          if (stopped) break;
+          if (res?.reset) {
+            accumulated = res.text ?? res.delta ?? "";
+            offset = res.offset ?? accumulated.length;
+          } else if (res?.delta) {
+            accumulated += res.delta;
+            offset = res.offset ?? accumulated.length;
+          } else if (res?.text) {
+            accumulated = res.text;
+            offset = res.offset ?? accumulated.length;
+          }
+          if (accumulated.length > 0) {
+            const parsed = parsePartialHnSummaryStream(accumulated);
+            if (
+              parsed.mood ||
+              parsed.verdict ||
+              parsed.factCheck ||
+              parsed.bodyMd ||
+              parsed.highlights.length > 0 ||
+              parsed.topicHeadings.length > 0
+            ) {
+              streamPreview.set(parsed);
+            }
+          }
+        } catch {
+          // silent poll miss
+        }
+      }
+    };
+    void pollStream();
+
     try {
-      const bundle = await sipApi.generateHnDiscussion(id, force, props.article().id);
+      const bundle = await sipApi.generateHnDiscussion(
+        id,
+        force,
+        props.article().id,
+        streamKey
+      );
       auxiliaryModelHealth.reportSuccess("hnSummary");
-      discussion.set(bundle);
+      if (hnId() === id) {
+        discussion.set(bundle);
+      }
       notify("已生成中文讨论速读");
     } catch (e) {
       auxiliaryModelHealth.reportFailure("hnSummary", e);
       notify(String(e), "error");
     } finally {
+      stopped = true;
       summaryGenerating.set(false);
+      streamPreview.set(null);
     }
   }
 
@@ -339,9 +426,266 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     activeTab.set("comments");
   }
 
+  function findCommentByAuthor(author: string): HnComment | null {
+    const d = discussion();
+    if (!d || !author) return null;
+    const target = author.trim().replace(/^@/, "").toLowerCase();
+    const matches = d.comments.filter((c) => c.author.toLowerCase() === target);
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => (b.textPlain?.length ?? 0) - (a.textPlain?.length ?? 0));
+    return matches[0];
+  }
+
+  function toggleProof(key: string, author: string) {
+    const cur = expandedProof();
+    if (cur && cur.key === key && cur.author.toLowerCase() === author.toLowerCase()) {
+      expandedProof.set(null);
+    } else {
+      expandedProof.set({ key, author });
+    }
+  }
+
+  function stanceToneColor(tone: string): string {
+    switch (tone) {
+      case "skeptical":
+        return "#D97706";
+      case "support":
+        return "#10B981";
+      case "insight":
+        return "#3B82F6";
+      default:
+        return "#94A3B8";
+    }
+  }
+
+  const zhEditorialStyles = computed<TextViewProps["styles"]>(() => {
+    const base = props.editorialTextStyles() ?? {};
+    const fs = sipSettings().fontSize;
+    const lh = Math.round(fs * Math.max(1.7, sipSettings().lineHeight));
+    const ff = props.activeFontFamily();
+    return {
+      ...base,
+      root: {
+        ...(base.root ?? {}),
+        fontFamily: ff,
+        fontSize: fs,
+        lineHeight: lh,
+        letterSpacing: 0.2,
+      },
+      paragraph: {
+        ...(base.paragraph ?? {}),
+        marginBottom: Math.round(fs * 0.9),
+      },
+      heading: {
+        ...(base.heading ?? {}),
+        fontFamily: ff,
+        marginTop: Math.round(fs * 1.35),
+        marginBottom: Math.round(fs * 0.5),
+      },
+      heading2: {
+        ...(base.heading2 ?? {}),
+        fontFamily: ff,
+        fontSize: Math.round(fs * 1.15),
+        lineHeight: Math.round(fs * 1.55),
+      },
+      heading3: {
+        ...(base.heading3 ?? {}),
+        fontFamily: ff,
+        fontSize: Math.round(fs * 1.05),
+        lineHeight: Math.round(fs * 1.45),
+      },
+    };
+  });
+
+  function renderEditorialMarkdown(md: string) {
+    return (
+      <TextView
+        document={TextView.parse(md || "")}
+        selectable
+        links="open"
+        contextMenu={props.articleContextMenu()}
+        onSelectionChange={props.onSelectionChange}
+        onContextMenuSelect={props.onContextMenuSelect}
+        styles={zhEditorialStyles()}
+        class="text-foreground"
+      />
+    );
+  }
+
+  function renderAuthorPills(proofKey: string, authors: string[]) {
+    if (!authors || authors.length === 0) return null;
+    return (
+      <View class="flex-row items-center flex-wrap gap-1.5">
+        <Each of={authors}>
+          {(author) => {
+            const isActive = () => {
+              const cur = expandedProof();
+              return Boolean(
+                cur &&
+                  cur.key === proofKey &&
+                  cur.author.toLowerCase() === author().toLowerCase()
+              );
+            };
+            const isOp = () => Boolean(findCommentByAuthor(author())?.isOp);
+            return (
+              <View
+                role="button"
+                style={{ cursor: "pointer" }}
+                onPress={() => toggleProof(proofKey, author())}
+                class={
+                  isActive()
+                    ? "rounded-full border border-[#D97706]/50 bg-[#FFF3EB] dark:bg-[#2F2117] px-2 py-0.5 flex-row items-center gap-1 active:opacity-75"
+                    : "rounded-full border border-border bg-secondary hover:bg-accent px-2 py-0.5 flex-row items-center gap-1 active:opacity-75"
+                }
+              >
+                <Text
+                  class={
+                    isActive()
+                      ? `text-[11px] font-medium ${SIP_ACCENT.text}`
+                      : "text-[11px] text-muted-foreground"
+                  }
+                >
+                  {`@${author()}`}
+                </Text>
+                <If when={isOp()}>
+                  <Text class="text-[9.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                    作者
+                  </Text>
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    );
+  }
+
+  function renderExpandedProofCard(proofKey: string) {
+    return (
+      <If when={expandedProof()?.key === proofKey}>
+        {(() => {
+          const cur = expandedProof()!;
+          const c = findCommentByAuthor(cur.author);
+          if (!c) {
+            return (
+              <View class="rounded-xl bg-muted/60 p-3 flex-row items-center justify-between gap-2">
+                <Text class="text-[12px] text-muted-foreground">
+                  {`未在当前抽样评论中找到 @${cur.author} 的原评论`}
+                </Text>
+                <View
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  onPress={() => expandedProof.set(null)}
+                  class="px-2 py-0.5 rounded hover:bg-accent"
+                >
+                  <Text class="text-[11px] text-muted-foreground">收起</Text>
+                </View>
+              </View>
+            );
+          }
+          const zh = discussion()?.translations[c.id]?.textZh?.trim() || "";
+          const snippetOrig =
+            c.textPlain.length > 360 ? `${c.textPlain.slice(0, 360)}…` : c.textPlain;
+          const snippetZh = zh.length > 280 ? `${zh.slice(0, 280)}…` : zh;
+          return (
+            <View class="rounded-xl border border-border/80 bg-[#FAF7F2] dark:bg-[#1C1A16] p-3.5 gap-2">
+              <View class="flex-row items-center justify-between gap-2 flex-wrap">
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[12px] font-semibold text-foreground">{`@${c.author}`}</Text>
+                  <If when={Boolean(c.isOp)}>
+                    <View class="rounded bg-[#FFF3EB] dark:bg-[#2F2117] px-1.5 py-0.5">
+                      <Text class="text-[9.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                        作者
+                      </Text>
+                    </View>
+                  </If>
+                  <If when={Boolean(c.replyTo)}>
+                    <Text class="text-[10.5px] text-muted-foreground">
+                      {`回复 @${c.replyTo}`}
+                    </Text>
+                  </If>
+                </View>
+                <View class="flex-row items-center gap-2">
+                  <View
+                    role="button"
+                    style={{ cursor: "pointer" }}
+                    onPress={async () => {
+                      await saveHighlight(
+                        {
+                          sourceKind: "article",
+                          sourceId: props.article().id,
+                          sourceTitle: props.displayTitle(),
+                          sourceAuthor: `HN @${c.author}`,
+                          sourceUrl: c.url || commentsUrl(),
+                          quoteOrig: c.textPlain,
+                          quoteZh: zh,
+                          note: "",
+                          color: "amber",
+                          positionOrder: 0,
+                        },
+                        "已收藏该评论为金句"
+                      );
+                    }}
+                    class="px-1.5 py-0.5 rounded hover:bg-accent active:opacity-75"
+                  >
+                    <Text class="text-[11px] text-muted-foreground">收藏金句</Text>
+                  </View>
+                  <View
+                    role="button"
+                    style={{ cursor: "pointer" }}
+                    onPress={() => jumpToAuthorComment(c.author)}
+                    class="px-1.5 py-0.5 rounded hover:bg-accent active:opacity-75"
+                  >
+                    <Text class={`text-[11px] font-medium ${SIP_ACCENT.text}`}>
+                      在评论区定位 →
+                    </Text>
+                  </View>
+                  <View
+                    role="button"
+                    style={{ cursor: "pointer" }}
+                    onPress={() => expandedProof.set(null)}
+                    class="px-1.5 py-0.5 rounded hover:bg-accent active:opacity-75"
+                  >
+                    <Text class="text-[11px] text-muted-foreground">收起</Text>
+                  </View>
+                </View>
+              </View>
+              <If when={Boolean(snippetZh)}>
+                <Text
+                  class="text-foreground"
+                  style={{
+                    fontFamily: props.activeFontFamily(),
+                    fontSize: Math.max(14, sipSettings().fontSize - 1),
+                    lineHeight: Math.round(Math.max(14, sipSettings().fontSize - 1) * 1.65),
+                  }}
+                >
+                  {snippetZh}
+                </Text>
+              </If>
+              <Text
+                class="text-muted-foreground"
+                style={{
+                  fontFamily: resolveEnglishFontFamily(
+                    sipSettings().englishFontFamily,
+                    sipSettings().fontFamily
+                  ),
+                  fontSize: Math.max(12.5, sipSettings().fontSize - 2.5),
+                  lineHeight: Math.round(Math.max(12.5, sipSettings().fontSize - 2.5) * 1.55),
+                }}
+              >
+                {snippetOrig}
+              </Text>
+            </View>
+          );
+        })()}
+      </If>
+    );
+  }
+
   function hasValidBody() {
     const html = props.article().contentHtml?.trim() || "";
-    return html.length >= 40;
+    if (!html || looksLikeBinaryGarbage(html)) return false;
+    return html.length >= 40 || /<img\b/i.test(html);
   }
 
   return (
@@ -662,9 +1006,31 @@ export function HnReaderPane(props: HnReaderPaneProps) {
               class="rounded-xl border border-border bg-[#FAF7F2] dark:bg-[#1B1915] px-3.5 py-2.5 flex-row items-center justify-between gap-3 hover:bg-[#F4EFE6] dark:hover:bg-[#23201B] active:opacity-80"
             >
               <View class="flex-row items-center gap-2 flex-1 min-w-0">
-                <Ico icon={BookOpen} size={13} class={SIP_ACCENT.icon} />
+                <If when={Boolean(summaryArticle()?.factCheck)}>
+                  <View
+                    class="rounded bg-[#FFF3EB] dark:bg-[#2F2117] px-1.5 py-0.5"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Text class="text-[10px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                      社区纠偏
+                    </Text>
+                  </View>
+                </If>
+                <If when={!summaryArticle()?.factCheck && Boolean(summaryArticle()?.mood)}>
+                  <View
+                    class="rounded bg-secondary px-1.5 py-0.5"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Text class="text-[10px] font-medium text-foreground">
+                      {summaryArticle()!.mood!}
+                    </Text>
+                  </View>
+                </If>
                 <Text class="line-clamp-1 text-[12px] text-foreground flex-1 min-w-0">
-                  {`讨论速读已就绪：${summaryArticle()?.lead || "查看社区核心观点与分歧"}`}
+                  {summaryArticle()?.factCheck ||
+                    summaryArticle()?.verdict ||
+                    summaryArticle()?.lead ||
+                    "查看社区核心观点与分歧"}
                 </Text>
               </View>
               <Text class={`text-[11.5px] font-medium ${SIP_ACCENT.text}`} style={{ flexShrink: 0 }}>
@@ -777,199 +1143,715 @@ export function HnReaderPane(props: HnReaderPaneProps) {
         </View>
       </If>
 
-      {/* TAB 2: 讨论速读 */}
+      {/* TAB 2: 讨论速读 (V2 Magazine Editorial Flow) */}
       <If when={activeTab() === "summary"}>
         <View class="gap-5">
           <If
-            when={discussionBusy() && !discussion()}
+            when={summaryGenerating()}
             else={
               <If
-                when={summaryReady()}
+                when={discussionBusy() && !discussion()}
                 else={
-                  <View class="rounded-2xl border border-border bg-card p-6 gap-3.5">
-                    <Text class="text-[15px] font-semibold text-foreground">
-                      暂无云端讨论速读
-                    </Text>
-                    <Text class="text-[13px] leading-[21px] text-muted-foreground">
-                      {discussionError()
-                        ? `拉取讨论失败：${discussionError()}`
-                        : isYoutube()
-                          ? totalComments() > 0
-                            ? `已获取 ${totalComments()} 条评论，并检测到 YouTube 视频，用 Sip AI 可结合视频字幕与 HN 讨论生成结构化中文速读。`
-                            : "当前帖子暂无可用评论，但检测到 YouTube 视频，用 Sip AI 可直接基于视频字幕生成结构化中文速读。"
-                          : totalComments() > 0
-                            ? `已获取 ${totalComments()} 条评论，你可以用 Sip 本机 AI 立即整理一份结构化中文讨论速读。`
-                            : "该帖子暂时还没有可用评论，可以打开评论区刷新或前往 HN 原讨论。"}
-                    </Text>
-                    <View class="flex-row items-center flex-wrap gap-2 pt-1">
-                      <If when={totalComments() > 0 || isYoutube()}>
-                        <SipButton
-                          size="sm"
-                          variant="primary"
-                          icon={Feather}
-                          label={
-                            isYoutube()
+                  <If
+                    when={summaryReady()}
+                    else={
+                      <View class="rounded-2xl border border-border bg-card p-6 gap-3.5">
+                        <Text class="text-[15px] font-semibold text-foreground">
+                          暂无云端讨论速读
+                        </Text>
+                        <Text class="text-[13px] leading-[21px] text-muted-foreground">
+                          {discussionError()
+                            ? `拉取讨论失败：${discussionError()}`
+                            : isYoutube()
                               ? totalComments() > 0
-                                ? "用 Sip AI 总结视频与讨论"
-                                : "用 Sip AI 总结视频内容"
-                              : "用 Sip AI 生成中文讨论速读"
-                          }
-                          loadingLabel="AI 整理中…"
-                          loading={() => summaryGenerating()}
-                          onPress={() => void handleGenerateSummary(false)}
-                        />
-                      </If>
-                      <SipButton
-                        size="sm"
-                        variant="secondary"
-                        icon={MessageSquare}
-                        label={`直接看评论区 (${totalComments()})`}
-                        onPress={() => activeTab.set("comments")}
-                      />
-                    </View>
-                  </View>
-                }
-              >
-                {(() => {
-                  const a = summaryArticle()!;
-                  return (
-                    <View class="gap-5">
-                      <If when={Boolean(a.lead)}>
-                        <View class="rounded-2xl border border-[#E8E2D6] dark:border-[#2C2923] bg-[#FAF7F2] dark:bg-[#1A1815] p-4 gap-1.5">
-                          <Text class={`text-[11px] font-semibold tracking-wide ${SIP_ACCENT.text}`}>
-                            核心导语
-                          </Text>
-                          <Text
-                            class="text-[15px] leading-[25px] text-foreground"
-                            style={{ fontFamily: props.activeFontFamily() }}
-                          >
-                            {a.lead}
-                          </Text>
+                                ? `已获取 ${totalComments()} 条评论，并检测到 YouTube 视频，用 Sip AI 可结合视频字幕与 HN 讨论生成结构化中文速读。`
+                                : "当前帖子暂无可用评论，但检测到 YouTube 视频，用 Sip AI 可直接基于视频字幕生成结构化中文速读。"
+                              : totalComments() > 0
+                                ? `已抽样 ${totalComments()} 条核心评论（保留回复链与作者回应），用 Sip AI 生成 5 秒定调 + 观点交锋精读。`
+                                : "该帖子暂时还没有可用评论，可以打开评论区刷新或前往 HN 原讨论。"}
+                        </Text>
+                        <View class="flex-row items-center flex-wrap gap-2 pt-1">
+                          <If when={totalComments() > 0 || isYoutube()}>
+                            <SipButton
+                              size="sm"
+                              variant="primary"
+                              icon={Feather}
+                              label={
+                                isYoutube()
+                                  ? totalComments() > 0
+                                    ? "用 Sip AI 总结视频与讨论"
+                                    : "用 Sip AI 总结视频内容"
+                                  : "用 Sip AI 生成中文讨论速读"
+                              }
+                              loadingLabel="AI 整理中…"
+                              loading={() => summaryGenerating()}
+                              onPress={() => void handleGenerateSummary(false)}
+                            />
+                          </If>
+                          <SipButton
+                            size="sm"
+                            variant="secondary"
+                            icon={MessageSquare}
+                            label={`直接看评论区 (${totalComments()})`}
+                            onPress={() => activeTab.set("comments")}
+                          />
                         </View>
-                      </If>
+                      </View>
+                    }
+                  >
+                    {(() => {
+                      const a = summaryArticle()!;
+                      const verdictText = a.verdict?.trim() || a.lead?.trim() || "";
+                      const verdictFs = Math.max(16, sipSettings().fontSize + 0.5);
+                      if (isV3Summary()) {
+                        const authors = a.mentionedAuthors || [];
+                        return (
+                          <View class="gap-5">
+                            {/* Single Calm Verdict Card */}
+                            <View class="rounded-2xl border border-[#E8E2D6] dark:border-[#2C2923] bg-[#FAF7F2] dark:bg-[#1A1815] p-5 gap-3">
+                              <View class="flex-row items-center gap-2 flex-wrap">
+                                <If when={Boolean(a.mood)}>
+                                  <View class="rounded-md bg-[#FFF3EB] dark:bg-[#2F2117] px-2 py-0.5">
+                                    <Text class="text-[11px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                      {a.mood!}
+                                    </Text>
+                                  </View>
+                                </If>
+                                <Text class="text-[11.5px] text-muted-foreground">
+                                  {`基于 ${a.sourceCommentCount || totalComments()} 条评论`}
+                                </Text>
+                                <If when={hasOpComment()}>
+                                  <View class="rounded-md bg-card border border-border px-1.5 py-0.5">
+                                    <Text class="text-[10.5px] font-medium text-foreground">
+                                      含原帖作者回应
+                                    </Text>
+                                  </View>
+                                </If>
+                              </View>
+                              <If when={Boolean(verdictText)}>
+                                <TextView
+                                  document={TextView.parse(verdictText)}
+                                  selectable
+                                  links="open"
+                                  contextMenu={props.articleContextMenu()}
+                                  onSelectionChange={props.onSelectionChange}
+                                  onContextMenuSelect={props.onContextMenuSelect}
+                                  styles={{
+                                    ...zhEditorialStyles(),
+                                    root: {
+                                      fontFamily: props.activeFontFamily(),
+                                      fontSize: verdictFs,
+                                      lineHeight: Math.round(verdictFs * 1.65),
+                                      letterSpacing: 0.2,
+                                    },
+                                  }}
+                                  class="text-foreground"
+                                />
+                              </If>
+                            </View>
 
-                      <If when={(a.highlights?.length ?? 0) > 0}>
-                        <View class="rounded-2xl border border-border bg-card p-4 gap-2.5">
-                          <Text class="text-[12.5px] font-semibold text-foreground">
-                            讨论要点
-                          </Text>
-                          <View class="gap-2">
-                            <Each of={a.highlights}>
-                              {(item) => (
-                                <View class="flex-row items-start gap-2">
-                                  <Text class={`text-[13px] font-bold ${SIP_ACCENT.text}`}>•</Text>
-                                  <Text class="flex-1 text-[13.5px] leading-[22px] text-foreground">
-                                    {item()}
+                            {/* Optional Fact-Check Alert */}
+                            <If when={Boolean(a.factCheck?.trim())}>
+                              <View class="rounded-2xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] p-4 gap-1.5">
+                                <View class="flex-row items-center gap-1.5">
+                                  <Ico
+                                    icon={AlertCircle}
+                                    size={13}
+                                    class="text-[#C85A17] dark:text-[#FFA266]"
+                                  />
+                                  <Text class="text-[11.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                    评论区纠偏
                                   </Text>
                                 </View>
-                              )}
-                            </Each>
+                                {renderEditorialMarkdown(a.factCheck!)}
+                              </View>
+                            </If>
+
+                            {/* Unified Flowing Chinese Prose */}
+                            <View class="px-1">
+                              {renderEditorialMarkdown(a.bodyMd!)}
+                            </View>
+
+                            {/* Compact Inline Author Proof Row */}
+                            <If when={authors.length > 0}>
+                              <View class="border-t border-border/60 pt-4 gap-2.5 px-1">
+                                <Text class="text-[11.5px] text-muted-foreground">
+                                  文中提及评论（点击就地查看原话）
+                                </Text>
+                                {renderAuthorPills("v3-proof", authors)}
+                                {renderExpandedProofCard("v3-proof")}
+                              </View>
+                            </If>
+
+                            {/* Dynamic Follow-up Questions (only when model judged useful) */}
+                            <If when={Boolean(props.onAskFollowUp) && (a.followUps?.length ?? 0) > 0}>
+                              <View class="border-t border-border/60 pt-4 gap-2.5 px-1">
+                                <Text class="text-[11.5px] text-muted-foreground">继续深挖</Text>
+                                <View class="flex-row items-center flex-wrap gap-2">
+                                  <Each of={a.followUps!}>
+                                    {(q) => (
+                                      <View
+                                        role="button"
+                                        style={{ cursor: "pointer" }}
+                                        onPress={() => props.onAskFollowUp?.(q())}
+                                        class="rounded-full border border-border bg-card hover:bg-accent active:opacity-75 px-3 py-1.5 flex-row items-center gap-1.5"
+                                      >
+                                        <Ico icon={MessageCircle} size={12} class={SIP_ACCENT.icon} />
+                                        <Text class="text-[12px] text-foreground">{q()}</Text>
+                                      </View>
+                                    )}
+                                  </Each>
+                                </View>
+                              </View>
+                            </If>
+
+                            {/* Discussion Heat-Up Reminder */}
+                            <If when={Boolean(heatUpMeta())}>
+                              <View class="rounded-xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] px-3.5 py-2.5 flex-row items-center justify-between gap-3 flex-wrap">
+                                <Text class="text-[12px] text-foreground">
+                                  {`评论已从 ${heatUpMeta()!.base} 条增至 ${heatUpMeta()!.liveTotal} 条，讨论可能已转向`}
+                                </Text>
+                                <SipButton
+                                  size="xs"
+                                  variant="accent"
+                                  icon={RefreshCw}
+                                  label="更新速读"
+                                  loadingLabel="更新中…"
+                                  loading={() => summaryGenerating()}
+                                  onPress={() => void handleGenerateSummary(true)}
+                                />
+                              </View>
+                            </If>
+
+                            {/* Footer */}
+                            <View class="border-t border-border/60 pt-4 flex-row items-center justify-between flex-wrap gap-3 px-1">
+                              <Text class="text-[11px] text-muted-foreground">
+                                {`基于 ${a.sourceCommentCount || totalComments()} 条评论 · ${a.model || "AI"}`}
+                              </Text>
+                              <View class="flex-row items-center gap-2">
+                                <If when={Boolean(verdictText)}>
+                                  <SipButton
+                                    size="xs"
+                                    variant="ghost"
+                                    icon={ImageIcon}
+                                    label="生成金句海报"
+                                    onPress={() =>
+                                      openPosterForQuote({
+                                        quoteOrig: verdictText,
+                                        quoteZh: "",
+                                        showTitle: `Hacker News · ${domain() || "讨论速读"}`,
+                                        episodeTitle: props.displayTitle(),
+                                        timeLabel: a.mood || "",
+                                        shareUrl: commentsUrl(),
+                                      })
+                                    }
+                                  />
+                                </If>
+                                <SipButton
+                                  size="xs"
+                                  variant="secondary"
+                                  icon={Feather}
+                                  label="重新总结"
+                                  loadingLabel="总结中…"
+                                  loading={() => summaryGenerating()}
+                                  onPress={() => void handleGenerateSummary(true)}
+                                />
+                              </View>
+                            </View>
+                          </View>
+                        );
+                      }
+                      return (
+                        <View class="gap-6">
+                          {/* Legacy V1 / V2 Top Verdict Card */}
+                          <View class="rounded-2xl border border-[#E8E2D6] dark:border-[#2C2923] bg-[#FAF7F2] dark:bg-[#1A1815] p-5 gap-3.5">
+                            <View class="flex-row items-center justify-between gap-2 flex-wrap">
+                              <View class="flex-row items-center gap-2 flex-wrap">
+                                <If when={Boolean(a.mood)}>
+                                  <View class="rounded-md bg-[#FFF3EB] dark:bg-[#2F2117] px-2 py-0.5">
+                                    <Text class="text-[11px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                      {a.mood!}
+                                    </Text>
+                                  </View>
+                                </If>
+                                <Text class="text-[11.5px] text-muted-foreground">
+                                  {`基于 ${a.sourceCommentCount || totalComments()} 条抽样评论`}
+                                </Text>
+                                <If when={hasOpComment()}>
+                                  <View class="rounded-md bg-card border border-border px-1.5 py-0.5">
+                                    <Text class="text-[10.5px] font-medium text-foreground">
+                                      含原帖作者回应
+                                    </Text>
+                                  </View>
+                                </If>
+                              </View>
+                              <SipButton
+                                size="xs"
+                                variant="secondary"
+                                icon={Feather}
+                                label="用新版风格重写"
+                                loadingLabel="重写中…"
+                                loading={() => summaryGenerating()}
+                                onPress={() => void handleGenerateSummary(true)}
+                              />
+                            </View>
+
+                            <If when={Boolean(verdictText)}>
+                              {renderEditorialMarkdown(verdictText)}
+                            </If>
+
+                            {/* Stance Distribution Bar */}
+                            <If when={(a.stances?.length ?? 0) >= 2}>
+                              <View class="gap-2 pt-1">
+                                <View
+                                  class="flex-row w-full overflow-hidden rounded-full gap-0.5"
+                                  style={{ height: 6 }}
+                                >
+                                  <Each of={a.stances!}>
+                                    {(st) => (
+                                      <View
+                                        style={{
+                                          flex: Math.max(1, st().pct),
+                                          backgroundColor: stanceToneColor(st().tone),
+                                          height: 6,
+                                        }}
+                                      />
+                                    )}
+                                  </Each>
+                                </View>
+                                <View class="flex-row items-center flex-wrap gap-x-3.5 gap-y-1">
+                                  <Each of={a.stances!}>
+                                    {(st) => (
+                                      <View class="flex-row items-center gap-1.5">
+                                        <View
+                                          class="rounded-full"
+                                          style={{
+                                            width: 7,
+                                            height: 7,
+                                            backgroundColor: stanceToneColor(st().tone),
+                                          }}
+                                        />
+                                        <Text class="text-[11px] text-muted-foreground">
+                                          {`${st().label} ${st().pct}%`}
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </Each>
+                                </View>
+                              </View>
+                            </If>
+                          </View>
+
+                          {/* Fact-Check / Debunk Alert (only when substantively triggered) */}
+                          <If when={Boolean(a.factCheck?.trim())}>
+                            <View class="rounded-2xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] p-4 gap-1.5">
+                              <View class="flex-row items-center gap-1.5">
+                                <Ico
+                                  icon={AlertCircle}
+                                  size={13}
+                                  class="text-[#C85A17] dark:text-[#FFA266]"
+                                />
+                                <Text class="text-[11.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                  评论区纠偏
+                                </Text>
+                              </View>
+                              {renderEditorialMarkdown(a.factCheck!)}
+                            </View>
+                          </If>
+
+                          {/* Highlights (borderless editorial list) */}
+                          <If when={(a.highlights?.length ?? 0) > 0}>
+                            <View class="gap-2.5 px-1">
+                              <Text class="text-[12px] font-semibold tracking-wide text-muted-foreground">
+                                核心增量
+                              </Text>
+                              <View class="gap-2">
+                                <Each of={a.highlights}>
+                                  {(item) => (
+                                    <View class="flex-row items-start gap-2.5">
+                                      <Text
+                                        class={`text-[14px] font-bold ${SIP_ACCENT.text}`}
+                                        style={{ marginTop: 2 }}
+                                      >
+                                        •
+                                      </Text>
+                                      <View class="flex-1 min-w-0">
+                                        {renderEditorialMarkdown(item())}
+                                      </View>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            </View>
+                          </If>
+
+                          {/* V2 Topics (hairline-separated magazine flow) */}
+                          <If when={isV2Summary() && (a.topics?.length ?? 0) > 0}>
+                            <View class="gap-6">
+                              <Each of={a.topics!}>
+                                {(topic, idx) => {
+                                  const tKey = `topic-${idx()}`;
+                                  return (
+                                    <View class="border-t border-border/60 pt-5 gap-3 px-1">
+                                      <View class="flex-row items-baseline justify-between flex-wrap gap-2">
+                                        <Text
+                                          class="font-semibold text-foreground flex-1 min-w-0"
+                                          style={{
+                                            fontFamily: props.activeFontFamily(),
+                                            fontSize: Math.max(16, sipSettings().fontSize + 1),
+                                            lineHeight: Math.round(
+                                              Math.max(16, sipSettings().fontSize + 1) * 1.45
+                                            ),
+                                          }}
+                                        >
+                                          {topic().heading}
+                                        </Text>
+                                        {renderAuthorPills(tKey, topic().authors || [])}
+                                      </View>
+
+                                      <If when={Boolean(topic().summary)}>
+                                        {renderEditorialMarkdown(topic().summary)}
+                                      </If>
+
+                                      {renderExpandedProofCard(tKey)}
+
+                                      {/* Debate sides */}
+                                      <If when={(topic().sides?.length ?? 0) > 0}>
+                                        <View class="gap-2.5 pt-0.5">
+                                          <Each of={topic().sides!}>
+                                            {(side, sIdx) => {
+                                              const sKey = `${tKey}-side-${sIdx()}`;
+                                              return (
+                                                <View class="rounded-xl bg-muted/60 p-3.5 gap-2">
+                                                  <View class="flex-row items-center justify-between flex-wrap gap-2">
+                                                    <View class="rounded bg-card border border-border px-2 py-0.5">
+                                                      <Text class="text-[11px] font-semibold text-foreground">
+                                                        {side().stance}
+                                                      </Text>
+                                                    </View>
+                                                    {renderAuthorPills(sKey, side().authors || [])}
+                                                  </View>
+                                                  {renderEditorialMarkdown(side().summary)}
+                                                  {renderExpandedProofCard(sKey)}
+                                                </View>
+                                              );
+                                            }}
+                                          </Each>
+                                        </View>
+                                      </If>
+
+                                      {/* OP response note */}
+                                      <If when={Boolean(topic().opNote?.trim())}>
+                                        <View class="rounded-xl bg-[#FAF7F2] dark:bg-[#1E1A15] border border-[#EAE2D6] dark:border-[#302A21] p-3.5 gap-1.5">
+                                          <View class="flex-row items-center gap-1.5">
+                                            <View class="rounded bg-[#FFF3EB] dark:bg-[#2F2117] px-1.5 py-0.5">
+                                              <Text class="text-[10px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                                原帖作者补充
+                                              </Text>
+                                            </View>
+                                          </View>
+                                          {renderEditorialMarkdown(topic().opNote!)}
+                                        </View>
+                                      </If>
+                                    </View>
+                                  );
+                                }}
+                              </Each>
+                            </View>
+                          </If>
+
+                          {/* Legacy V1 sections fallback in magazine flow */}
+                          <If when={!isV2Summary() && (a.sections?.length ?? 0) > 0}>
+                            <View class="gap-5">
+                              <Each of={a.sections}>
+                                {(sec) => (
+                                  <View class="border-t border-border/60 pt-4 gap-1.5 px-1">
+                                    <Text
+                                      class="font-semibold text-foreground"
+                                      style={{
+                                        fontFamily: props.activeFontFamily(),
+                                        fontSize: Math.max(15.5, sipSettings().fontSize + 0.5),
+                                      }}
+                                    >
+                                      {sec().heading}
+                                    </Text>
+                                    {renderEditorialMarkdown(sec().body)}
+                                  </View>
+                                )}
+                              </Each>
+                            </View>
+                          </If>
+
+                          {/* Legacy disagreements fallback */}
+                          <If when={!isV2Summary() && (a.disagreements?.length ?? 0) > 0}>
+                            <View class="rounded-2xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] p-4 gap-2">
+                              <Text class="text-[12px] font-semibold text-foreground">
+                                主要分歧与争议
+                              </Text>
+                              <Each of={a.disagreements}>
+                                {(d) => (
+                                  <View class="flex-row items-start gap-2">
+                                    <Text class="text-[12px] text-[#C85A17] dark:text-[#FFA266]">◆</Text>
+                                    <View class="flex-1 min-w-0">
+                                      {renderEditorialMarkdown(d())}
+                                    </View>
+                                  </View>
+                                )}
+                              </Each>
+                            </View>
+                          </If>
+
+                          {/* Sharp comment quotes with inline proof expansion */}
+                          <If when={(a.commentQuotes?.length ?? 0) > 0}>
+                            <View class="border-t border-border/60 pt-5 gap-3 px-1">
+                              <Text class="text-[12px] font-semibold tracking-wide text-muted-foreground">
+                                精选原话
+                              </Text>
+                              <View class="gap-2.5">
+                                <Each of={a.commentQuotes}>
+                                  {(q, qIdx) => {
+                                    const qKey = `quote-${qIdx()}`;
+                                    return (
+                                      <View class="gap-2">
+                                        <View class="rounded-xl bg-muted/50 p-3.5 gap-1.5">
+                                          <View class="flex-row items-center justify-between flex-wrap gap-2">
+                                            <Text class="text-[12.5px] font-semibold text-foreground">
+                                              {q().point}
+                                            </Text>
+                                            {renderAuthorPills(qKey, [q().author])}
+                                          </View>
+                                          <TextView
+                                            document={TextView.parse(`“${q().quote}”`)}
+                                            selectable
+                                            links="open"
+                                            contextMenu={props.articleContextMenu()}
+                                            onSelectionChange={props.onSelectionChange}
+                                            onContextMenuSelect={props.onContextMenuSelect}
+                                            styles={{
+                                              root: {
+                                                fontFamily: props.activeFontFamily(),
+                                                fontSize: 13,
+                                                lineHeight: 21,
+                                              },
+                                            }}
+                                            class="text-muted-foreground"
+                                          />
+                                        </View>
+                                        {renderExpandedProofCard(qKey)}
+                                      </View>
+                                    );
+                                  }}
+                                </Each>
+                              </View>
+                            </View>
+                          </If>
+
+                          {/* Mentioned Resources (only when non-empty) */}
+                          <If when={(a.resources?.length ?? 0) > 0}>
+                            <View class="border-t border-border/60 pt-5 gap-2.5 px-1">
+                              <View class="flex-row items-center gap-1.5">
+                                <Ico icon={Link2} size={12.5} class="text-muted-foreground" />
+                                <Text class="text-[12px] font-semibold tracking-wide text-muted-foreground">
+                                  评论区延伸资源
+                                </Text>
+                              </View>
+                              <View class="gap-2">
+                                <Each of={a.resources!}>
+                                  {(res, rIdx) => {
+                                    const rKey = `res-${rIdx()}`;
+                                    return (
+                                      <View class="gap-1.5">
+                                        <View class="rounded-xl bg-muted/45 px-3.5 py-2.5 flex-row items-center justify-between gap-3 flex-wrap">
+                                          <View class="flex-1 min-w-0 gap-0.5">
+                                            <If
+                                              when={Boolean(res().url)}
+                                              else={
+                                                <Text class="text-[13px] font-semibold text-foreground">
+                                                  {res().name}
+                                                </Text>
+                                              }
+                                            >
+                                              <View
+                                                role="button"
+                                                style={{ cursor: "pointer" }}
+                                                onPress={() => void openUrl(res().url!)}
+                                                class="flex-row items-center gap-1 self-start hover:opacity-80 active:opacity-65"
+                                              >
+                                                <Text class={`text-[13px] font-semibold ${SIP_ACCENT.text}`}>
+                                                  {res().name}
+                                                </Text>
+                                                <Ico icon={ExternalLink} size={11} class={SIP_ACCENT.icon} />
+                                              </View>
+                                            </If>
+                                            <If when={Boolean(res().why)}>
+                                              <Text class="text-[12px] leading-[18px] text-muted-foreground">
+                                                {res().why}
+                                              </Text>
+                                            </If>
+                                          </View>
+                                          <If when={Boolean(res().author)}>
+                                            {renderAuthorPills(rKey, [res().author!])}
+                                          </If>
+                                        </View>
+                                        {renderExpandedProofCard(rKey)}
+                                      </View>
+                                    );
+                                  }}
+                                </Each>
+                              </View>
+                            </View>
+                          </If>
+
+                          {/* Dynamic Follow-up Questions */}
+                          <If when={Boolean(props.onAskFollowUp) && (a.followUps?.length ?? 0) > 0}>
+                            <View class="border-t border-border/60 pt-5 gap-2.5 px-1">
+                              <Text class="text-[12px] font-semibold tracking-wide text-muted-foreground">
+                                继续深挖
+                              </Text>
+                              <View class="flex-row items-center flex-wrap gap-2">
+                                <Each of={a.followUps!}>
+                                  {(q) => (
+                                    <View
+                                      role="button"
+                                      style={{ cursor: "pointer" }}
+                                      onPress={() => props.onAskFollowUp?.(q())}
+                                      class="rounded-full border border-border bg-card hover:bg-accent active:opacity-75 px-3 py-1.5 flex-row items-center gap-1.5"
+                                    >
+                                      <Ico icon={MessageCircle} size={12} class={SIP_ACCENT.icon} />
+                                      <Text class="text-[12px] text-foreground">{q()}</Text>
+                                    </View>
+                                  )}
+                                </Each>
+                              </View>
+                            </View>
+                          </If>
+
+                          {/* Discussion Heat-Up Reminder */}
+                          <If when={Boolean(heatUpMeta())}>
+                            <View class="rounded-xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] px-3.5 py-2.5 flex-row items-center justify-between gap-3 flex-wrap">
+                              <Text class="text-[12px] text-foreground">
+                                {`评论已从 ${heatUpMeta()!.base} 条增至 ${heatUpMeta()!.liveTotal} 条，讨论可能已转向`}
+                              </Text>
+                              <SipButton
+                                size="xs"
+                                variant="accent"
+                                icon={RefreshCw}
+                                label="更新速读"
+                                loadingLabel="更新中…"
+                                loading={() => summaryGenerating()}
+                                onPress={() => void handleGenerateSummary(true)}
+                              />
+                            </View>
+                          </If>
+
+                          {/* Footer Actions */}
+                          <View class="border-t border-border/60 pt-4 flex-row items-center justify-between flex-wrap gap-3 px-1">
+                            <Text class="text-[11px] text-muted-foreground">
+                              {`基于 ${a.sourceCommentCount || totalComments()} 条抽样评论 · ${a.model || "AI"}`}
+                            </Text>
+                            <View class="flex-row items-center gap-2">
+                              <If when={Boolean(verdictText)}>
+                                <SipButton
+                                  size="xs"
+                                  variant="ghost"
+                                  icon={ImageIcon}
+                                  label="生成金句海报"
+                                  onPress={() =>
+                                    openPosterForQuote({
+                                      quoteOrig: verdictText,
+                                      quoteZh: "",
+                                      showTitle: `Hacker News · ${domain() || "讨论速读"}`,
+                                      episodeTitle: props.displayTitle(),
+                                      timeLabel: a.mood || "",
+                                      shareUrl: commentsUrl(),
+                                    })
+                                  }
+                                />
+                              </If>
+                              <SipButton
+                                size="xs"
+                                variant="secondary"
+                                icon={Feather}
+                                label="重新总结"
+                                loadingLabel="总结中…"
+                                loading={() => summaryGenerating()}
+                                onPress={() => void handleGenerateSummary(true)}
+                              />
+                            </View>
                           </View>
                         </View>
-                      </If>
-
-                      <If when={(a.sections?.length ?? 0) > 0}>
-                        <View class="gap-3.5">
-                          <Each of={a.sections}>
-                            {(sec) => (
-                              <View class="rounded-2xl border border-border bg-card p-4 gap-1.5">
-                                <Text class="text-[14px] font-semibold text-foreground">
-                                  {sec().heading}
-                                </Text>
-                                <Text class="text-[13.5px] leading-[23px] text-foreground/90">
-                                  {sec().body}
-                                </Text>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </If>
-
-                      <If when={(a.disagreements?.length ?? 0) > 0}>
-                        <View class="rounded-2xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] p-4 gap-2">
-                          <Text class="text-[12.5px] font-semibold text-foreground">
-                            主要分歧与争议
-                          </Text>
-                          <Each of={a.disagreements}>
-                            {(d) => (
-                              <View class="flex-row items-start gap-2">
-                                <Text class="text-[12.5px] text-[#C85A17] dark:text-[#FFA266]">◆</Text>
-                                <Text class="flex-1 text-[13px] leading-[21px] text-foreground/90">
-                                  {d()}
-                                </Text>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </If>
-
-                      <If when={(a.commentQuotes?.length ?? 0) > 0}>
-                        <View class="gap-2.5">
-                          <Text class="text-[12.5px] font-semibold text-foreground">
-                            精选评论观点（点击定位原评论）
-                          </Text>
-                          <Each of={a.commentQuotes}>
-                            {(q) => (
-                              <View
-                                role="button"
-                                style={{ cursor: "pointer" }}
-                                onPress={() => jumpToAuthorComment(q().author)}
-                                class="rounded-2xl border border-border bg-secondary hover:bg-accent active:opacity-80 p-3.5 gap-1.5"
-                              >
-                                <View class="flex-row items-center justify-between gap-2">
-                                  <Text class="text-[12px] font-semibold text-foreground">
-                                    {`@${q().author} · ${q().point}`}
-                                  </Text>
-                                  <Text class={`text-[11px] ${SIP_ACCENT.text}`}>定位评论 →</Text>
-                                </View>
-                                <Text class="text-[13px] leading-[21px] text-muted-foreground">
-                                  {`“${q().quote}”`}
-                                </Text>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </If>
-
-                      <If when={(a.takeaways?.length ?? 0) > 0}>
-                        <View class="rounded-2xl border border-border bg-card p-4 gap-2">
-                          <Text class="text-[12.5px] font-semibold text-foreground">
-                            启发与结论
-                          </Text>
-                          <Each of={a.takeaways}>
-                            {(tk) => (
-                              <View class="flex-row items-start gap-2">
-                                <Text class="text-[12px] text-emerald-600 dark:text-emerald-400">✓</Text>
-                                <Text class="flex-1 text-[13px] leading-[21px] text-foreground">
-                                  {tk()}
-                                </Text>
-                              </View>
-                            )}
-                          </Each>
-                        </View>
-                      </If>
-
-                      <View class="flex-row items-center justify-between gap-3 pt-1">
-                        <Text class="text-[11px] text-muted-foreground">
-                          {`基于 ${a.sourceCommentCount || totalComments()} 条评论 · ${a.model || "AI"}`}
-                        </Text>
-                        <SipButton
-                          size="xs"
-                          variant="secondary"
-                          icon={Feather}
-                          label="用 Sip AI 重新总结"
-                          loadingLabel="总结中…"
-                          loading={() => summaryGenerating()}
-                          onPress={() => void handleGenerateSummary(true)}
-                        />
-                      </View>
-                    </View>
-                  );
-                })()}
+                      );
+                    })()}
+                  </If>
+                }
+              >
+                <SipArticleSkeleton />
               </If>
             }
           >
-            <SipArticleSkeleton />
+            {/* Progressive Streaming State */}
+            <View class="gap-4">
+              <View class="flex-row items-center gap-2 px-1">
+                <SipSpinner size={13} color={SIP_ACCENT.mark} />
+                <Text class="text-[12.5px] text-muted-foreground">
+                  {streamPreview()?.bodyMd
+                    ? "正在流畅撰写中文精读…"
+                    : "正在提炼核心定调与社区风向…"}
+                </Text>
+              </View>
+              <If
+                when={Boolean(
+                  streamPreview()?.mood ||
+                    streamPreview()?.verdict ||
+                    streamPreview()?.bodyMd ||
+                    streamPreview()?.highlights.length ||
+                    streamPreview()?.topicHeadings.length
+                )}
+                else={<SipArticleSkeleton />}
+              >
+                <View class="gap-4">
+                  <If when={Boolean(streamPreview()?.mood || streamPreview()?.verdict)}>
+                    <View class="rounded-2xl border border-[#E8E2D6] dark:border-[#2C2923] bg-[#FAF7F2] dark:bg-[#1A1815] p-5 gap-2.5">
+                      <If when={Boolean(streamPreview()?.mood)}>
+                        <View class="self-start rounded-md bg-[#FFF3EB] dark:bg-[#2F2117] px-2 py-0.5">
+                          <Text class="text-[11px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                            {streamPreview()!.mood!}
+                          </Text>
+                        </View>
+                      </If>
+                      <If when={Boolean(streamPreview()?.verdict)}>
+                        <TextView
+                          document={TextView.parse(streamPreview()!.verdict!)}
+                          styles={{
+                            ...zhEditorialStyles(),
+                            root: {
+                              fontFamily: props.activeFontFamily(),
+                              fontSize: Math.max(16, sipSettings().fontSize + 0.5),
+                              lineHeight: Math.round(Math.max(16, sipSettings().fontSize + 0.5) * 1.65),
+                              letterSpacing: 0.2,
+                            },
+                          }}
+                          class="text-foreground"
+                        />
+                      </If>
+                    </View>
+                  </If>
+                  <If when={Boolean(streamPreview()?.factCheck)}>
+                    <View class="rounded-2xl border border-[#EFE2D2] dark:border-[#34291E] bg-[#FDF8F2] dark:bg-[#1E1914] p-4 gap-1.5">
+                      <Text class="text-[11.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                        评论区纠偏
+                      </Text>
+                      {renderEditorialMarkdown(streamPreview()!.factCheck!)}
+                    </View>
+                  </If>
+                  <If when={Boolean(streamPreview()?.bodyMd)}>
+                    <View class="px-1">
+                      {renderEditorialMarkdown(streamPreview()!.bodyMd!)}
+                    </View>
+                  </If>
+                </View>
+              </If>
+            </View>
           </If>
         </View>
       </If>
@@ -1130,10 +2012,22 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                           }
                         >
                           <View class="flex-row items-center justify-between gap-2">
-                            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                            <View class="flex-row items-center gap-2 flex-1 min-w-0 flex-wrap">
                               <Text class="text-[12.5px] font-semibold text-foreground">
                                 {c().author}
                               </Text>
+                              <If when={Boolean(c().isOp)}>
+                                <View class="rounded bg-[#FFF3EB] dark:bg-[#2F2117] px-1.5 py-0.5">
+                                  <Text class="text-[10px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                                    作者
+                                  </Text>
+                                </View>
+                              </If>
+                              <If when={Boolean(c().replyTo)}>
+                                <Text class="text-[10.5px] text-muted-foreground">
+                                  {`回复 @${c().replyTo}`}
+                                </Text>
+                              </If>
                               <If when={isBest()}>
                                 <View class="rounded bg-sip-dot/12 px-1.5 py-0.5">
                                   <Text class={`text-[10px] font-medium ${SIP_ACCENT.text}`}>
@@ -1227,12 +2121,25 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                           </View>
 
                           <If when={showZh()}>
-                            <Text
-                              class="text-[14px] leading-[23px] text-foreground"
-                              style={{ fontFamily: props.activeFontFamily() }}
-                            >
-                              {zh()}
-                            </Text>
+                            <TextView
+                              document={TextView.parse(zh())}
+                              selectable
+                              links="open"
+                              contextMenu={props.articleContextMenu()}
+                              onSelectionChange={props.onSelectionChange}
+                              onContextMenuSelect={props.onContextMenuSelect}
+                              styles={{
+                                root: {
+                                  fontFamily: props.activeFontFamily(),
+                                  fontSize: sipSettings().fontSize,
+                                  lineHeight: Math.round(
+                                    sipSettings().fontSize * Math.max(1.65, sipSettings().lineHeight)
+                                  ),
+                                  letterSpacing: 0.2,
+                                },
+                              }}
+                              class="text-foreground"
+                            />
                           </If>
 
                           <If when={showOrig()}>
@@ -1257,23 +2164,45 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                                       sipSettings().englishFontFamily,
                                       sipSettings().fontFamily
                                     ),
-                                    fontSize: resolveEnglishFontSize(
-                                      showZh()
-                                        ? Math.max(12.5, sipSettings().fontSize - 2.5)
-                                        : Math.max(13.5, sipSettings().fontSize - 1.5),
-                                      sipSettings().englishFontSizeOffset,
-                                      11,
-                                      32
-                                    ),
+                                    fontSize: showZh()
+                                      ? Math.max(
+                                          13,
+                                          Math.min(
+                                            sipSettings().fontSize - 1.5,
+                                            resolveEnglishFontSize(
+                                              sipSettings().fontSize - 2,
+                                              sipSettings().englishFontSizeOffset,
+                                              12,
+                                              30
+                                            )
+                                          )
+                                        )
+                                      : resolveEnglishFontSize(
+                                          sipSettings().fontSize,
+                                          sipSettings().englishFontSizeOffset,
+                                          12,
+                                          32
+                                        ),
                                     lineHeight: Math.round(
-                                      resolveEnglishFontSize(
-                                        showZh()
-                                          ? Math.max(12.5, sipSettings().fontSize - 2.5)
-                                          : Math.max(13.5, sipSettings().fontSize - 1.5),
-                                        sipSettings().englishFontSizeOffset,
-                                        11,
-                                        32
-                                      ) * 1.65
+                                      (showZh()
+                                        ? Math.max(
+                                            13,
+                                            Math.min(
+                                              sipSettings().fontSize - 1.5,
+                                              resolveEnglishFontSize(
+                                                sipSettings().fontSize - 2,
+                                                sipSettings().englishFontSizeOffset,
+                                                12,
+                                                30
+                                              )
+                                            )
+                                          )
+                                        : resolveEnglishFontSize(
+                                            sipSettings().fontSize,
+                                            sipSettings().englishFontSizeOffset,
+                                            12,
+                                            32
+                                          )) * 1.58
                                     ),
                                   },
                                 }}

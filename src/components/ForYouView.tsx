@@ -1,11 +1,11 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives, Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
+ * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (List), Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
  * [OUTPUT]: exports ForYouView unified cross-media recommendation studio (RSS + Video/Podcast + Ebooks) with local privacy-first scoring transparency, explainable reason pills, media-type filters, and More-Like / Not-Interested feedback loop
  * [POS]: Full-width smart editorial feed mounted in SipShell when activeChannel().mode === "recommend"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT } from "../utils/tokens";
-import { Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, List, openUrl, signal, Text, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
@@ -659,74 +659,79 @@ export function ForYouView() {
           />
         }
       >
-      {/* Main Scrollable Editorial Feed */}
-      <Scroll class="flex-1" contentStyle={{ paddingHorizontal: 28, paddingVertical: 22, gap: 18 }}>
-        {/* Filter Strip + Local Profile Transparency */}
-        <View class="flex-row items-center justify-between flex-wrap gap-3">
-          <View class="flex-row items-center gap-1.5">
-            {(
-              [
-                ["all", "全部精选"],
-                ["article", "文章"],
-                ["media", "视频与播客"],
-                ["book", "电子书"],
-              ] as const
-            ).map(([id, label]) => (
-              <View
-                onPress={() => kindFilter.set(id)}
-                role="button"
-                accessibilityLabel={label}
-                style={{ cursor: "pointer" }}
-                class={
-                  kindFilter() === id
-                    ? "rounded-lg bg-primary px-3 py-1.5"
-                    : "rounded-lg bg-secondary hover:bg-muted px-3 py-1.5 active:opacity-75"
-                }
-              >
-                <Text
+      {/* Main Scrollable Editorial Feed (Virtualized) */}
+      <List
+        class="flex-1"
+        smoothWheel
+        contentStyle={{ paddingHorizontal: 28, paddingVertical: 22, gap: 12 }}
+        each={visibleItems()}
+        keyExtractor={(item) => item.id}
+        estimatedItemSize={156}
+        header={
+          <View class="flex-row items-center justify-between flex-wrap gap-3" style={{ paddingBottom: 6 }}>
+            <View class="flex-row items-center gap-1.5">
+              {(
+                [
+                  ["all", "全部精选"],
+                  ["article", "文章"],
+                  ["media", "视频与播客"],
+                  ["book", "电子书"],
+                ] as const
+              ).map(([id, label]) => (
+                <View
+                  onPress={() => kindFilter.set(id)}
+                  role="button"
+                  accessibilityLabel={label}
+                  style={{ cursor: "pointer" }}
                   class={
                     kindFilter() === id
-                      ? "text-[12px] font-medium text-primary-foreground"
-                      : "text-[12px] text-muted-foreground"
+                      ? "rounded-lg bg-primary px-3 py-1.5"
+                      : "rounded-lg bg-secondary hover:bg-muted px-3 py-1.5 active:opacity-75"
                   }
                 >
-                  {label}
-                </Text>
+                  <Text
+                    class={
+                      kindFilter() === id
+                        ? "text-[12px] font-medium text-primary-foreground"
+                        : "text-[12px] text-muted-foreground"
+                    }
+                  >
+                    {label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            <If when={Boolean(data())}>
+              <Text class="text-[11.5px] text-muted-foreground">
+                {data()!.signalCount > 0 ? `基于 ${data()!.signalCount} 条本地阅读偏好` : "本地偏好推荐"}
+              </Text>
+            </If>
+          </View>
+        }
+        empty={
+          <>
+            <If when={loading() && visibleItems().length === 0}>
+              <View class="py-16 items-center justify-center gap-3">
+                <SipSpinner size={22} />
+                <Text class="text-[12.5px] text-muted-foreground">正在挑选推荐内容…</Text>
               </View>
-            ))}
-          </View>
-
-          <If when={Boolean(data())}>
-            <Text class="text-[11.5px] text-muted-foreground">
-              {data()!.signalCount > 0 ? `基于 ${data()!.signalCount} 条本地阅读偏好` : "本地偏好推荐"}
-            </Text>
-          </If>
-        </View>
-
-        {/* Loading State */}
-        <If when={loading() && visibleItems().length === 0}>
-          <View class="py-16 items-center justify-center gap-3">
-            <SipSpinner size={22} />
-            <Text class="text-[12.5px] text-muted-foreground">正在挑选推荐内容…</Text>
-          </View>
-        </If>
-
-        {/* Empty State */}
-        <If when={!loading() && visibleItems().length === 0}>
-          <SipEmptyState
-            kind="compass"
-            title="暂无推荐内容"
-            hint="先逛逛精选栏目或书架，这里会自动贴合你的口味"
-          />
-        </If>
-
-        {/* Unified Cross-Media Recommendation Cards */}
-        <View class="gap-3" style={{ maxWidth: 920 }}>
-          <Each of={visibleItems()}>
-            {(item) => {
-              const badge = () => kindBadge(item().kind);
-              const isLiked = () => Boolean(likedIds()[item().id]);
-              return (
+            </If>
+            <If when={!loading() && visibleItems().length === 0}>
+              <SipEmptyState
+                kind="compass"
+                title="暂无推荐内容"
+                hint="先逛逛精选栏目或书架，这里会自动贴合你的口味"
+              />
+            </If>
+          </>
+        }
+      >
+        {(item) => {
+          const badge = () => kindBadge(item().kind);
+          const isLiked = () => Boolean(likedIds()[item().id]);
+          return (
+            <View class="w-full" style={{ maxWidth: 920 }}>
                 <View
                   onContextMenu={(e) => openCardContextMenu(item(), e.pagePosition)}
                   class="rounded-2xl border border-border bg-card hover:bg-accent/40 p-4 flex-row gap-4 items-start"
@@ -866,11 +871,10 @@ export function ForYouView() {
                     </View>
                   </If>
                 </View>
-              );
-            }}
-          </Each>
-        </View>
-      </Scroll>
+            </View>
+          );
+        }}
+      </List>
       </If>
     </View>
       </If>

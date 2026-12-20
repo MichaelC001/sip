@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, IMAGE_ASPECT_RATIOS, ImageAspectRatio, getImageStylePreset), Icons, SipSpinner, SipTooltip
+ * [INPUT]: SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, IMAGE_ASPECT_RATIOS, ImageAspectRatio, getImageStylePreset), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
  * [OUTPUT]: exports AiImageArtifactCard (inline generated-image card with click-to-lightbox preview, one-click aspect-ratio re-draw pills, Finder reveal, path copy, and turn-into-video handoff), ImageGenProgressBar (non-blocking background drawing status bar), and ImageGenErrorCard (inline retry/dismiss card)
  * [POS]: Image artifact presentation component mounted inside AiArtifactCard and AI chat panels across Article, Media, and Book readers
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,6 +8,7 @@ import { Clipboard, Image, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify, openAiProviderSettings } from "../store/appStore";
 import { classifyAiError } from "../utils/aiErrorAction";
+import { showImageContextMenu } from "../utils/mediaContextMenu";
 import {
   getImageStylePreset,
   IMAGE_ASPECT_RATIOS,
@@ -116,6 +117,17 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
           if (e.bounds.size.width > 80) boxWidth.set(Math.floor(e.bounds.size.width));
         }}
         onPress={openLightbox}
+        onContextMenu={(e) => {
+          const img = props.image();
+          showImageContextMenu(
+            {
+              src: img.path || img.fileUrl,
+              title: img.title || "AI 生成图解",
+              onZoom: openLightbox,
+            },
+            e.pagePosition
+          );
+        }}
         role="button"
         style={{ cursor: "pointer" }}
         class="w-full bg-muted/35 items-center justify-center active:opacity-90"

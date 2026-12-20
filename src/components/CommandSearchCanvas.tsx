@@ -722,7 +722,7 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
         </View>
       </If>
 
-      <Scroll class="flex-1" contentClass="px-5 py-4 gap-6">
+      <Scroll smoothWheel class="flex-1" contentClass="px-5 py-4 gap-6">
         <If
           when={!props.isLinkMode()}
           else={

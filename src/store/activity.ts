@@ -58,6 +58,7 @@ export function isDeliverableActivity(entry: {
   kind: string;
   artifactPath?: string | null;
 }): boolean {
+  if (entry.kind === "media-download") return false;
   return entry.kind === "video" || entry.kind === "ai" || Boolean(entry.artifactPath);
 }
 
@@ -428,6 +429,8 @@ function backendTaskTitle(kind: string): string {
       return "音视频转写";
     case "translate":
       return "字幕双语翻译";
+    case "media-download":
+      return "媒体下载";
     case "model":
       return "离线模型下载";
     default:
@@ -453,9 +456,24 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
         targetKey = `media:${epId}`;
         onOpen = resolveTargetOpen(targetKey);
       }
+    } else if (t.id.startsWith("media-dl:") && !t.id.startsWith("media-dl:asset:")) {
+      const epId = t.id.slice("media-dl:".length);
+      if (epId) {
+        targetKey = `media:${epId}`;
+        onOpen = resolveTargetOpen(targetKey);
+      }
     }
     if (status === "running") {
-      if (t.id.startsWith("transcribe:")) {
+      if (t.kind === "media-download") {
+        onCancel = () => {
+          void sipApi
+            .cancelMediaDownload(t.id)
+            .then(() => {
+              notify("正在取消下载…");
+            })
+            .catch((e) => notify(`取消下载失败：${String(e)}`, "error"));
+        };
+      } else if (t.id.startsWith("transcribe:")) {
         const epId = t.id.slice("transcribe:".length);
         if (epId) {
           onCancel = () => {
@@ -505,7 +523,10 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
       updatedAt: t.updatedAt || Date.now(),
       source: "backend",
       targetKey,
+      artifactPath: t.artifactPath ?? undefined,
+      revealLabel: t.artifactPath ? "在访达中显示" : undefined,
       onOpen,
+      onReveal: resolveArtifactReveal(t.artifactPath),
       onCancel,
     });
   }

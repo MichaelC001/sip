@@ -911,8 +911,21 @@ impl RssDb {
         let _ = db.migrate_clean_highlight_colors();
         let _ = db.migrate_qiaomu_wechat_opt_in();
         let _ = db.migrate_legacy_t5t6_wechat_feeds();
+        let _ = db.repair_corrupted_readability_html();
         db.ensure_fts5_indexes()?;
         Ok(db)
+    }
+
+    /// Clears corrupted `readability-page-1` bodies created before binary/image Content-Type guards.
+    fn repair_corrupted_readability_html(&self) -> Result<()> {
+        self.conn.execute(
+            "UPDATE articles
+             SET content_html = NULL
+             WHERE content_html LIKE '%readability-page-1%'
+               AND (length(content_html) - length(replace(content_html, ?1, ''))) >= 4",
+            params!["\u{FFFD}"],
+        )?;
+        Ok(())
     }
 
     pub fn open_readonly(path: &Path) -> Result<Self> {
@@ -1652,6 +1665,8 @@ impl RssDb {
             folders.push(clean.to_string());
         }
         self.set_kv("feed_folders", &serde_json::to_string(&folders)?)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let _ = self.set_kv("subscriptions_org_updated_at", &now.to_string());
         Ok(folders)
     }
 
@@ -4954,5 +4969,51 @@ fn delete_and_restore_article_respects_tombstone() -> Result<()> {
     assert_eq!(restored.labels, vec!["ai".to_string()]);
 
     let _ = std::fs::remove_file(&dir);
+    Ok(())
+}
+
+#[test]
+fn repair_corrupted_readability_html_clears_only_binary_blobs() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut db = RssDb::open(&tmp.path().join("sip-repair-readability.db"))?;
+    let bad = RssArticle {
+        id: "social:test:hn:bad".to_string(),
+        source_id: "social:test".to_string(),
+        source_name: "HN".to_string(),
+        origin: "social".to_string(),
+        title: "JPEG link".to_string(),
+        title_zh: None,
+        summary: String::new(),
+        link: "https://lemmy.ml/pictrs/image/demo.jpeg".to_string(),
+        image: None,
+        audio_url: None,
+        video_url: None,
+        published: None,
+        published_ts: 1700000000000,
+        content_html: Some("<div id=\"readability-page-1\" class=\"page\">\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}C\x01\x01</div>".to_string()),
+        rewrite_title: None,
+        rewrite_body: None,
+        translation_md: None,
+        is_read: false,
+        is_bookmarked: false,
+        has_rewrite: false,
+        has_translation: false,
+        local_path: None,
+        labels: Vec::new(),
+        doc_note: None,
+        triage_status: String::new(),
+        reading_minutes: 0,
+        highlight_count: 0,
+        social_meta_json: None,
+    };
+    let good = RssArticle {
+        id: "social:test:hn:good".to_string(),
+        content_html: Some("<div id=\"readability-page-1\" class=\"page\"><p>Normal article with one \u{FFFD} char.</p></div>".to_string()),
+        ..bad.clone()
+    };
+    db.upsert_articles(&[bad.clone(), good.clone()])?;
+    db.repair_corrupted_readability_html()?;
+    assert!(db.get_article(&bad.id)?.unwrap().content_html.is_none());
+    assert!(db.get_article(&good.id)?.unwrap().content_html.is_some());
     Ok(())
 }

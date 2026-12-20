@@ -351,6 +351,7 @@ export function ShelfNotes(p: {
                 >
                   <List
                     class="flex-1"
+                    smoothWheel
                     each={popular()}
                     estimatedItemSize={152}
                     contentStyle={{ paddingHorizontal: inset() }}
@@ -383,6 +384,7 @@ export function ShelfNotes(p: {
               </If>
               <List
                 class="flex-1"
+                smoothWheel
                 each={chapters()}
                 keyExtractor={(c) => String(c.chapterUid)}
                 estimatedItemSize={38}
@@ -434,6 +436,7 @@ export function ShelfNotes(p: {
             >
               <List
                 class="flex-1"
+                smoothWheel
                 each={mine()}
                 keyExtractor={(h) => h.id}
                 estimatedItemSize={146}

@@ -5,7 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { EngineDialog, TranscriptionCraftStage, TranscriptionProgress } from "./TranscriptionControls";
-import { recognition } from "../store/transcription";
+import { recognition, supportsFastAlignToggle } from "../store/transcription";
 import { SelectionBar } from "./SelectionTools";
 import { mediaPassage,translateTool } from "../store/selection";
 import { parseHighlightColor } from "../utils/textHighlights";
@@ -28,6 +28,7 @@ import {
   episodeLoading,
   notify,
   openSettingsPage,
+  proofreadActiveEpisode,
   highlights,
   retranslateEpisodeLine,
   sipSettings,
@@ -55,6 +56,7 @@ import {
   Ico,
   ImageIcon,
   Languages,
+  PenLine,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
@@ -145,6 +147,11 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     return activeTasks().find((t) => t.id === `transcribe:${id}` && !t.done) ?? null;
   });
 
+  const proofreadTask = computed(() => {
+    const id = props.detail().episode.id;
+    return activeTasks().find((t) => t.id === `proofread:${id}` && !t.done) ?? null;
+  });
+
   const failedTranscribeError = computed(() => {
     const id = props.detail().episode.id;
     const failedTaskErr = activeTasks().find((t) => t.id === `transcribe:${id}` && t.done && t.error)?.error;
@@ -205,16 +212,18 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     return "暂无中文对照";
   });
 
-  async function start(skipShared:boolean,choice?:string,languageOverride?:string) {
+  async function start(skipShared:boolean,choice?:string,languageOverride?:string,fastModeOverride?:boolean,autoProofreadOverride?:boolean) {
     if(startingTranscribe()||transcribeTask())return;
     const selected=recognition(unifiedSettings(),choice);
     const {engine,model}=selected;
     const language=languageOverride||selected.language;
+    const fastMode = fastModeOverride ?? selected.fastMode;
+    const autoProofread = autoProofreadOverride ?? selected.autoProofread;
     if(choice && selected.unavailable){openSettingsPage("asr");return;}
     if(engine==="local" && !selected.installed){ openSettingsPage("asr"); return; }
     startingTranscribe.set(true);
     try {
-      await startEpisodeTranscribe(props.detail().episode.id,{engine,model,language},skipShared);
+      await startEpisodeTranscribe(props.detail().episode.id,{engine,model,language,fastMode,autoProofread},skipShared);
     } finally {startingTranscribe.set(false);}
   }
 
@@ -276,7 +285,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   function renderSegments() {
     const det = props.detail;
     return (
-      <List class="flex-1" testID="subtitle-list" contentClass="px-2 py-2 gap-1" ref={r=>{list=r;}}
+      <List class="flex-1" smoothWheel testID="subtitle-list" contentClass="px-2 py-2 gap-1" ref={r=>{list=r;}}
         each={det().transcript?.segments??[]} estimatedItemSize={86} keyExtractor={(_,i)=>String(i)}
         onScrollDragStart={()=>{scrollGuard.clear();follow.set(false);lastFollowedKey="";anchor.set(null);}}
         onWheel={(e: any)=>{
@@ -478,7 +487,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     <View class={"flex-1 flex-col overflow-hidden"}>
       <If when={props.enginePickerOpen() && !transcribeTask()}>
         <EngineDialog existing={!!props.detail().transcript} close={()=>props.setEnginePickerOpen(false)}
-          start={(engine,language)=>void start(true,engine,language)}/>
+          start={(engine,language,fastMode,autoProofread)=>void start(true,engine,language,fastMode,autoProofread)}/>
       </If>
       <If
         when={props.detail().transcript && props.detail().transcript!.segments.length > 0}
@@ -500,7 +509,17 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                       when={Boolean(failedTranscribeError())}
                       else={
                         <Text class="text-[12px] text-muted-foreground text-center max-w-[300px]">
-                          {current().engine==="local"&&!current().installed?"下载本机模型，或配置云端识别服务":current().unavailable?"云端未配置，使用"+current().label:"优先使用共享字幕，找不到时使用"+current().label}
+                          {(() => {
+                            const cur = current();
+                            if (cur.engine === "local" && !cur.installed) return "下载本机模型，或配置云端识别服务";
+                            const base = cur.unavailable ? "云端未配置，使用" + cur.label : "优先使用共享字幕，找不到时使用" + cur.label;
+                            const withAlign = supportsFastAlignToggle(cur.engine, cur.model)
+                              ? `${base} · ${cur.fastMode ? "快速模式" : "精准模式"}`
+                              : base;
+                            return cur.autoProofread
+                              ? `${withAlign} + AI 语境精校`
+                              : withAlign;
+                          })()}
                         </Text>
                       }
                     >
@@ -599,6 +618,30 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
       >
         <View class={"flex-1 flex-col overflow-hidden relative"}>
           <If when={transcribeTask()}>{task=><View class="px-2.5 pt-2"><TranscriptionProgress task={task}/></View>}</If>
+          <If when={!transcribeTask()}>
+            <If when={proofreadTask()}>
+              {(task) => (
+                <View class="px-2.5 pt-2">
+                  <View class="px-3 py-2 gap-1.5 rounded-lg bg-secondary border border-border/60">
+                    <View class="flex-row items-center gap-1.5">
+                      <Text class="flex-1 min-w-0 line-clamp-1 text-[12px] text-muted-foreground">
+                        {task().message || "正在进行 AI 语境精校…"}
+                      </Text>
+                      <Text class="text-[12px] text-muted-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+                        {`${Math.max(0, Math.min(100, Math.round(task().progress * 100)))}%`}
+                      </Text>
+                    </View>
+                    <View class="h-1 rounded-full bg-black/[0.07] dark:bg-white/[0.1] overflow-hidden">
+                      <View
+                        class="h-full rounded-full bg-sip-dot"
+                        style={{ width: `${Math.max(0, Math.min(100, Math.round(task().progress * 100)))}%` }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
+            </If>
+          </If>
 
           {/* Compact single-row transcript toolbar (40px) or inline search bar */}
           <If when={finding()} else={
@@ -753,6 +796,26 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                     </View>
                     <If when={!transcribeTask()}>
                       <View class="h-px bg-border/60 my-1" />
+                      <View
+                        role="button"
+                        testID="sub-proofread"
+                        style={{ cursor: proofreadTask() ? "default" : "pointer" }}
+                        class={
+                          proofreadTask()
+                            ? "flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 opacity-50"
+                            : "flex-row items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                        }
+                        onPress={() => {
+                          if (proofreadTask()) return;
+                          moreMenuOpen.set(false);
+                          void proofreadActiveEpisode(props.detail().episode.id);
+                        }}
+                      >
+                        <Ico icon={PenLine} size={13} class="text-muted-foreground" />
+                        <Text class="text-[12px] text-foreground flex-1">
+                          {proofreadTask() ? "正在语境精校…" : "AI 语境精校"}
+                        </Text>
+                      </View>
                       <View
                         role="button"
                         testID="asr-redo"

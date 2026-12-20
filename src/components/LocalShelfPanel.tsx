@@ -284,6 +284,7 @@ export function LocalShelfPanel(p: {
         <If when={p.viewMode() === "list" && filteredBooks().length > 0}>
           <List
             class="flex-1"
+            smoothWheel
             testID="local-list"
             each={filteredBooks()}
             keyExtractor={(b) => b.id}

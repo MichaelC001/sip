@@ -7,6 +7,7 @@
 """
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -202,6 +203,58 @@ class TransferTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "只允许"):
             transfer.receive(plan, True)
         self.assertFalse(self.calls)
+
+
+class UploadTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.files = []
+        for name in ("a.dmg", "b.dmg", "c.tar.gz"):
+            path = self.root / name
+            path.write_text(name)
+            self.files.append(path)
+
+    def test_upload_runs_per_file_with_concurrency(self):
+        calls = []
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+        with patch("subprocess.run", side_effect=fake_run), \
+                patch.dict(os.environ, {"SIP_UPLOAD_CONCURRENCY": "3"}):
+            transfer.upload(TAG, self.files, repo="owner/repo")
+        self.assertEqual(len(calls), 3)
+        uploaded = {cmd[4] for cmd in calls}
+        self.assertEqual(uploaded, {str(p) for p in self.files})
+        for cmd in calls:
+            self.assertEqual(cmd[:4], ["gh", "release", "upload", TAG])
+            self.assertEqual(cmd[5:7], ["--repo", "owner/repo"])
+
+    def test_upload_retries_transient_error_with_clobber(self):
+        attempts = []
+        def fake_run(cmd, **kwargs):
+            attempts.append(cmd)
+            if len(attempts) == 1:
+                raise subprocess.CalledProcessError(1, cmd, stderr="EOF")
+        with patch("subprocess.run", side_effect=fake_run), patch("time.sleep") as wait:
+            transfer.upload(TAG, [self.files[0]])
+        wait.assert_called_once_with(1)
+        self.assertEqual(len(attempts), 2)
+        self.assertNotIn("--clobber", attempts[0])
+        self.assertIn("--clobber", attempts[1])
+
+    def test_upload_propagates_non_transient_or_exhausted_errors(self):
+        forbidden = subprocess.CalledProcessError(1, "gh", stderr="HTTP 403 Forbidden")
+        with patch("subprocess.run", side_effect=forbidden), patch("time.sleep") as wait:
+            with self.assertRaises(subprocess.CalledProcessError):
+                transfer.upload(TAG, [self.files[0]])
+        wait.assert_not_called()
+
+        eof = subprocess.CalledProcessError(1, "gh", stderr="unexpected EOF")
+        with patch("subprocess.run", side_effect=[eof, eof, eof]), patch("time.sleep") as wait:
+            with self.assertRaises(subprocess.CalledProcessError):
+                transfer.upload(TAG, [self.files[0]])
+        self.assertEqual(wait.call_count, 2)
 
 
 if __name__ == "__main__":

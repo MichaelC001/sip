@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: release.sh 的正式版文件、固定提交和两个已通过的候选任务。
-[OUTPUT]: 本机上传唯一文件并逐项核对草稿。云端只复制四个桌面文件和两个镜像别名。
+[OUTPUT]: 本机并发上传唯一文件并逐项核对草稿。云端只复制四个桌面文件和两个镜像别名。
 [POS]: 本机独占正式发布。云端只写入指定草稿，不收签名密钥。audit 只读。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -56,9 +56,53 @@ def compare(row, expected):
             "GitHub 草稿的文件、大小或 SHA-256 不符，已停止公开")
 
 
-def upload(tag, files):
-    if files:
-        subprocess.run(["gh", "release", "upload", tag, *files, "--repo", REPO], check=True)
+TRANSIENT_UPLOAD = ("EOF", "timeout", "timed out", "connection reset", "broken pipe",
+                    "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "Bad Gateway",
+                    "Service Unavailable", "Gateway Timeout")
+
+
+def _is_transient_upload_error(exc):
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return True
+    if not isinstance(exc, subprocess.CalledProcessError):
+        return False
+    detail = f"{exc.stderr or ''}\n{exc.stdout or ''}".lower()
+    return any(marker.lower() in detail for marker in TRANSIENT_UPLOAD)
+
+
+def _upload_one(tag, path, repo=REPO, clobber=False):
+    file_arg = str(path)
+    for attempt in range(3):
+        cmd = ["gh", "release", "upload", tag, file_arg, "--repo", repo]
+        if clobber or attempt > 0:
+            cmd.append("--clobber")
+        try:
+            subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=600)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            if attempt >= 2 or not _is_transient_upload_error(exc):
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                    print(exc.stderr, file=sys.stderr, end="")
+                raise
+            delay = 2 ** attempt
+            print(f"上传 {Path(path).name} 遇到临时错误，{delay} 秒后使用 --clobber 重试...", flush=True)
+            time.sleep(delay)
+
+
+def upload(tag, files, repo=REPO, clobber=False):
+    items = list(files)
+    if not items:
+        return
+    if len(items) == 1:
+        _upload_one(tag, items[0], repo=repo, clobber=clobber)
+        return
+    default_workers = "6" if os.environ.get("GITHUB_ACTIONS") else "4"
+    workers = max(1, int(os.environ.get("SIP_UPLOAD_CONCURRENCY", default_workers)))
+    with ThreadPoolExecutor(max_workers=min(len(items), workers)) as pool:
+        futures = [pool.submit(_upload_one, tag, path, repo, clobber) for path in items]
+        for future in futures:
+            future.result()
 
 
 def verified_run(platform, source, run_id, attempt=None):
@@ -105,8 +149,8 @@ def receive(plan, audit):
                 break
             require(not audit and time.monotonic() < deadline, "等待双架构镜像超时")
             time.sleep(5)
-        paths = []
-        for name, alias in names.items():
+        def download_alias(pair):
+            name, alias = pair
             asset = items[name]
             require([asset["size"], asset["digest"]] == expected[alias], "版本镜像与别名不符")
             path = folder/alias
@@ -116,8 +160,10 @@ def receive(plan, audit):
                                     "-H", "Accept: application/octet-stream"], stdout=out,
                                    check=True, timeout=180, stderr=subprocess.PIPE)
             read_github(download)
-            paths.append(path)
-        return paths
+            return path
+
+        with ThreadPoolExecutor(max_workers=2) as alias_pool:
+            return list(alias_pool.map(download_alias, names.items()))
 
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=3) as pool:
         folder = Path(tmp)
@@ -254,6 +300,14 @@ if __name__ == "__main__":
         publish(*sys.argv[2:])
     elif sys.argv[1] == "resume":
         resume(*sys.argv[2:])
+    elif sys.argv[1] == "upload-files":
+        tag, repo = sys.argv[2], sys.argv[3]
+        rest = sys.argv[4:]
+        clobber = False
+        if rest and rest[0] == "--clobber":
+            clobber = True
+            rest = rest[1:]
+        upload(tag, [Path(p) for p in rest], repo=repo, clobber=clobber)
     else:
         require(sys.argv[1] in ("audit", "copy"), "未知复制模式")
         receive(json.loads(os.environ["SIP_TRANSFER_PLAN"]), sys.argv[1] == "audit")

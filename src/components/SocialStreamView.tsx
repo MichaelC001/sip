@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (computed, effect, Image, openUrl, Scroll, signal, Text, View), Input from "nsh/base", sipApi, appStore, bilingual, socialMeta (incl. formatDisplaySocialHandle), AdaptiveMediaGrid, SocialVideoPlayer, Icons, format, fonts, SipArt, SipButton, SipPixelFriend, SipTooltip
+ * [INPUT]: depends on nsh primitives (computed, effect, Image, List, openUrl, signal, Text, View), Input from "nsh/base", sipApi, appStore, bilingual, socialMeta (incl. formatDisplaySocialHandle, extractArticleSocialPlainText), AdaptiveMediaGrid, SocialVideoPlayer, Icons, format, fonts, SipArt, SipButton, SipPixelFriend, SipTooltip
  * [OUTPUT]: exports SocialStreamView centered 640pt warm paper card stream for X, Weibo, Bluesky, 即刻, 知乎, and Reddit micro-posts with automatic bilingual translation, on-demand Weibo longtext/quote hydration, inline video playback, multi-link cards, unified fullscreen lightbox gallery (including quoted images), quote/poster bridge, and deep-read handoff
  * [POS]: Full-width calm social stream workspace inside SipShell when activeChannel().mode === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, List, openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { sipApi } from "../api/client";
@@ -14,6 +14,8 @@ import {
   articles,
   feedbackStreamArticle,
   loadCurrentStream,
+  loadOlderArticles,
+  moreArticles,
   muteSourceForRecommendation,
   notify,
   openArticle,
@@ -21,6 +23,7 @@ import {
   openImageLightbox,
   openPosterForQuote,
   openSettingsPage,
+  pagingArticles,
   requestDeleteArticle,
   retranslateTitles,
   saveHighlight,
@@ -42,6 +45,7 @@ import { resolveFontFamily } from "../utils/fonts";
 import { formatRelativeTime } from "../utils/format";
 import { bilingualToggleTick, isNonChineseText } from "../utils/bilingual";
 import {
+  extractArticleSocialPlainText,
   extractSocialPlainText,
   formatDisplaySocialHandle,
   parseSocialMeta,
@@ -595,37 +599,47 @@ export function SocialStreamView() {
         </View>
       </View>
 
-      {/* Centered 640pt Paper-Feel Social Card Stream */}
-      <Scroll class="flex-1" contentClass="px-6 py-7 items-center">
-        <View class="w-full flex-col gap-4" style={{ maxWidth: 640 }}>
+      {/* Centered 640pt Paper-Feel Social Card Stream (Virtualized) */}
+      <List
+        class="flex-1"
+        smoothWheel
+        contentClass="px-6 py-7 gap-4"
+        each={streamLoading() ? [] : filteredPosts()}
+        keyExtractor={(a) => a.id}
+        estimatedItemSize={260}
+        onLoadMore={() => {
+          if (moreArticles() && !pagingArticles()) void loadOlderArticles();
+        }}
+        header={
           <If when={Boolean(streamError())}>
-            <View class="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/25 px-4 py-3 flex-col gap-2.5">
-              <Text class="text-[12.5px] text-rose-700 dark:text-rose-300">{streamError()}</Text>
-              <View class="flex-row items-center gap-2">
-                <SipButton
-                  label="重试"
-                  size="xs"
-                  variant="secondary"
-                  loading={refreshing}
-                  onPress={() => void handleRefresh()}
-                />
-                <SipButton
-                  label="账号与登录设置"
-                  size="xs"
-                  variant="ghost"
-                  onPress={() => openSettingsPage("social")}
-                />
+            <View class="w-full items-center pb-4">
+              <View class="w-full" style={{ maxWidth: 640 }}>
+                <View class="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/25 px-4 py-3 flex-col gap-2.5">
+                  <Text class="text-[12.5px] text-rose-700 dark:text-rose-300">{streamError()}</Text>
+                  <View class="flex-row items-center gap-2">
+                    <SipButton
+                      label="重试"
+                      size="xs"
+                      variant="secondary"
+                      loading={refreshing}
+                      onPress={() => void handleRefresh()}
+                    />
+                    <SipButton
+                      label="账号与登录设置"
+                      size="xs"
+                      variant="ghost"
+                      onPress={() => openSettingsPage("social")}
+                    />
+                  </View>
+                </View>
               </View>
             </View>
           </If>
-
-          <If
-            when={!streamLoading()}
-            else={<SipListSkeleton rows={5} />}
-          >
-            <If
-              when={filteredPosts().length > 0}
-              else={
+        }
+        empty={
+          <View class="w-full items-center">
+            <View class="w-full" style={{ maxWidth: 640 }}>
+              <If when={!streamLoading()} else={<SipListSkeleton rows={5} />}>
                 <View class="py-16 items-center gap-3">
                   <SipPixelFriend kind="read" />
                   <Text class="text-[17px] font-semibold text-foreground">
@@ -671,34 +685,54 @@ export function SocialStreamView() {
                     />
                   </View>
                 </View>
-              }
-            >
-              <Each of={filteredPosts()}>
-                {(art) => {
-                  const meta = computed(() => resolveMetaOrFallback(art()));
-                  const badge = computed(() => platformBadgeMeta(meta().platform));
-                  const bodyText = computed(() =>
-                    extractSocialPlainText(
-                      stripLegacyQuotedTail(
-                        art().contentHtml || art().summary || art().title,
-                        Boolean(meta().quoted)
-                      )
-                    )
-                  );
-                  const targetAuthorFeed = computed(() => {
-                    const f = socialFeeds().find((x) => x.id === art().sourceId);
-                    if (!f) return null;
-                    const ch = activeChannel();
-                    return ch.mode === "social" && ch.feedId === f.id ? null : f;
-                  });
-                  const isWeiboTruncated = () =>
-                    meta().platform === "weibo" && Boolean(meta().truncated);
-                  const isLongBody = () => bodyText().length > 220 || isWeiboTruncated();
-                  const isHydrating = () => Boolean(hydratingIds()[art().id]);
-                  const bodyExpanded = () => Boolean(expandedBodyIds()[art().id]);
-                  const quoteExpanded = () => Boolean(expandedQuoteIds()[art().id]);
-                  const zhText = () => translatedMap()[art().id] || "";
-                  return (
+              </If>
+            </View>
+          </View>
+        }
+        footer={
+          <If when={!streamLoading() && moreArticles() && filteredPosts().length > 0}>
+            <View class="w-full items-center pt-1 pb-4">
+              <View
+                role="button"
+                style={{ cursor: pagingArticles() ? "default" : "pointer" }}
+                class="py-2.5 px-4 items-center flex-row justify-center gap-1.5 rounded-lg border border-border/75 bg-card hover:bg-accent active:opacity-75"
+                onPress={() => {
+                  if (!pagingArticles()) void loadOlderArticles();
+                }}
+              >
+                <If when={pagingArticles()}>
+                  <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                </If>
+                <Text class="text-[12px] text-muted-foreground">
+                  {pagingArticles() ? "加载中…" : "加载更多"}
+                </Text>
+              </View>
+            </View>
+          </If>
+        }
+      >
+        {(art) => {
+          const meta = computed(() => resolveMetaOrFallback(art()));
+          const badge = computed(() => platformBadgeMeta(meta().platform));
+          const bodyText = computed(() =>
+            extractArticleSocialPlainText(art(), Boolean(meta().quoted), true)
+          );
+          const targetAuthorFeed = computed(() => {
+            const f = socialFeeds().find((x) => x.id === art().sourceId);
+            if (!f) return null;
+            const ch = activeChannel();
+            return ch.mode === "social" && ch.feedId === f.id ? null : f;
+          });
+          const isWeiboTruncated = () =>
+            meta().platform === "weibo" && Boolean(meta().truncated);
+          const isLongBody = () => bodyText().length > 220 || isWeiboTruncated();
+          const isHydrating = () => Boolean(hydratingIds()[art().id]);
+          const bodyExpanded = () => Boolean(expandedBodyIds()[art().id]);
+          const quoteExpanded = () => Boolean(expandedQuoteIds()[art().id]);
+          const zhText = () => translatedMap()[art().id] || "";
+          return (
+            <View class="w-full items-center">
+              <View class="w-full" style={{ maxWidth: 640 }}>
                     <View
                       testID={`social-post-${art().id}`}
                       onContextMenu={(e) => {
@@ -931,6 +965,7 @@ export function SocialStreamView() {
                           }
                           compact
                           originUrl={art().link}
+                          title={art().title}
                         />
                       </If>
 
@@ -1038,6 +1073,7 @@ export function SocialStreamView() {
                               video={meta().quoted!.video!}
                               compact
                               originUrl={meta().quoted!.url || art().link}
+                              title={meta().quoted!.author || art().title}
                             />
                           </If>
                           <If
@@ -1049,6 +1085,8 @@ export function SocialStreamView() {
                             <View class="pt-1">
                               <AdaptiveMediaGrid
                                 images={meta().quoted!.images}
+                                title={meta().quoted!.author || art().title}
+                                originUrl={meta().quoted!.url || art().link}
                                 maxCount={4}
                                 maxSingleHeight={220}
                                 compact
@@ -1068,6 +1106,8 @@ export function SocialStreamView() {
                       <If when={meta().images.length > 0}>
                         <AdaptiveMediaGrid
                           images={meta().images}
+                          title={art().title}
+                          originUrl={art().link}
                           maxCount={6}
                           maxSingleHeight={380}
                           onOpen={(idx) =>
@@ -1190,13 +1230,11 @@ export function SocialStreamView() {
                         </View>
                       </View>
                     </View>
-                  );
-                }}
-              </Each>
-            </If>
-          </If>
-        </View>
-      </Scroll>
+              </View>
+            </View>
+          );
+        }}
+      </List>
     </View>
   );
 }

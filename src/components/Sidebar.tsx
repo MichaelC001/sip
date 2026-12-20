@@ -316,7 +316,7 @@ export function Sidebar() {
             </View>
           </View>
 
-          <Scroll class="flex-1 w-full" contentClass="items-center gap-1 py-3">
+          <Scroll smoothWheel class="flex-1 w-full" contentClass="items-center gap-1 py-3">
             <If when={isSidebarModuleVisible(sipSettings(), "forYou")}>
               <RailIconBtn
                 kubai="sun"
@@ -536,6 +536,7 @@ export function Sidebar() {
 
         {/* Scrollable Calmly Grouped Rail (Things 3 / Apple Books rhythm) */}
         <Scroll
+          smoothWheel
           class="flex-1"
           contentClass="px-2.5 pt-1 pb-3 gap-4"
           onContextMenu={(e) => {

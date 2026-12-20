@@ -30,6 +30,8 @@ pub struct TaskStatus {
     pub done: bool,
     pub error: Option<String>,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_path: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -452,6 +454,21 @@ impl SipState {
         done: bool,
         error: Option<String>,
     ) {
+        self.update_task_with_artifact(id, kind, stage, progress, message, done, error, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_task_with_artifact(
+        &self,
+        id: &str,
+        kind: &str,
+        stage: &str,
+        progress: f64,
+        message: impl Into<String>,
+        done: bool,
+        error: Option<String>,
+        artifact_path: Option<String>,
+    ) {
         let now = chrono::Utc::now().timestamp_millis();
         let status = TaskStatus {
             id: id.to_string(),
@@ -462,6 +479,7 @@ impl SipState {
             done,
             error,
             updated_at: now,
+            artifact_path,
         };
         {
             self.tasks.lock().insert(id.to_string(), status.clone());
@@ -579,6 +597,116 @@ pub struct TaskSink {
     pub kind: String,
 }
 
+pub(crate) fn normalize_transcribe_event(
+    prev: Option<&TaskStatus>,
+    stage: String,
+    progress: f64,
+    message: Option<String>,
+) -> Option<(String, f64, String, bool)> {
+    let stage_low = stage.to_ascii_lowercase();
+    if stage_low == "segment" {
+        return None;
+    }
+    if stage_low == "done" {
+        return Some((
+            "done".to_string(),
+            1.0,
+            message.unwrap_or_else(|| "识别完成".to_string()),
+            true,
+        ));
+    }
+    if stage_low == "error" {
+        return Some((
+            "error".to_string(),
+            0.0,
+            message.unwrap_or_else(|| "识别失败".to_string()),
+            false,
+        ));
+    }
+    let prev_p = prev.map(|t| t.progress).unwrap_or(0.0).clamp(0.0, 0.99);
+    let p = if progress.is_finite() {
+        progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let is_extract_msg = message.as_deref().is_some_and(|m| {
+        matches!(
+            m.trim(),
+            "正在解码音频" | "正在解码音频…" | "正在转换音频格式" | "正在转换音频格式…"
+        )
+    });
+    match stage_low.as_str() {
+        "download" | "downloading" => {
+            let mapped = (0.02 + p * 0.06).max(prev_p).min(0.08);
+            Some((
+                "download".to_string(),
+                mapped,
+                message.unwrap_or_else(|| "正在获取音频…".to_string()),
+                false,
+            ))
+        }
+        "runtime" | "preparing" | "extract" => {
+            let out_stage = if stage_low == "runtime" {
+                "runtime".to_string()
+            } else {
+                "extract".to_string()
+            };
+            let mapped = prev_p.max(0.08).min(0.10);
+            Some((
+                out_stage,
+                mapped,
+                message.unwrap_or_else(|| "正在解码音频…".to_string()),
+                false,
+            ))
+        }
+        "transcribe" if is_extract_msg => {
+            let mapped = prev_p.max(0.08).min(0.10);
+            Some((
+                "extract".to_string(),
+                mapped,
+                message.unwrap_or_else(|| "正在解码音频…".to_string()),
+                false,
+            ))
+        }
+        "transcribe" => {
+            let mapped = (0.08 + p * 0.88).max(prev_p).min(0.96);
+            Some((
+                "transcribe".to_string(),
+                mapped,
+                message.unwrap_or_else(|| "正在转写音频…".to_string()),
+                false,
+            ))
+        }
+        "postprocess" | "aligning" => {
+            let mapped = p.max(0.96).min(0.98).max(prev_p);
+            Some((
+                stage_low,
+                mapped,
+                message.unwrap_or_else(|| "正在整理断句与标点…".to_string()),
+                false,
+            ))
+        }
+        "saving" => {
+            let mapped = p.max(0.98).min(0.99).max(prev_p);
+            Some((
+                "saving".to_string(),
+                mapped,
+                message.unwrap_or_else(|| "正在写入字幕…".to_string()),
+                false,
+            ))
+        }
+        _ => {
+            let mapped = p.max(prev_p).min(0.99);
+            Some((
+                stage_low,
+                mapped,
+                message.unwrap_or_else(|| "正在转写音频…".to_string()),
+                false,
+            ))
+        }
+    }
+}
+
 impl ProgressSink for TaskSink {
     fn emit(&self, ev: ProgressEvent) {
         let now = chrono::Utc::now().timestamp_millis();
@@ -589,6 +717,30 @@ impl ProgressSink for TaskSink {
                 message,
                 ..
             } => {
+                if self.kind == "transcribe" {
+                    let mut map = self.tasks.lock();
+                    let prev = map.get(&self.task_id);
+                    let Some((st, prog, msg, is_done)) =
+                        normalize_transcribe_event(prev, stage, progress, message)
+                    else {
+                        return;
+                    };
+                    map.insert(
+                        self.task_id.clone(),
+                        TaskStatus {
+                            id: self.task_id.clone(),
+                            kind: self.kind.clone(),
+                            stage: st,
+                            progress: prog,
+                            message: msg,
+                            done: is_done,
+                            error: None,
+                            updated_at: now,
+                            artifact_path: None,
+                        },
+                    );
+                    return;
+                }
                 let done = stage == "done";
                 (
                     stage,
@@ -617,18 +769,72 @@ impl ProgressSink for TaskSink {
                 };
                 ("downloading".to_string(), prog, msg, false)
             }
-            ProgressEvent::Download { progress, .. } => (
-                "downloading".to_string(),
-                progress.unwrap_or(0.0),
-                "正在下载媒体…".to_string(),
-                false,
-            ),
+            ProgressEvent::Download { progress, .. } => {
+                if self.kind == "transcribe" {
+                    let mut map = self.tasks.lock();
+                    let prev = map.get(&self.task_id);
+                    let Some((st, prog, msg, is_done)) = normalize_transcribe_event(
+                        prev,
+                        "download".to_string(),
+                        progress.unwrap_or(0.0),
+                        Some("正在下载媒体…".to_string()),
+                    ) else {
+                        return;
+                    };
+                    map.insert(
+                        self.task_id.clone(),
+                        TaskStatus {
+                            id: self.task_id.clone(),
+                            kind: self.kind.clone(),
+                            stage: st,
+                            progress: prog,
+                            message: msg,
+                            done: is_done,
+                            error: None,
+                            updated_at: now,
+                            artifact_path: None,
+                        },
+                    );
+                    return;
+                }
+                (
+                    "downloading".to_string(),
+                    progress.unwrap_or(0.0),
+                    "正在下载媒体…".to_string(),
+                    false,
+                )
+            }
             ProgressEvent::Info {
                 stage,
                 message,
                 progress,
             } => {
                 if stage == "running" && message.is_empty() {
+                    return;
+                }
+                if self.kind == "transcribe" && stage == "proofread" {
+                    let mut map = self.tasks.lock();
+                    let prev_p = map.get(&self.task_id).map(|t| t.progress).unwrap_or(0.96);
+                    let raw = progress.unwrap_or(0.0).clamp(0.0, 1.0);
+                    let mapped = (0.96 + raw * 0.03).max(prev_p).min(0.99);
+                    map.insert(
+                        self.task_id.clone(),
+                        TaskStatus {
+                            id: self.task_id.clone(),
+                            kind: self.kind.clone(),
+                            stage: "postprocess".to_string(),
+                            progress: mapped,
+                            message: if message.is_empty() {
+                                "正在进行 AI 语境精校…".to_string()
+                            } else {
+                                message
+                            },
+                            done: false,
+                            error: None,
+                            updated_at: now,
+                            artifact_path: None,
+                        },
+                    );
                     return;
                 }
                 let prev_prog = self
@@ -652,6 +858,7 @@ impl ProgressSink for TaskSink {
                 done,
                 error: None,
                 updated_at: now,
+                artifact_path: None,
             },
         );
     }
@@ -958,6 +1165,98 @@ mod tests {
         drop(sip_conn);
         drop(conn);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn task_sink_ignores_segment_reset_and_stays_monotonic() {
+        let tasks = Arc::new(Mutex::new(HashMap::new()));
+        let sink = TaskSink {
+            tasks: tasks.clone(),
+            task_id: "transcribe:ep-1".to_string(),
+            kind: "transcribe".to_string(),
+        };
+        let asr = |stage: &str, progress: f64, message: Option<&str>| {
+            sink.emit(ProgressEvent::Asr {
+                episode_id: "ep-1".to_string(),
+                stage: stage.to_string(),
+                progress,
+                message: message.map(str::to_string),
+                segment: None,
+            });
+        };
+
+        let check_step = |want_stage: &str, prev: f64| {
+            let st = tasks.lock().get("transcribe:ep-1").cloned().unwrap();
+            assert_eq!(st.stage, want_stage);
+            assert!(
+                st.progress >= prev,
+                "progress regressed from {prev} to {} at stage {}",
+                st.progress,
+                st.stage
+            );
+            st.progress
+        };
+
+        asr("download", 0.0, None);
+        let mut last = check_step("download", 0.0);
+        assert!(last >= 0.02);
+
+        asr("download", 1.0, None);
+        last = check_step("download", last);
+        assert!((last - 0.08).abs() < 1e-6);
+
+        asr("transcribe", 0.01, Some("正在解码音频"));
+        last = check_step("extract", last);
+
+        asr("transcribe", 0.0, None);
+        last = check_step("transcribe", last);
+        assert!(last >= 0.08);
+
+        asr("transcribe", 0.4, None);
+        last = check_step("transcribe", last);
+        assert!(last >= 0.43);
+
+        // Segment events must never overwrite stage or reset progress to 0%
+        asr("segment", 0.0, None);
+        let after_seg = tasks.lock().get("transcribe:ep-1").cloned().unwrap();
+        assert_eq!(after_seg.stage, "transcribe");
+        assert!((after_seg.progress - last).abs() < 1e-9);
+
+        asr("transcribe", 0.55, None);
+        last = check_step("transcribe", last);
+
+        asr("transcribe", 1.0, None);
+        last = check_step("transcribe", last);
+        assert!((last - 0.96).abs() < 1e-6);
+
+        asr("postprocess", 0.97, Some("正在整理断句与标点…"));
+        last = check_step("postprocess", last);
+
+        asr("saving", 0.99, Some("正在写入字幕…"));
+        let _last = check_step("saving", last);
+
+        asr("done", 1.0, None);
+        let done_st = tasks.lock().get("transcribe:ep-1").cloned().unwrap();
+        assert_eq!(done_st.stage, "done");
+        assert!(done_st.done);
+        assert!((done_st.progress - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn task_sink_download_event_maps_within_download_range() {
+        let tasks = Arc::new(Mutex::new(HashMap::new()));
+        let sink = TaskSink {
+            tasks: tasks.clone(),
+            task_id: "transcribe:ep-2".to_string(),
+            kind: "transcribe".to_string(),
+        };
+        sink.emit(ProgressEvent::Download {
+            episode_id: "ep-2".to_string(),
+            progress: Some(0.5),
+        });
+        let st = tasks.lock().get("transcribe:ep-2").cloned().unwrap();
+        assert_eq!(st.stage, "download");
+        assert!((st.progress - 0.05).abs() < 1e-6);
     }
 
     #[test]

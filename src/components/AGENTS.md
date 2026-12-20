@@ -52,7 +52,7 @@ BriefingVideoStyles.tsx: 共用日报预设。放映室重绘可选讲解视频�
 BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按当前版本换画幅、重做单镜或重绘。切换作品或页签时丢弃草稿。仅提交时的重绘面板响应回执。导出视频、封面和发布资料。
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
 BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
-AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallPill` 顶栏克制胶囊含防裁切右对齐 Tooltip + `AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
+AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
 BriefingQuickSection.tsx: 每日简报 Section 02「速览摘要」独立模块：罗马数字分节头、精致圆角 2 列杂志短波卡片（整卡可点 + 100×72 配图）与极简目录微图模式一键切换。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
@@ -85,7 +85,7 @@ DiscoverScopeBar.tsx: 搜索框左侧前置范围下拉选择器（`Popup` + `Si
 DiscoverStarterPacks.tsx: 发现页首屏「单行一键导入关注提示条」（`ConnectedPlatformsStrip`，仅展示可导入关注的已连接平台且永不换行溢出）与「主题订阅包」（`DiscoverStarterPacks`）批量订阅卡片。
 DiscoverContentResults.tsx: 切换平台账号和内容。显示可阅读或可关注的结果。失败提示由 DiscoverView 提供。
 DiscoverView.tsx: 搜索按范围失效。失败时保留原词并提供重试。从指南直达博客、音视频或图书。书店式探索发现工作台，收紧公共顶栏（标题旁轻量返回精选胶囊 + 统一搜索栏内置前置范围下拉 + 8 个分段 Tab）、统一 2 列策展来源卡与 4 列无边框音视频封面墙，补齐独立博客实时检索与分页展开，按来源展示上下文返回标签并还原原标签页状态。
-AdaptiveMediaGrid.tsx: 自适应自然比例图片画廊组件（`onLayout` 测量容器宽并赋予显式像素高度避免 NSH flex 塌陷，自动代理兜底、按 `onLoad` 真实宽高比动态适配单图完整展示、长图标签、2/3/4/9 宫格排版与轻量比例缓存），供 `ArticleReader` 与 `SocialStreamView` 共用。
+AdaptiveMediaGrid.tsx: 自适应自然比例图片画廊组件（`onLayout` 测量容器宽并赋予显式像素高度避免 NSH flex 塌陷，自动代理兜底、按 `onLoad` 真实宽高比动态适配单图完整展示、长图标签、2/3/4/9 宫格排版、轻量比例缓存与零打扰原生右键复制/下载菜单），供 `ArticleReader` 与 `SocialStreamView` 共用。
 BrandIcon.tsx: 集中化 AI 厂商/本机 Agent/模型家族彩色品牌图标组件（31 枚 3x 透明 PNG 源自 yetone/magpie MIT & @lobehub/icons MIT，支持按模型 ID 自动推断厂商图标 `inferBrandId`）、Magpie 同款 4 格递增推理强度柱状图 `EffortBars` 及通用推理档解析 `resolveProviderEfforts`（保障 Codex CLI 等原生支持推理档的模型始终可配置）。
 KubaiIcon.tsx: 基于 `kubai087/kubai-icons`（MIT）Duotone 数据的 NSH 原生 60fps Canvas 动态双色图标组件（联动 5 套四字主题强调色与明暗模式，hover/选中触发语义微动效且零布局抖动），统一用于左栏全部导航、工具栏、编辑态与订阅文件夹图标。
 MagpieModelPicker.tsx: 吸收 yetone/magpie 设计的通用双栏模型选择器（顶部搜索与自定义模型 ID 直选、左侧 40px 全部/收藏/厂商图标纵栏 Rail、右侧按厂商分组列表、FREE 徽章与收藏星标持久化）及同行紧凑推理档下拉胶囊 `MagpieEffortPicker`（支持 `above` / `compact`）。
@@ -96,7 +96,7 @@ AiChatEmptyIntro.tsx: 跨文章/音视频/电子书三端共享的问答空状�
 AiChatPrimitives.tsx: 视频模式可打开语言、联网和画面设置。跨模态问答共享组件（内置步骤状态分类 `classifyRhythmStep` 与折叠步骤的 `AiThinkingPill`、多轮对话顶部快速跳转轨 `AiQuestionNavRail`、自动滚底控制器 `createChatAutoScroll`、来源引用折叠胶囊 `AiSourceStack`、统一回答动作条 `AiAnswerActionBar` 含带比例下拉选择的一键画图解与复制反馈、问答输入框 `AiUnifiedComposer` 含行首 `/` 实时模糊斜杠指令面板〔创作模式+快捷指令、`↑↓/Enter/Tab/Esc` 全键盘闭环〕、自然语言生图实时意图感知条/5 档微缩线框比例选择与风格预设、问答/画图模式与比例切换条 `AiComposerModeBar`、追问建议芯片 `AiFollowUpChips`、`/画图` 指令解析及自然语言生图/图文并茂意图识别 `detectImageIntent`）。
 AiUserMessageBubble.tsx: 窄侧边栏 AI 问答统一用户气泡与全量短标题映射器（柔和中性底色 `bg-secondary`、自动将所有内置/历史/自定义快捷模板折叠为图标+短标题并支持「提示词 ▾」展开、普通超长提问自动 4 行折叠），供音视频/文章/电子书三端问答共用。
 AsrQuickPickerPill.tsx: 音视频问答无逐字稿时的单行状态胶囊与内联语音模型切换弹层（一键切换已装本机模型/已配云端语音或直达语音设置）。
-AiImageArtifactCard.tsx: AI 问答内联生图结果卡片（支持点击放大灯箱预览、卡片底部 5 档微缩线框一键换比例重画、Finder 定位、路径复制与延续构图比例一键转讲解视频），以及后台非阻塞生图进度条 `ImageGenProgressBar` 与失败卡片 `ImageGenErrorCard`（登录过期/配置异常自动提升「去重新登录 / 去配置模型」为主按钮，降级重试为次级按钮）。
+AiImageArtifactCard.tsx: AI 问答内联生图结果卡片（支持点击放大灯箱预览、右键复制/下载图片、卡片底部 5 档微缩线框一键换比例重画、Finder 定位、路径复制与延续构图比例一键转讲解视频），以及后台非阻塞生图进度条 `ImageGenProgressBar` 与失败卡片 `ImageGenErrorCard`（登录过期/配置异常自动提升「去重新登录 / 去配置模型」为主按钮，降级重试为次级按钮）。
 SettingsImageGenCard.tsx: 对话生图与视觉图解引擎配置卡片（带彩色品牌图标，支持火山方舟 Seedream、自定义 OpenAI 兼容/即梦 API、本机 Codex CLI、Google Gemini、OpenAI、硅基流动，支持拉取远端生图模型与默认比例配置），挂载于 `SettingsAiPanel` 与 `SettingsAiScenarios`。
 SettingsVideoGenCard.tsx: 保存默认风格、制作模式、画幅、语言、配音与模型。未指定时采用自由定制和 1080p。
 AiVideoArtifactCard.tsx: 展示视频、分段耗时与发布包。回传本次重绘的风格、精修、单镜重做、分镜稿、画幅与转高清请求。
@@ -161,8 +161,9 @@ SocialStreamView.tsx: 640 pt 居中纸感动态卡片速览视图。仅在聚合
 SocialAvatar.tsx: 统一社交作者圆形头像与右下角 11px `PlatformIcon` 矢量平台品牌微角标组件，无头像时降级首字圆标。
 PlatformIcon.tsx: 从各平台官网抓取并本地打包的 14 个官方 favicon PNG（X、微博、Bluesky、即刻、知乎、Reddit、GitHub、Hacker News、Mastodon、Substack、V2EX、小红书、Threads、B 站）离线渲染组件，自动为透明底图标补齐浅色衬底，未知平台回退为简洁 Globe 图标。
 BilingualArticleBody.tsx: 出版级逐行/逐段双语对照正文渲染组件，纯排/批注/微底及仅中文/仅原文模式合并输出单一原生可拖选 `<TextView>`（同时支持中文译文自由选中、跨段跨语种连续拖选与双语划线高亮），遮罩模式展开后亦使用可拖选 `<TextView>`。
-SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封面与时长角标，支持即刻 `/social/mediaMeta` 与微博 `/social/weibo-video` 按需解析与过期地址自动续签、行内 NSH `<Video controls>` 播放、右上角呼起 `MediaLightbox` 全屏放大，以及解码受限时自动无缝切换 Safari UA `WKWebView` 内嵌播放或浏览器打开。
-MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
+SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封面与时长角标，支持即刻 `/social/mediaMeta` 与微博 `/social/weibo-video` 按需解析与过期地址自动续签、行内 NSH `<Video controls>` 播放、零打扰原生右键下载/复制链接、右上角呼起 `MediaLightbox` 全屏放大，以及解码受限时自动无缝切换 Safari UA `WKWebView` 内嵌播放或浏览器打开。
+MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
+MediaDownloadDock.tsx: 右下角非模态音视频后台下载实时进度浮条（平时 0 占位，仅存在 `media-download` 任务时挂载；支持确定百分比与字节数、连接/流式/HLS 封装流动条、一键取消并清理临时文件、多任务汇总跳活动中心及自动避让 Toast/漫步底栏/剪贴板胶囊）。
 SocialLoginDialog.tsx: 基于 SipDialog（640px 桌面视口）的跨平台社交登录弹窗：macOS 下 X 与 Reddit 使用支持 Google/Apple 弹窗的独立 `WKWebView` 窗口，Windows 下除即刻外全部使用自动注入 Sip 代理且支持 Google/Apple 弹窗与 `HttpOnly` Cookie 捕获的独立 `WebView2` 窗口；自动检测窗口关闭与网络受阻并保留一键「改用浏览器凭证」兜底。
 YouTubeLoginDialog.tsx: 基于 SipDialog 的 YouTube 可选登录弹窗（macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态与 Sip 代理；过滤重定向取消误报），供 `SettingsAboutPanel` 与 `MediaWorkspace` 机器人校验兜底一键调用。
 BilibiliLoginDialog.tsx: 基于 SipDialog 的 B 站一键登录弹窗（`passport.bilibili.com`，macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态；过滤重定向取消误报），供 `VideoPlatformHub`、`SettingsAboutPanel` 与 `MediaWorkspace` 调用。

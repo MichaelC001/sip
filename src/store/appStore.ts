@@ -870,7 +870,10 @@ export const remoteHistoryExhausted = signal(false);
 export const loadingRemoteHistory = signal(false);
 export const loadingAllHistoryShowId = signal<string | null>(null);
 
-export async function loadMoreRemoteHistory(showId?: string, count = 50) {
+const SHOW_INITIAL_PAGE_SIZE = 20;
+const SHOW_LOAD_MORE_PAGE_SIZE = 50;
+
+export async function loadMoreRemoteHistory(showId?: string, count = SHOW_LOAD_MORE_PAGE_SIZE) {
   const ch = activeChannel();
   const targetShowId = showId ?? (ch.mode === "media" ? ch.showId : undefined);
   if (!targetShowId || loadingRemoteHistory()) return;
@@ -884,7 +887,7 @@ export async function loadMoreRemoteHistory(showId?: string, count = 50) {
     }
     if (res.added > 0) {
       if (sameShow) {
-        const page = await sipApi.listEpisodes(targetShowId, 80, episodes().length);
+        const page = await sipApi.listEpisodes(targetShowId, Math.max(SHOW_LOAD_MORE_PAGE_SIZE, res.added), episodes().length);
         const seen = new Set(episodes().map((e) => e.id));
         const fresh = page.episodes.filter((e) => !seen.has(e.id));
         if (fresh.length > 0) {
@@ -902,16 +905,16 @@ export async function loadMoreRemoteHistory(showId?: string, count = 50) {
       }).catch(() => {});
       notify(
         res.exhausted
-          ? `已加载 ${res.added} 条更早的视频，已到达频道最早内容`
-          : `已加载 ${res.added} 条更早的 YouTube 视频（共 ${res.total} 条）`
+          ? `已加载 ${res.added} 集更早的内容，已到达该订阅最早内容`
+          : `已加载 ${res.added} 集更早的内容（共 ${res.total} 集）`
       );
     } else if (res.exhausted) {
-      notify("已到达该频道最早的历史视频");
+      notify("已到达该订阅最早的内容");
     } else {
-      notify("未发现更多新历史视频");
+      notify("未发现更多历史内容");
     }
   } catch (e) {
-    notify(`加载历史视频失败：${String(e)}`, "error");
+    notify(`加载历史内容失败：${String(e)}`, "error");
   } finally {
     loadingRemoteHistory.set(false);
   }
@@ -923,9 +926,9 @@ export async function startLoadAllShowHistory(showId: string, showTitle: string)
     const res = await sipApi.loadAllShowHistory(showId);
     loadingAllHistoryShowId.set(showId);
     if (res.alreadyRunning) {
-      notify(`「${showTitle}」正在后台拉取历史视频`);
+      notify(`「${showTitle}」正在后台拉取历史内容`);
     } else {
-      notify(`已开始在后台拉取「${showTitle}」全部历史视频`);
+      notify(`已开始在后台拉取「${showTitle}」全部历史内容`);
     }
   } catch (e) {
     notify(`启动历史拉取失败：${String(e)}`, "error");
@@ -939,7 +942,7 @@ export async function cancelLoadAllShowHistory(showId: string) {
     if (loadingAllHistoryShowId() === showId) {
       loadingAllHistoryShowId.set(null);
     }
-    notify("正在停止历史视频拉取…");
+    notify("正在停止历史内容拉取…");
   } catch (e) {
     notify(`停止失败：${String(e)}`, "error");
   }
@@ -1107,7 +1110,8 @@ export async function loadOlderEpisodes(){
   try{
     const showId = ch.mode === "media" ? ch.showId : undefined;
     const collection = ch.mode === "media" ? ch.collection : undefined;
-    const page=await sipApi.listEpisodes(showId,80,episodes().length,collection);
+    const pageSize = showId ? SHOW_LOAD_MORE_PAGE_SIZE : 80;
+    const page=await sipApi.listEpisodes(showId,pageSize,episodes().length,collection);
     if(generation!==mediaPage || activeChannel()!==ch)return;
     const allowedShowIds =
       ch.mode === "personal" && ch.groupName
@@ -1314,7 +1318,41 @@ export const toastMessage = signal<{
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let toastHoverPaused = false;
-let taskPollTimer: ReturnType<typeof setInterval> | null = null;
+let taskPollTimer: ReturnType<typeof setTimeout> | null = null;
+let taskPollRunner: (() => Promise<void>) | null = null;
+
+export function pushOptimisticDownloadTask(taskId: string, title: string) {
+  const cleanTitle = (title || "视频").trim();
+  const now = Date.now();
+  activeTasks.update((list) => {
+    if (list.some((t) => t.id === taskId && !t.done)) return list;
+    return [
+      {
+        id: taskId,
+        kind: "media-download",
+        stage: "connecting",
+        progress: 0,
+        message: `正在连接「${cleanTitle}」…`,
+        done: false,
+        updatedAt: now,
+      },
+      ...list.filter((t) => t.id !== taskId),
+    ];
+  });
+}
+
+export async function refreshActiveTasksNow(): Promise<void> {
+  if (taskPollRunner) {
+    await taskPollRunner();
+    return;
+  }
+  try {
+    const { tasks } = await sipApi.tasks();
+    activeTasks.set(tasks);
+  } catch {
+    // Ignore transient poll errors
+  }
+}
 
 function scheduleToastDismiss(ms: number) {
   if (toastTimer) clearTimeout(toastTimer);
@@ -1496,7 +1534,28 @@ export function startTaskPolling() {
     }
   });
 
-  taskPollTimer = setInterval(async () => {
+  const tasksEqual = (a: TaskStatus[], b: TaskStatus[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i];
+      const y = b[i];
+      if (
+        x.id !== y.id ||
+        x.kind !== y.kind ||
+        x.done !== y.done ||
+        x.stage !== y.stage ||
+        x.progress !== y.progress ||
+        x.updatedAt !== y.updatedAt ||
+        x.message !== y.message ||
+        (x.error ?? null) !== (y.error ?? null)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const pollOnce = async () => {
     try {
       const appActive = lifecycle() === "active";
       const hasRunningTasks = activeTasks().some((t) => !t.done);
@@ -1512,7 +1571,9 @@ export function startTaskPolling() {
       }
       const { tasks } = await sipApi.tasks();
       const prev = activeTasks();
-      activeTasks.set(tasks);
+      if (!tasksEqual(prev, tasks)) {
+        activeTasks.set(tasks);
+      }
       const openEp = selectedEpisodeId();
       // 播放中只传输新译文。过期响应不覆盖新切换的字幕。
       if (openEp) {
@@ -1527,8 +1588,16 @@ export function startTaskPolling() {
         }
       }
       for (const t of tasks) {
-        if (t.kind === "youtube-history" && !t.done && t.id.startsWith("yt-history:")) {
-          const sid = t.id.slice("yt-history:".length);
+        const isHistoryTask =
+          (t.kind === "show-history" && t.id.startsWith("show-history:")) ||
+          (t.kind === "youtube-history" && t.id.startsWith("yt-history:"));
+        const historyShowId = isHistoryTask
+          ? t.id.startsWith("show-history:")
+            ? t.id.slice("show-history:".length)
+            : t.id.slice("yt-history:".length)
+          : "";
+        if (isHistoryTask && !t.done) {
+          const sid = historyShowId;
           const prevTask = prev.find((p) => p.id === t.id);
           if (loadingAllHistoryShowId() !== sid) {
             loadingAllHistoryShowId.set(sid);
@@ -1540,7 +1609,7 @@ export function startTaskPolling() {
             prevTask &&
             prevTask.updatedAt !== t.updatedAt
           ) {
-            void sipApi.listEpisodes(sid, Math.max(80, episodes().length), 0).then((page) => {
+            void sipApi.listEpisodes(sid, Math.max(SHOW_LOAD_MORE_PAGE_SIZE, episodes().length), 0).then((page) => {
               const latestCh = activeChannel();
               if (latestCh.mode === "media" && latestCh.showId === sid) {
                 const seen = new Set(episodes().map((e) => e.id));
@@ -1558,14 +1627,14 @@ export function startTaskPolling() {
         }
         const wasDone = prev.find((p) => p.id === t.id)?.done;
         if (t.done && !wasDone) {
-          if (t.kind === "youtube-history" && t.id.startsWith("yt-history:")) {
-            const sid = t.id.slice("yt-history:".length);
+          if (isHistoryTask) {
+            const sid = historyShowId;
             if (loadingAllHistoryShowId() === sid) {
               loadingAllHistoryShowId.set(null);
             }
             const curCh = activeChannel();
             if (curCh.mode === "media" && curCh.showId === sid) {
-              void sipApi.listEpisodes(sid, Math.max(80, episodes().length), 0).then((page) => {
+              void sipApi.listEpisodes(sid, Math.max(SHOW_LOAD_MORE_PAGE_SIZE, episodes().length), 0).then((page) => {
                 const latestCh = activeChannel();
                 if (latestCh.mode === "media" && latestCh.showId === sid) {
                   episodes.set(page.episodes);
@@ -1584,10 +1653,15 @@ export function startTaskPolling() {
           if (t.error) {
             if(t.kind==="transcribe" || t.kind==="model") void reloadSettings();
             notify(t.message || t.error, "error");
+          } else if (t.stage === "stopped") {
+            notify(t.message || "已取消任务");
           } else {
-            notify(t.message || "后台任务已完成");
-            if (t.stage==="stopped") continue;
-            if (openEp && (t.id === `transcribe:${openEp}` || t.id === `translate:${openEp}`)) {
+            if (t.artifactPath) {
+              notifyFileSaved(t.message || "已保存到下载文件夹", t.artifactPath);
+            } else {
+              notify(t.message || "后台任务已完成");
+            }
+            if (openEp && (t.id === `transcribe:${openEp}` || t.id === `translate:${openEp}` || t.id === `proofread:${openEp}`)) {
               void openEpisode(openEp);
             }
             if (t.kind === "model") {
@@ -1602,7 +1676,19 @@ export function startTaskPolling() {
     } catch {
       // Ignore transient poll errors
     }
-  }, 1500);
+  };
+
+  taskPollRunner = pollOnce;
+  const scheduleNext = () => {
+    const hasFastDownload = activeTasks().some(
+      (t) => !t.done && t.kind === "media-download"
+    );
+    taskPollTimer = setTimeout(async () => {
+      await pollOnce();
+      scheduleNext();
+    }, hasFastDownload ? 500 : 1500);
+  };
+  scheduleNext();
 }
 
 export async function reloadSettings() {
@@ -2257,9 +2343,15 @@ export async function reloadAfterCloudSync(app?: {
   vocabChangedLocal?: boolean;
   memoryChangedLocal?: boolean;
   settingsChangedLocal?: boolean;
+  addedMediaShowIds?: string[];
+  removedMediaShowIds?: string[];
+  addedPersonalFeedIds?: string[];
+  removedPersonalFeedIds?: string[];
 }) {
   if (!app) return;
   try {
+    let switchedChannel = false;
+    let reloadedStream = false;
     if (app.subscriptionsChangedLocal || app.mediaShowsChangedLocal) {
       const data = await sipApi.bootstrap();
       qiaomuSources.set(data.qiaomuSources);
@@ -2269,8 +2361,80 @@ export async function reloadAfterCloudSync(app?: {
       mediaShowGroups.set(data.showGroups ?? {});
       mediaShows.set(data.shows);
       if (data.mediaCollections) mediaCollections.set(data.mediaCollections);
+      if (app.subscriptionsChangedLocal) {
+        const ch = activeChannel();
+        if (
+          (ch.mode === "personal" || ch.mode === "social") &&
+          ch.feedId &&
+          !previewSession() &&
+          !data.personalFeeds.some((f) => f.id === ch.feedId)
+        ) {
+          notify(`云同步已取消订阅「${ch.label}」`);
+          await selectChannel({
+            mode: ch.mode,
+            label: ch.mode === "social" ? "全部动态" : "全部个人订阅",
+          });
+          switchedChannel = true;
+        }
+        const addedFeedIds = app.addedPersonalFeedIds ?? [];
+        if (addedFeedIds.length > 0) {
+          await Promise.allSettled(
+            addedFeedIds.slice(0, 5).map((id) => {
+              const found = data.personalFeeds.find((f) => f.id === id);
+              return found?.feedKind === "social"
+                ? sipApi.refreshSocial(id)
+                : sipApi.refreshPersonal(id);
+            })
+          );
+          try {
+            const refreshed = await sipApi.bootstrap();
+            personalFeeds.set(refreshed.personalFeeds);
+          } catch {
+            // Non-fatal background refresh
+          }
+          const cur = activeChannel();
+          if (
+            !switchedChannel &&
+            !previewSession() &&
+            (cur.mode === "personal" || cur.mode === "social" || cur.mode === "all")
+          ) {
+            void loadCurrentStream(false);
+            reloadedStream = true;
+          }
+        }
+      }
+      if (app.mediaShowsChangedLocal) {
+        const ch = activeChannel();
+        if (
+          ch.mode === "media" &&
+          ch.showId &&
+          !previewSession() &&
+          !data.shows.some((s) => s.id === ch.showId)
+        ) {
+          notify(`云同步已取消订阅「${ch.label}」`);
+          await selectChannel({ mode: "media", label: "全部音视频" });
+          switchedChannel = true;
+        }
+        const addedIds = app.addedMediaShowIds ?? [];
+        if (addedIds.length > 0) {
+          await Promise.allSettled(
+            addedIds.slice(0, 5).map((id) => sipApi.refreshMedia(id))
+          );
+          try {
+            const s = await sipApi.listShows();
+            mediaShows.set(s.shows);
+            if (s.collections) mediaCollections.set(s.collections);
+          } catch {
+            // Non-fatal background refresh
+          }
+          if (!switchedChannel && !previewSession() && activeChannel().mode === "media") {
+            void loadCurrentStream(false);
+            reloadedStream = true;
+          }
+        }
+      }
     }
-    if (app.readingStateChangedLocal) {
+    if (app.readingStateChangedLocal && !previewSession() && !switchedChannel && !reloadedStream) {
       void loadCurrentStream(false);
     }
     if (app.highlightsChangedLocal) {
@@ -2743,6 +2907,9 @@ export function invalidateTranslatedTitles() {
 let streamReqSeq = 0;
 
 export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleId?: string) {
+  if (!remoteRefresh && previewSession()) {
+    return;
+  }
   const ch = activeChannel();
   if (ch.mode === "discover" || ch.mode === "walk") {
     return;
@@ -2784,7 +2951,12 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
       pagingEpisodes.set(false);
       canLoadRemoteHistory.set(false);
       remoteHistoryExhausted.set(false);
-      const res = await sipApi.listEpisodes(targetShowId, 80, 0, targetCollection);
+      const res = await sipApi.listEpisodes(
+        targetShowId,
+        targetShowId ? SHOW_INITIAL_PAGE_SIZE : 80,
+        0,
+        targetCollection
+      );
       if(generation!==mediaPage || isStale())return;
       if (targetShowId) {
         canLoadRemoteHistory.set(Boolean(res.canLoadRemoteHistory));
@@ -3266,7 +3438,12 @@ export async function runBackgroundFeedRefresh(opts?: {
     } else if (ch.mode === "media" && mediaUpdated && !searchQuery().trim()) {
       const targetShowId = ch.showId;
       const targetCollection = ch.collection;
-      const res = await sipApi.listEpisodes(targetShowId, 80, 0, targetCollection);
+      const res = await sipApi.listEpisodes(
+        targetShowId,
+        targetShowId ? SHOW_INITIAL_PAGE_SIZE : 80,
+        0,
+        targetCollection
+      );
       if (activeChannel() === ch) {
         moreEpisodes.set(res.hasMore);
         episodes.set(res.episodes);
@@ -5334,7 +5511,7 @@ export async function restoreTranscript(id: string, token: string) {
 
 export async function startEpisodeTranscribe(
   episodeId: string,
-  options: { engine: string; model: string; language: string },
+  options: { engine: string; model: string; language: string; fastMode?: boolean; autoProofread?: boolean },
   skipShared = false
 ) {
   try {
@@ -5345,6 +5522,19 @@ export async function startEpisodeTranscribe(
     notify(skipShared && activeEpisodeDetail()?.transcript?"正在重新识别，旧字幕仍可阅读":"已开始识别字幕");
   } catch (e) {
     notify(`启动转写失败：${String(e)}`, "error");
+  }
+}
+
+export async function proofreadActiveEpisode(episodeId: string) {
+  try {
+    const res = await sipApi.proofreadTranscript(episodeId);
+    const { tasks } = await sipApi.tasks();
+    activeTasks.set(tasks);
+    if (!res.alreadyRunning) {
+      notify("已启动 AI 语境精校，将结合简介与热词修错字");
+    }
+  } catch (e) {
+    notify(`启动语境精校失败：${String(e)}`, "error");
   }
 }
 

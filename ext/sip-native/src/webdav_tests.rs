@@ -935,3 +935,433 @@ fn full_app_two_devices_sync_all_domains_merge_and_tombstones() {
     let idle = state_a.rt.block_on(webdav_sync_now(&state_a, false)).unwrap();
     assert_eq!(idle["report"]["upToDate"], true);
 }
+
+#[test]
+fn media_show_resubscribe_clears_tombstone_and_reports_deltas() {
+    let _serial = TEST_SYNC_LOCK.lock();
+    use subcast_core::{
+        db as media_db,
+        model::{Episode, Segment, Show, Transcript},
+    };
+
+    let sync_root = tempfile::tempdir().unwrap();
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let state_a = make_test_state(dir_a.path());
+    let state_b = make_test_state(dir_b.path());
+
+    for st in [&state_a, &state_b] {
+        webdav_save_config(
+            st,
+            &json!({
+                "enabled": true,
+                "mode": "folder",
+                "localFolder": sync_root.path().to_string_lossy(),
+                "localFolderLabel": "iCloud 云盘",
+                "autoSync": true,
+                "onDemandDownload": true
+            }),
+        )
+        .unwrap();
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let mixed_url = "https://feeds.simplecast.com/JGE3yC0V";
+    let show_id = "show-mixed-1";
+    let show = Show {
+        id: show_id.into(),
+        kind: "podcast".into(),
+        title: "Mixed Case Show".into(),
+        author: Some("Host".into()),
+        cover: Some("https://example.com/show.jpg".into()),
+        feed_url: mixed_url.into(),
+        link: Some("https://example.com".into()),
+        description: None,
+        updated_at: now - 10_000,
+        unplayed: 0,
+        new_count: 0,
+    };
+
+    // 1. Device A subscribes mixed-case show with 1 transcribed and 1 untranscribed episode
+    {
+        let mut conn = state_a.subcast.db.lock();
+        media_db::upsert_show(&conn, &show).unwrap();
+        media_db::upsert_episodes(
+            &mut conn,
+            &[
+                Episode {
+                    id: "ep-tr".into(),
+                    show_id: show_id.into(),
+                    guid: "g-tr".into(),
+                    title: "Transcribed".into(),
+                    published: Some(now - 20_000),
+                    ..Default::default()
+                },
+                Episode {
+                    id: "ep-plain".into(),
+                    show_id: show_id.into(),
+                    guid: "g-plain".into(),
+                    title: "Plain".into(),
+                    published: Some(now - 15_000),
+                    ..Default::default()
+                },
+            ],
+        )
+        .unwrap();
+        media_db::save_transcript(
+            &conn,
+            &Transcript {
+                episode_id: "ep-tr".into(),
+                source: "asr".into(),
+                language: "zh".into(),
+                segments: vec![Segment {
+                    speaker: None,
+                    start: 0.0,
+                    end: 1.0,
+                    text: "hello".into(),
+                    words: None,
+                }],
+            },
+        )
+        .unwrap();
+    }
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+
+    // 2. Device B syncs -> receives show & reports addedMediaShowIds
+    let rep_b1 = state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(rep_b1["report"]["app"]["mediaShowsChangedLocal"], true);
+    assert_eq!(
+        rep_b1["report"]["app"]["addedMediaShowIds"],
+        json!([show_id])
+    );
+    assert_eq!(
+        media_db::list_shows(&state_b.subcast.db.lock()).unwrap().len(),
+        1
+    );
+
+    // 3. Device B deletes show and pushes tombstone
+    {
+        let conn = state_b.subcast.db.lock();
+        media_db::delete_show(&conn, show_id, None).unwrap();
+    }
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+
+    // 4. Device A syncs -> removes show, reports removedMediaShowIds, keeps transcribed ep & show-json
+    let rep_a1 = state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    assert_eq!(
+        rep_a1["report"]["app"]["removedMediaShowIds"],
+        json!([show_id])
+    );
+    {
+        let conn = state_a.subcast.db.lock();
+        assert!(media_db::list_shows(&conn).unwrap().is_empty());
+        assert!(media_db::get_episode(&conn, "ep-tr").unwrap().is_some());
+        assert!(media_db::get_episode(&conn, "ep-plain").unwrap().is_none());
+        assert!(media_db::get_blob(&conn, show_id, "show-json").unwrap().is_some());
+    }
+
+    // 5. Device A re-subscribes the same show with a newer timestamp and syncs
+    let resub_ts = now + 5_000;
+    {
+        let conn = state_a.subcast.db.lock();
+        let mut resub = show.clone();
+        resub.updated_at = resub_ts;
+        media_db::upsert_show(&conn, &resub).unwrap();
+    }
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    {
+        let conn = state_a.subcast.db.lock();
+        let rows = media_db::list_sync_subs(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].feed_url, mixed_url);
+        assert_eq!(rows[0].deleted_at, None);
+    }
+    let remote_json: Value = serde_json::from_slice(
+        &std::fs::read(sync_root.path().join("_sip/sync/media_shows.json")).unwrap(),
+    )
+    .unwrap();
+    let lower_key = mixed_url.to_ascii_lowercase();
+    assert!(remote_json["shows"].get(&lower_key).is_some());
+    assert!(remote_json["deletedShows"].get(&lower_key).is_none());
+
+    // Follow-up sync on A must NOT delete the show
+    let rep_a2 = state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    assert_eq!(rep_a2["report"]["app"]["removedMediaShowIds"], json!([]));
+    assert_eq!(
+        media_db::list_shows(&state_a.subcast.db.lock()).unwrap().len(),
+        1
+    );
+
+    // 6. Device B syncs -> receives re-subscribed show, reports addedMediaShowIds, clears local tombstone
+    let rep_b2 = state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(
+        rep_b2["report"]["app"]["addedMediaShowIds"],
+        json!([show_id])
+    );
+    {
+        let conn = state_b.subcast.db.lock();
+        assert_eq!(media_db::list_shows(&conn).unwrap().len(), 1);
+        let rows = media_db::list_sync_subs(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].deleted_at, None);
+    }
+}
+
+#[test]
+fn all_domains_resubscribe_and_recreate_clear_tombstones() {
+    let _serial = TEST_SYNC_LOCK.lock();
+    use crate::rss_db::{HighlightItem, PersonalFeed};
+    use subcast_core::vocab;
+
+    let sync_root = tempfile::tempdir().unwrap();
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let state_a = make_test_state(dir_a.path());
+    let state_b = make_test_state(dir_b.path());
+
+    for st in [&state_a, &state_b] {
+        webdav_save_config(
+            st,
+            &json!({
+                "enabled": true,
+                "mode": "folder",
+                "localFolder": sync_root.path().to_string_lossy(),
+                "localFolderLabel": "iCloud 云盘",
+                "autoSync": true,
+                "onDemandDownload": true
+            }),
+        )
+        .unwrap();
+    }
+
+    let now = chrono::Utc::now().timestamp_millis();
+
+    // Seed feed, folder, bookmark, highlight, vocab word, and known word on A
+    {
+        let rss = state_a.rss_db.lock();
+        rss.upsert_personal_feed(&PersonalFeed {
+            id: "feed-r1".into(),
+            title: "Demo Feed".into(),
+            url: "https://example.com/demo-feed.xml".into(),
+            group_name: "精选".into(),
+            site_url: Some("https://example.com".into()),
+            updated_at: now - 10_000,
+            created_at: now - 10_000,
+            last_error: None,
+            unread_count: 0,
+            article_count: 0,
+            latest_published_ts: 0,
+            feed_kind: "rss".into(),
+            platform: String::new(),
+            handle: String::new(),
+            avatar_url: None,
+        })
+        .unwrap();
+        rss.create_feed_folder("AI 精选").unwrap();
+        let _ = rss.set_kv("subscriptions_org_updated_at", &(now - 10_000).to_string());
+        rss.upsert_bookmark_raw("art-bm-1", now - 10_000, None).unwrap();
+        rss.insert_highlight(&HighlightItem {
+            id: "hl-r1".into(),
+            source_kind: "article".into(),
+            source_id: "art-bm-1".into(),
+            source_title: "Demo".into(),
+            source_author: "Author".into(),
+            source_url: "https://example.com/a".into(),
+            quote_orig: "Hello world".into(),
+            quote_zh: "你好世界".into(),
+            note: "note 1".into(),
+            time_label: String::new(),
+            timestamp_sec: Some(0.0),
+            created_at: now - 10_000,
+            color: "amber".into(),
+            tags: vec![],
+            anchor_json: "{}".into(),
+            position_order: 0.0,
+            external_id: String::new(),
+        })
+        .unwrap();
+        rss.upsert_known_word_raw("serendipity", now - 10_000).unwrap();
+    }
+    vocab::mutate_book(&state_a.subcast, |book| {
+        let mut card = vocab::create_empty_card(now - 10_000);
+        card.reps = 1;
+        card.last_review = Some(now - 10_000);
+        book.words.insert(
+            "w-lucid".into(),
+            vocab::Word {
+                id: "w-lucid".into(),
+                word: "lucid".into(),
+                ipa: "/ˈluː.sɪd/".into(),
+                meaning: "清晰的".into(),
+                ctx: None,
+                tag: String::new(),
+                sentence: "A lucid explanation.".into(),
+                sentence_zh: None,
+                episode_id: String::new(),
+                episode_title: String::new(),
+                show_title: None,
+                start: 0.0,
+                end: 0.0,
+                added: now - 10_000,
+                card,
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    // Sync A -> Cloud -> B
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    let rep_b1 = state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(rep_b1["report"]["app"]["addedPersonalFeedIds"], json!(["feed-r1"]));
+
+    // Delete all of them on B
+    {
+        let rss = state_b.rss_db.lock();
+        rss.delete_personal_feed("feed-r1").unwrap();
+        rss.delete_feed_folder("AI 精选", false).unwrap();
+        rss.record_sync_tombstone("folder", "AI 精选", now + 1_000).unwrap();
+        rss.delete_bookmark_raw("art-bm-1").unwrap();
+        rss.record_sync_tombstone("bookmark", "art-bm-1", now + 1_000).unwrap();
+        rss.delete_highlight("hl-r1").unwrap();
+        rss.record_sync_tombstone("highlight", "hl-r1", now + 1_000).unwrap();
+        rss.remove_known_word_raw("serendipity").unwrap();
+        rss.record_sync_tombstone("known_word", "serendipity", now + 1_000).unwrap();
+        rss.record_sync_tombstone("vocab", "lucid", now + 1_000).unwrap();
+        rss.record_sync_tombstone("vocab", "w-lucid", now + 1_000).unwrap();
+    }
+    vocab::mutate_book(&state_b.subcast, |book| {
+        book.words.clear();
+        Ok(())
+    })
+    .unwrap();
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+
+    // Sync A -> receives deletions & reports removedPersonalFeedIds
+    let rep_a1 = state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    assert_eq!(rep_a1["report"]["app"]["removedPersonalFeedIds"], json!(["feed-r1"]));
+
+    // Re-create everything on A with newer timestamps
+    let newer = now + 10_000;
+    {
+        let rss = state_a.rss_db.lock();
+        rss.upsert_personal_feed(&PersonalFeed {
+            id: "feed-r1".into(),
+            title: "Demo Feed".into(),
+            url: "https://example.com/demo-feed.xml".into(),
+            group_name: "精选".into(),
+            site_url: Some("https://example.com".into()),
+            updated_at: newer,
+            created_at: newer,
+            last_error: None,
+            unread_count: 0,
+            article_count: 0,
+            latest_published_ts: 0,
+            feed_kind: "rss".into(),
+            platform: String::new(),
+            handle: String::new(),
+            avatar_url: None,
+        })
+        .unwrap();
+        rss.create_feed_folder("AI 精选").unwrap();
+        let _ = rss.set_kv("subscriptions_org_updated_at", &newer.to_string());
+        rss.upsert_bookmark_raw("art-bm-1", newer, None).unwrap();
+        rss.insert_highlight(&HighlightItem {
+            id: "hl-r1".into(),
+            source_kind: "article".into(),
+            source_id: "art-bm-1".into(),
+            source_title: "Demo".into(),
+            source_author: "Author".into(),
+            source_url: "https://example.com/a".into(),
+            quote_orig: "Hello world".into(),
+            quote_zh: "你好世界".into(),
+            note: "note 2".into(),
+            time_label: String::new(),
+            timestamp_sec: Some(0.0),
+            created_at: newer,
+            color: "amber".into(),
+            tags: vec![],
+            anchor_json: "{}".into(),
+            position_order: 0.0,
+            external_id: String::new(),
+        })
+        .unwrap();
+        rss.upsert_known_word_raw("serendipity", newer).unwrap();
+    }
+    vocab::mutate_book(&state_a.subcast, |book| {
+        let mut card = vocab::create_empty_card(newer);
+        card.reps = 2;
+        card.last_review = Some(newer);
+        book.words.insert(
+            "w-lucid".into(),
+            vocab::Word {
+                id: "w-lucid".into(),
+                word: "lucid".into(),
+                ipa: "/ˈluː.sɪd/".into(),
+                meaning: "清晰的".into(),
+                ctx: None,
+                tag: String::new(),
+                sentence: "A lucid explanation.".into(),
+                sentence_zh: None,
+                episode_id: String::new(),
+                episode_title: String::new(),
+                show_title: None,
+                start: 0.0,
+                end: 0.0,
+                added: newer,
+                card,
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    // Push A -> Cloud, verify tombstones cleared in cloud JSON
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    let subs_json: Value = serde_json::from_slice(
+        &std::fs::read(sync_root.path().join("_sip/sync/subscriptions.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(subs_json["deletedFeedUrls"].get("https://example.com/demo-feed.xml").is_none());
+    assert!(subs_json["deletedFeeds"].get("feed-r1").is_none());
+    assert!(subs_json["deletedFolders"].get("AI 精选").is_none());
+
+    let rs_json: Value = serde_json::from_slice(
+        &std::fs::read(sync_root.path().join("_sip/sync/reading_state.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(rs_json["deletedBookmarks"].get("art-bm-1").is_none());
+
+    let hl_json: Value = serde_json::from_slice(
+        &std::fs::read(sync_root.path().join("_sip/sync/highlights.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(hl_json["deletedHighlights"].get("hl-r1").is_none());
+
+    let vocab_json: Value = serde_json::from_slice(
+        &std::fs::read(sync_root.path().join("_sip/sync/vocab.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(vocab_json["deletedWords"].get("lucid").is_none());
+    assert!(vocab_json["deletedKnownWords"].get("serendipity").is_none());
+
+    // B syncs -> receives all recreated items and clears local tombstones
+    let rep_b2 = state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(rep_b2["report"]["app"]["addedPersonalFeedIds"], json!(["feed-r1"]));
+    {
+        let rss = state_b.rss_db.lock();
+        assert_eq!(rss.list_personal_feeds().unwrap().len(), 1);
+        assert!(rss.list_feed_folders().contains(&"AI 精选".to_string()));
+        assert_eq!(rss.list_all_bookmarks_raw().unwrap().len(), 1);
+        assert_eq!(rss.list_all_non_book_highlights().unwrap().len(), 1);
+        assert!(rss.list_known_words().unwrap().contains(&"serendipity".to_string()));
+        assert!(rss.list_sync_tombstones("feed").is_empty());
+        assert!(rss.list_sync_tombstones("feed_url").is_empty());
+        assert!(rss.list_sync_tombstones("folder").is_empty());
+        assert!(rss.list_sync_tombstones("bookmark").is_empty());
+        assert!(rss.list_sync_tombstones("highlight").is_empty());
+        assert!(rss.list_sync_tombstones("vocab").is_empty());
+        assert!(rss.list_sync_tombstones("known_word").is_empty());
+    }
+    assert_eq!(vocab::load_book(&state_b.subcast).unwrap().words.len(), 1);
+}

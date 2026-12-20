@@ -638,7 +638,7 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
 
   return (
     <View class="flex-1 min-h-0">
-    <Scroll class="flex-1" contentStyle={{ paddingHorizontal: 28, paddingVertical: 22, gap: 24 }}>
+    <Scroll smoothWheel class="flex-1" contentStyle={{ paddingHorizontal: 28, paddingVertical: 22, gap: 24 }}>
       <View class="w-full gap-7 self-center" style={{ maxWidth: 1000 }}>
         {/* Loading State */}
         <If when={props.loading() && !props.briefing()}>

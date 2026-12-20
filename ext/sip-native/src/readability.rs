@@ -719,8 +719,184 @@ pub fn html_to_markdown(html: &str) -> String {
     MULTI_NL.replace_all(md.trim(), "\n\n").into_owned()
 }
 
+fn escape_attr_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+pub(crate) fn detect_image_mime(
+    content_type: Option<&str>,
+    bytes: &[u8],
+    _url: &str,
+) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"BM") && bytes.len() >= 14 {
+        return Some("image/bmp");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            return Some("image/avif");
+        }
+        if brand == b"heic" || brand == b"heix" || brand == b"mif1" || brand == b"msf1" {
+            return Some("image/heic");
+        }
+    }
+    if let Some(ct) = content_type {
+        let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if let Some(sub) = mime.strip_prefix("image/") {
+            return match sub {
+                "jpeg" | "jpg" => Some("image/jpeg"),
+                "png" => Some("image/png"),
+                "gif" => Some("image/gif"),
+                "webp" => Some("image/webp"),
+                "bmp" => Some("image/bmp"),
+                "avif" => Some("image/avif"),
+                "heic" | "heif" => Some("image/heic"),
+                "svg+xml" => {
+                    let head = std::str::from_utf8(&bytes[..bytes.len().min(256)])
+                        .unwrap_or("")
+                        .trim_start()
+                        .to_ascii_lowercase();
+                    if head.starts_with("<svg") || head.starts_with("<?xml") {
+                        Some("image/svg+xml")
+                    } else {
+                        None
+                    }
+                }
+                _ => Some("image/unknown"),
+            };
+        }
+    }
+    None
+}
+
+pub(crate) fn detect_non_html_binary(content_type: Option<&str>, bytes: &[u8]) -> Option<&'static str> {
+    if let Some(ct) = content_type {
+        let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if mime == "application/pdf" {
+            return Some("application/pdf");
+        }
+        if mime == "application/octet-stream" {
+            return Some("application/octet-stream");
+        }
+        if mime == "application/zip" {
+            return Some("application/zip");
+        }
+        if mime == "application/gzip" || mime == "application/x-gzip" {
+            return Some("application/gzip");
+        }
+        if mime == "application/x-tar" {
+            return Some("application/x-tar");
+        }
+        if mime.starts_with("audio/") {
+            return Some("audio");
+        }
+        if mime.starts_with("video/") {
+            return Some("video");
+        }
+        if mime.starts_with("font/") {
+            return Some("font");
+        }
+    }
+    if bytes.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if bytes.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
+        return Some("application/zip");
+    }
+    if bytes.starts_with(&[0x1F, 0x8B]) {
+        return Some("application/gzip");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return Some("video/media");
+    }
+    let sample = &bytes[..bytes.len().min(4096)];
+    if !sample.is_empty() {
+        let mut nul_count = 0usize;
+        let mut ctrl_count = 0usize;
+        for &b in sample {
+            if b == 0x00 {
+                nul_count += 1;
+            }
+            if b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r') {
+                ctrl_count += 1;
+            }
+        }
+        if nul_count >= 4 || ctrl_count * 100 / sample.len() > 8 {
+            return Some("binary");
+        }
+    }
+    None
+}
+
+pub(crate) fn text_looks_like_binary_garbage(s: &str) -> bool {
+    let mut sample_len = 0usize;
+    let mut fffd_count = 0usize;
+    let mut ctrl_count = 0usize;
+    for c in s.chars().take(1024) {
+        sample_len += 1;
+        if c == '\0' {
+            return true;
+        }
+        if c == '\u{FFFD}' {
+            fffd_count += 1;
+        } else if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') {
+            ctrl_count += 1;
+        }
+    }
+    if sample_len == 0 {
+        return false;
+    }
+    (fffd_count >= 4 && fffd_count * 100 / sample_len >= 8) || ctrl_count >= 8
+}
+
+pub(crate) fn build_direct_image_article(final_url: &str) -> ExtractedArticle {
+    let parsed = Url::parse(final_url).ok();
+    let alt = parsed
+        .as_ref()
+        .and_then(|u| u.path_segments()?.next_back())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Image")
+        .to_string();
+    let escaped_url = escape_attr_html(final_url);
+    let escaped_alt = escape_attr_html(&alt);
+    let content_html = format!(r#"<figure><img src="{escaped_url}" alt="{escaped_alt}" /></figure>"#);
+    let content_markdown = format!("![{alt}]({final_url})");
+    ExtractedArticle {
+        url: final_url.to_string(),
+        title: alt,
+        byline: None,
+        site_name: parsed.as_ref().and_then(|u| u.host_str()).map(ToString::to_string),
+        excerpt: None,
+        published_time: None,
+        lead_image: Some(final_url.to_string()),
+        content_html,
+        content_markdown,
+        text_content: String::new(),
+        engine: "direct-image".to_string(),
+    }
+}
+
 /// Pure-Rust HTML5 DOM extraction (Layer 0 site-specific -> Layer 1 dom_smoothie).
 pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> {
+    if text_looks_like_binary_garbage(raw_html) {
+        return Err(anyhow!("响应内容疑似二进制乱码，已跳过正文提取"));
+    }
     if is_google_doc_editor_shell(raw_html) {
         return Err(anyhow!(
             "检测到 Google Docs 画布编辑壳，无法直接提取正文；请使用公开分享链接（/mobilebasic）或通过浏览器扩展剪藏"
@@ -940,9 +1116,21 @@ async fn fetch_via_wayback(state: &SipState, url: &str) -> Result<ExtractedArtic
     if !resp.status().is_success() {
         return Err(anyhow!("Wayback 快照不可用（HTTP {}）", resp.status().as_u16()));
     }
+    let final_wb_url = resp.url().to_string();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let bytes = resp.bytes().await?;
     if bytes.len() > 6 * 1024 * 1024 {
         return Err(anyhow!("Wayback 页面过大"));
+    }
+    if detect_image_mime(content_type.as_deref(), &bytes, &final_wb_url).is_some() {
+        return Ok(build_direct_image_article(&final_wb_url));
+    }
+    if let Some(kind) = detect_non_html_binary(content_type.as_deref(), &bytes) {
+        return Err(anyhow!("目标链接为非网页文件（{kind}），无法提取正文"));
     }
     let html = String::from_utf8_lossy(&bytes).into_owned();
     let mut art = extract_from_html(&html, url)?;
@@ -1244,9 +1432,20 @@ async fn fetch_and_extract_article_inner(
             .await?
             .error_for_status()?;
         let final_url = resp.url().to_string();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let bytes = resp.bytes().await?;
         if bytes.len() > 6 * 1024 * 1024 {
             return Err(anyhow!("页面内容过大"));
+        }
+        if detect_image_mime(content_type.as_deref(), &bytes, &final_url).is_some() {
+            return Ok(build_direct_image_article(&final_url));
+        }
+        if let Some(kind) = detect_non_html_binary(content_type.as_deref(), &bytes) {
+            return Err(anyhow!("BINARY_PAYLOAD:目标链接为非网页文件（{kind}），无法提取正文"));
         }
         let html = String::from_utf8_lossy(&bytes).into_owned();
 
@@ -1288,6 +1487,7 @@ async fn fetch_and_extract_article_inner(
     .await;
 
     match http_attempt {
+        Ok(art) if art.engine == "direct-image" => Ok(art),
         Ok(art) if !allow_wkwebview_fallback || !looks_like_weak_or_js_shell(&art) => Ok(art),
         Ok(weak_art) => {
             // Try Layer 2 WKWebView + Defuddle and keep whichever extracted more meaningful text
@@ -1299,6 +1499,10 @@ async fn fetch_and_extract_article_inner(
             Ok(weak_art)
         }
         Err(http_err) => {
+            let msg = http_err.to_string();
+            if let Some(clean_msg) = msg.strip_prefix("BINARY_PAYLOAD:") {
+                return Err(anyhow!("{clean_msg}"));
+            }
             if allow_wkwebview_fallback {
                 if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
                     return Ok(wk_art);
@@ -1579,5 +1783,34 @@ mod tests {
         assert_eq!(meta_engine, "youtube-metadata");
         assert!(meta_html.contains("暂无公开字幕"));
         assert!(meta_html.contains("First line of talk."));
+    }
+
+    #[test]
+    fn detects_image_and_binary_payloads_and_rejects_garbage_html() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+        assert_eq!(
+            detect_image_mime(None, &jpeg, "https://lemmy.ml/pictrs/image/demo.jpeg"),
+            Some("image/jpeg")
+        );
+        let png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        assert_eq!(detect_image_mime(Some("application/octet-stream"), &png, "https://x.test/a"), Some("image/png"));
+        assert_eq!(detect_image_mime(Some("text/html; charset=utf-8"), b"<html></html>", "https://x.test/"), None);
+
+        let pdf = b"%PDF-1.7\n1 0 obj";
+        assert_eq!(detect_non_html_binary(None, pdf), Some("application/pdf"));
+        assert_eq!(detect_non_html_binary(Some("application/pdf"), b"x"), Some("application/pdf"));
+        assert_eq!(detect_non_html_binary(Some("text/html"), b"<html><body>Hello world</body></html>"), None);
+        let nul_soup = vec![0x00u8; 64];
+        assert_eq!(detect_non_html_binary(None, &nul_soup), Some("binary"));
+
+        let direct = build_direct_image_article("https://lemmy.ml/pictrs/image/demo.jpeg?w=800&h=600");
+        assert_eq!(direct.engine, "direct-image");
+        assert!(direct.content_html.contains("<figure><img src=\"https://lemmy.ml/pictrs/image/demo.jpeg?w=800&amp;h=600\""));
+        assert_eq!(direct.lead_image.as_deref(), Some("https://lemmy.ml/pictrs/image/demo.jpeg?w=800&h=600"));
+
+        let garbage = "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}C\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\u{FFFD}\u{FFFD}";
+        assert!(text_looks_like_binary_garbage(garbage));
+        assert!(extract_from_html(garbage, "https://lemmy.ml/pictrs/image/demo.jpeg").is_err());
+        assert!(!text_looks_like_binary_garbage("这是一篇正常的中文技术文章，包含少量英文 Rust 与 JSON。"));
     }
 }

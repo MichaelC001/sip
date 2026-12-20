@@ -541,6 +541,39 @@ export const sipApi = {
   restoreTranscript: (id: string, token: string) => rpc<EpisodeDetail>("/media/transcription/restore", { id, token }),
   getEpisodeDetail: (id: string) => rpc<EpisodeDetail>("/media/episode", { id }),
 
+  copyMediaImage: (params: { url: string; referer?: string }) =>
+    rpc<{ dataUrl: string; mime: string; bytes: number }>("/media/asset/copy-image", params),
+
+  downloadMediaAsset: (params: {
+    url: string;
+    kind: "image" | "video" | "audio";
+    title?: string;
+    referer?: string;
+    originUrl?: string;
+  }) =>
+    rpc<{
+      ok: boolean;
+      path?: string;
+      fileName?: string;
+      bytes?: number;
+      taskId?: string;
+      started?: boolean;
+      title?: string;
+    }>("/media/asset/download", params),
+
+  cancelMediaDownload: (taskId: string) =>
+    rpc<{ ok: boolean; cancelled: boolean }>("/media/download/cancel", { taskId }),
+
+  exportEpisodeMedia: (episodeId: string) =>
+    rpc<{
+      done?: boolean;
+      path?: string;
+      fileName?: string;
+      taskId?: string;
+      started?: boolean;
+      alreadyRunning?: boolean;
+    }>("/media/episode/export-file", { episodeId }),
+
   resolveVideoStream: (
     videoId: string,
     fresh = false,
@@ -759,6 +792,8 @@ export const sipApi = {
     model?: string;
     language?: string;
     skipShared?: boolean;
+    fastMode?: boolean;
+    autoProofread?: boolean;
   }) => rpc<{ taskId: string }>("/media/transcribe", opts),
 
   startLocalTranscribe: (opts: {
@@ -766,7 +801,16 @@ export const sipApi = {
     engine?: string;
     model?: string;
     language?: string;
+    fastMode?: boolean;
+    autoProofread?: boolean;
   }) => rpc<{ taskId: string }>("/media/transcribe-local", opts),
+
+  proofreadTranscript: (id: string, provider?: string, model?: string) =>
+    rpc<{ taskId: string; alreadyRunning?: boolean }>("/media/transcript/proofread", {
+      id,
+      provider,
+      model,
+    }),
 
   translateEpisode: (
     id: string,
@@ -2176,8 +2220,8 @@ export const sipApi = {
   fetchHnDiscussion: (hnId: string, forceRefresh = false) =>
     rpc<HnDiscussionBundle>("/hn/discussion", { hnId, forceRefresh }),
 
-  generateHnDiscussion: (hnId: string, force = false, articleId?: string) =>
-    rpc<HnDiscussionBundle>("/hn/discussion/generate", { hnId, force, articleId }),
+  generateHnDiscussion: (hnId: string, force = false, articleId?: string, streamKey?: string) =>
+    rpc<HnDiscussionBundle>("/hn/discussion/generate", { hnId, force, articleId, streamKey }),
 
   summarizeYoutubeUrl: (
     url: string,

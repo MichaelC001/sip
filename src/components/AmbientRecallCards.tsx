@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Clipboard, Text, View), AmbientConnection from ../types, formatRelativeTime from ../utils/format, SIP_ACCENT/SIP_LAYOUT from ../utils/tokens, Icons (no sparkles), SipArt (SipSpinner), and SipTooltip
- * [OUTPUT]: exports AmbientRecallPill (quiet top-bar active-recall indicator with edge-safe tooltip), AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
+ * [OUTPUT]: exports AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
  * [POS]: Active Recall ("记忆闪电") experience inside ArticleReader surfacing multi-source personal memories (highlights, doc notes, clippings, bookmarks, genuinely read articles, episodes, books) and clearly labeled library extensions with one-sentence AI connection reasons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,7 +16,6 @@ import {
   Compass,
   Copy,
   FileText,
-  Headphones,
   Ico,
   Link2,
   MessageSquare,
@@ -139,50 +138,6 @@ function ambientSectionSubtitle(connections: AmbientConnection[]): string {
   if (hasMem && hasExt) return "关联记忆与延伸";
   if (!hasMem && hasExt) return "库内相关延伸";
   return "关联记忆";
-}
-
-export function AmbientRecallPill(props: {
-  connections: () => AmbientConnection[];
-  refining?: () => boolean;
-  onOpen: () => void;
-}) {
-  const hasAudio = () => props.connections().some(isAmbientAudioSource);
-  const showPill = () => props.connections().length > 0 || Boolean(props.refining?.());
-
-  return (
-    <If when={showPill()}>
-      <View
-        testID="ambient-recall-pill"
-        onPress={props.onOpen}
-        role="button"
-        accessibilityLabel="查看记忆闪电关联"
-        tooltip={
-          <SipTooltip
-            align="end"
-            label={
-              hasAudio()
-                ? "关联记忆与延伸（含播客原声），点击查看"
-                : "关联记忆与延伸，点击查看"
-            }
-          />
-        }
-        style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H }}
-        class="flex-row items-center gap-1.5 rounded-md px-2.5 bg-sip-dot/12 hover:opacity-90 active:opacity-75"
-      >
-        <If
-          when={Boolean(props.refining?.()) && props.connections().length === 0}
-          else={<Ico icon={hasAudio() ? Headphones : Link2} size={12} class={SIP_ACCENT.text} />}
-        >
-          <SipSpinner size={11} />
-        </If>
-        <Text class={`text-[11.5px] font-medium ${SIP_ACCENT.text}`}>
-          {props.connections().length > 0
-            ? `记忆闪电 · ${props.connections().length}`
-            : "记忆匹配中…"}
-        </Text>
-      </View>
-    </If>
-  );
 }
 
 function ambientConnKey(conn: AmbientConnection): string {

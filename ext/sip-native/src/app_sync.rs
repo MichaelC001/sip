@@ -88,6 +88,14 @@ pub struct AppSyncReport {
     pub settings_changed_local: bool,
     #[serde(default)]
     pub any_pushed: bool,
+    #[serde(default)]
+    pub added_media_show_ids: Vec<String>,
+    #[serde(default)]
+    pub removed_media_show_ids: Vec<String>,
+    #[serde(default)]
+    pub added_personal_feed_ids: Vec<String>,
+    #[serde(default)]
+    pub removed_personal_feed_ids: Vec<String>,
 }
 
 impl AppSyncReport {
@@ -377,17 +385,39 @@ fn collect_local_subscriptions(state: &SipState) -> Result<SubscriptionsPayload>
         f.last_error = None;
         feed_map.insert(norm_url(&f.url), f);
     }
-    let deleted_feeds: BTreeMap<String, i64> = db.list_sync_tombstones("feed").into_iter().collect();
-    let deleted_feed_urls: BTreeMap<String, i64> =
-        db.list_sync_tombstones("feed_url").into_iter().collect();
+    let active_ids: HashSet<String> = feed_map.values().map(|f| f.id.clone()).collect();
+    let deleted_feeds: BTreeMap<String, i64> = db
+        .list_sync_tombstones("feed")
+        .into_iter()
+        .filter(|(id, ts)| {
+            !active_ids.contains(id)
+                || feed_map
+                    .values()
+                    .find(|f| &f.id == id)
+                    .is_none_or(|f| f.updated_at.max(f.created_at) < *ts)
+        })
+        .collect();
+    let deleted_feed_urls: BTreeMap<String, i64> = db
+        .list_sync_tombstones("feed_url")
+        .into_iter()
+        .filter(|(url, ts)| {
+            let k = norm_url(url);
+            feed_map
+                .get(&k)
+                .is_none_or(|f| f.updated_at.max(f.created_at) < *ts)
+        })
+        .collect();
     let qiaomu_overrides: BTreeMap<String, SyncedQiaomuOverride> = db
         .list_qiaomu_source_overrides()?
         .into_iter()
         .map(|o| (o.id.clone(), o))
         .collect();
     let feed_folders = db.list_feed_folders();
-    let deleted_folders: BTreeMap<String, i64> =
-        db.list_sync_tombstones("folder").into_iter().collect();
+    let deleted_folders: BTreeMap<String, i64> = db
+        .list_sync_tombstones("folder")
+        .into_iter()
+        .filter(|(name, _)| !feed_folders.contains(name))
+        .collect();
     let media_show_groups = db.get_media_show_groups();
     let media_show_names = db.get_media_show_names();
     let subscription_order = db.get_subscription_order();
@@ -475,6 +505,7 @@ async fn sync_subscriptions(
         .collect();
     let mut local_upserts = Vec::new();
     let mut local_deletes = Vec::new();
+    let mut newly_added_feed_ids: Vec<String> = Vec::new();
 
     for url_key in all_url_keys {
         let l = local.personal_feeds.get(&url_key);
@@ -505,8 +536,13 @@ async fn sync_subscriptions(
             }
             continue;
         }
+        del_urls.remove(&url_key);
+        del_ids.remove(&winner.id);
         let need_local_write = match l {
-            None => true,
+            None => {
+                newly_added_feed_ids.push(winner.id.clone());
+                true
+            }
             Some(lf) => {
                 lf.title != winner.title
                     || lf.group_name != winner.group_name
@@ -557,7 +593,8 @@ async fn sync_subscriptions(
         merged_qm.insert(id, winner);
     }
 
-    // Merge folder tombstones so deleted/renamed folders never resurrect across devices
+    // Merge folder tombstones so deleted/renamed folders never resurrect across devices,
+    // while allowing a genuinely recreated folder (newer org_updated_at) to clear its old tombstone.
     let mut del_folders = local.deleted_folders.clone();
     for (name, ts) in &remote.deleted_folders {
         let entry = del_folders.entry(name.clone()).or_insert(*ts);
@@ -565,6 +602,15 @@ async fn sync_subscriptions(
             *entry = *ts;
         }
     }
+    del_folders.retain(|name, &mut del_ts| {
+        let local_recreated = local.feed_folders.contains(name)
+            && !local.deleted_folders.contains_key(name)
+            && local.org_updated_at > del_ts;
+        let remote_recreated = remote.feed_folders.contains(name)
+            && !remote.deleted_folders.contains_key(name)
+            && remote.org_updated_at > del_ts;
+        !(local_recreated || remote_recreated)
+    });
 
     // Merge folders (union preserving order, minus deleted tombstones) + show groups/names + subscription order
     let mut merged_folders: Vec<String> = Vec::new();
@@ -613,11 +659,19 @@ async fn sync_subscriptions(
     };
 
     let mut local_changes = local_upserts.len() + local_deletes.len() + qm_apply.len();
+    let removed_feed_ids: Vec<String> = local_deletes.iter().map(|(id, _)| id.clone()).collect();
     {
         let db = state.rss_db.lock();
         let _ = db.merge_sync_tombstones("feed", &del_ids.into_iter().collect());
         let _ = db.merge_sync_tombstones("feed_url", &del_urls.into_iter().collect());
         let _ = db.merge_sync_tombstones("folder", &del_folders.into_iter().collect());
+        for (url_key, winner) in &merged.personal_feeds {
+            let _ = db.clear_sync_tombstone("feed", &winner.id);
+            let _ = db.clear_sync_tombstone("feed_url", url_key);
+        }
+        for folder in &merged_folders {
+            let _ = db.clear_sync_tombstone("folder", folder);
+        }
         for (fid, deleted_at) in &local_deletes {
             db.unsubscribe_synced(fid, *deleted_at)?;
         }
@@ -650,6 +704,9 @@ async fn sync_subscriptions(
             local_changes += 1;
         }
     }
+
+    report.added_personal_feed_ids = newly_added_feed_ids;
+    report.removed_personal_feed_ids = removed_feed_ids;
 
     let merged_sig = json_sig(&merged);
     let mut final_etag = remote_etag;
@@ -720,12 +777,33 @@ struct MediaShowsPayload {
 fn collect_local_media_shows(state: &SipState) -> Result<MediaShowsPayload> {
     let conn = state.subcast.db.lock();
     let shows = media_db::list_shows(&conn)?;
+    let mut alive_ts_map: HashMap<String, i64> = HashMap::new();
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT feed_url, updated_at FROM sync_subs WHERE deleted_at IS NULL")
+    {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        }) {
+            for (url, ts) in rows.flatten() {
+                let k = norm_url(&url);
+                if !k.is_empty() {
+                    let e = alive_ts_map.entry(k).or_insert(0);
+                    if ts > *e {
+                        *e = ts;
+                    }
+                }
+            }
+        }
+    }
     let mut map = BTreeMap::new();
     for s in shows {
         if s.kind == "single" || s.feed_url.trim().is_empty() {
             continue;
         }
         let key = norm_url(&s.feed_url);
+        let updated_at = s
+            .updated_at
+            .max(alive_ts_map.get(&key).copied().unwrap_or(0));
         map.insert(
             key,
             SyncedMediaShow {
@@ -737,7 +815,7 @@ fn collect_local_media_shows(state: &SipState) -> Result<MediaShowsPayload> {
                 feed_url: s.feed_url,
                 link: s.link,
                 description: s.description,
-                updated_at: s.updated_at,
+                updated_at,
             },
         );
     }
@@ -750,8 +828,15 @@ fn collect_local_media_shows(state: &SipState) -> Result<MediaShowsPayload> {
         }) {
             for (url, ts) in rows.flatten() {
                 let k = norm_url(&url);
-                if !k.is_empty() {
-                    deleted.insert(k, ts);
+                if k.is_empty() {
+                    continue;
+                }
+                if map.get(&k).is_some_and(|show| show.updated_at >= ts) {
+                    continue;
+                }
+                let e = deleted.entry(k).or_insert(0);
+                if ts > *e {
+                    *e = ts;
                 }
             }
         }
@@ -812,6 +897,7 @@ async fn sync_media_shows(
     let mut merged_shows = BTreeMap::new();
     let mut to_upsert = Vec::new();
     let mut to_delete_ids = Vec::new();
+    let mut newly_added_ids: Vec<String> = Vec::new();
 
     for key in all_keys {
         let l = local.shows.get(&key);
@@ -835,7 +921,11 @@ async fn sync_media_shows(
             }
             continue;
         }
-        if l.is_none() || l.map(|ls| ls.title != winner.title).unwrap_or(false) {
+        del_map.remove(&key);
+        if l.is_none() {
+            newly_added_ids.push(winner.id.clone());
+            to_upsert.push(winner.clone());
+        } else if l.map(|ls| ls.title != winner.title).unwrap_or(false) {
             to_upsert.push(winner.clone());
         }
         merged_shows.insert(key, winner);
@@ -844,18 +934,43 @@ async fn sync_media_shows(
     let local_changes = to_upsert.len() + to_delete_ids.len();
     {
         let conn = state.subcast.db.lock();
-        for (feed_url, del_ts) in &del_map {
+        for (key, winner) in &merged_shows {
+            let feed = winner.feed_url.trim();
+            if feed.is_empty() {
+                continue;
+            }
+            let _ = conn.execute(
+                "DELETE FROM sync_subs WHERE LOWER(TRIM(feed_url)) = ?1 AND feed_url != ?2",
+                params![key, feed],
+            );
+            let _ = conn.execute(
+                "INSERT INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, NULL, ?2)
+                 ON CONFLICT(feed_url) DO UPDATE SET deleted_at = NULL, updated_at = MAX(updated_at, excluded.updated_at)
+                 WHERE sync_subs.deleted_at IS NOT NULL",
+                params![feed, winner.updated_at],
+            );
+        }
+        for (key, del_ts) in &del_map {
+            let _ = conn.execute(
+                "DELETE FROM sync_subs WHERE LOWER(TRIM(feed_url)) = ?1 AND feed_url != ?1",
+                params![key],
+            );
             let _ = conn.execute(
                 "INSERT INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, ?2, ?2)
                  ON CONFLICT(feed_url) DO UPDATE SET deleted_at = MAX(COALESCE(deleted_at, 0), excluded.deleted_at), updated_at = MAX(updated_at, excluded.updated_at)",
-                params![feed_url, del_ts],
+                params![key, del_ts],
             );
         }
         for (show_id, feed_url, del_ts) in &to_delete_ids {
+            let feed = feed_url.trim();
             let _ = media_db::delete_show(&conn, show_id, None);
             let _ = conn.execute(
+                "DELETE FROM sync_subs WHERE LOWER(TRIM(feed_url)) = LOWER(?1) AND feed_url != ?1",
+                params![feed],
+            );
+            let _ = conn.execute(
                 "INSERT OR REPLACE INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, ?2, ?2)",
-                params![feed_url.trim(), del_ts],
+                params![feed, del_ts],
             );
         }
         for s in &to_upsert {
@@ -875,6 +990,12 @@ async fn sync_media_shows(
             let _ = media_db::upsert_show(&conn, &show);
         }
     }
+
+    report.added_media_show_ids = newly_added_ids;
+    report.removed_media_show_ids = to_delete_ids
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect();
 
     let merged = MediaShowsPayload {
         version: 1,
@@ -953,8 +1074,11 @@ fn collect_local_reading_state(state: &SipState) -> Result<ReadingStatePayload> 
         .into_iter()
         .map(|(id, saved_at, note)| (id, SyncedBookmark { saved_at, note }))
         .collect();
-    let deleted_bookmarks: BTreeMap<String, i64> =
-        db.list_sync_tombstones("bookmark").into_iter().collect();
+    let deleted_bookmarks: BTreeMap<String, i64> = db
+        .list_sync_tombstones("bookmark")
+        .into_iter()
+        .filter(|(id, ts)| bookmarks.get(id).is_none_or(|b| b.saved_at < *ts))
+        .collect();
     let article_meta: BTreeMap<String, SyncedArticleMeta> = db
         .list_all_article_meta_raw()?
         .into_iter()
@@ -1061,6 +1185,7 @@ async fn sync_reading_state(
             }
             continue;
         }
+        del_bm.remove(&id);
         if l != Some(&winner) {
             bm_upserts.push((id.clone(), winner.clone()));
         }
@@ -1106,6 +1231,9 @@ async fn sync_reading_state(
     let local_changes = {
         let db = state.rss_db.lock();
         let _ = db.merge_sync_tombstones("bookmark", &del_bm.clone().into_iter().collect());
+        for id in merged_bm.keys() {
+            let _ = db.clear_sync_tombstone("bookmark", id);
+        }
         let r_cnt = db.upsert_read_state_batch(&reads_to_apply)?;
         for (id, bm) in &bm_upserts {
             let _ = db.upsert_bookmark_raw(id, bm.saved_at, bm.note.as_deref());
@@ -1180,8 +1308,11 @@ fn collect_local_highlights(state: &SipState) -> Result<HighlightsPayload> {
         .into_iter()
         .map(|h| (h.id.clone(), h))
         .collect();
-    let deleted_highlights: BTreeMap<String, i64> =
-        db.list_sync_tombstones("highlight").into_iter().collect();
+    let deleted_highlights: BTreeMap<String, i64> = db
+        .list_sync_tombstones("highlight")
+        .into_iter()
+        .filter(|(id, ts)| highlights.get(id).is_none_or(|h| h.created_at < *ts))
+        .collect();
     Ok(HighlightsPayload {
         version: 1,
         highlights,
@@ -1272,6 +1403,7 @@ async fn sync_highlights(
             }
             continue;
         }
+        del_hl.remove(&id);
         let changed = match l {
             None => true,
             Some(lh) => {
@@ -1291,6 +1423,9 @@ async fn sync_highlights(
     {
         let db = state.rss_db.lock();
         let _ = db.merge_sync_tombstones("highlight", &del_hl.clone().into_iter().collect());
+        for id in merged_hl.keys() {
+            let _ = db.clear_sync_tombstone("highlight", id);
+        }
         for id in &to_delete {
             let _ = db.delete_highlight_raw(id);
         }
@@ -1400,11 +1535,24 @@ fn collect_local_vocab(state: &SipState) -> Result<VocabPayload> {
     let log: BTreeMap<String, vocab::DayLog> = vbook.log.into_iter().collect();
     let known: BTreeMap<String, i64> = vbook.known.into_iter().collect();
     let db = state.rss_db.lock();
-    let deleted_words: BTreeMap<String, i64> =
-        db.list_sync_tombstones("vocab").into_iter().collect();
     let known_words: BTreeMap<String, i64> = db.list_all_known_words_raw()?.into_iter().collect();
-    let deleted_known_words: BTreeMap<String, i64> =
-        db.list_sync_tombstones("known_word").into_iter().collect();
+    let deleted_words: BTreeMap<String, i64> = db
+        .list_sync_tombstones("vocab")
+        .into_iter()
+        .filter(|(k, ts)| {
+            let by_key = words.get(k).is_some_and(|w| word_activity_ts(w) >= *ts);
+            let by_id = words
+                .values()
+                .find(|w| &w.id == k)
+                .is_some_and(|w| word_activity_ts(w) >= *ts);
+            !(by_key || by_id)
+        })
+        .collect();
+    let deleted_known_words: BTreeMap<String, i64> = db
+        .list_sync_tombstones("known_word")
+        .into_iter()
+        .filter(|(k, ts)| known_words.get(k).copied().unwrap_or(0) < *ts)
+        .collect();
     Ok(VocabPayload {
         version: 1,
         words,
@@ -1485,6 +1633,8 @@ async fn sync_vocab(
             }
             continue;
         }
+        del_words.remove(&key);
+        del_words.remove(&winner.id);
         if l.map(|lw| json_sig(lw) != json_sig(&winner)).unwrap_or(true) {
             word_local_changes += 1;
         }
@@ -1532,6 +1682,7 @@ async fn sync_vocab(
             }
             continue;
         }
+        del_kw.remove(&lemma);
         if l != Some(ts) {
             kw_upserts.push((lemma.clone(), ts));
         }
@@ -1554,6 +1705,13 @@ async fn sync_vocab(
         let db = state.rss_db.lock();
         let _ = db.merge_sync_tombstones("vocab", &del_words.clone().into_iter().collect());
         let _ = db.merge_sync_tombstones("known_word", &del_kw.clone().into_iter().collect());
+        for (k, w) in &merged_words {
+            let _ = db.clear_sync_tombstone("vocab", k);
+            let _ = db.clear_sync_tombstone("vocab", &w.id);
+        }
+        for lemma in merged_kw.keys() {
+            let _ = db.clear_sync_tombstone("known_word", lemma);
+        }
         for (lemma, ts) in &kw_upserts {
             let _ = db.upsert_known_word_raw(lemma, *ts);
         }

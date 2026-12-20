@@ -352,6 +352,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const exportedPdf = signal<"deep" | "guide" | "chat" | null>(null);
   const deepProgress = signal(0);
   const guideProgress = signal(0);
+  let lastDeepMaxY = 0;
+  let lastGuideMaxY = 0;
   const reading=signal<{id:string;lines:string[]}|null>(null);
 
   async function runExportPdf(kind: "deep" | "guide" | "chat", title: string, html: string) {
@@ -423,6 +425,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     resetNextChat.set(false);
     deepProgress.set(0);
     guideProgress.set(0);
+    lastDeepMaxY = 0;
+    lastGuideMaxY = 0;
   });
 
   function AiStageProgressCard(pProps: {
@@ -1370,10 +1374,12 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
         <View class="flex-1 flex-col overflow-hidden">
           <If when={Boolean(liveDeepStreamText() || props.detail().deepArticle)}>
             <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${Math.round(deepProgress() * 100)}%` }} />
+              <View class="h-full bg-sip-dot" style={{ width: `${deepProgress()}%` }} />
             </View>
           </If>
         <Scroll
+          smoothWheel
+          scrollEventThrottle={48}
           class={
             companionPrefs().readPaper === "paper"
               ? "flex-1 bg-[#FBF8F1] dark:bg-[#161513]"
@@ -1382,7 +1388,15 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
           contentClass="px-7 py-6 pb-16 items-center"
           onScroll={(e) => {
             const maxY = Math.max(1, e.contentSize.height - e.size.height);
-            deepProgress.set(Math.min(1, Math.max(0, e.offset.y / maxY)));
+            lastDeepMaxY = maxY;
+            deepProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
+          }}
+          onScrollEnd={(e) => {
+            if (lastDeepMaxY > 0) {
+              deepProgress.set(
+                Math.round(Math.min(1, Math.max(0, e.offset.y / lastDeepMaxY)) * 100)
+              );
+            }
           }}
         >
           <If
@@ -1607,10 +1621,12 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
         <View class="flex-1 flex-col overflow-hidden">
           <If when={Boolean(liveGuideStreamText() || props.detail().guide)}>
             <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${Math.round(guideProgress() * 100)}%` }} />
+              <View class="h-full bg-sip-dot" style={{ width: `${guideProgress()}%` }} />
             </View>
           </If>
         <Scroll
+          smoothWheel
+          scrollEventThrottle={48}
           class={
             companionPrefs().readPaper === "paper"
               ? "flex-1 bg-[#FBF8F1] dark:bg-[#161513]"
@@ -1619,7 +1635,15 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
           contentClass="px-7 py-6 pb-16 items-center"
           onScroll={(e) => {
             const maxY = Math.max(1, e.contentSize.height - e.size.height);
-            guideProgress.set(Math.min(1, Math.max(0, e.offset.y / maxY)));
+            lastGuideMaxY = maxY;
+            guideProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
+          }}
+          onScrollEnd={(e) => {
+            if (lastGuideMaxY > 0) {
+              guideProgress.set(
+                Math.round(Math.min(1, Math.max(0, e.offset.y / lastGuideMaxY)) * 100)
+              );
+            }
           }}
         >
           <If
@@ -1798,7 +1822,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               mediaJumpTimer = setTimeout(() => jumpedChatIdx.set(null), 1600);
             }}
           />
-          <Scroll class="flex-1" contentClass="px-4 py-4 gap-3">
+          <Scroll smoothWheel class="flex-1" contentClass="px-4 py-4 gap-3">
             <If
               when={
                 (!resetNextChat() && props.detail().chat.length > 0) ||

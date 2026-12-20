@@ -130,8 +130,8 @@ pub fn tasks(state: &SipState) -> Vec<TaskStatus> {
         } else if let Some(start) = c.clock {
             task.stage = "cohere".into();
             let elapsed = start.elapsed();
-            let p = task.progress;
-            if elapsed > Duration::from_secs(5) && p > 0.001 && p < 1. {
+            let p = ((task.progress - 0.08) / 0.88).clamp(0.0, 1.0);
+            if elapsed > Duration::from_secs(5) && p > 0.005 && p < 0.999 {
                 let left = (elapsed.as_secs_f64() * (1. - p) / p).ceil() as u64;
                 task.message = if left >= 60 {
                     format!("Cohere · 约剩 {} 分钟", left.div_ceil(60))

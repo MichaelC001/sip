@@ -662,6 +662,7 @@ export function SubscriptionManager(props: SubscriptionManagerProps) {
         }
       >
         <List
+          smoothWheel
           class={props.mode === "dialog" ? "flex-1 min-h-0" : undefined}
           each={filtered()}
           estimatedItemSize={56}

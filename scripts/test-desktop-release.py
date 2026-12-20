@@ -73,6 +73,15 @@ class NativeCacheTests(unittest.TestCase):
         self.assertNotEqual(initial, key(b"new source"))
         self.assertNotEqual(initial, key(b"source", rust=["other"]))
 
+    def test_native_key_scopes_ext_to_native_and_subcast_core(self):
+        Path("nsh.json").write_text(json.dumps(BASE))
+        with patch.object(subprocess, "check_output", side_effect=[b"source", b"toolchain"]) as mock_out:
+            CACHE["native_key"]()
+        ls_tree_cmd = mock_out.call_args_list[0].args[0]
+        self.assertIn("ext/sip-native", ls_tree_cmd)
+        self.assertIn("ext/subcast-core", ls_tree_cmd)
+        self.assertNotIn("ext", ls_tree_cmd)
+
 
 def run_info(platform="win", **changes):
     fields = dict(id=51, run_attempt=1, head_sha=SOURCE, head_branch="main", event="workflow_dispatch",

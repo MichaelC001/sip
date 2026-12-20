@@ -95,7 +95,8 @@ Sip · 细品 双轨增量发布脚本 (GitHub Releases: joeseesun/sip)
 
 SIP_WAIT_FOR_DESKTOP=1  正式完整发布时并行构建三端。SIP_PARALLEL_DESKTOP=0 保留先发 Mac 的流程。
 SIP_NATIVE_PROFILE=nsh 使用 NSH 原生默认编译参数。SIP_REUSE_NOTARIZED=0 强制重新公证。
-SIP_GITHUB_COPIES=1 全平台发布时在 GitHub 草稿内补齐桌面包和镜像别名。
+SIP_GITHUB_COPIES=0 关闭全平台发布时的云端草稿补齐（SIP_WAIT_FOR_DESKTOP=1 时默认开启）。
+SIP_UPLOAD_CONCURRENCY=4 调整本机并发上传数（CI 默认 6）。
 
 密钥目录: ~/.config/sip-release-keys/ (root.secret / release.secret / release.cert / update.secret)
 EOF
@@ -417,29 +418,61 @@ finish_macos_arch() {
     spctl -a -t exec -vv "$APP_BUNDLE" 2>&1
   fi
 
-  COPYFILE_DISABLE=1 tar -czf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
-  mv "$TAR_FILE.part" "$TAR_FILE"
-  elapsed "[$arch] 应用归档就绪，开始制镜"
+  local TAR_PID=""
+  make_tar_archive() {
+    if command -v pigz >/dev/null 2>&1; then
+      COPYFILE_DISABLE=1 tar -I pigz -cf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
+    else
+      COPYFILE_DISABLE=1 tar -czf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
+    fi
+    mv "$TAR_FILE.part" "$TAR_FILE"
+    elapsed "[$arch] 应用归档就绪"
+  }
+  wait_tar_archive() {
+    if [[ -n "$TAR_PID" ]]; then
+      local rc=0
+      wait "$TAR_PID" || rc=$?
+      TAR_PID=""
+      return "$rc"
+    fi
+  }
+  rm -f "$TAR_FILE.part"
+  make_tar_archive &
+  TAR_PID=$!
 
   DMG_STAGE="$OUT_DIR/dmg-stage-${arch}"
   rm -rf "$DMG_STAGE"
   mkdir -p "$DMG_STAGE"
-  cp -R "$APP_BUNDLE" "$DMG_STAGE/Sip.app"
-  ln -s /Applications "$DMG_STAGE/Applications"
-  # APFS 自动估算在大应用上会低估镜像容量。为文件系统和签名预留空间。
-  STAGE_KB="$(du -sk "$DMG_STAGE" | awk '{print $1}')"
-  DMG_MB="$((STAGE_KB / 1024 + 128))"
-  hdiutil create -size "${DMG_MB}m" -fs HFS+ -volname "Sip" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_VER_FILE" >/dev/null
-  rm -rf "$DMG_STAGE"
-  if [[ -n "$SIGN_ID" ]]; then
-    codesign --force --sign "$SIGN_ID" --timestamp "$DMG_VER_FILE"
+  if ! (
+    set -euo pipefail
+    cp -R "$APP_BUNDLE" "$DMG_STAGE/Sip.app"
+    ln -s /Applications "$DMG_STAGE/Applications"
+    # APFS 自动估算在大应用上会低估镜像容量。为文件系统和签名预留空间。
+    STAGE_KB="$(du -sk "$DMG_STAGE" | awk '{print $1}')"
+    DMG_MB="$((STAGE_KB / 1024 + 128))"
+    hdiutil create -size "${DMG_MB}m" -fs HFS+ -volname "Sip" -srcfolder "$DMG_STAGE" -ov -format ULFO "$DMG_VER_FILE" >/dev/null
+    rm -rf "$DMG_STAGE"
+    if [[ -n "$SIGN_ID" ]]; then
+      codesign --force --sign "$SIGN_ID" --timestamp "$DMG_VER_FILE"
+    fi
+    if [[ "$DO_NOTARIZE" == "1" ]]; then
+      echo "    ↳ [arch=$arch] 提交 Apple 公证 DMG 并装订..."
+      notarize "$DMG_VER_FILE"
+      xcrun stapler staple "$DMG_VER_FILE"
+      xcrun stapler validate "$DMG_VER_FILE"
+      spctl -a -t open --context context:primary-signature -v "$DMG_VER_FILE" 2>&1
+    fi
+  ); then
+    rm -rf "$DMG_STAGE"
+    wait_tar_archive || true
+    rm -f "$TAR_FILE.part"
+    return 1
+  fi
+  if ! wait_tar_archive; then
+    rm -f "$TAR_FILE.part"
+    return 1
   fi
   if [[ "$DO_NOTARIZE" == "1" ]]; then
-    echo "    ↳ [arch=$arch] 提交 Apple 公证 DMG 并装订..."
-    notarize "$DMG_VER_FILE"
-    xcrun stapler staple "$DMG_VER_FILE"
-    xcrun stapler validate "$DMG_VER_FILE"
-    spctl -a -t open --context context:primary-signature -v "$DMG_VER_FILE" 2>&1
     python3 -B scripts/notarized_cache.py save "${cache_args[@]}"
   fi
   cp "$DMG_VER_FILE" "$DMG_LATEST_FILE"
@@ -562,7 +595,7 @@ if [[ "$MODE" == "app" ]]; then
     fi
     cp -f "$CLI_BUILT" "$APP_BUNDLE/Contents/MacOS/sip-cli"
     chmod +x "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    strip -x "$APP_BUNDLE/Contents/MacOS/sip-cli"
+    strip "$APP_BUNDLE/Contents/MacOS/sip-cli"
     if [[ -n "$SIGN_ID" ]]; then
       codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/sip-cli"
     else
@@ -738,33 +771,40 @@ if [[ "$BETA_CHANNEL" == "1" ]]; then
       --prerelease \
       --title "Sip · 细品 Beta (v${NEW_VER} #${NEW_BUILD})" \
       --notes-file "$RELEASE_BODY_FILE"
-    if [[ ${#UPLOAD_ASSETS[@]} -gt 0 ]]; then
-      gh release upload "$TAG" "${UPLOAD_ASSETS[@]}" --repo "$REPO" --clobber
-    fi
   else
-    gh release create "$TAG" --prerelease "${UPLOAD_ASSETS[@]}" \
+    gh release create "$TAG" --prerelease \
       --repo "$REPO" \
       --title "Sip · 细品 Beta (v${NEW_VER} #${NEW_BUILD})" \
       --notes-file "$RELEASE_BODY_FILE"
   fi
-elif [[ -n "$DESKTOP_SOURCE" && "${SIP_GITHUB_COPIES:-0}" == 1 ]]; then
+  if [[ ${#UPLOAD_ASSETS[@]} -gt 0 ]]; then
+    python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" --clobber "${UPLOAD_ASSETS[@]}"
+  fi
+elif [[ -n "$DESKTOP_SOURCE" && "${SIP_GITHUB_COPIES:-1}" == 1 ]]; then
   elapsed "上传唯一文件，云端补齐草稿，核验全部摘要后公开"
   python3 -B scripts/release_transfer.py publish "$TAG" "$NEW_BUILD" "$DESKTOP_SOURCE" \
     "$RELEASE_COMMIT" "$RELEASE_BODY_FILE" "${UPLOAD_ASSETS[@]}" "${UPLOAD_MANIFESTS[@]}"
   UPLOAD_MANIFESTS=()
 else
-  echo "==> 上传到 GitHub Release: $REPO ($TAG)..."
-  elapsed "开始上传正式产物"
-  gh release create "$TAG" --latest ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} "${UPLOAD_ASSETS[@]}" \
+  echo "==> 上传到 GitHub Release 草稿（并发上传）: $REPO ($TAG)..."
+  elapsed "开始创建草稿并并发上传正式产物"
+  gh release create "$TAG" --draft ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
     --repo "$REPO" \
     --title "Sip · 细品 ${TAG}" \
     --notes-file "$RELEASE_BODY_FILE"
+  if [[ ${#UPLOAD_ASSETS[@]} -gt 0 ]]; then
+    python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" "${UPLOAD_ASSETS[@]}"
+  fi
+  if [[ ${#UPLOAD_MANIFESTS[@]} -gt 0 ]]; then
+    echo "==> 上传签名更新清单 (latest.json / latest.json.sig)..."
+    python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" --clobber "${UPLOAD_MANIFESTS[@]}"
+    UPLOAD_MANIFESTS=()
+  fi
+  gh release edit "$TAG" --draft=false --latest --repo "$REPO"
 fi
 if [[ ${#UPLOAD_MANIFESTS[@]} -gt 0 ]]; then
   echo "==> 上传签名更新清单 (latest.json / latest.json.sig)..."
-  gh release upload "$TAG" "${UPLOAD_MANIFESTS[@]}" \
-    --repo "$REPO" \
-    --clobber
+  python3 -B scripts/release_transfer.py upload-files "$TAG" "$REPO" --clobber "${UPLOAD_MANIFESTS[@]}"
 fi
 
 }

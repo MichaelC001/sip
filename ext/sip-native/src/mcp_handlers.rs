@@ -2350,6 +2350,8 @@ pub fn handle_episode_ai_action(state: &Arc<SipState>, args: &Value) -> Result<V
                 model,
                 language,
                 skip_shared,
+                None,
+                None,
             )
         }
         _ => Err(invalid_params(format!(

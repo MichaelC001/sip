@@ -106,6 +106,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
       <If when={width() > 0}>
         <List
           class="flex-1"
+          smoothWheel
           testID="shelf-grid"
           each={p.books}
           keyExtractor={shelfId}

@@ -312,12 +312,14 @@ export function SipAiCraftStage(props: {
       <View
         onPress={() => quoteIdx.update((i) => (i + 1) % CRAFT_QUOTES.length)}
         role="button"
-        style={{ cursor: "pointer" }}
-        class="rounded-xl bg-muted hover:bg-accent active:opacity-80 px-3 py-2.5 gap-1"
+        style={{ cursor: "pointer", height: 76 }}
+        class="rounded-xl bg-muted hover:bg-accent active:opacity-80 px-3 py-2.5 justify-between"
       >
-        <Text class="text-[11.5px] leading-[18px] text-muted-foreground">
-          {`「${currentQuote().text}」`}
-        </Text>
+        <View style={{ height: 36, justifyContent: "center" }}>
+          <Text class="text-[11.5px] leading-[18px] text-muted-foreground line-clamp-2">
+            {`「${currentQuote().text}」`}
+          </Text>
+        </View>
         <View class="flex-row items-center justify-between">
           <Text class="text-[10px] text-[#9A958E]">{`— ${currentQuote().by}`}</Text>
           <Text class="text-[10px] text-[#B5B0A8]">点击换一条</Text>

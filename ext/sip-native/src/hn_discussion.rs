@@ -1,59 +1,306 @@
 /**
- * [INPUT]: depends on hn::{HnBestComment, HnComment, HnCommentTranslation, HnDiscussionArticle, HnDiscussionBundle, HnDiscussionQuote, HnDiscussionSection, HnStory, CloudDiscussionMeta, ...}, rss_db::HnDiscussionRow, social::{domain_from_url, strip_tags_keep_breaks}, walk_translation::{has_cjk_chars, translate_lines_batch}, and subcast_core::{llm, ops, settings, ctx::NoopSink}
- * [OUTPUT]: exports get_hn_discussion, generate_hn_discussion_summary, translate_hn_comments, and clip_hn_item
- * [POS]: Discussion & comment subsystem for Hacker News in ext/sip-native (cloud snapshot + Algolia/Firebase local fallback + SQLite cache + AI discussion summary & batch comment translation)
+ * [INPUT]: depends on hn::{HnBestComment, HnComment, HnCommentTranslation, HnDebateSide, HnDiscussionArticle, HnDiscussionBundle, HnDiscussionQuote, HnDiscussionSection, HnDiscussionTopic, HnMentionedResource, HnStanceShare, HnStory, CloudDiscussionMeta, ...}, readability::text_looks_like_binary_garbage, rss_db::HnDiscussionRow, social::{domain_from_url, strip_tags_keep_breaks}, walk_translation::{has_cjk_chars, translate_lines_batch}, and subcast_core::{llm, ops, settings, ctx::NoopSink}
+ * [OUTPUT]: exports get_hn_discussion, generate_hn_discussion_summary (V2 stratified sampling + streaming sink), translate_hn_comments, and clip_hn_item
+ * [POS]: Discussion & comment subsystem for Hacker News in ext/sip-native (cloud snapshot + Algolia/Firebase 2-tier stratified local fallback + SQLite cache + V2 editorial AI discussion summary & batch comment translation)
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
 use crate::hn::{
     clean_hn_origin, fetch_firebase_items, parse_ts_ms, select_best_comments, story_to_article,
-    CloudDiscussionMeta, HnBestComment, HnComment, HnCommentTranslation, HnDiscussionArticle,
-    HnDiscussionBundle, HnDiscussionQuote, HnDiscussionSection, HnStory, CLOUD_TIMEOUT_SECS,
+    CloudDiscussionMeta, HnBestComment, HnComment, HnCommentTranslation,
+    HnDiscussionArticle, HnDiscussionBundle, HnDiscussionQuote, HnDiscussionSection,
+    HnDiscussionTopic, HnMentionedResource, HnStanceShare, HnStory, CLOUD_TIMEOUT_SECS,
     LOCAL_TIMEOUT_SECS,
 };
+use crate::readability::text_looks_like_binary_garbage;
 use crate::rss_db::HnDiscussionRow;
 use crate::social::{domain_from_url, strip_tags_keep_breaks};
 use crate::state::SipState;
 use crate::walk_translation::{has_cjk_chars, translate_lines_batch};
 use anyhow::{anyhow, Result};
+use once_cell::sync::Lazy;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use subcast_core::{ctx::NoopSink, llm, ops, settings};
 
 const CACHE_TTL_SECS: i64 = 15 * 60;
-const MAX_COMMENTS: usize = 24;
-const DISCUSSION_ARTICLE_VERSION: u32 = 2;
+const MAX_COMMENTS: usize = 36;
+const MAX_TOP_LEVEL_COMMENTS: usize = 22;
+const MAX_DEEP_OP_RESCUE: usize = 4;
+const DISCUSSION_ARTICLE_VERSION: u32 = 4;
 
-fn flatten_algolia_comments(children: &[Value], out: &mut Vec<HnComment>) {
+static LOW_SIGNAL_COMMENT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^\s*(?:thanks?(?:\s+you)?|lol|lmao|agree[d]?|same|\+1|this\.?|cool|nice|great|yep|indeed|haha|true)[!.\s]*$").unwrap()
+});
+static REASONING_HINT_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:however|because|actually|trade-?off|benchmark|latency|wrong|incorrect|misleading|cost|alternative|instead|experience|production|issue|bug)\b").unwrap()
+});
+static HREF_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?i)href=["'](https?://[^"'<>]+)["']"#).unwrap()
+});
+
+fn is_low_signal_comment(plain: &str) -> bool {
+    let trimmed = plain.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed.chars().count() < 16 {
+        return true;
+    }
+    LOW_SIGNAL_COMMENT_RE.is_match(trimmed)
+}
+
+fn reply_signal_score(plain: &str, is_op: bool) -> i32 {
+    let mut s = (plain.chars().count() as i32).min(600) / 10;
+    if is_op {
+        s += 1000;
+    }
+    if REASONING_HINT_RE.is_match(plain) {
+        s += 30;
+    }
+    if plain.contains("http://") || plain.contains("https://") {
+        s += 15;
+    }
+    s
+}
+
+fn parse_algolia_comment_node(
+    c: &Value,
+    story_author: &str,
+    parent_id: Option<String>,
+    reply_to: Option<String>,
+    depth: u8,
+) -> Option<HnComment> {
+    let cid = c
+        .get("id")
+        .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(String::from)))
+        .unwrap_or_default();
+    let text_html = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let text_plain = strip_tags_keep_breaks(&text_html);
+    if cid.is_empty() || text_plain.trim().is_empty() {
+        return None;
+    }
+    let author = c.get("author").and_then(Value::as_str).unwrap_or("anon").to_string();
+    let is_op = !story_author.trim().is_empty() && author.eq_ignore_ascii_case(story_author.trim());
+    Some(HnComment {
+        id: cid.clone(),
+        author,
+        text_html,
+        text_plain,
+        url: format!("https://news.ycombinator.com/item?id={cid}"),
+        published_at: c.get("created_at").and_then(Value::as_str).map(String::from),
+        parent_id,
+        reply_to,
+        depth,
+        is_op,
+    })
+}
+
+fn rescue_deep_op_replies(
+    children: &[Value],
+    story_author: &str,
+    parent_id: &str,
+    parent_author: &str,
+    depth: u8,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<HnComment>,
+    rescued: &mut usize,
+) {
+    if *rescued >= MAX_DEEP_OP_RESCUE || depth > 5 {
+        return;
+    }
     for c in children {
-        if out.len() >= MAX_COMMENTS {
-            break;
+        if *rescued >= MAX_DEEP_OP_RESCUE {
+            return;
         }
+        let author = c.get("author").and_then(Value::as_str).unwrap_or("");
         let cid = c
             .get("id")
             .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(String::from)))
             .unwrap_or_default();
-        let text_html = c.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let text_plain = strip_tags_keep_breaks(&text_html);
-        if !cid.is_empty() && !text_plain.trim().is_empty() {
-            let author = c.get("author").and_then(Value::as_str).unwrap_or("anon").to_string();
-            out.push(HnComment {
-                id: cid.clone(),
-                author,
-                text_html,
-                text_plain,
-                url: format!("https://news.ycombinator.com/item?id={cid}"),
-                published_at: c.get("created_at").and_then(Value::as_str).map(String::from),
-            });
+        if depth >= 2
+            && !story_author.trim().is_empty()
+            && author.eq_ignore_ascii_case(story_author.trim())
+            && !cid.is_empty()
+            && !seen.contains(&cid)
+        {
+            if let Some(parsed) = parse_algolia_comment_node(
+                c,
+                story_author,
+                Some(parent_id.to_string()),
+                Some(parent_author.to_string()),
+                2,
+            ) {
+                if seen.insert(parsed.id.clone()) {
+                    out.push(parsed);
+                    *rescued += 1;
+                }
+            }
         }
-        if out.len() < MAX_COMMENTS {
-            if let Some(sub) = c.get("children").and_then(Value::as_array) {
-                flatten_algolia_comments(&sub[..sub.len().min(2)], out);
+        if let Some(sub) = c.get("children").and_then(Value::as_array) {
+            rescue_deep_op_replies(
+                sub,
+                story_author,
+                if cid.is_empty() { parent_id } else { &cid },
+                if author.is_empty() { parent_author } else { author },
+                depth + 1,
+                seen,
+                out,
+                rescued,
+            );
+        }
+    }
+}
+
+/// Breadth-first 2-tier stratified sampling:
+/// Pass 1: up to 22 substantive top-level comments (always keeps OP).
+/// Pass 2: up to 2 highest-signal direct replies per top-level thread (prioritizing OP).
+/// Pass 3: rescue up to 4 deep OP replies missed by the top two passes.
+fn sample_algolia_comments(children: &[Value], story_author: &str, out: &mut Vec<HnComment>) {
+    let mut seen: HashSet<String> = out.iter().map(|c| c.id.clone()).collect();
+    let mut top_nodes: Vec<(&Value, HnComment)> = Vec::new();
+
+    // Pass 1: breadth across top-level threads
+    for c in children {
+        if top_nodes.len() >= MAX_TOP_LEVEL_COMMENTS {
+            break;
+        }
+        let Some(parsed) = parse_algolia_comment_node(c, story_author, None, None, 0) else {
+            continue;
+        };
+        if !parsed.is_op && is_low_signal_comment(&parsed.text_plain) {
+            continue;
+        }
+        if seen.insert(parsed.id.clone()) {
+            top_nodes.push((c, parsed));
+        }
+    }
+    for (_, comment) in &top_nodes {
+        out.push(comment.clone());
+    }
+
+    // Pass 2: up to 2 highest-signal direct replies per top-level comment
+    for (node, parent) in &top_nodes {
+        if out.len() >= MAX_COMMENTS {
+            break;
+        }
+        let Some(sub) = node.get("children").and_then(Value::as_array) else {
+            continue;
+        };
+        let mut candidates: Vec<(i32, HnComment)> = sub
+            .iter()
+            .filter_map(|child| {
+                let parsed = parse_algolia_comment_node(
+                    child,
+                    story_author,
+                    Some(parent.id.clone()),
+                    Some(parent.author.clone()),
+                    1,
+                )?;
+                if !parsed.is_op && is_low_signal_comment(&parsed.text_plain) {
+                    return None;
+                }
+                let score = reply_signal_score(&parsed.text_plain, parsed.is_op);
+                Some((score, parsed))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, reply) in candidates.into_iter().take(2) {
+            if out.len() >= MAX_COMMENTS {
+                break;
+            }
+            if seen.insert(reply.id.clone()) {
+                out.push(reply);
             }
         }
     }
+
+    // Pass 3: rescue deep OP replies (up to MAX_DEEP_OP_RESCUE)
+    if !story_author.trim().is_empty() {
+        let mut rescued = 0usize;
+        for (node, parent) in &top_nodes {
+            if rescued >= MAX_DEEP_OP_RESCUE {
+                break;
+            }
+            if let Some(sub) = node.get("children").and_then(Value::as_array) {
+                rescue_deep_op_replies(
+                    sub,
+                    story_author,
+                    &parent.id,
+                    &parent.author,
+                    1,
+                    &mut seen,
+                    out,
+                    &mut rescued,
+                );
+            }
+        }
+    }
+}
+
+pub(crate) fn extract_comment_links(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for cap in HREF_RE.captures_iter(html) {
+        let raw = cap.get(1).map(|m| m.as_str()).unwrap_or("").trim();
+        let url = raw
+            .replace("&amp;", "&")
+            .replace("&#x2F;", "/")
+            .replace("&#x27;", "'");
+        if url.is_empty() || url.contains("news.ycombinator.com") {
+            continue;
+        }
+        if seen.insert(url.clone()) {
+            out.push(url);
+            if out.len() >= 3 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn detect_story_archetype(story: &HnStory, has_video: bool) -> &'static str {
+    if has_video {
+        return "video";
+    }
+    let lower = story.title.trim().to_ascii_lowercase();
+    if lower.starts_with("show hn")
+        || lower.starts_with("launch hn")
+        || matches!(story.topic_id.as_str(), "show" | "launches")
+    {
+        return "show";
+    }
+    if lower.starts_with("ask hn") || story.topic_id == "ask" {
+        return "ask";
+    }
+    "news"
+}
+
+fn load_story_body_excerpt(
+    state: &SipState,
+    story: &HnStory,
+    article_id: Option<&str>,
+) -> Option<String> {
+    let self_text = story.story_text.trim();
+    if self_text.chars().count() >= 40 && !text_looks_like_binary_garbage(self_text) {
+        return Some(self_text.chars().take(1200).collect());
+    }
+    let aid = article_id.map(str::trim).filter(|s| !s.is_empty())?;
+    let art = state.rss_db.lock().get_article(aid).ok().flatten()?;
+    let html = art.content_html.as_deref()?;
+    if text_looks_like_binary_garbage(html) {
+        return None;
+    }
+    let plain = strip_tags_keep_breaks(html);
+    let trimmed = plain.trim();
+    if trimmed.chars().count() < 60 || text_looks_like_binary_garbage(trimmed) {
+        return None;
+    }
+    Some(trimmed.chars().take(1200).collect())
 }
 
 async fn fetch_cloud_discussion(
@@ -86,6 +333,14 @@ async fn fetch_cloud_discussion(
         serde_json::from_value(v.get("comments").cloned().unwrap_or_else(|| json!([])))
             .unwrap_or_default();
     comments.truncate(MAX_COMMENTS);
+    let story_author = story.author.trim().to_string();
+    if !story_author.is_empty() {
+        for c in &mut comments {
+            if !c.is_op && c.author.eq_ignore_ascii_case(&story_author) {
+                c.is_op = true;
+            }
+        }
+    }
 
     let mut translations: BTreeMap<String, HnCommentTranslation> =
         serde_json::from_value(v.get("translations").cloned().unwrap_or_else(|| json!({})))
@@ -175,7 +430,7 @@ async fn fetch_local_discussion(
                     story.published_ts = parse_ts_ms(story.published_at.as_deref());
                 }
                 if let Some(children) = v.get("children").and_then(Value::as_array) {
-                    flatten_algolia_comments(children, &mut comments);
+                    sample_algolia_comments(children, &story.author, &mut comments);
                 }
             }
         }
@@ -212,8 +467,11 @@ async fn fetch_local_discussion(
                 let kids: Vec<u64> = item
                     .get("kids")
                     .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_u64).take(MAX_COMMENTS).collect())
+                    .map(|a| a.iter().filter_map(Value::as_u64).take(MAX_TOP_LEVEL_COMMENTS).collect())
                     .unwrap_or_default();
+                let mut child_requests: Vec<(u64, String, String)> = Vec::new();
+                let mut substantive_parents = 0usize;
+                let story_author = story.author.clone();
                 for kv in fetch_firebase_items(&state.http(), &kids).await {
                     if kv.get("deleted").and_then(Value::as_bool) == Some(true)
                         || kv.get("dead").and_then(Value::as_bool) == Some(true)
@@ -228,16 +486,80 @@ async fn fetch_local_discussion(
                     let Some(cid_num) = kv.get("id").and_then(Value::as_u64) else {
                         continue;
                     };
+                    let author = kv.get("by").and_then(Value::as_str).unwrap_or("anon").to_string();
+                    let is_op = !story_author.trim().is_empty()
+                        && author.eq_ignore_ascii_case(story_author.trim());
+                    if !is_op && is_low_signal_comment(&plain) {
+                        continue;
+                    }
                     let cid = cid_num.to_string();
                     let ts = kv.get("time").and_then(Value::as_i64).unwrap_or(0);
                     comments.push(HnComment {
                         id: cid.clone(),
-                        author: kv.get("by").and_then(Value::as_str).unwrap_or("anon").to_string(),
+                        author: author.clone(),
                         text_html: html,
                         text_plain: plain,
                         url: format!("https://news.ycombinator.com/item?id={cid}"),
                         published_at: chrono::DateTime::from_timestamp(ts, 0).map(|d| d.to_rfc3339()),
+                        parent_id: None,
+                        reply_to: None,
+                        depth: 0,
+                        is_op,
                     });
+                    if substantive_parents < 8 && child_requests.len() < 14 {
+                        if let Some(sub_kids) = kv.get("kids").and_then(Value::as_array) {
+                            for sk in sub_kids.iter().filter_map(Value::as_u64).take(2) {
+                                if child_requests.len() >= 14 {
+                                    break;
+                                }
+                                child_requests.push((sk, cid.clone(), author.clone()));
+                            }
+                            substantive_parents += 1;
+                        }
+                    }
+                }
+                if !child_requests.is_empty() && comments.len() < MAX_COMMENTS {
+                    let sub_ids: Vec<u64> = child_requests.iter().map(|(id, _, _)| *id).collect();
+                    let parent_map: HashMap<u64, (String, String)> = child_requests
+                        .into_iter()
+                        .map(|(id, pid, pauth)| (id, (pid, pauth)))
+                        .collect();
+                    for kv in fetch_firebase_items(&state.http(), &sub_ids).await {
+                        if comments.len() >= MAX_COMMENTS {
+                            break;
+                        }
+                        if kv.get("deleted").and_then(Value::as_bool) == Some(true)
+                            || kv.get("dead").and_then(Value::as_bool) == Some(true)
+                        {
+                            continue;
+                        }
+                        let Some(cid_num) = kv.get("id").and_then(Value::as_u64) else {
+                            continue;
+                        };
+                        let html = kv.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let plain = strip_tags_keep_breaks(&html);
+                        let author = kv.get("by").and_then(Value::as_str).unwrap_or("anon").to_string();
+                        let is_op = !story_author.trim().is_empty()
+                            && author.eq_ignore_ascii_case(story_author.trim());
+                        if !is_op && is_low_signal_comment(&plain) {
+                            continue;
+                        }
+                        let (pid, pauth) = parent_map.get(&cid_num).cloned().unwrap_or_default();
+                        let cid = cid_num.to_string();
+                        let ts = kv.get("time").and_then(Value::as_i64).unwrap_or(0);
+                        comments.push(HnComment {
+                            id: cid.clone(),
+                            author,
+                            text_html: html,
+                            text_plain: plain,
+                            url: format!("https://news.ycombinator.com/item?id={cid}"),
+                            published_at: chrono::DateTime::from_timestamp(ts, 0).map(|d| d.to_rfc3339()),
+                            parent_id: (!pid.is_empty()).then_some(pid),
+                            reply_to: (!pauth.is_empty()).then_some(pauth),
+                            depth: 1,
+                            is_op,
+                        });
+                    }
                 }
             }
         }
@@ -292,9 +614,50 @@ fn save_bundle(state: &SipState, bundle: &HnDiscussionBundle) {
     let _ = state.rss_db.lock().upsert_hn_discussion(&row);
 }
 
+static MENTIONED_AUTHOR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"@([A-Za-z0-9_-]{1,32})").unwrap()
+});
+
+fn extract_verified_mentioned_authors(
+    body_md: &str,
+    known_authors: &HashMap<String, String>,
+    fallback_ids: &[String],
+    comments: &[HnComment],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for cap in MENTIONED_AUTHOR_RE.captures_iter(body_md) {
+        let key = cap.get(1).map(|m| m.as_str()).unwrap_or("").to_ascii_lowercase();
+        if let Some(canonical) = known_authors.get(&key) {
+            if seen.insert(canonical.clone()) {
+                out.push(canonical.clone());
+                if out.len() >= 8 {
+                    return out;
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        let best_set: HashSet<&str> = fallback_ids.iter().map(String::as_str).collect();
+        for c in comments {
+            if best_set.contains(c.id.as_str()) && seen.insert(c.author.clone()) {
+                out.push(c.author.clone());
+                if out.len() >= 3 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 fn is_article_ready(a: &HnDiscussionArticle) -> bool {
     (a.status == "generated" || a.status == "cached")
-        && (!a.lead.trim().is_empty() || !a.highlights.is_empty())
+        && (a.body_md.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || !a.lead.trim().is_empty()
+            || a.verdict.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || !a.highlights.is_empty()
+            || !a.topics.is_empty())
 }
 
 fn merge_cloud_with_local_discussion(
@@ -628,11 +991,71 @@ fn extract_json_object(raw: &str) -> Result<Value> {
     Ok(serde_json::from_str::<Value>(&trimmed[start..=end])?)
 }
 
+fn normalize_known_authors(
+    authors: Vec<String>,
+    known: &HashMap<String, String>,
+    limit: usize,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in authors {
+        let key = raw.trim().trim_start_matches('@').to_ascii_lowercase();
+        if let Some(canonical) = known.get(&key) {
+            if seen.insert(canonical.clone()) {
+                out.push(canonical.clone());
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn normalize_stances(raw: Vec<HnStanceShare>) -> Vec<HnStanceShare> {
+    let mut items: Vec<HnStanceShare> = raw
+        .into_iter()
+        .filter_map(|mut s| {
+            let label = s.label.trim().to_string();
+            if label.is_empty() || s.pct == 0 {
+                return None;
+            }
+            s.label = label;
+            s.tone = match s.tone.trim().to_ascii_lowercase().as_str() {
+                "support" | "skeptical" | "insight" | "neutral" => s.tone.trim().to_ascii_lowercase(),
+                _ => "neutral".to_string(),
+            };
+            Some(s)
+        })
+        .take(4)
+        .collect();
+    let total: u32 = items.iter().map(|s| s.pct as u32).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    if total != 100 {
+        let mut assigned = 0i32;
+        let last_idx = items.len().saturating_sub(1);
+        for (i, s) in items.iter_mut().enumerate() {
+            if i == last_idx {
+                s.pct = (100 - assigned).clamp(1, 100) as u8;
+            } else {
+                let scaled = ((s.pct as f64) * 100.0 / (total as f64)).round() as i32;
+                let clamped = scaled.clamp(1, 99);
+                s.pct = clamped as u8;
+                assigned += clamped;
+            }
+        }
+    }
+    items
+}
+
 pub async fn generate_hn_discussion_summary(
     state: &SipState,
     hn_id: &str,
     force: bool,
     article_id: Option<&str>,
+    stream_key: Option<&str>,
 ) -> Result<HnDiscussionBundle> {
     let mut bundle = get_hn_discussion(state, hn_id, None, false).await?;
     let is_youtube = subcast_core::feeds::youtube_video_id(&bundle.story.url).is_some();
@@ -661,11 +1084,22 @@ pub async fn generate_hn_discussion_summary(
     }
 
     let provider = resolve_summary_provider(state)?;
+    let story_excerpt = if video_transcript.is_none() {
+        load_story_body_excerpt(state, &bundle.story, article_id)
+    } else {
+        None
+    };
+    let archetype = detect_story_archetype(&bundle.story, video_transcript.is_some());
 
-    let best_ids: HashSet<String> = select_best_comments(&bundle.comments, &bundle.translations, 6)
-        .into_iter()
-        .map(|b| b.id)
+    let best_list = select_best_comments(&bundle.comments, &bundle.translations, 6);
+    let best_id_vec: Vec<String> = best_list.iter().map(|b| b.id.clone()).collect();
+    let best_ids: HashSet<String> = best_id_vec.iter().cloned().collect();
+    let known_authors: HashMap<String, String> = bundle
+        .comments
+        .iter()
+        .map(|c| (c.author.to_ascii_lowercase(), c.author.clone()))
         .collect();
+
     let comments_payload: Vec<Value> = bundle
         .comments
         .iter()
@@ -677,50 +1111,63 @@ pub async fn generate_hn_discussion_summary(
                 .map(|t| t.text_zh.as_str())
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(c.text_plain.as_str());
+            let links = extract_comment_links(&c.text_html);
             json!({
                 "id": c.id,
                 "author": c.author,
+                "isOp": c.is_op,
+                "replyTo": c.reply_to,
+                "depth": c.depth,
                 "bestCandidate": best_ids.contains(&c.id),
-                "text": text.chars().take(900).collect::<String>(),
+                "links": links,
+                "text": text.chars().take(750).collect::<String>(),
             })
         })
         .collect();
 
-    let (system_prompt, rules) = if let Some((_, has_caps)) = &video_transcript {
-        let src_label = if *has_caps { "视频字幕" } else { "视频简介" };
-        if bundle.comments.is_empty() {
-            (
-                format!("你是中文技术媒体编辑。请根据提供的 YouTube {src_label}，整理一篇克制、准确、便于快速阅读的中文速读文章。不要编造素材里没有的信息，不营销。当前没有 HN 评论，所以 commentQuotes 必须返回空数组。只返回 JSON。"),
-                vec![
-                    "当前帖子暂无评论，commentQuotes 必须为 []，disagreements 可为 []。",
-                    "严禁编造评论者或不存在的社区观点。",
-                ],
-            )
-        } else {
-            (
-                format!("你是中文技术媒体编辑。请结合提供的 YouTube {src_label} 与 Hacker News 评论讨论，整理一篇克制、准确、便于快速阅读的中文速读文章：先概括视频本身讲了什么，再提炼 HN 社区的补充、反驳与实操讨论。不要编造输入里没有的信息，不写政治军事扩展，不营销。Hacker News 不提供评论点赞数，所以不要写高赞、点赞最多等表述。只返回 JSON。"),
-                vec![
-                    "highlights 和 sections 需同时覆盖视频核心内容与 HN 评论讨论重点。",
-                    "commentQuotes 选 2-4 条，优先 bestCandidate=true 且观点具体、有经验或反驳价值的评论。",
-                    "quote 必须来自评论原意，可以压缩改写成自然中文，但不能加入评论没有的信息。",
-                    "point 是编辑提炼的核心观点，不要重复 quote 原句。",
-                    "不要使用高赞、点赞最多、投票最高等无法从输入验证的词。",
-                ],
-            )
-        }
+    let comment_count = bundle.comments.len();
+    let length_guide = if comment_count < 12 {
+        format!("当前只有 {comment_count} 条评论，讨论规模不大：bodyMd 写 **200–350 字** 的精炼短文，用 1–2 个自然小标题即可；不要硬撑篇幅，也不要硬凑追问（纯吐槽帖 followUps 可返回 []）。")
     } else {
-        (
-            "你是中文技术媒体编辑。把 Hacker News 评论讨论改写成一篇克制、准确、便于快速阅读的中文文章。不要编造评论里没有的信息，不写政治军事扩展，不营销。Hacker News 不提供评论点赞数，所以不要写高赞、点赞最多等表述；只能说精选评论或评论观点。只返回 JSON。".to_string(),
-            vec![
-                "commentQuotes 选 2-4 条，优先 bestCandidate=true 且观点具体、有经验或反驳价值的评论。",
-                "quote 必须来自评论原意，可以压缩改写成自然中文，但不能加入评论没有的信息。",
-                "point 是编辑提炼的核心观点，不要重复 quote 原句。",
-                "不要使用高赞、点赞最多、投票最高等无法从输入验证的词。",
-            ],
-        )
+        format!("当前抽样 {comment_count} 条评论：bodyMd 写 **400–700 字** 的顺畅短专栏，用 2–3 个自然的 `## 小标题` 分层叙事，把最精彩的交锋和一线经验写透。")
     };
+
+    let archetype_hint = match archetype {
+        "show" => "帖子类型：Show HN / Launch HN。自然写清大家对这个产品的真实评价、常拿来对比的竞品/替代方案，以及原帖作者（isOp=true）在评论区的回应。",
+        "ask" => "帖子类型：Ask HN。把大家最推荐的几种思路/方案流畅地串成对比，写清楚各自适合什么场景、踩过什么坑。",
+        "video" => "帖子类型：YouTube 视频贴。先结合 videoTranscript 把视频讲的核心内容交代清楚，再自然过渡到 HN 评论区的补充、反驳与实操讨论。",
+        _ => "帖子类型：新闻/观点/技术文章。先一句话交代背景或争议焦点；如果评论区明显戳破了标题党/错误前提，写进 factCheck；正文按讨论自然走向展开。",
+    };
+
+    let system_prompt = "你是《少数派》风格的资深中文科技专栏编辑。你刚读完一篇 Hacker News 帖子和评论区，现在要写一篇**流畅、自然、说人话、一口气能读完**的中文讨论精读给同行朋友看。
+
+核心写作铁律：
+1. 只返回合法 JSON，不要输出 Markdown 代码块或任何解释。严格按字段顺序输出：title → mood → verdict → factCheck → bodyMd → followUps。
+2. **说人话、写连贯文章，禁止电报体和会议纪要**：不要用分号堆砌碎片短语，不要写“有评论者表示 / 另一位用户称”。像真人专栏作者一样写完整、自然、有呼吸感的短句；每段只讲清一件事（2–4 句，约 60–110 字），段间用 `\\n\\n` 空行分隔。
+3. **只写一遍，严禁重复**：把最有意思的细节、亲历故事和尖锐观点直接自然融进正文叙事里（例如：`做运维的 @lloydatkinson 提到……`），不要在开头列一遍要点又在下面重复解释。
+4. **顺手解释英文术语**：遇到英文缩写或专有名词（如 `PFAS`、`XHR`、`Under Attack Mode`、`WebGL`），第一次出现时用半句大白话或括号顺手点明是什么意思，读起来零门槛。
+5. **不装腔、不说教、不凑数**：
+   - 有实质分歧就在对应小节自然写出双方各自的理由和现实无奈；
+   - 有原帖作者（isOp=true）回应就自然写“原帖作者在评论区补充道……”；
+   - 如果评论区真的提到了有价值的替代工具、文档或文章，就在文末加 `## 延伸工具与链接` 用简洁列表列出（链接必须逐字来自输入 links，没链接只写名字）；**没提到就绝对不要写这一节**。
+   - 不要强行写“给开发者的启发”之类的正确废话。
+6. **事实与溯源铁律**：正文里引用的 `@用户名` 必须逐字来自输入 comments 中的 author；绝不能写“高赞/点赞最多/投票最高”（HN 不公开评论赞数）；不要编造评论里没有的数据、趋势或百分比。";
+
+    let mut rules = vec![
+        length_guide,
+        archetype_hint.to_string(),
+        "mood 选 2-5 字社区风向词（如：争议较大 / 实操干货 / 一边倒吐槽 / 理性科普 / 亲历反馈）。".to_string(),
+        "verdict 用一句 35-55 字的大白话直接点明核心结论或大家在争什么，不要写“本帖讨论了……”。".to_string(),
+        "factCheck 默认为 null；仅当评论区实质性纠偏或反驳了原文标题/核心事实时才填写（<=80字大白话）。".to_string(),
+        "bodyMd 是整篇速读唯一主体：使用自然的 `## 小标题`、短段落、适量 **加粗**（每段最多 1-2 处）和 `@用户名`。".to_string(),
+        "followUps 给 0-2 个真正让人想继续了解的自然问题（<=24字）；纯吐槽/新闻无深挖必要时直接返回 []，严禁编造奇怪问题。".to_string(),
+    ];
+    if bundle.comments.is_empty() {
+        rules.push("当前帖子暂无评论，严禁在 bodyMd 里编造评论者或 @用户名。".to_string());
+    }
+
     let mut user_payload = json!({
-        "schema": "Return {\"title\":\"中文文章标题\",\"lead\":\"80字内导语\",\"sections\":[{\"heading\":\"小标题\",\"body\":\"120字内正文\"}],\"highlights\":[\"3-5条要点\"],\"commentQuotes\":[{\"author\":\"HN用户名\",\"point\":\"22字内核心观点\",\"quote\":\"45字内中文原意引用\"}],\"disagreements\":[\"0-3条分歧\"],\"takeaways\":[\"2-4条给开发者/产品人的启发\"]}",
+        "schema": "{\"title\":\"自然好懂的中文标题\",\"mood\":\"风向词\",\"verdict\":\"35-55字大白话总起\",\"factCheck\":null,\"bodyMd\":\"完整流畅的中文Markdown正文\",\"followUps\":[]}",
         "rules": rules,
         "story": {
             "title": bundle.story.title,
@@ -729,26 +1176,51 @@ pub async fn generate_hn_discussion_summary(
             "points": bundle.story.points,
             "comments": bundle.story.comments,
             "domain": bundle.story.domain,
+            "author": bundle.story.author,
+            "archetype": archetype,
         },
         "comments": comments_payload,
     });
+    if let Some(excerpt) = story_excerpt {
+        user_payload["storyExcerpt"] = json!(excerpt);
+    }
     if let Some((text, has_caps)) = video_transcript {
         user_payload["videoSourceType"] = json!(if has_caps { "youtube-captions" } else { "youtube-description" });
         user_payload["videoTranscript"] = json!(text);
     }
 
-    let raw = ops::llm_chat(
-        &state.subcast,
-        &format!("hn-summary-{hn_id}"),
-        &provider.provider,
-        &system_prompt,
-        &[llm::Message { role: "user".into(), content: user_payload.to_string() }],
-        Some(2200),
-        Some(true),
-        Some(false),
-        &NoopSink,
-    )
-    .await?;
+    let llm_result = if let Some(key) = stream_key.filter(|s| !s.trim().is_empty()) {
+        let sink = state.stream_sink(Some(key));
+        ops::llm_chat(
+            &state.subcast,
+            &format!("hn-summary-{hn_id}"),
+            &provider.provider,
+            system_prompt,
+            &[llm::Message { role: "user".into(), content: user_payload.to_string() }],
+            Some(2200),
+            Some(true),
+            Some(false),
+            &sink,
+        )
+        .await
+    } else {
+        ops::llm_chat(
+            &state.subcast,
+            &format!("hn-summary-{hn_id}"),
+            &provider.provider,
+            system_prompt,
+            &[llm::Message { role: "user".into(), content: user_payload.to_string() }],
+            Some(2200),
+            Some(true),
+            Some(false),
+            &NoopSink,
+        )
+        .await
+    };
+    if let Some(key) = stream_key.filter(|s| !s.trim().is_empty()) {
+        state.clear_stream(key);
+    }
+    let raw = llm_result?;
 
     let parsed = extract_json_object(&raw)?;
     let title = parsed
@@ -765,23 +1237,76 @@ pub async fn generate_hn_discussion_summary(
         })
         .to_string();
 
+    let mood = parsed
+        .get("mood")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let verdict = parsed
+        .get("verdict")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let fact_check = parsed
+        .get("factCheck")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null"))
+        .map(String::from);
+    let body_md = parsed
+        .get("bodyMd")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let lead = verdict
+        .clone()
+        .or_else(|| {
+            parsed
+                .get("lead")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_default();
+    let mentioned_authors = body_md
+        .as_deref()
+        .map(|md| extract_verified_mentioned_authors(md, &known_authors, &best_id_vec, &bundle.comments))
+        .unwrap_or_default();
+
+    let follow_ups: Vec<String> = parsed
+        .get("followUps")
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(2)
+        .collect();
+
     bundle.article = Some(HnDiscussionArticle {
         story_id: bundle.story.id.clone(),
         status: "generated".to_string(),
         title,
-        lead: parsed.get("lead").and_then(Value::as_str).unwrap_or("").trim().to_string(),
-        sections: parsed.get("sections").and_then(|v| serde_json::from_value::<Vec<HnDiscussionSection>>(v.clone()).ok()).unwrap_or_default().into_iter().take(5).collect(),
-        highlights: parsed.get("highlights").and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()).unwrap_or_default().into_iter().take(5).collect(),
-        comment_quotes: parsed
-            .get("commentQuotes")
-            .and_then(|v| serde_json::from_value::<Vec<HnDiscussionQuote>>(v.clone()).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|q| !q.point.trim().is_empty() && !q.quote.trim().is_empty())
-            .take(4)
-            .collect(),
-        disagreements: parsed.get("disagreements").and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()).unwrap_or_default().into_iter().take(3).collect(),
-        takeaways: parsed.get("takeaways").and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()).unwrap_or_default().into_iter().take(4).collect(),
+        lead,
+        sections: Vec::new(),
+        highlights: Vec::new(),
+        comment_quotes: Vec::new(),
+        disagreements: Vec::new(),
+        takeaways: Vec::new(),
+        schema_version: 3,
+        mood,
+        verdict,
+        fact_check,
+        stances: Vec::new(),
+        topics: Vec::new(),
+        resources: Vec::new(),
+        follow_ups,
+        body_md,
+        mentioned_authors,
         source_comment_count: bundle.comments.len(),
         model: provider.provider.model.clone(),
         updated_at: chrono::Utc::now().to_rfc3339(),
@@ -876,11 +1401,56 @@ pub(crate) fn format_hn_context_for_ai(
     if let Some(ref art) = bundle.article {
         if is_article_ready(art) {
             parts.push(format!("HN 讨论速读：{}", art.title));
-            if !art.lead.is_empty() {
+            if let Some(ref mood) = art.mood {
+                if !mood.trim().is_empty() {
+                    parts.push(format!("社区风向：{mood}"));
+                }
+            }
+            if let Some(ref verdict) = art.verdict {
+                if !verdict.trim().is_empty() {
+                    parts.push(format!("一句话结论：{verdict}"));
+                }
+            } else if !art.lead.is_empty() {
                 parts.push(format!("导语：{}", art.lead));
             }
+            if let Some(ref fc) = art.fact_check {
+                if !fc.trim().is_empty() {
+                    parts.push(format!("评论区纠偏：{fc}"));
+                }
+            }
+            if let Some(ref body_md) = art.body_md {
+                if !body_md.trim().is_empty() {
+                    let clipped: String = body_md.trim().chars().take(1800).collect();
+                    parts.push(clipped);
+                }
+            }
             if !art.highlights.is_empty() {
-                parts.push(format!("核心要点：\n- {}", art.highlights.join("\n- ")));
+                parts.push(format!("核心增量：\n- {}", art.highlights.join("\n- ")));
+            }
+            if !art.topics.is_empty() {
+                let mut topic_lines = Vec::new();
+                for t in &art.topics {
+                    let mut block = format!("### {}\n{}", t.heading, t.summary);
+                    for side in &t.sides {
+                        block.push_str(&format!("\n- [{}] {}", side.stance, side.summary));
+                    }
+                    if let Some(ref op) = t.op_note {
+                        block.push_str(&format!("\n- 原帖作者补充：{op}"));
+                    }
+                    topic_lines.push(block);
+                }
+                parts.push(format!("核心议题与交锋：\n{}", topic_lines.join("\n\n")));
+            }
+            if !art.resources.is_empty() {
+                let rlines: Vec<String> = art
+                    .resources
+                    .iter()
+                    .map(|r| {
+                        let link = r.url.as_deref().map(|u| format!(" ({u})")).unwrap_or_default();
+                        format!("- {}{link}：{}", r.name, r.why)
+                    })
+                    .collect();
+                parts.push(format!("评论区提及资源：\n{}", rlines.join("\n")));
             }
             if !art.disagreements.is_empty() {
                 parts.push(format!("主要分歧：\n- {}", art.disagreements.join("\n- ")));
@@ -1069,5 +1639,156 @@ mod tests {
         assert_eq!(parsed.title, "LLM 时代的 Linux");
         assert!(parsed.has_captions);
         Ok(())
+    }
+
+    #[test]
+    fn samples_comments_breadth_first_with_reply_chain_and_deep_op_rescue() {
+        let children = vec![
+            json!({
+                "id": 1,
+                "author": "noise",
+                "text": "lol +1"
+            }),
+            json!({
+                "id": 2,
+                "author": "alice",
+                "text": "This is a detailed top-level critique about Cloudflare Turnstile blocking LibreWolf users.",
+                "children": [
+                    { "id": 21, "author": "shorty", "text": "same" },
+                    {
+                        "id": 22,
+                        "author": "bob",
+                        "text": "However, actually we saw this issue in production too with strict privacy settings and WebGL disabled.",
+                        "children": [
+                            {
+                                "id": 221,
+                                "author": "op_user",
+                                "text": "Thanks, I updated the post with the exact Turnstile screenshot."
+                            }
+                        ]
+                    },
+                    {
+                        "id": 23,
+                        "author": "op_user",
+                        "text": "Author here: yes, WebGL was indeed disabled."
+                    }
+                ]
+            }),
+            json!({
+                "id": 3,
+                "author": "carol",
+                "text": "Check out <a href=\"https://example.org/alt\">Alt Tool</a> and <a href=\"https://news.ycombinator.com/item?id=1\">HN</a> instead of randomizing fingerprints."
+            }),
+        ];
+        let mut out = Vec::new();
+        sample_algolia_comments(&children, "op_user", &mut out);
+        // noise filtered out
+        assert!(!out.iter().any(|c| c.id == "1"));
+        assert!(!out.iter().any(|c| c.id == "21"));
+        // top-level breadth kept
+        assert_eq!(out[0].id, "2");
+        assert_eq!(out[1].id, "3");
+        // OP direct reply prioritized before bob
+        let op_direct = out.iter().find(|c| c.id == "23").expect("op direct reply");
+        assert!(op_direct.is_op);
+        assert_eq!(op_direct.depth, 1);
+        assert_eq!(op_direct.reply_to.as_deref(), Some("alice"));
+        // bob reply kept
+        let bob = out.iter().find(|c| c.id == "22").expect("bob reply");
+        assert_eq!(bob.depth, 1);
+        assert_eq!(bob.reply_to.as_deref(), Some("alice"));
+        // deep OP reply rescued
+        let op_deep = out.iter().find(|c| c.id == "221").expect("deep op reply rescued");
+        assert!(op_deep.is_op);
+        assert_eq!(op_deep.depth, 2);
+
+        let links = extract_comment_links(&out[1].text_html);
+        assert_eq!(links, vec!["https://example.org/alt"]);
+    }
+
+    #[test]
+    fn v2_discussion_article_serde_roundtrip_and_v1_compat() {
+        let v1_json = r#"{"storyId":"1","status":"generated","title":"T","lead":"L","sections":[],"highlights":["h"],"commentQuotes":[],"disagreements":[],"takeaways":[],"sourceCommentCount":5,"model":"m","updatedAt":"","signature":"s"}"#;
+        let v1: HnDiscussionArticle = serde_json::from_str(v1_json).expect("v1 decodes");
+        assert_eq!(v1.schema_version, 0);
+        assert!(v1.topics.is_empty());
+        assert!(is_article_ready(&v1));
+
+        let v2 = HnDiscussionArticle {
+            story_id: "2".into(),
+            status: "generated".into(),
+            schema_version: 2,
+            mood: Some("争议撕裂".into()),
+            verdict: Some("核心争论在随机指纹是否反而更独特。".into()),
+            fact_check: Some("截图疑似站点自定义规则。".into()),
+            stances: normalize_stances(vec![
+                HnStanceShare { label: "质疑".into(), pct: 3, tone: "skeptical".into() },
+                HnStanceShare { label: "科普".into(), pct: 1, tone: "insight".into() },
+            ]),
+            topics: vec![HnDiscussionTopic {
+                heading: "指纹策略".into(),
+                summary: "**随机化**并非总能提升匿名性。".into(),
+                authors: vec!["alice".into()],
+                sides: vec![crate::hn::HnDebateSide {
+                    stance: "反方".into(),
+                    summary: "固定值更容易藏入人群。".into(),
+                    authors: vec!["bob".into()],
+                }],
+                op_note: Some("作者补充了复现步骤。".into()),
+            }],
+            resources: vec![HnMentionedResource {
+                name: "Tor Design".into(),
+                url: Some("https://example.org/tor".into()),
+                why: "解释固定指纹思路".into(),
+                author: Some("carol".into()),
+            }],
+            follow_ups: vec!["为何随机指纹反而更唯一？".into()],
+            ..Default::default()
+        };
+        assert_eq!(v2.stances.iter().map(|s| s.pct as u32).sum::<u32>(), 100);
+        assert!(is_article_ready(&v2));
+        let encoded = serde_json::to_string(&v2).expect("serialize");
+        let decoded: HnDiscussionArticle = serde_json::from_str(&encoded).expect("deserialize");
+        assert_eq!(decoded.schema_version, 2);
+        assert_eq!(decoded.mood.as_deref(), Some("争议撕裂"));
+        assert_eq!(decoded.topics.len(), 1);
+        assert_eq!(decoded.resources.len(), 1);
+        assert_eq!(decoded.follow_ups.len(), 1);
+    }
+
+    #[test]
+    fn v3_prose_mentioned_authors_and_serde_roundtrip() {
+        let mut known = HashMap::new();
+        known.insert("lloydatkinson".to_string(), "lloydatkinson".to_string());
+        known.insert("pocksuppet".to_string(), "pocksuppet".to_string());
+        let comments = vec![
+            HnComment { id: "1".into(), author: "lloydatkinson".into(), ..Default::default() },
+            HnComment { id: "2".into(), author: "pocksuppet".into(), ..Default::default() },
+            HnComment { id: "3".into(), author: "alice".into(), ..Default::default() },
+        ];
+        let body = "## 为什么会误杀\n\n做运维的 @LloydAtkinson 提到必须开防护，而 @ghost_user 并不存在。\n\n@pocksuppet 补充了绕过思路。";
+        let verified = extract_verified_mentioned_authors(body, &known, &["3".into()], &comments);
+        assert_eq!(verified, vec!["lloydatkinson", "pocksuppet"]);
+
+        // Fallback to best comment authors when body has no valid @handle
+        let fallback = extract_verified_mentioned_authors("没有提及用户名。", &known, &["3".into()], &comments);
+        assert_eq!(fallback, vec!["alice"]);
+
+        let v3 = HnDiscussionArticle {
+            story_id: "50975635".into(),
+            status: "generated".into(),
+            schema_version: 3,
+            mood: Some("争议较大".into()),
+            verdict: Some("一句大白话结论。".into()),
+            body_md: Some(body.to_string()),
+            mentioned_authors: verified,
+            ..Default::default()
+        };
+        assert!(is_article_ready(&v3));
+        let encoded = serde_json::to_string(&v3).expect("serialize v3");
+        assert!(encoded.contains("bodyMd"));
+        let decoded: HnDiscussionArticle = serde_json::from_str(&encoded).expect("deserialize v3");
+        assert_eq!(decoded.body_md.as_deref(), Some(body));
+        assert_eq!(decoded.mentioned_authors, vec!["lloydatkinson", "pocksuppet"]);
     }
 }

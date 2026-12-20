@@ -4,7 +4,7 @@
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, computed, effect, Image, Picker, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, List, Picker, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -833,6 +833,10 @@ export function DiscoverView() {
     });
   });
 
+  const mediaPickRows = computed(() => chunkRows(filteredMediaPicks(), 4));
+  const qiaomuBrowseRows = computed(() => chunkRows(filteredQiaomuBrowse(), 2));
+  const blogRows = computed(() => chunkRows(blogItems(), 2));
+
   function isMediaSubscribed(feedUrl: string): boolean {
     const k = normUrl(feedUrl);
     return mediaShows().some((s) => normUrl(s.feedUrl) === k);
@@ -1378,7 +1382,7 @@ export function DiscoverView() {
       when={previewTarget()}
       else={
         <View testID="discover-view" class="flex-1 bg-background overflow-hidden">
-          <Scroll class="flex-1" contentClass="px-10 pb-16 items-center">
+          <Scroll smoothWheel class="flex-1" contentClass="px-10 pb-16 items-center">
             {/* Invisible macOS Titlebar Drag Strip */}
             <View desktop={{ windowDrag: true }} class="w-full" style={{ height: 32 }} />
 
@@ -2250,32 +2254,36 @@ export function DiscoverView() {
                       </Text>
                     </View>
 
-                    <View class="flex-col gap-5">
-                      <Each of={chunkRows(filteredMediaPicks(), 4)}>
-                        {(row) => (
-                          <View class="flex-row gap-4">
-                            <Each of={row()}>
-                              {(p) => (
-                                <MediaCoverTile
-                                  title={p().name}
-                                  subtitle={p().subtitle}
-                                  intro={p().description}
-                                  cover={p().cover}
-                                  feedUrl={p().url}
-                                  isVideo={p().isVideo}
-                                  hasDeep={p().hasDeep}
-                                />
-                              )}
+                    <List
+                      viewport="parent"
+                      contentClass="gap-5"
+                      each={mediaPickRows()}
+                      keyExtractor={(row, idx) => row.map((x) => x.id).join("|") || String(idx)}
+                      estimatedItemSize={220}
+                    >
+                      {(row) => (
+                        <View class="flex-row gap-4">
+                          <Each of={row()}>
+                            {(p) => (
+                              <MediaCoverTile
+                                title={p().name}
+                                subtitle={p().subtitle}
+                                intro={p().description}
+                                cover={p().cover}
+                                feedUrl={p().url}
+                                isVideo={p().isVideo}
+                                hasDeep={p().hasDeep}
+                              />
+                            )}
+                          </Each>
+                          <If when={row().length < 4}>
+                            <Each of={Array.from({ length: 4 - row().length }, (_, i) => i)}>
+                              {() => <View class="flex-1" />}
                             </Each>
-                            <If when={row().length < 4}>
-                              <Each of={Array.from({ length: 4 - row().length }, (_, i) => i)}>
-                                {() => <View class="flex-1" />}
-                              </Each>
-                            </If>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
+                          </If>
+                        </View>
+                      )}
+                    </List>
                   </View>
                 </View>
               </If>
@@ -2399,18 +2407,22 @@ export function DiscoverView() {
                     </View>
                   </View>
 
-                  <View class="flex-col gap-2.5">
-                    <Each of={chunkRows(filteredQiaomuBrowse(), 2)}>
-                      {(row) => (
-                        <View class="flex-row gap-3">
-                          <Each of={row()}>{(src) => <QiaomuSourceCard src={src()} />}</Each>
-                          <If when={row().length < 2}>
-                            <View class="flex-1" />
-                          </If>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <List
+                    viewport="parent"
+                    contentClass="gap-2.5"
+                    each={qiaomuBrowseRows()}
+                    keyExtractor={(row, idx) => row.map((x) => x.id).join("|") || String(idx)}
+                    estimatedItemSize={106}
+                  >
+                    {(row) => (
+                      <View class="flex-row gap-3">
+                        <Each of={row()}>{(src) => <QiaomuSourceCard src={src()} />}</Each>
+                        <If when={row().length < 2}>
+                          <View class="flex-1" />
+                        </If>
+                      </View>
+                    )}
+                  </List>
                 </View>
               </If>
 
@@ -2470,18 +2482,22 @@ export function DiscoverView() {
                       </If>
                     }
                   >
-                    <View class="flex-col gap-2.5">
-                      <Each of={chunkRows(blogItems(), 2)}>
-                        {(row) => (
-                          <View class="flex-row gap-3">
-                            <Each of={row()}>{(item) => <RssRowCard item={item()} />}</Each>
-                            <If when={row().length < 2}>
-                              <View class="flex-1" />
-                            </If>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
+                    <List
+                      viewport="parent"
+                      contentClass="gap-2.5"
+                      each={blogRows()}
+                      keyExtractor={(row, idx) => row.map((x) => x.id).join("|") || String(idx)}
+                      estimatedItemSize={94}
+                    >
+                      {(row) => (
+                        <View class="flex-row gap-3">
+                          <Each of={row()}>{(item) => <RssRowCard item={item()} />}</Each>
+                          <If when={row().length < 2}>
+                            <View class="flex-1" />
+                          </If>
+                        </View>
+                      )}
+                    </List>
                   </If>
 
                   <If when={!blogLoading() && !blogFailed() && !blogQuery().trim() && blogItems().length < blogTotal()}>

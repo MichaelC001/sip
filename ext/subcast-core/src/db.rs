@@ -106,12 +106,17 @@ pub fn upsert_show(conn: &Connection, s: &Show) -> Result<()> {
         params![s.id, s.kind, s.title, s.author, s.cover, s.feed_url, s.link, s.description, s.updated_at],
     )?;
     if s.kind != "single" && !s.feed_url.trim().is_empty() {
+        let feed = s.feed_url.trim();
         let now = now_ms();
         conn.execute(
+            "DELETE FROM sync_subs WHERE LOWER(TRIM(feed_url)) = LOWER(?1) AND feed_url != ?1",
+            params![feed],
+        )?;
+        conn.execute(
             "INSERT INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, NULL, ?2)
-             ON CONFLICT(feed_url) DO UPDATE SET deleted_at = NULL, updated_at = excluded.updated_at
+             ON CONFLICT(feed_url) DO UPDATE SET deleted_at = NULL, updated_at = MAX(updated_at, excluded.updated_at)
              WHERE sync_subs.deleted_at IS NOT NULL",
-            params![s.feed_url.trim(), now],
+            params![feed, now],
         )?;
     }
     Ok(())
@@ -399,7 +404,12 @@ pub fn delete_show(conn: &Connection, id: &str, keep_episode_id: Option<&str>) -
     let meta: Option<(String, String)> = tx
         .query_row("SELECT kind, feed_url FROM shows WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    if keep_episode_id.is_some() {
+    let has_surviving_transcript: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=?1 AND id IN (SELECT episode_id FROM transcripts))",
+        [id],
+        |r| r.get(0),
+    )?;
+    if keep_episode_id.is_some() || has_surviving_transcript {
         if let Some(show) = get_show(&tx, id)? {
             set_blob(&tx, id, "show-json", &serde_json::to_string(&show)?)?;
         }
@@ -411,11 +421,16 @@ pub fn delete_show(conn: &Connection, id: &str, keep_episode_id: Option<&str>) -
     )?;
     tx.execute("DELETE FROM shows WHERE id=?1", [id])?;
     if let Some((kind, feed_url)) = meta {
-        if kind != "single" && !feed_url.trim().is_empty() {
+        let feed = feed_url.trim();
+        if kind != "single" && !feed.is_empty() {
             let now = now_ms();
             tx.execute(
+                "DELETE FROM sync_subs WHERE LOWER(TRIM(feed_url)) = LOWER(?1) AND feed_url != ?1",
+                params![feed],
+            )?;
+            tx.execute(
                 "INSERT OR REPLACE INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, ?2, ?2)",
-                params![feed_url.trim(), now],
+                params![feed, now],
             )?;
         }
     }
@@ -1455,5 +1470,87 @@ mod tests {
         // Deleted episode with no redirect
         assert_eq!(live_episode_id(&conn, "missing_id").unwrap(), None);
         assert!(get_episode_resolved(&conn, "missing_id").unwrap().is_none());
+    }
+
+    #[test]
+    fn upsert_show_clears_case_insensitive_tombstone() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        let lower = "https://feeds.simplecast.com/jge3yc0v";
+        let mixed = "https://feeds.simplecast.com/JGE3yC0V";
+        conn.execute(
+            "INSERT INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, ?2, ?2)",
+            params![lower, 1_000_i64],
+        )
+        .unwrap();
+        let show = Show {
+            id: "s-case".into(),
+            kind: "podcast".into(),
+            title: "Mixed Case".into(),
+            feed_url: mixed.into(),
+            updated_at: 2_000,
+            ..Default::default()
+        };
+        upsert_show(&conn, &show).unwrap();
+        let rows = list_sync_subs(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].feed_url, mixed);
+        assert_eq!(rows[0].deleted_at, None);
+    }
+
+    #[test]
+    fn delete_show_preserves_show_json_for_transcribed_episodes() {
+        let mut conn = open(Path::new(":memory:")).unwrap();
+        let show = Show {
+            id: "s-tr".into(),
+            kind: "podcast".into(),
+            title: "Saved Show Title".into(),
+            cover: Some("https://example.com/cover.jpg".into()),
+            feed_url: "https://example.com/TrFeed.xml".into(),
+            ..Default::default()
+        };
+        upsert_show(&conn, &show).unwrap();
+        let eps = ["ep-with-tr", "ep-plain"].map(|id| Episode {
+            id: id.into(),
+            show_id: show.id.clone(),
+            guid: id.into(),
+            title: id.into(),
+            ..Default::default()
+        });
+        upsert_episodes(&mut conn, &eps).unwrap();
+        save_transcript(
+            &conn,
+            &Transcript {
+                episode_id: "ep-with-tr".into(),
+                source: "asr".into(),
+                language: "zh".into(),
+                segments: vec![Segment {
+                    speaker: None,
+                    start: 0.0,
+                    end: 1.0,
+                    text: "hi".into(),
+                    words: None,
+                }],
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sync_subs(feed_url, deleted_at, updated_at) VALUES(?1, ?2, ?2)",
+            params!["https://example.com/trfeed.xml", 100_i64],
+        )
+        .unwrap();
+
+        delete_show(&conn, &show.id, None).unwrap();
+
+        assert!(get_show(&conn, &show.id).unwrap().is_none());
+        assert!(get_episode(&conn, "ep-with-tr").unwrap().is_some());
+        assert!(get_episode(&conn, "ep-plain").unwrap().is_none());
+        let cached = get_blob(&conn, &show.id, "show-json").unwrap().unwrap();
+        let parsed: Show = serde_json::from_str(&cached).unwrap();
+        assert_eq!(parsed.title, "Saved Show Title");
+        assert_eq!(parsed.cover.as_deref(), Some("https://example.com/cover.jpg"));
+        let rows = list_sync_subs(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].feed_url, "https://example.com/TrFeed.xml");
+        assert!(rows[0].deleted_at.is_some());
     }
 }

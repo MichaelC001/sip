@@ -1,5 +1,5 @@
 /**
- * [INPUT]: WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
+ * [INPUT]: WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, List, Scroll, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
  * [OUTPUT]: exports VocabView integrated with subcast-core::vocab & word-atlas (三段式模式切换：闪卡复习 / 拼写练习 / 全部生词图鉴列表、可折叠查词面板、右侧缩略插画与筛选胶囊、点击弹详情学习卡、Anki/CSV 菜单)
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "vocab"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -9,7 +9,7 @@ import { VocabDetailDialog, vocabMasteryLabel } from "./VocabDetailDialog";
 import { VocabSpellingStage } from "./VocabSpellingStage";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { Clipboard, computed, effect, Image, keymap, Scroll, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, keymap, List, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -655,31 +655,19 @@ export function VocabView(props: { embedded?: boolean } = {}) {
         </View>
       </If>
 
-      {/* Main Content: Review Flashcard vs Spelling Trainer vs All Words */}
-      <Scroll class="flex-1" contentClass="px-8 py-8 items-center">
-        <If when={mode() === "spell"}>
-          <VocabSpellingStage
-            queue={spellQueue}
-            focusWordId={spellFocusId}
-            onRate={rateWordById}
-            onClearFocus={() => spellFocusId.set(null)}
-          />
-        </If>
-
-        <If when={mode() === "all"}>
-            <View class="w-full gap-3" style={{ maxWidth: 880 }}>
-              <If
-                when={allWords().length > 0}
-                else={
-                  <SipEmptyState
-                    kind="vocab"
-                    title={vocabLoading() ? "正在加载…" : "生词本为空"}
-                    hint="在文章中选中英文或点击字幕，查词后即可收藏。"
-                  />
-                }
-              >
-                {/* Inline Word Filter + Status Chips */}
-                <View class="flex-row flex-wrap items-center justify-between gap-2.5">
+      {/* Main Content: All Words (Virtualized List) vs Review Flashcard / Spelling Trainer */}
+      <If when={mode() === "all"}>
+        <List
+          class="flex-1"
+          smoothWheel
+          contentClass="px-8 py-8 gap-2"
+          each={allWords().length > 0 ? pagedWords() : []}
+          keyExtractor={(w) => w.id}
+          estimatedItemSize={78}
+          header={
+            <If when={allWords().length > 0}>
+              <View class="w-full items-center pb-1">
+                <View class="w-full flex-row flex-wrap items-center justify-between gap-2.5" style={{ maxWidth: 880 }}>
                   <View class="flex-row flex-wrap items-center gap-2">
                     <View
                       class="flex-row items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1.5"
@@ -749,32 +737,58 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                     {filteredWords().length} / {allWords().length} 词
                   </Text>
                 </View>
-
+              </View>
+            </If>
+          }
+          empty={
+            <View class="w-full items-center">
+              <View class="w-full" style={{ maxWidth: 880 }}>
                 <If
-                  when={filteredWords().length > 0}
+                  when={allWords().length > 0}
                   else={
-                    <View class="rounded-xl border border-border/75 bg-card py-10 items-center">
-                      <Text class="text-[12.5px] text-muted-foreground">没有匹配的生词</Text>
-                    </View>
+                    <SipEmptyState
+                      kind="vocab"
+                      title={vocabLoading() ? "正在加载…" : "生词本为空"}
+                      hint="在文章中选中英文或点击字幕，查词后即可收藏。"
+                    />
                   }
                 >
-                  {/* Grouped Word List Surface (click any row to open full illustrated study card) */}
-                  <View class="rounded-xl border border-border/75 bg-card overflow-hidden">
-                    <Each of={pagedWords()}>
-                      {(w, idx) => {
-                        const brief = () => briefFor(w().word);
-                        const mastery = () => vocabMasteryLabel(w());
-                        return (
+                  <View class="rounded-xl border border-border/75 bg-card py-10 items-center">
+                    <Text class="text-[12.5px] text-muted-foreground">没有匹配的生词</Text>
+                  </View>
+                </If>
+              </View>
+            </View>
+          }
+          footer={
+            <If when={allWords().length > 0 && remainingWords() > 0}>
+              <View class="w-full items-center pt-1 pb-4">
+                <View
+                  onPress={() => wordLimit.update((n) => n + WORDS_PAGE_SIZE)}
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  class="rounded-lg border border-border/75 bg-card px-4 py-1.5 hover:bg-muted/60 active:opacity-75"
+                >
+                  <Text class="text-[12px] text-muted-foreground">
+                    显示更多（还有 {remainingWords()} 词）
+                  </Text>
+                </View>
+              </View>
+            </If>
+          }
+        >
+          {(w) => {
+            const brief = () => briefFor(w().word);
+            const mastery = () => vocabMasteryLabel(w());
+            return (
+              <View class="w-full items-center">
+                <View class="w-full" style={{ maxWidth: 880 }}>
                           <View
                             testID={`vocab-row-${w().id}`}
                             onPress={() => detailWordId.set(w().id)}
                             role="button"
                             style={{ cursor: "pointer" }}
-                            class={
-                              idx() > 0
-                                ? "flex-row items-center justify-between px-5 py-3.5 gap-3.5 border-t border-border/55 hover:bg-muted/35 active:opacity-90"
-                                : "flex-row items-center justify-between px-5 py-3.5 gap-3.5 hover:bg-muted/35 active:opacity-90"
-                            }
+                            class="flex-row items-center justify-between px-5 py-3.5 gap-3.5 rounded-xl border border-border/75 bg-card hover:bg-muted/35 active:opacity-90"
                           >
                             <View class="flex-1 min-w-0 gap-1">
                               <View class="flex-row items-center flex-wrap gap-2">
@@ -859,31 +873,25 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                               </View>
                             </View>
                           </View>
-                        );
-                      }}
-                    </Each>
-                  </View>
+                </View>
+              </View>
+            );
+          }}
+        </List>
+      </If>
 
-                  <If when={remainingWords() > 0}>
-                    <View class="items-center pt-1 pb-4">
-                      <View
-                        onPress={() => wordLimit.update((n) => n + WORDS_PAGE_SIZE)}
-                        role="button"
-                        style={{ cursor: "pointer" }}
-                        class="rounded-lg border border-border/75 bg-card px-4 py-1.5 hover:bg-muted/60 active:opacity-75"
-                      >
-                        <Text class="text-[12px] text-muted-foreground">
-                          显示更多（还有 {remainingWords()} 词）
-                        </Text>
-                      </View>
-                    </View>
-                  </If>
-                </If>
-              </If>
-            </View>
-        </If>
+      <If when={mode() !== "all"}>
+        <Scroll smoothWheel class="flex-1" contentClass="px-8 py-8 items-center">
+          <If when={mode() === "spell"}>
+            <VocabSpellingStage
+              queue={spellQueue}
+              focusWordId={spellFocusId}
+              onRate={rateWordById}
+              onClearFocus={() => spellFocusId.set(null)}
+            />
+          </If>
 
-        <If when={mode() === "review"}>
+          <If when={mode() === "review"}>
           {/* Spaced Repetition Flashcard Stage */}
           <View class="w-full items-center gap-3" style={{ maxWidth: 560 }}>
             <If when={stats().total > 0 && currentCard() !== null}>
@@ -1124,6 +1132,7 @@ export function VocabView(props: { embedded?: boolean } = {}) {
           </View>
         </If>
       </Scroll>
+      </If>
 
       {/* Immersive Word Detail Study Dialog */}
       <VocabDetailDialog

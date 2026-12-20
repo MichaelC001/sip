@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
+pub const INITIAL_EPISODES: usize = 20;
 pub const MAX_EPISODES: usize = 300;
 
 /// Cached mapping from 小宇宙 podcast `pid` -> Apple Podcasts collection id (`None` = searched & not found).
@@ -828,6 +829,10 @@ fn same_episode(a: &Episode, b: &Episode) -> bool {
 }
 
 fn merge_episodes(web: Vec<Episode>, apple: Vec<Episode>) -> Vec<Episode> {
+    merge_episodes_limit(web, apple, MAX_EPISODES)
+}
+
+fn merge_episodes_limit(web: Vec<Episode>, apple: Vec<Episode>, limit: usize) -> Vec<Episode> {
     let mut out = web;
     for a in apple {
         if let Some(existing) = out.iter_mut().find(|w| same_episode(w, &a)) {
@@ -856,7 +861,7 @@ fn merge_episodes(web: Vec<Episode>, apple: Vec<Episode>) -> Vec<Episode> {
         }
     }
     out.sort_by(|a, b| b.published.unwrap_or(0).cmp(&a.published.unwrap_or(0)));
-    out.truncate(MAX_EPISODES);
+    out.truncate(limit);
     out
 }
 
@@ -956,6 +961,10 @@ async fn xiaoyuzhou_web_show(url: &str) -> Result<(Show, Vec<Episode>)> {
 }
 
 pub async fn xiaoyuzhou_show(url: &str) -> Result<(Show, Vec<Episode>)> {
+    xiaoyuzhou_show_limit(url, INITIAL_EPISODES).await
+}
+
+async fn xiaoyuzhou_show_limit(url: &str, limit: usize) -> Result<(Show, Vec<Episode>)> {
     let pid_hint = extract_xyz_pid(url);
     let cached = pid_hint.as_ref().and_then(|p| XYZ_APPLE_ID.lock().ok().and_then(|m| m.get(p).copied()));
     match cached {
@@ -965,19 +974,20 @@ pub async fn xiaoyuzhou_show(url: &str) -> Result<(Show, Vec<Episode>)> {
                 (Ok((show, web_eps)), Ok((rows, _))) => {
                     let episodes = match extract_xyz_pid(&show.feed_url) {
                         Some(pid) if apple_matches_xyz_pid(&pid, &web_eps, &rows) => {
-                            merge_episodes(web_eps, parse_apple_episodes(&show.id, &rows))
+                            merge_episodes_limit(web_eps, parse_apple_episodes(&show.id, &rows), limit)
                         }
-                        _ => merge_episodes(web_eps, Vec::new()),
+                        _ => merge_episodes_limit(web_eps, Vec::new(), limit),
                     };
                     Ok((show, episodes))
                 }
-                (Ok((show, web_eps)), Err(_)) => Ok((show, merge_episodes(web_eps, Vec::new()))),
+                (Ok((show, web_eps)), Err(_)) => Ok((show, merge_episodes_limit(web_eps, Vec::new(), limit))),
                 (Err(err), Ok((rows, _))) => {
                     if let Some(pid) = pid_hint {
                         let feed_url = format!("https://www.xiaoyuzhoufm.com/podcast/{pid}");
                         let show_id = short_hash(&feed_url, 16);
-                        if let Ok((show, eps)) = apple_show_from_results(&show_id, "xiaoyuzhou", feed_url.clone(), Some(feed_url), &rows) {
+                        if let Ok((show, mut eps)) = apple_show_from_results(&show_id, "xiaoyuzhou", feed_url.clone(), Some(feed_url), &rows) {
                             if !eps.is_empty() {
+                                eps.truncate(limit);
                                 return Ok((show, eps));
                             }
                         }
@@ -987,11 +997,17 @@ pub async fn xiaoyuzhou_show(url: &str) -> Result<(Show, Vec<Episode>)> {
                 (Err(err), Err(_)) => Err(err),
             }
         }
-        Some(None) => xiaoyuzhou_web_show(url).await,
+        Some(None) => {
+            let (show, mut eps) = xiaoyuzhou_web_show(url).await?;
+            eps.truncate(limit);
+            Ok((show, eps))
+        }
         None => {
             let (show, web_eps) = xiaoyuzhou_web_show(url).await?;
             let Some(pid) = extract_xyz_pid(&show.feed_url) else {
-                return Ok((show, web_eps));
+                let mut eps = web_eps;
+                eps.truncate(limit);
+                return Ok((show, eps));
             };
             let cached_after = XYZ_APPLE_ID.lock().ok().and_then(|m| m.get(&pid).copied());
             let apple_rows = match cached_after {
@@ -1018,12 +1034,69 @@ pub async fn xiaoyuzhou_show(url: &str) -> Result<(Show, Vec<Episode>)> {
                 },
             };
             let episodes = match apple_rows {
-                Some(rows) => merge_episodes(web_eps, parse_apple_episodes(&show.id, &rows)),
-                None => merge_episodes(web_eps, Vec::new()),
+                Some(rows) => merge_episodes_limit(web_eps, parse_apple_episodes(&show.id, &rows), limit),
+                None => merge_episodes_limit(web_eps, Vec::new(), limit),
             };
             Ok((show, episodes))
         }
     }
+}
+
+/// Fetches the full available history for a Xiaoyuzhou podcast, combining the web page,
+/// Apple Podcasts lookup (up to 200), and the official upstream RSS feed if exposed by Apple.
+pub async fn xiaoyuzhou_all_history(url: &str) -> Result<(Show, Vec<Episode>)> {
+    let (show, web_eps) = xiaoyuzhou_web_show(url).await?;
+    let Some(pid) = extract_xyz_pid(&show.feed_url) else {
+        return Ok((show, web_eps));
+    };
+    let cached = XYZ_APPLE_ID.lock().ok().and_then(|m| m.get(&pid).copied());
+    let apple_rows = match cached {
+        Some(Some(aid)) => fetch_apple_lookup_in(aid, Some("cn"), 200, 8)
+            .await
+            .ok()
+            .map(|(rows, _)| rows)
+            .filter(|rows| apple_matches_xyz_pid(&pid, &web_eps, rows)),
+        Some(None) => None,
+        None => match find_apple_for_xyz(&pid, &show.title, &web_eps).await {
+            Ok(Some((aid, rows))) => {
+                if let Ok(mut map) = XYZ_APPLE_ID.lock() {
+                    map.insert(pid, Some(aid));
+                }
+                Some(rows)
+            }
+            Ok(None) => {
+                if let Ok(mut map) = XYZ_APPLE_ID.lock() {
+                    map.insert(pid, None);
+                }
+                None
+            }
+            Err(_) => None,
+        },
+    };
+    let Some(rows) = apple_rows else {
+        return Ok((show, merge_episodes_limit(web_eps, Vec::new(), usize::MAX)));
+    };
+    let mut combined = parse_apple_episodes(&show.id, &rows);
+    if let Some(rss_url) = rows
+        .first()
+        .and_then(|r| r["feedUrl"].as_str())
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && !is_xyzfm_feed(u))
+    {
+        if let Ok(xml) = fetch_feed_text(rss_url).await {
+            if !is_xyzfm_blocked(&xml) {
+                if let Ok((_, mut rss_eps)) = parse_feed_limit(&xml, rss_url, usize::MAX) {
+                    for ep in &mut rss_eps {
+                        ep.show_id = show.id.clone();
+                        ep.id = short_hash(&format!("{}:{}", show.id, ep.guid), 20);
+                    }
+                    combined = merge_episodes_limit(rss_eps, combined, usize::MAX);
+                }
+            }
+        }
+    }
+    let episodes = merge_episodes_limit(web_eps, combined, usize::MAX);
+    Ok((show, episodes))
 }
 
 async fn apple_podcast_by_id_in(id: i64, country_hint: Option<&str>) -> Result<(Show, Vec<Episode>)> {
@@ -1045,7 +1118,9 @@ async fn apple_podcast_by_id_in(id: i64, country_hint: Option<&str>) -> Result<(
     }
     let feed_url = apple_podcast_url(id, effective_cc);
     let show_id = short_hash(&feed_url, 16);
-    apple_show_from_results(&show_id, "podcast", feed_url.clone(), Some(feed_url), &rows)
+    let (show, mut eps) = apple_show_from_results(&show_id, "podcast", feed_url.clone(), Some(feed_url), &rows)?;
+    eps.truncate(INITIAL_EPISODES);
+    Ok((show, eps))
 }
 
 async fn apple_podcast_by_id(id: i64) -> Result<(Show, Vec<Episode>)> {
@@ -1083,7 +1158,7 @@ async fn get_text_with_ua(url: &str, ua: &str) -> Result<String> {
     Ok(res.text().await?)
 }
 
-async fn fetch_feed_text(feed_url: &str) -> Result<String> {
+pub async fn fetch_feed_text(feed_url: &str) -> Result<String> {
     let first = net::get_text(feed_url).await;
     if first.is_ok() {
         return first;
@@ -1129,7 +1204,7 @@ pub async fn fetch_show(feed_url: &str, kind: &str) -> Result<(Show, Vec<Episode
                 }
                 return Err(anyhow!("小宇宙的 RSS 不对外开放，请粘贴小宇宙 App 里分享的节目链接"));
             }
-            match parse_feed(&xml, feed_url) {
+            match parse_feed_limit(&xml, feed_url, INITIAL_EPISODES) {
                 Ok((show, eps)) if !eps.is_empty() => Ok((show, eps)),
                 Ok((show, eps)) => {
                     if let Some(aid) = lookup_feed_apple(feed_url) {

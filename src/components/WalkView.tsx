@@ -512,7 +512,7 @@ export function WalkView() {
           ))}
         </View>
       </View>
-      <Scroll class="flex-1" contentClass="grow items-center justify-center px-9 py-10">
+      <Scroll smoothWheel class="flex-1" contentClass="grow items-center justify-center px-9 py-10">
         <View class="w-full gap-5" style={{ maxWidth: 600 }}>
           <If when={walk.busy() && !walk.current()}>
             <Text class="text-[14px] text-center text-muted-foreground">正在挑选内容…</Text>

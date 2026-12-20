@@ -125,6 +125,7 @@ import { sipApi } from "../api/client";
 import { SettingsView } from "./SettingsView";
 import { UpdateWhatsNewCard } from "./UpdateWhatsNewCard";
 import { AgentCliUpdateToast } from "./AgentCliUpdateToast";
+import { MediaDownloadDock } from "./MediaDownloadDock";
 import { AgentCliUpdateFailedDialog } from "./AgentCliUpdateFailedDialog";
 import { SubscriptionActionDialog } from "./FeedGroups";
 import { FeedGroupDialog } from "./SettingsFeedsPanel";
@@ -1050,6 +1051,9 @@ export function SipShell(props: PosterOptions = {}) {
       {/* Bottom-right non-modal local CLI Agent updates card & failure dialog */}
       <AgentCliUpdateToast walking={walking} />
       <AgentCliUpdateFailedDialog />
+
+      {/* Bottom-right floating media download progress dock (only mounted during active downloads) */}
+      <MediaDownloadDock walking={walking} magicClipVisible={() => Boolean(magicClip())} />
 
       {/* Theme-Adaptive Floating Toast with Smooth Spring Entrance & Accessible Dark-Mode Contrast */}
       <SipToastLayer

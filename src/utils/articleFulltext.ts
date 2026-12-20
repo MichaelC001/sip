@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { RssArticle } from "../types";
+import { looksLikeBinaryGarbage } from "./socialMeta";
 
 const NON_WEB_ORIGINS = new Set(["social", "x_bookmark", "obsidian"]);
 
@@ -86,9 +87,14 @@ export function shouldAcceptFulltextReplacement(
   fetchedHtml: string | null | undefined,
   force = false
 ): boolean {
+  if (!fetchedHtml || looksLikeBinaryGarbage(fetchedHtml)) return false;
+  if (/<img\b/i.test(fetchedHtml) && (!currentHtml || looksLikeBinaryGarbage(currentHtml))) {
+    return true;
+  }
   const fetchedLen = visibleArticleTextLength(fetchedHtml);
   if (fetchedLen < 20) return false;
   if (force) return true;
+  if (looksLikeBinaryGarbage(currentHtml)) return true;
   const currentLen = visibleArticleTextLength(currentHtml);
   if (currentLen < 20) return true;
   return fetchedLen > currentLen + 15;

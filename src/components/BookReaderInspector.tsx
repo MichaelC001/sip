@@ -932,6 +932,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           {/* Chat Feed */}
           <Scroll
             class="flex-1"
+            smoothWheel
+            scrollEventThrottle={48}
             contentStyle={{ padding: 12, gap: 12 }}
             onScroll={chatScroll.onScroll}
             onScrollDragStart={chatScroll.onScrollDragStart}
@@ -1412,7 +1414,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           </View>
 
           <If when={navSubTab() === "toc"}>
-            <Scroll class="flex-1" contentStyle={{ padding: 8, gap: 2 }}>
+            <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 8, gap: 2 }}>
               <If when={props.toc().length === 0}>
                 <Text class="p-4 text-[12px] text-muted-foreground">本书暂无目录结构</Text>
               </If>
@@ -1433,7 +1435,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               </View>
               <SipButton label="添加" icon={Plus} variant="primary" onPress={() => void handleAddBookmark()} />
             </View>
-            <Scroll class="flex-1" contentStyle={{ padding: 10, gap: 8 }}>
+            <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 10, gap: 8 }}>
               <If when={props.bookmarks().length === 0}>
                 <Text class="p-3 text-[12px] text-muted-foreground">暂无位置书签，可随时记录重要章节位置。</Text>
               </If>
@@ -1492,7 +1494,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 onPress={() => { if (searchQuery().trim()) { searchExecuted.set(true); props.onRunSearch(searchQuery()); } }}
               />
             </View>
-            <Scroll class="flex-1" contentStyle={{ padding: 10, gap: 8 }}>
+            <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 10, gap: 8 }}>
               <If when={props.searchHits().length === 0 && !props.searchBusy()}>
                 <Text class="p-3 text-[12px] text-muted-foreground">
                   {searchExecuted() && searchQuery().trim()
@@ -1570,7 +1572,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           </View>
 
           <If when={notesSubTab() === "vocab"}>
-            <Scroll class="flex-1" contentStyle={{ padding: 12, gap: 8 }}>
+            <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 12, gap: 8 }}>
               <If when={bookVocabWords().length === 0}>
                 <View class="rounded-xl border border-border bg-card p-4 gap-1.5">
                   <Text class="text-[12.5px] font-semibold text-foreground">还没有收藏本书生词</Text>
@@ -1656,7 +1658,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             ))}
           </View>
 
-          <Scroll class="flex-1" contentStyle={{ padding: 12, gap: 10 }}>
+          <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 12, gap: 10 }}>
             <If when={bookHighlights().length === 0}>
               <View class="rounded-xl border border-border bg-card p-4 gap-2">
                 <Text class="text-[12.5px] font-semibold text-foreground">
@@ -1952,7 +1954,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               const slide = () => cardsSlides()[cardIndex()] ?? cardsSlides()[0];
               return (
                 <View class="flex-1 flex-col gap-3">
-                  <Scroll class="flex-1 rounded-2xl border border-[#E6E1D7] dark:border-[#2E2C28] bg-[#FAF8F2] dark:bg-[#1A1917]" contentStyle={{ padding: 18, gap: 10 }}>
+                  <Scroll smoothWheel class="flex-1 rounded-2xl border border-[#E6E1D7] dark:border-[#2E2C28] bg-[#FAF8F2] dark:bg-[#1A1917]" contentStyle={{ padding: 18, gap: 10 }}>
                     <Text class="text-[10.5px] font-semibold text-sip-accent uppercase">
                       {slide().kicker || `《${props.book().title}》`}
                     </Text>
@@ -2082,7 +2084,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 <Ico icon={X} size={14} class="text-muted-foreground" />
               </View>
             </View>
-            <Scroll class="flex-1" contentStyle={{ gap: 8 }}>
+            <Scroll smoothWheel class="flex-1" contentStyle={{ gap: 8 }}>
               <Each of={editPrompts()}>
                 {(item, idx) => (
                   <View class="rounded-xl border border-border p-2.5 gap-1.5">

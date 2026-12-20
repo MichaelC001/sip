@@ -991,6 +991,313 @@ pub fn episode_needs_translation(t: &Transcript) -> bool {
     !t.language.to_ascii_lowercase().starts_with("zh") && !has_cjk(&sample)
 }
 
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ProofreadReport {
+    pub episode_id: String,
+    pub model: String,
+    pub total: usize,
+    pub fixed: usize,
+    pub batches: usize,
+}
+
+fn proofread_system(title: &str, show: &str, background: &str, hotwords: &[String]) -> String {
+    let mut ctx_parts = Vec::new();
+    if !show.trim().is_empty() {
+        ctx_parts.push(format!("节目：{show}"));
+    }
+    if !title.trim().is_empty() {
+        ctx_parts.push(format!("标题：{title}"));
+    }
+    if !background.trim().is_empty() {
+        ctx_parts.push(format!("简介与背景：{background}"));
+    }
+    if !hotwords.is_empty() {
+        let hw: Vec<&str> = hotwords.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).take(60).collect();
+        if !hw.is_empty() {
+            ctx_parts.push(format!("专有名词参考：{}", hw.join("、")));
+        }
+    }
+    let meta_block = if ctx_parts.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n【本集参考信息】\n{}", ctx_parts.join("\n"))
+    };
+    format!(
+        "你是一个极其克制的语音识别字幕校对专家。输入是带 id 的口语逐字稿（可能来自高速本地 ASR，存在同音错字、专有名词误识别或中英文标点混用）。\n\
+        你的任务是仅输出【确实有错】的句子修正：\n\
+        1. 修正同音/近音错别字（例如「强制对击」→「强制对齐」、「模型加在」→「模型加载」、「单线乘」→「单线程」）。\n\
+        2. 依据节目简介与专有名词参考，修正人名、公司名、产品名与英文术语拼写（如 YouWare、明超平、Claude、MCP、Agent）。\n\
+        3. 修正中文句中明显混入的英文逗号/句号（如中文里的 `,` 改为 `，`）。\n\
+        4. 【严格禁止】润色改写、删减语气词、改变口语习惯、合并或拆分句子、凭空补写没说出的内容。\n\
+        5. 没有明显错误的句子【不要返回】。\n\
+        仅返回 JSON：{{\"fixes\":[{{\"id\":<数字>,\"text\":\"<修正后整句>\"}}]}}。若本批全部正确，返回 {{\"fixes\":[]}}。{meta_block}"
+    )
+}
+
+pub fn parse_proofread_fixes(answer: &str, valid_ids: &[usize]) -> HashMap<usize, String> {
+    let mut out = HashMap::new();
+    let want: HashSet<usize> = valid_ids.iter().copied().collect();
+    if let Ok(v) = parse_json_fragment(answer) {
+        let arr = v
+            .get("fixes")
+            .and_then(|x| x.as_array())
+            .or_else(|| v.as_array())
+            .or_else(|| v.get("t").and_then(|x| x.as_array()));
+        if let Some(items) = arr {
+            for item in items {
+                if let (Some(id), Some(text)) = (item["id"].as_u64(), item["text"].as_str()) {
+                    let idx = id as usize;
+                    if want.contains(&idx) && !out.contains_key(&idx) {
+                        out.insert(idx, text.trim().to_string());
+                    }
+                }
+            }
+            return out;
+        }
+    }
+    for (k, v) in salvage(answer, valid_ids) {
+        out.insert(k, v);
+    }
+    out
+}
+
+pub fn should_accept_proofread_fix(original: &str, candidate: &str) -> bool {
+    let orig = original.trim();
+    let cand = candidate.trim();
+    if orig.is_empty() || cand.is_empty() || orig == cand {
+        return false;
+    }
+    let orig_chars = orig.chars().count();
+    let cand_chars = cand.chars().count();
+    if orig_chars >= 6 {
+        return cand_chars * 100 >= orig_chars * 55 && cand_chars * 100 <= orig_chars * 165;
+    }
+    cand_chars <= orig_chars + 6
+}
+
+pub fn sync_proofread_segment(seg: &mut Segment, fixed_text: String) {
+    seg.text = fixed_text;
+    let Some(mut words) = seg.words.take() else {
+        return;
+    };
+    if words.is_empty() {
+        return;
+    }
+    let non_ws: Vec<char> = seg.text.chars().filter(|c| !c.is_whitespace()).collect();
+    if words.iter().all(|w| w.w.chars().count() == 1) && non_ws.len() == words.len() {
+        for (w, ch) in words.iter_mut().zip(non_ws.into_iter()) {
+            w.w = ch.to_string();
+        }
+        seg.words = Some(words);
+        return;
+    }
+    let tokens = crate::vad::tokenize_words_for_timing(&seg.text);
+    if tokens.is_empty() {
+        seg.words = None;
+        return;
+    }
+    let span = (seg.end - seg.start).max(0.05);
+    let n = tokens.len() as f64;
+    let rebuilt: Vec<WordTiming> = tokens
+        .into_iter()
+        .enumerate()
+        .map(|(i, tok)| {
+            let s = seg.start + span * (i as f64 / n);
+            let e = seg.start + span * ((i + 1) as f64 / n);
+            WordTiming::new(s, e.max(s + 0.02), tok)
+        })
+        .collect();
+    seg.words = Some(rebuilt);
+}
+
+/// Diff-based contextual LLM proofreading over an existing transcript using show notes and hotwords.
+/// Preserves segment timestamps (`start`/`end`) and saves via `db::save_transcript` while restoring calibration blobs.
+pub async fn proofread_transcript(
+    ctx: &CoreCtx,
+    episode_id: &str,
+    provider_override: Option<&str>,
+    model_override: Option<&str>,
+    sink: &dyn ProgressSink,
+) -> Result<ProofreadReport> {
+    let ep = db::get_episode_resolved(&ctx.db.lock(), episode_id)?
+        .ok_or_else(|| anyhow!("节目不存在"))?;
+    let ep_id = ep.id.clone();
+    let mut t = db::get_transcript(&ctx.db.lock(), &ep_id)?
+        .ok_or_else(|| anyhow!("还没有字幕"))?;
+    if t.segments.is_empty() {
+        return Err(anyhow!("字幕为空"));
+    }
+    let resolved = settings::resolve_proofread_provider(ctx, provider_override, model_override)?;
+    if !settings::provider_ready(&resolved) {
+        return Err(anyhow!("请先在设置里连接 AI 模型"));
+    }
+    let asr_ctx = ops::build_asr_context(ctx, &ep, &t.language);
+    let system = proofread_system(
+        &ep.title,
+        ep.show_title.as_deref().unwrap_or(""),
+        &asr_ctx.background,
+        &asr_ctx.hotwords,
+    );
+    let shape = BatchShape {
+        lines: 45,
+        chars: 1800,
+        before: 2,
+        after: 2,
+    };
+    let done_flags = vec![None; t.segments.len()];
+    let all_batches = batches(&t.segments, &done_flags, shape);
+    let total_batches = all_batches.len().max(1);
+    let parallel = if resolved.provider.protocol == "cli" { 2 } else { 5 };
+    let slots = tokio::sync::Semaphore::new(parallel);
+    let done_count = std::sync::atomic::AtomicUsize::new(0);
+    let fixed_count = std::sync::atomic::AtomicUsize::new(0);
+
+    sink.emit(ProgressEvent::Info {
+        stage: "proofread".into(),
+        message: format!("AI 语境精校 0/{total_batches}"),
+        progress: Some(0.0),
+    });
+
+    let segments_ref = &t.segments;
+    let resolved_ref = &resolved;
+    let system_ref = &system;
+    let slots_ref = &slots;
+    let done_ref = &done_count;
+    let fixed_ref = &fixed_count;
+
+    let batch_results: Vec<HashMap<usize, String>> = futures_util::future::try_join_all(
+        all_batches.into_iter().map(|b| async move {
+            let _slot = slots_ref.acquire().await.map_err(|_| anyhow!("已取消"))?;
+            let first = b.ids[0];
+            let last = *b.ids.last().unwrap();
+            let ctx_before: String = segments_ref[first.saturating_sub(shape.before)..first]
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let ctx_after: String = segments_ref
+                [(last + 1).min(segments_ref.len())..(last + 1 + shape.after).min(segments_ref.len())]
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let lines: Vec<Value> = b
+                .ids
+                .iter()
+                .map(|&id| json!({ "id": id, "text": segments_ref[id].text }))
+                .collect();
+            let payload = json!({
+                "contextBefore": ctx_before,
+                "lines": lines,
+                "contextAfter": ctx_after,
+            });
+            let mut accepted = HashMap::new();
+            for attempt in 0..2 {
+                match ask_json(ctx, &resolved_ref.provider, system_ref, &payload, sink).await {
+                    Ok(raw) => {
+                        for (id, cand) in parse_proofread_fixes(&raw, &b.ids) {
+                            if let Some(seg) = segments_ref.get(id) {
+                                if should_accept_proofread_fix(&seg.text, &cand) {
+                                    accepted.insert(id, cand);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        if msg.contains("已取消") || msg.contains("已重置") {
+                            return Err(e);
+                        }
+                        if attempt == 1 {
+                            eprintln!("[proofread] skipping batch after retry: {msg}");
+                        }
+                    }
+                }
+            }
+            let fx = fixed_ref.fetch_add(accepted.len(), std::sync::atomic::Ordering::Relaxed)
+                + accepted.len();
+            let dc = done_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            sink.emit(ProgressEvent::Info {
+                stage: "proofread".into(),
+                message: format!("AI 语境精校 {dc}/{total_batches} · 已修正 {fx} 句"),
+                progress: Some((dc as f64 / total_batches as f64).min(1.0)),
+            });
+            Ok::<HashMap<usize, String>, anyhow::Error>(accepted)
+        }),
+    )
+    .await?;
+
+    let mut applied = 0usize;
+    for map in batch_results {
+        for (id, fixed_text) in map {
+            if let Some(seg) = t.segments.get_mut(id) {
+                sync_proofread_segment(seg, fixed_text);
+                applied += 1;
+            }
+        }
+    }
+
+    let model_name = resolved.provider.model.clone();
+    let total = t.segments.len();
+    if applied > 0 {
+        const PRESERVED_KINDS: &[&str] = &[
+            "audio-ref",
+            "tmap",
+            "tmap-video",
+            "sip-offset",
+            "track-picked",
+            "asr-meta",
+        ];
+        let conn = ctx.db.lock();
+        let mut saved_blobs: Vec<(&str, String)> = Vec::new();
+        for &kind in PRESERVED_KINDS {
+            if let Ok(Some(data)) = db::get_blob(&conn, &ep_id, kind) {
+                saved_blobs.push((kind, data));
+            }
+        }
+        db::save_transcript(&conn, &t)?;
+        let mut meta_obj = serde_json::Map::new();
+        for (kind, data) in saved_blobs {
+            if kind == "asr-meta" {
+                if let Ok(Value::Object(existing)) = serde_json::from_str::<Value>(&data) {
+                    meta_obj = existing;
+                }
+            } else {
+                let _ = db::set_blob(&conn, &ep_id, kind, &data);
+            }
+        }
+        meta_obj.insert(
+            "proofread".into(),
+            json!({
+                "model": model_name,
+                "fixed": applied,
+                "total": total,
+            }),
+        );
+        let _ = db::set_blob(&conn, &ep_id, "asr-meta", &Value::Object(meta_obj).to_string());
+    }
+
+    sink.emit(ProgressEvent::Info {
+        stage: "proofread".into(),
+        message: if applied > 0 {
+            format!("AI 语境精校完成 · 修正 {applied} 句")
+        } else {
+            "AI 语境精校完成 · 未发现明显错字".into()
+        },
+        progress: Some(1.0),
+    });
+
+    Ok(ProofreadReport {
+        episode_id: ep_id,
+        model: model_name,
+        total,
+        fixed: applied,
+        batches: total_batches,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1047,5 +1354,39 @@ mod tests {
         let zh = vec![Some("你好世界".repeat(20))];
         let out = transcript_for_model(&segs, Some(&zh), 30);
         assert!(out.starts_with("[01:05] hello world"));
+    }
+
+    #[test]
+    fn proofread_helpers_parse_validate_and_preserve_timings() {
+        let raw = "```json\n{\"fixes\":[{\"id\":1,\"text\":\"强制对齐\"},{\"id\":99,\"text\":\"越界\"}]}\n```";
+        let map = parse_proofread_fixes(raw, &[0, 1, 2]);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get(&1).map(String::as_str), Some("强制对齐"));
+
+        assert!(!should_accept_proofread_fix("强制对齐", "强制对齐"));
+        assert!(!should_accept_proofread_fix("这是一句正常长度的话", "短"));
+        assert!(should_accept_proofread_fix("强制对击", "强制对齐"));
+        assert!(should_accept_proofread_fix("今天测试模型加在速度", "今天测试模型加载速度"));
+
+        let mut seg = Segment {
+            speaker: None,
+            start: 10.0,
+            end: 12.0,
+            text: "强制对击".into(),
+            words: Some(vec![
+                WordTiming::new(10.0, 10.5, "强".into()),
+                WordTiming::new(10.5, 11.0, "制".into()),
+                WordTiming::new(11.0, 11.5, "对".into()),
+                WordTiming::new(11.5, 12.0, "击".into()),
+            ]),
+        };
+        sync_proofread_segment(&mut seg, "强制对齐".into());
+        assert_eq!(seg.start, 10.0);
+        assert_eq!(seg.end, 12.0);
+        assert_eq!(seg.text, "强制对齐");
+        let words = seg.words.unwrap();
+        assert_eq!(words[3].w, "齐");
+        assert_eq!(words[3].s, 11.5);
+        assert_eq!(words[3].e, 12.0);
     }
 }

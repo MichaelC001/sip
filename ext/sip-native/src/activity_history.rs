@@ -358,6 +358,23 @@ pub fn record_backend_task(state: &SipState, task: &TaskStatus) {
             let key = (!ep_id.is_empty()).then(|| format!("media:{ep_id}"));
             (title, key, Some("前往查看".to_string()))
         }
+        "media-download" => {
+            if task.stage == "stopped" {
+                return;
+            }
+            if task.id.starts_with("media-dl:asset:") {
+                ("媒体下载".to_string(), None, None)
+            } else {
+                let ep_id = task.id.strip_prefix("media-dl:").unwrap_or("").trim();
+                let ep_title = lookup_episode_title(state, ep_id);
+                let title = match ep_title {
+                    Some(t) => format!("媒体下载 · {t}"),
+                    None => "媒体下载".to_string(),
+                };
+                let key = (!ep_id.is_empty()).then(|| format!("media:{ep_id}"));
+                (title, key, Some("前往查看".to_string()))
+            }
+        }
         "model" => ("离线模型下载".to_string(), None, None),
         _ => ("后台任务".to_string(), None, None),
     };
@@ -373,6 +390,11 @@ pub fn record_backend_task(state: &SipState, task: &TaskStatus) {
                 task.message.clone()
             }
         });
+    let artifact_path = task
+        .artifact_path
+        .clone()
+        .filter(|s| !s.trim().is_empty());
+    let reveal_label = artifact_path.as_ref().map(|_| "在访达中显示".to_string());
     let rec = ActivityHistoryRecord {
         id: format!("backend:{}", task.id),
         kind: task.kind.clone(),
@@ -381,8 +403,8 @@ pub fn record_backend_task(state: &SipState, task: &TaskStatus) {
         status,
         target_key,
         open_label,
-        artifact_path: None,
-        reveal_label: None,
+        artifact_path,
+        reveal_label,
         updated_at: task.updated_at,
         ..Default::default()
     };

@@ -134,6 +134,22 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             readme(source.replace("sip:version","other"),metadata(fixture(),fixture(),False))
 
+    def test_ensure_site_deps_skips_npm_ci_when_lockfile_matches(self):
+        ensure = sync["ensure_site_deps"]
+        with tempfile.TemporaryDirectory() as temp:
+            site = Path(temp)
+            (site / "package-lock.json").write_bytes(b'{"lockfileVersion":3}')
+            fake_run = Mock(side_effect=lambda *args, **kwargs: (site / "node_modules").mkdir(exist_ok=True))
+            with patch.dict(ensure.__globals__, run=fake_run):
+                self.assertTrue(ensure(site))
+                fake_run.assert_called_once_with("npm", "ci", "--no-audit", "--no-fund", cwd=site)
+                fake_run.reset_mock()
+                self.assertFalse(ensure(site))
+                fake_run.assert_not_called()
+                (site / "package-lock.json").write_bytes(b'{"lockfileVersion":4}')
+                self.assertTrue(ensure(site))
+                fake_run.assert_called_once()
+
 
 class LiveChecks(unittest.TestCase):
     def test_manifest_bytes_and_content_length_required(self):

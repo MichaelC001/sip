@@ -2117,7 +2117,7 @@ fn detect_transcript_language(segments: &[Segment], requested: &str) -> String {
     else { "auto".into() }
 }
 
-fn build_asr_context(ctx: &CoreCtx, ep: &Episode, language: &str) -> asr::AsrContext {
+pub fn build_asr_context(ctx: &CoreCtx, ep: &Episode, language: &str) -> asr::AsrContext {
     let use_notes = {
         let conn = ctx.db.lock();
         db::get_setting(&conn, "app")
@@ -2171,6 +2171,39 @@ fn build_asr_context(ctx: &CoreCtx, ep: &Episode, language: &str) -> asr::AsrCon
     }
 }
 
+async fn decode_16k_fast(
+    ctx: &CoreCtx,
+    audio: &Path,
+    work: &Path,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Vec<f32>> {
+    if !asr::is_wav_16k_mono_pcm(audio) {
+        let large_file = std::fs::metadata(audio).is_ok_and(|m| m.len() >= 15 * 1024 * 1024);
+        if large_file {
+            if let Some(ff) = crate::videoclip::find_ffmpeg(&ctx.data) {
+                let wav = work.join("ffmpeg-16k.wav");
+                match asr::transcode_to_wav_16k(&ff, audio, &wav, cancel).await {
+                    Ok(()) => {
+                        let p = wav.clone();
+                        let read_res = tokio::task::spawn_blocking(move || asr::read_wav_16k(&p)).await;
+                        let _ = tokio::fs::remove_file(&wav).await;
+                        if let Ok(Ok(samples)) = read_res {
+                            return Ok(samples);
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tokio::fs::remove_file(&wav).await;
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    asr::decode_16k_isolated(audio, work, cancel).await
+}
+
 async fn run_asr_pipeline(
     ctx: &CoreCtx,
     ep: &Episode,
@@ -2179,6 +2212,7 @@ async fn run_asr_pipeline(
     model: &str,
     language: &str,
     cloud: Option<&cloud::CloudAsr>,
+    align_override: Option<bool>,
     cancel: &Arc<AtomicBool>,
     sink: &dyn ProgressSink,
 ) -> Result<(Transcript, &'static str, String)> {
@@ -2187,14 +2221,15 @@ async fn run_asr_pipeline(
     if cloud.is_none() && !model_path.is_file() {
         return Err(anyhow!("请先下载识别模型"));
     }
-    emit_asr(sink, &ep.id, "transcribe", 0.0, None, None);
+    emit_asr(sink, &ep.id, "extract", 0.0, Some("正在准备解码音频…"), None);
     // Fetches the aligner in the background for later runs when it is on and missing; this run goes without.
     aligner_ensure(ctx);
-    let asr_ctx = build_asr_context(ctx, ep, language);
+    let mut asr_ctx = build_asr_context(ctx, ep, language);
+    asr_ctx.aligner = aligner_for_override(ctx, align_override);
 
     let out = if let Some(cfg) = cloud {
-        emit_asr(sink, &ep.id, "transcribe", 0.01, Some("正在解码音频"), None);
-        let samples = asr::decode_16k_isolated(audio, work, cancel).await?;
+        emit_asr(sink, &ep.id, "extract", 0.01, Some("正在解码音频…"), None);
+        let samples = decode_16k_fast(ctx, audio, work, cancel).await?;
         let segments = cloud::transcribe_stream(
             cfg,
             samples,
@@ -2211,35 +2246,40 @@ async fn run_asr_pipeline(
         .await?;
         let lang = detect_transcript_language(&segments, language);
         asr::WorkerResult { language: lang, segments }
-    } else if spec.engine == "qwen3" {
+    } else if matches!(spec.engine, "qwen3" | "sensevoice" | "paraformer") {
         let bin = match asr::find_crispasr(&ctx.data) {
             Some(p) => p,
             None => {
-                emit_asr(sink, &ep.id, "download", 0.0, Some("正在准备 Qwen3-ASR 识别程序"), None);
+                emit_asr(sink, &ep.id, "download", 0.0, Some("正在准备本机语音识别程序"), None);
                 asr::install_crispasr(&ctx.data, cancel, |got, total| {
                     emit_asr(
                         sink,
                         &ep.id,
                         "download",
                         total.map(|t| got as f64 / t as f64).unwrap_or(0.0),
-                        Some("正在准备 Qwen3-ASR 识别程序"),
+                        Some("正在准备本机语音识别程序"),
                         None,
                     );
                 })
                 .await?
             }
         };
-        emit_asr(sink, &ep.id, "transcribe", 0.01, Some("正在解码音频"), None);
-        let samples = asr::decode_16k_isolated(audio, work, cancel).await?;
+        emit_asr(sink, &ep.id, "extract", 0.01, Some("正在解码音频…"), None);
+        let samples = decode_16k_fast(ctx, audio, work, cancel).await?;
         // Silero VAD (885 KB, fetched once): slices start where speech does, music and silence are skipped.
-        let asr_ctx = asr::AsrContext { vad_model: asr::ensure_silero(&ctx.data).await, ..asr_ctx.clone() };
-        let segments = asr::run_crispasr_stream(
+        let asr_ctx = asr::AsrContext {
+            vad_model: asr::ensure_silero(&ctx.data).await,
+            aligner: if spec.engine == "qwen3" { asr_ctx.aligner.clone() } else { None },
+            ..asr_ctx.clone()
+        };
+        let segments = asr::run_crispasr_stream_with_backend(
             &bin,
             &model_path,
             &samples,
             work,
             language,
             &asr_ctx,
+            spec.engine,
             cancel.clone(),
             |p| emit_asr(sink, &ep.id, "transcribe", p, None, None),
             |seg| emit_asr(sink, &ep.id, "segment", 0.0, None, Some(seg)),
@@ -2255,6 +2295,7 @@ async fn run_asr_pipeline(
         .await?
     };
 
+    emit_asr(sink, &ep.id, "postprocess", 0.97, Some("正在整理断句与标点…"), None);
     let echo_of = format!("{} {}", asr_ctx.background, asr_ctx.prompt);
     let heard: Vec<Segment> = out.segments.into_iter().filter(|s| !asr_context::is_echo(&s.text, &echo_of)).collect();
     let segments = transcript::resegment(transcript::clean(heard));
@@ -2262,7 +2303,13 @@ async fn run_asr_pipeline(
         return Err(anyhow!("没有识别出文字（可能是纯音乐或静音）"));
     }
     let source_kind = if cloud.is_some() { "cloud" } else { "whisper" };
-    let engine_label = if cloud.is_some() { "cloud" } else if spec.engine == "qwen3" { "qwen3" } else { "whisper" };
+    let engine_label = if cloud.is_some() {
+        "cloud"
+    } else if matches!(spec.engine, "qwen3" | "sensevoice" | "paraformer") {
+        spec.engine
+    } else {
+        "whisper"
+    };
     let model_name = cloud.as_ref().map(|c| c.model.clone()).unwrap_or_else(|| spec.id.to_string());
     let target_id = {
         let conn = ctx.db.lock();
@@ -2274,6 +2321,7 @@ async fn run_asr_pipeline(
         language: out.language,
         segments,
     };
+    emit_asr(sink, &ep.id, "saving", 0.99, Some("正在写入字幕…"), None);
     let conn = ctx.db.lock();
     if db::episode_exists(&conn, &target_id)? {
         db::save_transcript(&conn, &t)?;
@@ -2306,7 +2354,7 @@ async fn decodable_audio(
     if tokio::task::spawn_blocking(move || asr::can_decode(&probe)).await.unwrap_or(false) {
         return Ok(audio.to_path_buf());
     }
-    emit_asr(sink, episode_id, "transcribe", 0.01, Some("正在转换音频格式"), None);
+    emit_asr(sink, episode_id, "extract", 0.01, Some("正在转换音频格式…"), None);
     let ff = crate::videoclip::ensure_ffmpeg(&ctx.data, cancel, |_, _| {}).await?;
     let wav = work.join("asr-audio16k.wav");
     asr::transcode_to_wav_16k(&ff, audio, &wav, cancel).await?;
@@ -2398,6 +2446,21 @@ pub async fn transcribe(
     skip_shared: bool,
     sink: Arc<dyn ProgressSink>,
 ) -> Result<Transcript> {
+    transcribe_with_align(ctx, episode_id, model, language, cloud, wait_share, skip_shared, None, sink).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn transcribe_with_align(
+    ctx: &CoreCtx,
+    episode_id: &str,
+    model: &str,
+    language: &str,
+    cloud: Option<cloud::CloudAsr>,
+    wait_share: bool,
+    skip_shared: bool,
+    align_override: Option<bool>,
+    sink: Arc<dyn ProgressSink>,
+) -> Result<Transcript> {
     let ep = db::get_episode_resolved(&ctx.db.lock(), episode_id)?.ok_or_else(|| anyhow!("节目不存在"))?;
     let episode_id = ep.id.as_str();
     let share_keys = shared::keys(&ep);
@@ -2482,7 +2545,7 @@ pub async fn transcribe(
         // The recogniser reads `asr_in`; `audio` stays the file that plays, for the fingerprint and the cache.
         let asr_in = decodable_audio(ctx, &audio, &work, &cancel, sink.as_ref(), episode_id).await?;
         let (t, engine_label, model_name) =
-            run_asr_pipeline(ctx, &ep, &asr_in, &work, model, language, cloud.as_ref(), &cancel, sink.as_ref()).await?;
+            run_asr_pipeline(ctx, &ep, &asr_in, &work, model, language, cloud.as_ref(), align_override, &cancel, sink.as_ref()).await?;
         if used_podcast_audio {
             let src = audio.clone();
             if let Ok(Ok((secs, fp))) = tokio::task::spawn_blocking(move || align::fingerprint_file(&src)).await {
@@ -2552,6 +2615,19 @@ pub async fn transcribe_local_file(
     cloud: Option<cloud::CloudAsr>,
     sink: &dyn ProgressSink,
 ) -> Result<(Episode, Transcript)> {
+    transcribe_local_file_with_align(ctx, file_path, model, language, cloud, None, sink).await
+}
+
+/// Same as `transcribe_local_file` with an optional per-run forced-aligner override (`Some(false)` = Fast Mode).
+pub async fn transcribe_local_file_with_align(
+    ctx: &CoreCtx,
+    file_path: &Path,
+    model: &str,
+    language: &str,
+    cloud: Option<cloud::CloudAsr>,
+    align_override: Option<bool>,
+    sink: &dyn ProgressSink,
+) -> Result<(Episode, Transcript)> {
     let canonical = std::fs::canonicalize(file_path).with_context(|| format!("找不到本地文件: {}", file_path.display()))?; // i18n-ignore (CLI local file)
     if !canonical.is_file() {
         return Err(anyhow!("找不到本地文件")); // i18n-ignore
@@ -2587,7 +2663,7 @@ pub async fn transcribe_local_file(
     let cancel = ctx.job(&ep_id);
     let work = ctx.data.join("work").join(format!("{ep_id}-{}", uuid::Uuid::new_v4().simple()));
     let _ = tokio::fs::create_dir_all(&work).await;
-    let res = run_asr_pipeline(ctx, &ep, &canonical, &work, model, language, cloud.as_ref(), &cancel, sink).await;
+    let res = run_asr_pipeline(ctx, &ep, &canonical, &work, model, language, cloud.as_ref(), align_override, &cancel, sink).await;
     let _ = tokio::fs::remove_dir_all(&work).await;
     ctx.done_with(&ep_id, &cancel);
     match res {
@@ -2875,7 +2951,8 @@ pub async fn download_model(ctx: &CoreCtx, id: &str, mirror_first: bool, sink: &
 fn aligner_wanted(ctx: &CoreCtx) -> (bool, bool, bool) {
     let s = get_settings(ctx).unwrap_or(Value::Null);
     let enabled = s["asrAlign"].as_bool().unwrap_or(true);
-    let has_qwen3 = asr::resolve(&ctx.data, "qwen3-asr").is_some_and(|r| r.path.is_file());
+    let has_qwen3 = asr::resolve(&ctx.data, "qwen3-asr").is_some_and(|r| r.path.is_file())
+        || asr::resolve(&ctx.data, "qwen3-asr-q4").is_some_and(|r| r.path.is_file());
     let needed = has_qwen3 || s["asrEngine"].as_str() == Some("deepseek");
     let mirror_first = s["mirrorFirst"].as_bool().unwrap_or(true);
     (enabled, needed, mirror_first)
@@ -2887,6 +2964,19 @@ pub fn aligner_for(ctx: &CoreCtx) -> Option<wordalign::Aligner> {
         return None;
     }
     Some(wordalign::Aligner { model: wordalign::installed(&ctx.data)?, bin: asr::find_crispasr(&ctx.data)?, work: ctx.data.join("work") })
+}
+
+/// Resolves the aligner honoring a per-run override (`Some(false)` = Fast Mode, `Some(true)` = Accurate Mode).
+pub fn aligner_for_override(ctx: &CoreCtx, align_override: Option<bool>) -> Option<wordalign::Aligner> {
+    match align_override {
+        Some(false) => None,
+        Some(true) => Some(wordalign::Aligner {
+            model: wordalign::installed(&ctx.data)?,
+            bin: asr::find_crispasr(&ctx.data)?,
+            work: ctx.data.join("work"),
+        }),
+        None => aligner_for(ctx),
+    }
 }
 
 pub fn aligner_status(ctx: &CoreCtx) -> wordalign::Status {

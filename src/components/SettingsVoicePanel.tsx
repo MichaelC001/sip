@@ -22,7 +22,7 @@ import {
   ttsPreviewTextForVoice,
   type TtsVoiceOption,
 } from "../utils/ttsCatalog";
-import { Check, Cloud, Cpu, Download, ExternalLink, Ico, Mic, Square, Volume2 } from "./Icons";
+import { Check, Cloud, Cpu, Download, ExternalLink, Ico, Mic, PenLine, Square, Volume2 } from "./Icons";
 import { SettingsSecretField, SettingsSegmentedTabs } from "./SettingsPrimitives";
 import { SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
@@ -95,6 +95,70 @@ export function SettingsAsrSection() {
       notify(`云端语音识别服务（${activeAsrPreset()?.name ?? id}）配置已保存`);
     } catch (e) {
       notify(`保存失败：${String(e)}`, "error");
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  const asrAlignEnabled = computed(() => sub().asrAlign !== false);
+  const asrProofreadEnabled = computed(() => sub().asrProofread === true);
+  const proofreadProviderId = computed(() => {
+    const val = sub().proofreadProvider;
+    return typeof val === "string" ? val.trim() : "";
+  });
+  const readyLlmProviders = computed(() =>
+    (unifiedSettings()?.providers ?? []).filter((p) => !p.needsKey || p.hasKey)
+  );
+
+  async function saveAsrProofread(enabled: boolean) {
+    const u = unifiedSettings();
+    if (!u || saving()) return;
+    saving.set(true);
+    try {
+      const saved = await sipApi.saveSettings({
+        subcast: { ...u.subcast, asrProofread: enabled },
+      });
+      unifiedSettings.set(saved);
+      notify(enabled ? "已开启识别后 AI 语境精校" : "已关闭识别后 AI 语境精校");
+    } catch (e) {
+      notify("保存失败：" + String(e), "error");
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  async function saveProofreadProvider(providerId: string) {
+    const u = unifiedSettings();
+    if (!u || saving()) return;
+    saving.set(true);
+    try {
+      const saved = await sipApi.saveSettings({
+        subcast: { ...u.subcast, proofreadProvider: providerId, proofreadModel: "" },
+      });
+      unifiedSettings.set(saved);
+      const label = providerId
+        ? unifiedSettings()?.providers?.find((p) => p.id === providerId)?.name || providerId
+        : "跟随默认 AI";
+      notify(`语境精校模型已设为：${label}`);
+    } catch (e) {
+      notify("保存失败：" + String(e), "error");
+    } finally {
+      saving.set(false);
+    }
+  }
+
+  async function saveAsrAlign(enableAlign: boolean) {
+    const u = unifiedSettings();
+    if (!u || saving()) return;
+    saving.set(true);
+    try {
+      const saved = await sipApi.saveSettings({
+        subcast: { ...u.subcast, asrAlign: enableAlign },
+      });
+      unifiedSettings.set(saved);
+      notify(enableAlign ? "已切换到精准模式（逐词时间轴）" : "已切换到快速模式（跳过逐词对齐，保留句级时间轴）");
+    } catch (e) {
+      notify("保存失败：" + String(e), "error");
     } finally {
       saving.set(false);
     }
@@ -331,6 +395,90 @@ export function SettingsAsrSection() {
               );
             }}
           </Each>
+          <View class="flex-row items-center justify-between gap-3 pt-3.5 mt-1 border-t border-border/60">
+            <View class="flex-1 min-w-0 gap-0.5">
+              <Text class="text-[13px] font-semibold text-foreground">识别模式（时间轴精度）</Text>
+              <Text class="text-[12px] text-muted-foreground">
+                {() => asrAlignEnabled()
+                  ? "精准模式：启用逐词时间轴对齐，适合跟读与逐词高亮"
+                  : "快速模式：跳过词级对齐（保留句级时间轴），提速约 15–20%，不降文字准确率"}
+              </Text>
+            </View>
+            <View class="flex-row items-center gap-1 shrink-0">
+              <SipButton
+                size="xs"
+                testID="settings-asr-mode-accurate"
+                label="精准模式"
+                variant={() => (asrAlignEnabled() ? "primary" : "ghost")}
+                disabled={saving}
+                onPress={() => void saveAsrAlign(true)}
+              />
+              <SipButton
+                size="xs"
+                testID="settings-asr-mode-fast"
+                label="快速模式"
+                variant={() => (!asrAlignEnabled() ? "primary" : "ghost")}
+                disabled={saving}
+                onPress={() => void saveAsrAlign(false)}
+              />
+            </View>
+          </View>
+        </View>
+
+        <View class="rounded-2xl border border-border bg-card p-5 gap-3 mt-4">
+          <View class="flex-row items-center justify-between gap-3">
+            <View class="flex-row items-center gap-2 min-w-0">
+              <Ico icon={PenLine} size={14} class={SIP_ACCENT.icon} />
+              <Text class="text-[14px] font-semibold text-foreground">识别后 AI 语境精校</Text>
+              <Text class="text-[10.5px] font-medium text-sip-accent bg-sip-dot/10 px-2 py-0.5 rounded-full">
+                推荐搭配 Cohere
+              </Text>
+            </View>
+            <View class="flex-row items-center gap-1 shrink-0">
+              <SipButton
+                size="xs"
+                testID="settings-asr-proofread-off"
+                label="关闭"
+                variant={() => (!asrProofreadEnabled() ? "primary" : "ghost")}
+                disabled={saving}
+                onPress={() => void saveAsrProofread(false)}
+              />
+              <SipButton
+                size="xs"
+                testID="settings-asr-proofread-on"
+                label="开启"
+                variant={() => (asrProofreadEnabled() ? "primary" : "ghost")}
+                disabled={saving}
+                onPress={() => void saveAsrProofread(true)}
+              />
+            </View>
+          </View>
+          <Text class="text-[12px] text-muted-foreground">
+            本机极速初转后，自动用快速 AI 结合节目简介与热词修正同音错字和专有名词（2 小时全程约 2 分钟，保留原时间轴）。
+          </Text>
+          <View class="gap-1.5 pt-2 border-t border-border/60">
+            <Text class="text-[11.5px] font-medium text-muted-foreground">精校模型</Text>
+            <View class="flex-row flex-wrap gap-1.5">
+              <SipButton
+                size="xs"
+                label="跟随默认 AI"
+                variant={() => (proofreadProviderId() === "" ? "primary" : "secondary")}
+                disabled={saving}
+                onPress={() => void saveProofreadProvider("")}
+              />
+              <Each of={readyLlmProviders()}>
+                {(p) => (
+                  <SipButton
+                    size="xs"
+                    label={p().name}
+                    variant={() => (proofreadProviderId() === p().id ? "primary" : "secondary")}
+                    disabled={saving}
+                    onPress={() => void saveProofreadProvider(p().id)}
+                  />
+                )}
+              </Each>
+            </View>
+          </View>
         </View>
       </If>
     </View>

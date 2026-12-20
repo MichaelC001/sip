@@ -184,9 +184,9 @@ pub fn catalog(state: &SipState) -> Vec<asr::ModelInfo> {
                 installed: path.is_some(),
                 from: shared.then(|| "Zap".into()),
                 note: if shared {
-                    "复用 Zap 模型 · 14 种语言 · 逐词时间轴"
+                    "复用 Zap 模型 · 极速 14–100× · 14 种语言 · 逐词时间轴"
                 } else {
-                    "14 种语言 · 逐词时间轴 · 本机识别"
+                    "极速本机识别 · 14 种语言 · 逐词时间轴"
                 }
                 .into(),
             },
@@ -291,14 +291,18 @@ async fn download_to(dest: &Path, sink: &dyn ProgressSink, checking: impl Fn()) 
     Ok(())
 }
 
-fn progress(sink: &dyn ProgressSink, id: &str, p: f64, message: &str) {
+fn progress_stage(sink: &dyn ProgressSink, id: &str, stage: &str, p: f64, message: &str) {
     sink.emit(ProgressEvent::Asr {
         episode_id: id.into(),
-        stage: "transcribe".into(),
+        stage: stage.into(),
         progress: p,
         message: Some(message.into()),
         segment: None,
     });
+}
+
+fn progress(sink: &dyn ProgressSink, id: &str, p: f64, message: &str) {
+    progress_stage(sink, id, "transcribe", p, message);
 }
 
 async fn audio(
@@ -315,7 +319,7 @@ async fn audio(
     if let Some(vid) = ep.video_id.as_deref() {
         if crate::ted::strip_ted_video_id(vid).is_some() {
             let out = work.join("audio.m4a");
-            progress(sink, id, 0.2, "正在获取 TED 演讲音频…");
+            progress_stage(sink, id, "download", 0.2, "正在获取 TED 演讲音频…");
             crate::ted::download_audio_for_asr(vid, &out).await?;
             return Ok(out);
         }
@@ -324,7 +328,7 @@ async fn audio(
         }
         let out = work.join("audio.m4a");
         if subcast_core::fastclip::download_youtube_audio(vid, &out, &cancel, |p| {
-            progress(sink, id, p, "正在获取视频音频…")
+            progress_stage(sink, id, "download", p, "正在获取视频音频…")
         })
         .await
         .is_ok()
@@ -353,10 +357,156 @@ async fn audio(
     let out = work.join(format!("episode.{}", offline::audio_ext(url)));
     asr::download(url, &out, &cancel, |n, total| {
         let p = total.map_or(0., |size| n as f64 / size.max(1) as f64);
-        progress(sink, id, p, "正在获取节目音频…");
+        progress_stage(sink, id, "download", p, "正在获取节目音频…");
     })
     .await?;
     Ok(out)
+}
+
+async fn run_cohere_worker(
+    audio: &Path,
+    model: &Path,
+    lang: &str,
+    marker: &Path,
+    ctx_file: Option<&Path>,
+    cancel: Arc<AtomicBool>,
+    mut on_event: impl FnMut(asr::WorkerEvent),
+) -> Result<asr::WorkerResult> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let me = std::env::current_exe()?;
+    let mut cmd = tokio::process::Command::new(me);
+    cmd.arg("--asr-worker")
+        .arg(audio)
+        .arg(model)
+        .arg(lang)
+        .arg(marker)
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(cf) = ctx_file {
+        cmd.env("SIP_COHERE_CTX_FILE", cf);
+    }
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd.spawn()?;
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let stderr = child.stderr.take().unwrap();
+    let errtail = tokio::spawn(async move {
+        let mut tail = Vec::new();
+        let mut l = BufReader::new(stderr).lines();
+        while let Ok(Some(x)) = l.next_line().await {
+            tail.push(x);
+            if tail.len() > 8 {
+                tail.remove(0);
+            }
+        }
+        tail.join("\n")
+    });
+    let mut segments = Vec::new();
+    let mut final_segments = Vec::new();
+    let mut language_out = lang.to_string();
+    let mut error: Option<String> = None;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill().await;
+            return Err(anyhow::anyhow!("已取消"));
+        }
+        tokio::select! {
+            line = lines.next_line() => {
+                let Some(line) = line? else { break };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                match v["type"].as_str() {
+                    Some("progress") => on_event(asr::WorkerEvent::Progress(v["p"].as_f64().unwrap_or(0.0))),
+                    Some("segment") => {
+                        let s = subcast_core::model::Segment {
+                            speaker: None,
+                            start: v["start"].as_f64().unwrap_or(0.0),
+                            end: v["end"].as_f64().unwrap_or(0.0),
+                            text: v["text"].as_str().unwrap_or("").trim().to_string(),
+                            words: None,
+                        };
+                        if !s.text.is_empty() {
+                            on_event(asr::WorkerEvent::Segment(s.clone()));
+                            segments.push(s);
+                        }
+                    }
+                    Some("final_segment") => {
+                        let words: Option<Vec<subcast_core::model::WordTiming>> =
+                            serde_json::from_value(v["words"].clone())
+                                .ok()
+                                .filter(|w: &Vec<subcast_core::model::WordTiming>| !w.is_empty());
+                        let s = subcast_core::model::Segment {
+                            speaker: None,
+                            start: v["start"].as_f64().unwrap_or(0.0),
+                            end: v["end"].as_f64().unwrap_or(0.0),
+                            text: v["text"].as_str().unwrap_or("").trim().to_string(),
+                            words,
+                        };
+                        if !s.text.is_empty() {
+                            final_segments.push(s);
+                        }
+                    }
+                    Some("language") => language_out = v["language"].as_str().unwrap_or(lang).to_string(),
+                    Some("error") => error = v["message"].as_str().map(String::from),
+                    _ => {}
+                }
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = child.kill().await;
+                    return Err(anyhow::anyhow!("已取消"));
+                }
+            }
+        }
+    }
+    let status = child.wait().await?;
+    let tail = errtail.await.unwrap_or_default();
+    if let Some(e) = error {
+        return Err(anyhow::anyhow!(e));
+    }
+    if !status.success() {
+        return Err(anyhow::anyhow!(
+            "转写进程异常退出：{}",
+            tail.lines().last().unwrap_or("")
+        ));
+    }
+    Ok(asr::WorkerResult {
+        language: language_out,
+        segments: if !final_segments.is_empty() {
+            final_segments
+        } else {
+            segments
+        },
+    })
+}
+
+fn shift_segment(mut seg: subcast_core::model::Segment, offset_sec: f64) -> subcast_core::model::Segment {
+    seg.start += offset_sec;
+    seg.end += offset_sec;
+    if let Some(ref mut words) = seg.words {
+        for w in words.iter_mut() {
+            w.s += offset_sec;
+            w.e += offset_sec;
+        }
+    }
+    seg
+}
+
+fn pick_midpoint_split(samples: &[f32]) -> Option<usize> {
+    let min_parallel_samples = 20 * 60 * 16_000;
+    if samples.len() < min_parallel_samples {
+        return None;
+    }
+    let mid = samples.len() / 2;
+    let chunks = subcast_core::vad::split_audio_chunks(samples, 16_000, 24., 30.);
+    let best = chunks
+        .into_iter()
+        .map(|(_, _, _, ei)| ei)
+        .filter(|&ei| ei > samples.len() / 5 && ei < samples.len() * 4 / 5)
+        .min_by_key(|&ei| ei.abs_diff(mid));
+    best.or(Some(mid))
 }
 
 async fn recognize(
@@ -388,30 +538,145 @@ async fn recognize(
                 src = cached.path.into();
             }
         }
-        progress(sink, id, 0., "正在准备 Cohere…");
+        progress_stage(sink, id, "extract", 0., "正在准备 Cohere…");
         ensure_runtime(state, sink).await?;
-        if !asr::can_decode(&src) {
-            let ff = subcast_core::videoclip::ensure_ffmpeg(&ctx.data, &cancel, |_, _| {}).await?;
+        let asr_ctx = ops::build_asr_context(ctx, ep, lang);
+        let ctx_path = work.path().join("cohere-ctx.json");
+        let ctx_file = if !asr_ctx.prompt.is_empty() || !asr_ctx.hotwords.is_empty() {
+            let payload = serde_json::json!({
+                "prompt": asr_ctx.prompt,
+                "hotwords": asr_ctx.hotwords,
+            });
+            if tokio::fs::write(&ctx_path, payload.to_string()).await.is_ok() {
+                Some(ctx_path)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if !asr::is_wav_16k_mono_pcm(&src) {
+            let can_dec = asr::can_decode(&src);
+            let large_file = std::fs::metadata(&src).is_ok_and(|m| m.len() >= 15 * 1024 * 1024);
             let wav = work.path().join("decoded.wav");
-            asr::transcode_to_wav_16k(&ff, &src, &wav, &cancel).await?;
-            src = wav;
+            if !can_dec {
+                let ff = subcast_core::videoclip::ensure_ffmpeg(&ctx.data, &cancel, |_, _| {}).await?;
+                asr::transcode_to_wav_16k(&ff, &src, &wav, &cancel).await?;
+                src = wav;
+            } else if large_file {
+                if let Some(ff) = subcast_core::videoclip::find_ffmpeg(&ctx.data) {
+                    if asr::transcode_to_wav_16k(&ff, &src, &wav, &cancel).await.is_ok() {
+                        src = wav;
+                    } else if cancel.load(Ordering::Relaxed) {
+                        anyhow::bail!("已停止识别");
+                    }
+                }
+            }
         }
+
         let marker = work.path().join("pause");
         progress(sink, id, 0., "Cohere 正在识别…");
         crate::transcription::attach(id, &marker);
-        let result = asr::run_worker(
-            &src,
-            &model,
-            lang,
-            marker.to_str().context("无法创建暂停标记")?,
-            cancel.clone(),
-            |event| {
-                if let asr::WorkerEvent::Progress(p) = event {
-                    progress(sink, id, p, "Cohere 正在识别…");
+
+        let parallel_split = if asr::cohere_parallelism() >= 2 && asr::is_wav_16k_mono_pcm(&src) {
+            let wav_p = src.clone();
+            match tokio::task::spawn_blocking(move || asr::read_wav_16k(&wav_p)).await {
+                Ok(Ok(samples)) => pick_midpoint_split(&samples).map(|idx| (samples, idx)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let result = if let Some((samples, split_idx)) = parallel_split {
+            let total_len = samples.len().max(1) as f64;
+            let w0 = split_idx as f64 / total_len;
+            let w1 = 1.0 - w0;
+            let split_sec = split_idx as f64 / 16_000.0;
+            let part0_wav = work.path().join("cohere-part-0.wav");
+            let part1_wav = work.path().join("cohere-part-1.wav");
+            let (p0w, p1w) = (part0_wav.clone(), part1_wav.clone());
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                asr::write_wav(&p0w, &samples[..split_idx])?;
+                asr::write_wav(&p1w, &samples[split_idx..])?;
+                Ok(())
+            })
+            .await??;
+            let prog_state = parking_lot::Mutex::new((0.0f64, 0.0f64, 0.0f64));
+            let update_prog = |part: usize, p: f64| {
+                let clamped = p.clamp(0.0, 1.0);
+                let mut st = prog_state.lock();
+                if part == 0 {
+                    st.0 = st.0.max(clamped);
+                } else {
+                    st.1 = st.1.max(clamped);
                 }
-            },
-        )
-        .await?;
+                let combined = st.0 * w0 + st.1 * w1;
+                if combined > st.2 {
+                    st.2 = combined;
+                    let emit_val = combined.min(1.0);
+                    drop(st);
+                    progress(sink, id, emit_val, "Cohere 正在并行识别…");
+                }
+            };
+            let f0 = run_cohere_worker(
+                &part0_wav,
+                &model,
+                lang,
+                &marker,
+                ctx_file.as_deref(),
+                cancel.clone(),
+                |ev| {
+                    if let asr::WorkerEvent::Progress(p) = ev {
+                        update_prog(0, p);
+                    }
+                },
+            );
+            let f1 = run_cohere_worker(
+                &part1_wav,
+                &model,
+                lang,
+                &marker,
+                ctx_file.as_deref(),
+                cancel.clone(),
+                |ev| {
+                    if let asr::WorkerEvent::Progress(p) = ev {
+                        update_prog(1, p);
+                    }
+                },
+            );
+            let joined = tokio::try_join!(f0, f1);
+            let _ = tokio::fs::remove_file(&part0_wav).await;
+            let _ = tokio::fs::remove_file(&part1_wav).await;
+            let (r0, r1) = joined?;
+            let mut merged = r0.segments;
+            merged.extend(r1.segments.into_iter().map(|s| shift_segment(s, split_sec)));
+            let detected_lang = if r0.language.is_empty() {
+                r1.language
+            } else {
+                r0.language
+            };
+            asr::WorkerResult {
+                language: detected_lang,
+                segments: merged,
+            }
+        } else {
+            run_cohere_worker(
+                &src,
+                &model,
+                lang,
+                &marker,
+                ctx_file.as_deref(),
+                cancel.clone(),
+                |event| {
+                    if let asr::WorkerEvent::Progress(p) = event {
+                        progress(sink, id, p, "Cohere 正在识别…");
+                    }
+                },
+            )
+            .await?
+        };
         let segments = transcript::clean(result.segments);
         ensure!(!segments.is_empty(), "没有识别出语音");
         ensure!(!cancel.load(Ordering::Relaxed), "已停止识别");

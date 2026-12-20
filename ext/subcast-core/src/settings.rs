@@ -143,6 +143,9 @@ pub fn defaults_json() -> Value {
         ("guideProvider", "".into()),
         ("chaptersProvider", "".into()),
         ("translateProvider", "".into()),
+        ("proofreadProvider", "".into()),
+        ("proofreadModel", "".into()),
+        ("asrProofread", false.into()),
         ("imageProvider", "".into()),
         ("imageModel", "".into()),
         ("imageSize", "1:1".into()),
@@ -511,7 +514,7 @@ fn pick_compatible_model<'a>(
 fn is_lightweight_auxiliary_task(task_provider_key: &str) -> bool {
     matches!(
         task_provider_key,
-        "translateProvider" | "bilingualProvider" | "titleProvider" | "chaptersProvider"
+        "translateProvider" | "bilingualProvider" | "titleProvider" | "chaptersProvider" | "proofreadProvider"
     )
 }
 
@@ -678,6 +681,12 @@ pub fn resolve_chapters_provider(ctx: &CoreCtx, id_override: Option<&str>, model
 pub fn resolve_translate_provider(ctx: &CoreCtx, id_override: Option<&str>, model_override: Option<&str>) -> Option<ResolvedProvider> {
     let s = load_effective(ctx).ok()?;
     resolve_task_provider(&s, "translateProvider", "translateModel", id_override, model_override)
+}
+
+pub fn resolve_proofread_provider(ctx: &CoreCtx, id_override: Option<&str>, model_override: Option<&str>) -> Result<ResolvedProvider> {
+    let s = load_effective(ctx)?;
+    resolve_task_provider(&s, "proofreadProvider", "proofreadModel", id_override, model_override)
+        .ok_or_else(|| anyhow!("请先在设置里连接 AI 模型"))
 }
 
 pub fn resolve_cloud_asr(ctx: &CoreCtx, engine_id: Option<&str>, model_override: Option<&str>) -> Result<Option<cloud::CloudAsr>> {

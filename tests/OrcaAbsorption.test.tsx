@@ -11,7 +11,8 @@ import {
   shouldShowButtonSpinner,
   SIP_BUTTON_DEFER_SPINNER_MS,
 } from "../src/components/SipButton";
-import { resolveTranscribeStepIndex } from "../src/components/TranscriptionControls";
+import { formatTranscribeEta, resolveTranscribeStepIndex } from "../src/components/TranscriptionControls";
+import { recognition, supportsFastAlignToggle } from "../src/store/transcription";
 import { formatPlatformShortcut } from "../src/components/SipTooltip";
 import {
   dismissCompletedActivities,
@@ -146,7 +147,67 @@ test("后台任务中心依据 targetKey 与 artifactPath 自动重建跳转与�
 
 test("TranscriptionCraftStage 4 步流水线阶段映射准确", () => {
   expect(resolveTranscribeStepIndex("download", 0.02)).toBe(0);
+  expect(resolveTranscribeStepIndex("extract", 0.08)).toBe(0);
+  expect(resolveTranscribeStepIndex("transcribe", 0.04)).toBe(1);
+  expect(resolveTranscribeStepIndex("transcribe", 0.90)).toBe(1);
   expect(resolveTranscribeStepIndex("cohere", 0.32)).toBe(1);
   expect(resolveTranscribeStepIndex("aligning", 0.9)).toBe(2);
+  expect(resolveTranscribeStepIndex("postprocess", 0.97)).toBe(2);
   expect(resolveTranscribeStepIndex("saving", 0.98)).toBe(3);
+
+  expect(formatTranscribeEta(10, 0.4, "transcribe")).toBeNull();
+  expect(formatTranscribeEta(60, 0.4, "paused")).toBeNull();
+  expect(formatTranscribeEta(60, 0.4, "cohere")).toBeNull();
+  expect(formatTranscribeEta(60, 0.52, "transcribe")).toBe("约剩 1 分钟");
+  expect(formatTranscribeEta(30, 0.696, "transcribe")).toBe("约剩 13 秒");
+});
+
+test("快速/精准模式判定准确", () => {
+  expect(supportsFastAlignToggle("local", "qwen3-asr")).toBe(true);
+  expect(supportsFastAlignToggle("local", "qwen3-asr-q4")).toBe(true);
+  expect(supportsFastAlignToggle("local", "file:qwen3-asr-0.6b-q4_k.gguf")).toBe(true);
+  expect(supportsFastAlignToggle("deepseek", "deepseek-asr")).toBe(true);
+  expect(supportsFastAlignToggle("local", "cohere-transcribe-2.0-nano")).toBe(false);
+  expect(supportsFastAlignToggle("local", "sensevoice")).toBe(false);
+  expect(supportsFastAlignToggle("local", "paraformer")).toBe(false);
+  expect(supportsFastAlignToggle("doubao", "bigmodel")).toBe(false);
+
+  expect(
+    recognition({
+      useCohere: false,
+      subcast: { asrEngine: "local", asrModel: "qwen3-asr", asrAlign: false },
+      localModels: [],
+      asrPresets: [],
+      ttsPresets: [],
+    } as never).fastMode
+  ).toBe(true);
+  expect(
+    recognition({
+      useCohere: false,
+      subcast: { asrEngine: "local", asrModel: "qwen3-asr" },
+      localModels: [],
+      asrPresets: [],
+      ttsPresets: [],
+    } as never).fastMode
+  ).toBe(false);
+
+  const prRec = recognition({
+    useCohere: true,
+    subcast: {
+      asrEngine: "local",
+      asrModel: "qwen3-asr",
+      asrProofread: true,
+      proofreadProvider: "deepseek",
+      defaultProvider: "openai",
+    },
+    providers: [
+      { id: "deepseek", name: "DeepSeek", group: "cn", protocol: "openai", baseUrl: "", model: "deepseek-chat", needsKey: true, models: [], hasKey: true },
+      { id: "openai", name: "OpenAI", group: "global", protocol: "openai", baseUrl: "", model: "gpt-4o-mini", needsKey: true, models: [], hasKey: true },
+    ],
+    localModels: [],
+    asrPresets: [],
+    ttsPresets: [],
+  } as never);
+  expect(prRec.autoProofread).toBe(true);
+  expect(prRec.proofreadModelLabel).toBe("DeepSeek");
 });

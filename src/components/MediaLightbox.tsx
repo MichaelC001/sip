@@ -1,13 +1,19 @@
 /**
- * [INPUT]: depends on Image/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
- * [OUTPUT]: exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + O open external + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
+ * [INPUT]: depends on Image/keymap/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", copyImageToClipboard/downloadMediaAsset/showImageContextMenu/showVideoContextMenu from "../utils/mediaContextMenu", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
+ * [OUTPUT]: exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
  * [POS]: Shared full-screen Dialog lightbox mounted globally in SipShell and for video playback in SocialVideoPlayer
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { effect, Image, openUrl, signal, Text, Video, View, WebView } from "nsh";
+import { effect, Image, keymap, openUrl, signal, Text, Video, View, WebView } from "nsh";
 import { Dialog } from "nsh/base";
 import { escapeDismissTick, lightboxActionTick, lightboxNavTick } from "../store/appStore";
 import type { SocialVideoMeta } from "../types";
+import {
+  copyImageToClipboard,
+  downloadMediaAsset,
+  showImageContextMenu,
+  showVideoContextMenu,
+} from "../utils/mediaContextMenu";
 import { MAC_SAFARI_UA, resolveSocialMediaUrl, unwrapSocialProxyUrl } from "../utils/socialMeta";
 import { ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X } from "./Icons";
 import { SipTooltip } from "./SipTooltip";
@@ -22,6 +28,7 @@ export interface MediaLightboxProps {
   onIndexChange?: (nextIdx: number) => void;
   video?: () => SocialVideoMeta | null;
   originUrl?: () => string | null;
+  title?: () => string | undefined;
   onClose: () => void;
 }
 
@@ -122,6 +129,43 @@ export function MediaLightbox(props: MediaLightboxProps) {
     }
   });
 
+  // Dynamic ⌘C / ⌘S bindings strictly active while lightbox is open so text selection outside is untouched.
+  effect(() => {
+    if (!props.open()) return;
+    return keymap.bind(
+      {
+        "mod+c": () => {
+          if (activeVideo()) return;
+          const src = activeImageSrc();
+          if (src) void copyImageToClipboard(src, { referer: props.originUrl?.() ?? undefined });
+        },
+        "mod+s": () => {
+          const v = activeVideo();
+          if (v) {
+            void downloadMediaAsset({
+              url: v.url,
+              kind: "video",
+              isGif: v.isGif,
+              title: props.title?.(),
+              originUrl: props.originUrl?.() ?? null,
+            });
+            return;
+          }
+          const src = activeImageSrc();
+          if (src) {
+            void downloadMediaAsset({
+              url: src,
+              kind: "image",
+              title: activeCaption() || props.title?.(),
+              originUrl: props.originUrl?.() ?? null,
+            });
+          }
+        },
+      },
+      { when: "always" }
+    );
+  });
+
   const externalHref = () => {
     const v = activeVideo();
     if (v) return props.originUrl?.() || unwrapSocialProxyUrl(v.url);
@@ -173,6 +217,19 @@ export function MediaLightbox(props: MediaLightboxProps) {
       <View
         testID="media-lightbox-backdrop"
         onPress={props.onClose}
+        onContextMenu={(e) => {
+          if (activeVideo()) return;
+          const src = activeImageSrc();
+          if (!src) return;
+          showImageContextMenu(
+            {
+              src,
+              title: activeCaption() || props.title?.(),
+              originUrl: props.originUrl?.() ?? null,
+            },
+            e.pagePosition
+          );
+        }}
         focusable={false}
         class="absolute inset-0"
       />
@@ -338,6 +395,17 @@ export function MediaLightbox(props: MediaLightboxProps) {
               return (
                 <View
                   onPress={() => {}}
+                  onContextMenu={(e) =>
+                    showVideoContextMenu(
+                      {
+                        url: v.url,
+                        isGif: v.isGif,
+                        title: props.title?.(),
+                        originUrl: props.originUrl?.() ?? null,
+                      },
+                      e.pagePosition
+                    )
+                  }
                   focusable={false}
                   class="rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl items-center justify-center relative"
                   style={{ width: "84%", height: "78%", pointerEvents: "auto" }}
@@ -415,6 +483,17 @@ export function MediaLightbox(props: MediaLightboxProps) {
                       poster={pUrl || undefined}
                       controls={true}
                       paused={false}
+                      onContextMenu={(e) =>
+                        showVideoContextMenu(
+                          {
+                            url: v.url,
+                            isGif: v.isGif,
+                            title: props.title?.(),
+                            originUrl: props.originUrl?.() ?? null,
+                          },
+                          e.pagePosition
+                        )
+                      }
                       onError={() => {
                         videoFailed.set(true);
                         if (/^https?:\/\//i.test(externalHref()) && !webError()) {
@@ -471,10 +550,10 @@ export function MediaLightbox(props: MediaLightboxProps) {
           </If>
           <Text class="text-[11px] text-white/55" style={{ pointerEvents: "none" }}>
             {activeVideo()
-              ? "点击空白处或 Esc 退出"
+              ? "⌘S 下载 · 点击空白处或 Esc 退出"
               : totalImages() > 1
-                ? "← / → 或 H / L 切换 · + / - / 0 缩放 · 点击空白处或 Esc 退出"
-                : "+ / - / 0 缩放 · 点击空白处或 Esc 退出"}
+                ? "← / → 或 H / L 切换 · + / - / 0 缩放 · ⌘C 复制 · ⌘S 下载 · 点击空白处或 Esc 退出"
+                : "+ / - / 0 缩放 · ⌘C 复制 · ⌘S 下载 · 点击空白处或 Esc 退出"}
           </Text>
         </View>
       </View>

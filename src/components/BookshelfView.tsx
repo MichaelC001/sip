@@ -100,7 +100,7 @@ export function BookshelfView() {
             <View class="h-4 w-px bg-border" />
             <Text class="text-[14.5px] font-semibold text-foreground">发现好书</Text>
           </View>
-          <Scroll testID="shelf-discovery-scroll" class="flex-1" contentClass="px-6 pt-5 pb-16 items-center">
+          <Scroll smoothWheel testID="shelf-discovery-scroll" class="flex-1" contentClass="px-6 pt-5 pb-16 items-center">
             <View class="w-full" style={{ maxWidth: 1060 }}>
               <DiscoverBooksPanel />
             </View>
@@ -762,7 +762,7 @@ function ShelfContent(props: { onDiscover: () => void }) {
             />
           }
         >
-          <Scroll class="flex-1" contentClass="p-5">
+          <Scroll smoothWheel class="flex-1" contentClass="p-5">
             <WeReadSettings />
           </Scroll>
         </SipDialog>

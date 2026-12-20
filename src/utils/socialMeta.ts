@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on platform from "os", SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
- * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
+ * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
  * [POS]: Single source of truth for parsing structured social envelopes, normalizing/re-signing proxy media URLs, inferring auth prompts, cleaning legacy quote pollution, and deduplicating social headlines across StreamList, ArticleReader, SocialStreamView, Sidebar, PreviewDrawer, DiscoverView, and SocialLoginDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -459,33 +459,52 @@ export function dedupeSocialSummary(title?: string | null, summary?: string | nu
   return rawSummary;
 }
 
-/** 统一列表缩略图提取（兼容社交动态与普通 RSS/文章 HTML 首图兜底）。 */
+const articleThumbCache = new WeakMap<RssArticle, { key: string; meta: SocialPostMeta | null; value: SocialThumbInfo | null }>();
+const articleMediaFlagsCache = new WeakMap<RssArticle, { meta: SocialPostMeta | null; value: ArticleMediaFlags }>();
+const articlePlainTextCache = new WeakMap<RssArticle, { hasQuoted: boolean; text: string }>();
+const articleBodyPlainTextCache = new WeakMap<RssArticle, { hasQuoted: boolean; text: string }>();
+
+function currentServerProxyKey(): string {
+  const srv = bookServer();
+  return `${srv?.baseUrl ?? ""}:${srv?.token ?? ""}`;
+}
+
+/** 统一列表缩略图提取（兼容社交动态与普通 RSS/文章 HTML 首图兜底，按文章对象与 meta 引用缓存）。 */
 export function extractArticleThumbnail(
   art: RssArticle,
   meta: SocialPostMeta | null,
 ): SocialThumbInfo | null {
-  if (meta) return extractSocialThumbnail(art, meta);
-  if (art.image) {
+  const key = currentServerProxyKey();
+  const cached = articleThumbCache.get(art);
+  if (cached && cached.key === key && cached.meta === meta) return cached.value;
+  let value: SocialThumbInfo | null = null;
+  if (meta) {
+    value = extractSocialThumbnail(art, meta);
+  } else if (art.image) {
     const resolved = resolveSocialMediaUrl(art.image, "image");
     if (resolved) {
-      return { url: resolved, kind: art.videoUrl ? "video" : "image", extraCount: 0 };
+      value = { url: resolved, kind: art.videoUrl ? "video" : "image", extraCount: 0 };
+    }
+  } else {
+    const htmlImgs = extractHtmlImageUrls(art.contentHtml);
+    if (htmlImgs.length > 0) {
+      const resolved = resolveSocialMediaUrl(htmlImgs[0], "image");
+      if (resolved) {
+        value = { url: resolved, kind: art.videoUrl ? "video" : "image", extraCount: Math.max(0, htmlImgs.length - 1) };
+      }
     }
   }
-  const htmlImgs = extractHtmlImageUrls(art.contentHtml);
-  if (htmlImgs.length > 0) {
-    const resolved = resolveSocialMediaUrl(htmlImgs[0], "image");
-    if (resolved) {
-      return { url: resolved, kind: art.videoUrl ? "video" : "image", extraCount: Math.max(0, htmlImgs.length - 1) };
-    }
-  }
-  return null;
+  articleThumbCache.set(art, { key, meta, value });
+  return value;
 }
 
-/** 提取文章/动态包含的多媒体标记，用于在列表卡片呈现轻量微图标。 */
+/** 提取文章/动态包含的多媒体标记，用于在列表卡片呈现轻量微图标（按文章对象与 meta 引用缓存）。 */
 export function extractArticleMediaFlags(
   art: RssArticle,
   meta: SocialPostMeta | null,
 ): ArticleMediaFlags {
+  const cached = articleMediaFlagsCache.get(art);
+  if (cached && cached.meta === meta) return cached.value;
   const htmlImages = meta ? [] : extractHtmlImageUrls(art.contentHtml);
   const directImages = meta?.images?.length ?? 0;
   const quotedImages = meta?.quoted?.images?.length ?? 0;
@@ -496,7 +515,7 @@ export function extractArticleMediaFlags(
   const rawImageCount = Math.max(directImages, quotedImages, fallbackImgCount);
   // 若本身只是视频的封面图而非独立配图，避免同时标成图片+视频重复噪声；多图或显式图片仍保留。
   const imageCount = hasVideo && directImages === 0 && quotedImages === 0 ? 0 : rawImageCount;
-  return {
+  const flags: ArticleMediaFlags = {
     imageCount,
     hasVideo,
     videoDurationMs:
@@ -508,6 +527,8 @@ export function extractArticleMediaFlags(
     hasLink: Boolean(meta?.linkCard || (meta?.links?.length ?? 0) > 0),
     hasQuoted: Boolean(meta?.quoted),
   };
+  articleMediaFlagsCache.set(art, { meta, value: flags });
+  return flags;
 }
 
 export const MAC_SAFARI_UA =
@@ -811,6 +832,45 @@ export function extractSocialPlainText(raw: string): string {
     .replace(/&#39;/g, "'")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Detects corrupted binary/JPEG payloads decoded lossily as UTF-8 text. */
+export function looksLikeBinaryGarbage(text?: string | null): boolean {
+  if (!text) return false;
+  const sample = text.slice(0, 600);
+  if (!sample.length) return false;
+  let fffd = 0;
+  let ctrl = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const code = sample.charCodeAt(i);
+    if (code === 0) return true;
+    if (code === 0xfffd) {
+      fffd++;
+    } else if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+      ctrl++;
+    }
+  }
+  return (fffd >= 4 && fffd * 100 / sample.length >= 8) || ctrl >= 6;
+}
+
+/** Cached wrapper stripping legacy quote tails and HTML tags for list/stream rows. */
+export function extractArticleSocialPlainText(
+  art: RssArticle,
+  hasQuoted: boolean,
+  preferContentHtml = false,
+): string {
+  const cache = preferContentHtml ? articleBodyPlainTextCache : articlePlainTextCache;
+  const cached = cache.get(art);
+  if (cached && cached.hasQuoted === hasQuoted) return cached.text;
+  const rawHtml = looksLikeBinaryGarbage(art.contentHtml) ? "" : art.contentHtml || "";
+  const rawSummary = looksLikeBinaryGarbage(art.summary) ? "" : art.summary || "";
+  const source = preferContentHtml
+    ? rawHtml || rawSummary || art.title
+    : rawSummary || rawHtml || "";
+  const rawText = extractSocialPlainText(stripLegacyQuotedTail(source, hasQuoted));
+  const text = looksLikeBinaryGarbage(rawText) ? "" : rawText;
+  cache.set(art, { hasQuoted, text });
+  return text;
 }
 
 export interface PreparedSocialView {

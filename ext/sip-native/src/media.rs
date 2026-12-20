@@ -267,7 +267,7 @@ pub fn list_episodes(
         offset.max(0),
     )?;
     if let Some(sid) = norm_show {
-        let (can_load, exhausted, total) = crate::youtube::show_history_status(state, sid);
+        let (can_load, exhausted, total) = crate::show_history::show_history_status(state, sid);
         if let Some(obj) = val.as_object_mut() {
             obj.insert("canLoadRemoteHistory".into(), json!(can_load));
             obj.insert("remoteHistoryExhausted".into(), json!(exhausted));
@@ -334,11 +334,13 @@ fn episode_page(
 ) -> Result<Value> {
     let mut stmt = conn.prepare(
         "SELECT e.id,e.show_id,e.guid,COALESCE(NULLIF(e.user_title,''),e.title),e.published,e.duration,e.audio_url,e.video_id,e.link,
-         COALESCE(NULLIF(e.cover,''),s.cover),e.transcript_url,e.transcript_type,e.progress,
+         COALESCE(NULLIF(e.cover,''),s.cover,(SELECT json_extract(b.data, '$.cover') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')),
+         e.transcript_url,e.transcript_type,e.progress,
          EXISTS(SELECT 1 FROM transcripts t WHERE t.episode_id=e.id),
          CASE WHEN e.show_id='single' OR s.kind='single' THEN
            (SELECT b.data FROM blobs b WHERE b.episode_id=e.id AND b.kind='single-author')
-           ELSE s.title END, e.deep, e.watched_override, e.origin, e.platform, e.content_hash
+           ELSE COALESCE(s.title,(SELECT json_extract(b.data, '$.title') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')) END,
+         e.deep, e.watched_override, e.origin, e.platform, e.content_hash
          FROM episodes e LEFT JOIN shows s ON s.id=e.show_id
          WHERE (
            (?1 IS NOT NULL AND e.show_id=?1)
@@ -390,6 +392,52 @@ fn mixed_episode_page_includes_unplayed_and_preserves_ties() -> Result<()> {
     assert_eq!(locals["episodes"].as_array().unwrap().len(), 1);
     assert_eq!(locals["episodes"][0]["id"], "4");
     assert_eq!(episode_page(&conn, Some("b"), None, None, 80, 0)?["episodes"].as_array().unwrap().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn episode_page_falls_back_to_show_json_for_deleted_show() -> Result<()> {
+    let mut conn = db::open(std::path::Path::new(":memory:"))?;
+    let show = subcast_core::model::Show {
+        id: "del-show".into(),
+        kind: "podcast".into(),
+        title: "Archived Show".into(),
+        cover: Some("https://example.com/archived.jpg".into()),
+        feed_url: "https://example.com/archived.xml".into(),
+        ..Default::default()
+    };
+    db::upsert_show(&conn, &show)?;
+    db::upsert_episodes(
+        &mut conn,
+        &[subcast_core::model::Episode {
+            id: "ep-surviving".into(),
+            show_id: show.id.clone(),
+            guid: "g1".into(),
+            title: "Surviving Ep".into(),
+            published: Some(1_000),
+            ..Default::default()
+        }],
+    )?;
+    db::save_transcript(
+        &conn,
+        &subcast_core::model::Transcript {
+            episode_id: "ep-surviving".into(),
+            source: "asr".into(),
+            language: "zh".into(),
+            segments: vec![subcast_core::model::Segment {
+                speaker: None,
+                start: 0.0,
+                end: 1.0,
+                text: "text".into(),
+                words: None,
+            }],
+        },
+    )?;
+    db::delete_show(&conn, &show.id, None)?;
+    let page = episode_page(&conn, Some(&show.id), None, None, 80, 0)?;
+    let ep = &page["episodes"][0];
+    assert_eq!(ep["showTitle"], "Archived Show");
+    assert_eq!(ep["cover"], "https://example.com/archived.jpg");
     Ok(())
 }
 
@@ -465,7 +513,7 @@ pub async fn refresh_show(state: &SipState, show_id: &str) -> Result<Value> {
         Some(ref s) if s.kind == "ted" => crate::ted::refresh_topic_show(state, s).await?,
         _ => ops::refresh_show(&state.subcast, show_id).await?,
     };
-    let episodes = db::list_episodes(&state.subcast.db.lock(), Some(show_id), 60)?;
+    let episodes = db::list_episodes(&state.subcast.db.lock(), Some(show_id), 80)?;
     Ok(json!({ "show": show, "episodes": episodes }))
 }
 
@@ -1221,16 +1269,17 @@ fn asr_ids_match_subcast_catalog() {
 
 // 本地文件与节目使用同一个任务 ID。重转时从原文件读取，不把本地路径交给下载器。
 pub fn start_local_file_transcribe(
-    state: Arc<SipState>, file_path: String, engine: String, model: String, language: String
+    state: Arc<SipState>, file_path: String, engine: String, model: String, language: String, fast_mode: Option<bool>, auto_proofread: Option<bool>,
 ) -> Result<Value> {
     let path=std::fs::canonicalize(file_path.trim()).map_err(|_|anyhow!("找不到本地音视频文件"))?;
     if !path.is_file(){return Err(anyhow!("请选择音视频文件"))}
     let id=subcast_core::model::short_hash(&format!("local:{}",path.display()),20);
-    start_job(state,id,engine,model,language,true,Some(path))
+    start_job(state,id,engine,model,language,true,Some(path),fast_mode,auto_proofread)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_transcribe_job(
-    state: Arc<SipState>, episode_id: String, engine: String, model: String, language: String, skip_shared: bool,
+    state: Arc<SipState>, episode_id: String, engine: String, model: String, language: String, skip_shared: bool, fast_mode: Option<bool>, auto_proofread: Option<bool>,
 ) -> Result<Value> {
     let (ep, local_file) = {
         let conn = state.subcast.db.lock();
@@ -1244,12 +1293,13 @@ pub fn start_transcribe_job(
         };
         (ep, local_file)
     };
-    start_job(state, ep.id, engine, model, language, skip_shared, local_file)
+    start_job(state, ep.id, engine, model, language, skip_shared, local_file, fast_mode, auto_proofread)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_job(
     state: Arc<SipState>, id: String, engine: String, model: String, language: String,
-    skip_shared: bool, file:Option<PathBuf>,
+    skip_shared: bool, file:Option<PathBuf>, fast_mode: Option<bool>, auto_proofread: Option<bool>,
 ) -> Result<Value> {
     let model = local_asr_id(&state.subcast.data, &model)?.to_owned();
     let job=crate::transcription::Job::start(&id)?;
@@ -1264,6 +1314,7 @@ fn start_job(
         let sink: Arc<dyn ProgressSink> = Arc::new(TaskSink {
             tasks: bg.tasks.clone(), task_id:key.clone(), kind:"transcribe".into(),
         });
+        let job_sink = sink.clone();
         let result=job.run(&bg.subcast,async {
             let bili_vid = {
                 let conn = bg.subcast.db.lock();
@@ -1341,18 +1392,100 @@ fn start_job(
                 }
                 return crate::cohere::episode(&bg,&id,lang,skip_shared,sink.as_ref()).await
             }
+            let align_override = fast_mode.map(|fast| !fast);
             if let Some(path)=file {
-                return ops::transcribe_local_file(&bg.subcast,&path,&model,lang,cloud,sink.as_ref()).await.map(|(_,t)|t)
+                return ops::transcribe_local_file_with_align(&bg.subcast,&path,&model,lang,cloud,align_override,sink.as_ref()).await.map(|(_,t)|t)
             }
-            ops::transcribe(&bg.subcast,&id,&model,lang,cloud,false,skip_shared,sink).await
+            ops::transcribe_with_align(&bg.subcast,&id,&model,lang,cloud,false,skip_shared,align_override,sink).await
         }).await;
         match result {
-            Ok(t)=>bg.update_task(&key,"transcribe","done",1.,format!("识别完成（{} 条字幕）",t.segments.len()),true,None),
+            Ok(t)=>{
+                let should_proofread = auto_proofread.unwrap_or_else(|| {
+                    settings::load_effective(&bg.subcast)
+                        .ok()
+                        .and_then(|s| s["asrProofread"].as_bool())
+                        .unwrap_or(false)
+                });
+                if should_proofread && !job.stopped() {
+                    bg.update_task(&key,"transcribe","postprocess",0.96,"正在进行 AI 语境精校…",false,None);
+                    match ai::proofread_transcript(&bg.subcast,&id,None,None,job_sink.as_ref()).await {
+                        Ok(rep)=>bg.update_task(&key,"transcribe","done",1.,format!("识别并精校完成（{} 条字幕，修正 {} 句）",t.segments.len(),rep.fixed),true,None),
+                        Err(e)=>bg.update_task(&key,"transcribe","done",1.,format!("识别完成（{} 条字幕；语境精校已跳过：{e}）",t.segments.len()),true,None),
+                    }
+                } else {
+                    bg.update_task(&key,"transcribe","done",1.,format!("识别完成（{} 条字幕）",t.segments.len()),true,None);
+                }
+            },
             Err(_) if job.stopped()=>bg.update_task(&key,"transcribe","stopped",0.,"已停止识别",true,None),
             Err(e)=>bg.update_task(&key,"transcribe","error",0.,format!("识别失败：{e}"),true,Some(e.to_string())),
         }
     });
     Ok(json!({"taskId":task_id}))
+}
+
+/// Runs standalone diff-based AI contextual proofreading over an episode's existing transcript.
+pub fn start_proofread_job(
+    state: Arc<SipState>,
+    episode_id: String,
+    provider: Option<String>,
+    model: Option<String>,
+) -> Result<Value> {
+    let episode_id = resolve_episode_id(&state, &episode_id)?;
+    if crate::transcription::running(&episode_id) {
+        return Err(anyhow!("请等字幕识别完成后再校对"));
+    }
+    if state
+        .list_tasks()
+        .into_iter()
+        .any(|t| t.id == format!("translate:{episode_id}") && !t.done)
+    {
+        return Err(anyhow!("正在翻译这期字幕，请在翻译完成后再校对"));
+    }
+    let task_id = format!("proofread:{episode_id}");
+    if let Some(existing) = state.list_tasks().into_iter().find(|t| t.id == task_id && !t.done) {
+        return Ok(json!({ "taskId": existing.id, "alreadyRunning": true }));
+    }
+    state.update_task(&task_id, "proofread", "proofread", 0.0, "正在启动 AI 语境精校…", false, None);
+    let bg = state.clone();
+    let key = task_id.clone();
+    let ep_id = episode_id.clone();
+    state.rt.spawn(async move {
+        let sink: Arc<dyn ProgressSink> = Arc::new(TaskSink {
+            tasks: bg.tasks.clone(),
+            task_id: key.clone(),
+            kind: "proofread".into(),
+        });
+        match ai::proofread_transcript(
+            &bg.subcast,
+            &ep_id,
+            provider.as_deref(),
+            model.as_deref(),
+            sink.as_ref(),
+        )
+        .await
+        {
+            Ok(rep) => {
+                let msg = if rep.fixed > 0 {
+                    format!("AI 语境精校完成：共修正 {} 句（可随时恢复上一版）", rep.fixed)
+                } else {
+                    "AI 语境精校完成：未发现明显错字".to_string()
+                };
+                bg.update_task(&key, "proofread", "done", 1.0, msg, true, None);
+            }
+            Err(e) => {
+                bg.update_task(
+                    &key,
+                    "proofread",
+                    "error",
+                    0.0,
+                    format!("AI 语境精校失败：{e}"),
+                    true,
+                    Some(e.to_string()),
+                );
+            }
+        }
+    });
+    Ok(json!({ "taskId": task_id, "alreadyRunning": false }))
 }
 
 /// Starts SubCast's progressive batch subtitle translation (auto / free Google / AI contextual / AI literary polish) in background.

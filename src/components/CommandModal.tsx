@@ -767,7 +767,7 @@ export function CommandModal() {
               <If
                 when={isWideSearchMode()}
                 else={
-                  <Scroll class="flex-1" contentClass="p-2.5 gap-0.5">
+                  <Scroll smoothWheel class="flex-1" contentClass="p-2.5 gap-0.5">
                     <If when={isCommandOnlyMode()}>
                       <Text class="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
                         命令面板

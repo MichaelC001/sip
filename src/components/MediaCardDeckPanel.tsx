@@ -857,7 +857,7 @@ export function MediaCardDeckPanel(props: {
       </View>
 
       {/* Main Full-Width 3:4 Card Stage (Zero side arrows stealing width; ←/→ keys page, click opens Lightbox!) */}
-      <Scroll class="flex-1" contentClass="px-3.5 py-3.5 items-center gap-3">
+      <Scroll smoothWheel class="flex-1" contentClass="px-3.5 py-3.5 items-center gap-3">
         <If
           when={Boolean(errorMsg())}
           else={

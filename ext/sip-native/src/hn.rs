@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on reqwest::Client, rss_db::RssArticle, social::{SocialLinkCard, SocialPostMeta, domain_from_url, plain_social_text_to_html, strip_tags_keep_breaks}
- * [OUTPUT]: exports HnMeta, HnStory, HnComment, HnBestComment, HnCommentTranslation, HnDiscussionArticle, HnDiscussionBundle, fetch_hn_topic_stories, fetch_firebase_items, select_best_comments, extract_hn_id_from_url, and story_to_article
+ * [OUTPUT]: exports HnMeta, HnStory, HnComment, HnBestComment, HnCommentTranslation, HnStanceShare, HnDebateSide, HnDiscussionTopic, HnMentionedResource, HnDiscussionArticle, HnDiscussionBundle, fetch_hn_topic_stories, fetch_firebase_items, select_best_comments, extract_hn_id_from_url, and story_to_article
  * [POS]: Core Hacker News domain types, scoring heuristics (Rising/Product Radar/Best Comments), and dual-track story feed fetcher (hn.qiaomu.ai cloud snapshot + local Algolia/Firebase fallback)
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
@@ -116,6 +116,14 @@ pub struct HnComment {
     pub url: String,
     #[serde(default)]
     pub published_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default)]
+    pub is_op: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -135,6 +143,14 @@ pub struct HnBestComment {
     pub published_at: Option<String>,
     #[serde(default)]
     pub score: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub depth: u8,
+    #[serde(default)]
+    pub is_op: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -172,6 +188,56 @@ pub struct HnDiscussionSection {
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct HnStanceShare {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub pct: u8,
+    #[serde(default)]
+    pub tone: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HnDebateSide {
+    #[serde(default)]
+    pub stance: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HnDiscussionTopic {
+    #[serde(default)]
+    pub heading: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub sides: Vec<HnDebateSide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HnMentionedResource {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct HnDiscussionArticle {
     #[serde(default)]
     pub story_id: String,
@@ -191,6 +257,26 @@ pub struct HnDiscussionArticle {
     pub disagreements: Vec<String>,
     #[serde(default)]
     pub takeaways: Vec<String>,
+    #[serde(default)]
+    pub schema_version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact_check: Option<String>,
+    #[serde(default)]
+    pub stances: Vec<HnStanceShare>,
+    #[serde(default)]
+    pub topics: Vec<HnDiscussionTopic>,
+    #[serde(default)]
+    pub resources: Vec<HnMentionedResource>,
+    #[serde(default)]
+    pub follow_ups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_md: Option<String>,
+    #[serde(default)]
+    pub mentioned_authors: Vec<String>,
     #[serde(default)]
     pub source_comment_count: usize,
     #[serde(default)]
@@ -373,6 +459,10 @@ pub fn select_best_comments(
                 url: c.url.clone(),
                 published_at: c.published_at.clone(),
                 score,
+                parent_id: c.parent_id.clone(),
+                reply_to: c.reply_to.clone(),
+                depth: c.depth,
+                is_op: c.is_op,
             })
         })
         .collect();

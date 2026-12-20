@@ -1393,7 +1393,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 if is_yt && !show_id.is_empty() {
                     let bg_state = std::sync::Arc::clone(&state);
                     state.rt.spawn(async move {
-                        let _ = crate::youtube::load_more_show_history(&bg_state, &show_id, 45).await;
+                        let _ = crate::youtube::load_more_show_history(&bg_state, &show_id, 15).await;
                     });
                 }
             }
@@ -1418,7 +1418,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("showId")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("缺少 showId"))?;
-            crate::youtube::cancel_show_history(show_id);
+            crate::show_history::cancel_show_history(show_id);
             media::delete_show(&state, show_id)?;
             let mut shows = subcast_core::db::list_shows(&state.subcast.db.lock())?;
             let db = state.rss_db.lock();
@@ -1433,7 +1433,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let count = payload.get("count").and_then(Value::as_u64).unwrap_or(50) as usize;
             state
                 .rt
-                .block_on(crate::youtube::load_more_show_history(&state, show_id, count))?
+                .block_on(crate::show_history::load_more_show_history(&state, show_id, count))?
         }
         "/media/show/load-all-history" => {
             let show_id = payload
@@ -1441,14 +1441,14 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("缺少 showId"))?
                 .to_string();
-            crate::youtube::start_load_all_show_history(std::sync::Arc::clone(&state), show_id)?
+            crate::show_history::start_load_all_show_history(std::sync::Arc::clone(&state), show_id)?
         }
         "/media/show/cancel-history" => {
             let show_id = payload
                 .get("showId")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("缺少 showId"))?;
-            json!({ "cancelled": crate::youtube::cancel_show_history(show_id) })
+            json!({ "cancelled": crate::show_history::cancel_show_history(show_id) })
         }
         "/media/episode" => {
             let id = payload
@@ -1457,6 +1457,25 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .ok_or_else(|| anyhow!("缺少 episode id"))?;
             media::get_episode_detail(&state, id)?
         }
+        "/media/asset/copy-image" => state
+            .rt
+            .block_on(crate::media_save::copy_image(&state, &payload))?,
+        "/media/asset/download" => {
+            let kind = payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("image");
+            if matches!(kind, "video" | "audio") {
+                crate::media_save::start_asset_download(&state, &payload)?
+            } else {
+                state
+                    .rt
+                    .block_on(crate::media_save::download_asset(&state, &payload))?
+            }
+        }
+        "/media/download/cancel" => crate::media_save::cancel_download(&payload)?,
+        "/media/episode/export-file" => crate::media_save::start_episode_download(&state, &payload)?,
         "/media/video-stream" => {
             let video_id = payload
                 .get("videoId")
@@ -1635,7 +1654,9 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("skipShared")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            media::start_transcribe_job(state, id, engine, model, language, skip_shared)?
+            let fast_mode = payload.get("fastMode").and_then(Value::as_bool);
+            let auto_proofread = payload.get("autoProofread").and_then(Value::as_bool);
+            media::start_transcribe_job(state, id, engine, model, language, skip_shared, fast_mode, auto_proofread)?
         }
         "/media/transcribe-local" => {
             let file_path = payload
@@ -1658,7 +1679,27 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("auto")
                 .to_string();
-            media::start_local_file_transcribe(state, file_path, engine, model, language)?
+            let fast_mode = payload.get("fastMode").and_then(Value::as_bool);
+            let auto_proofread = payload.get("autoProofread").and_then(Value::as_bool);
+            media::start_local_file_transcribe(state, file_path, engine, model, language, fast_mode, auto_proofread)?
+        }
+        "/media/transcript/proofread" => {
+            let id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 episode id"))?
+                .to_string();
+            let provider = payload
+                .get("provider")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            let model = payload
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            media::start_proofread_job(state, id, provider, model)?
         }
         "/media/translate" => {
             let id = payload
@@ -3201,8 +3242,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("articleId")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty());
+            let stream_key = payload
+                .get("streamKey")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
             let bundle = state.rt.block_on(hn_discussion::generate_hn_discussion_summary(
-                &state, hn_id, force, article_id,
+                &state, hn_id, force, article_id, stream_key,
             ))?;
             serde_json::to_value(bundle)?
         }

@@ -443,7 +443,7 @@ export function StatsView(props: { embedded?: boolean } = {}) {
         </View>
       </If>
 
-      <Scroll class="flex-1" contentClass="px-8 py-6 items-center">
+      <Scroll smoothWheel class="flex-1" contentClass="px-8 py-6 items-center">
         <View class="w-full flex-col gap-5 pb-12" style={{ maxWidth: 880 }}>
           {/* Editorial Header + Time Range Switcher (standalone only) */}
           <If when={!props.embedded}>

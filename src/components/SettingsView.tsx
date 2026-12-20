@@ -417,7 +417,7 @@ export function SettingsView() {
             </View>
           </View>
 
-          <Scroll class="flex-1" contentClass="px-3 pb-8 gap-0.5">
+          <Scroll smoothWheel class="flex-1" contentClass="px-3 pb-8 gap-0.5">
             <If
               when={searchQuery().trim().length === 0}
               else={
@@ -502,7 +502,7 @@ export function SettingsView() {
         </View>
 
         {/* Right Scrollable Settings Content */}
-        <Scroll class="flex-1 bg-background" contentClass="px-8 py-6 items-center">
+        <Scroll smoothWheel class="flex-1 bg-background" contentClass="px-8 py-6 items-center">
           <View class="w-full gap-5" style={{ maxWidth: 760 }}>
             <If when={settingsSection() === "appearance"}>
               <SettingsAppearanceSection />

@@ -64,6 +64,7 @@ import {
   readerReturnStack,
   returnFromPreview,
   returnToPreviousArticle,
+  revealLocalMediaById,
   sidebarVisible,
   sipSettings,
   syncEpisodeProgressResult,
@@ -80,6 +81,7 @@ import {
   resolveFontFamily,
 } from "../utils/fonts";
 import { formatClock, formatDuration, formatRelativeTime } from "../utils/format";
+import { showEpisodeMediaContextMenu } from "../utils/mediaContextMenu";
 import { normalizeSubColor } from "../utils/subtitleColors";
 import { isLiveGap, pieceAt, segmentProgress, wrapCjkLines } from "../utils/subtitlePieces";
 import { isCjk } from "../utils/subtitleText";
@@ -1759,7 +1761,22 @@ export function MediaWorkspace() {
         when={isVideo()}
         else={
           /* Zero-Jitter Responsive 2-Row Apple Podcasts / SubCast Audio Player Card */
-          <View class="rounded-2xl border border-border bg-sidebar p-4 flex-col gap-3 overflow-hidden">
+          <View
+            onContextMenu={(e) => {
+              const d = det();
+              if (!d) return;
+              showEpisodeMediaContextMenu(
+                {
+                  episode: d.episode,
+                  localMeta: d.localMeta,
+                  currentTimeSec: currentTime(),
+                  onRevealLocal: () => void revealLocalMediaById(d.episode.id),
+                },
+                e.pagePosition
+              );
+            }}
+            class="rounded-2xl border border-border bg-sidebar p-4 flex-col gap-3 overflow-hidden"
+          >
             <View class="flex-row items-center gap-3.5 overflow-hidden">
               <View
                 onPress={togglePlay}
@@ -1817,6 +1834,19 @@ export function MediaWorkspace() {
       >
         {/* 全屏只改变布局，保留同一个原生播放器。 */}
         <View testID="video-frame" onMouseMove={surface.wake}
+          onContextMenu={(e) => {
+            const d = det();
+            if (!d) return;
+            showEpisodeMediaContextMenu(
+              {
+                episode: d.episode,
+                localMeta: d.localMeta,
+                currentTimeSec: currentTime(),
+                onRevealLocal: () => void revealLocalMediaById(d.episode.id),
+              },
+              e.pagePosition
+            );
+          }}
           class={
             mediaFullscreen()
               ? "flex-1 bg-[#090908] relative overflow-hidden"
@@ -2173,7 +2203,21 @@ export function MediaWorkspace() {
                     class="w-full h-full"
                   />
                   <View testID="video-surface" class="absolute inset-0 items-center justify-center" role="button"
-                    accessibilityLabel="单击播放或暂停，双击全屏" onPress={e=>surface.press(e.clickCount)}>
+                    accessibilityLabel="单击播放或暂停，双击全屏" onPress={e=>surface.press(e.clickCount)}
+                    onContextMenu={(e) => {
+                      const d = det();
+                      if (!d) return;
+                      showEpisodeMediaContextMenu(
+                        {
+                          episode: d.episode,
+                          localMeta: d.localMeta,
+                          currentTimeSec: currentTime(),
+                          onRevealLocal: () => void revealLocalMediaById(d.episode.id),
+                        },
+                        e.pagePosition
+                      );
+                    }}
+                  >
                     <If when={paused()}>
                       <View class="pointer-events-none w-14 h-14 rounded-full bg-black/50 items-center justify-center"><Ico icon={Play} size={23} class="text-white"/></View>
                     </If>

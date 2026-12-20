@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -904,6 +905,147 @@ fn parse_talk_card(state: &SipState, item: &Value) -> Option<Value> {
     }))
 }
 
+const TED_HISTORY_BLOB_KIND: &str = "ted-history-state";
+const TED_INITIAL_LIMIT: usize = 20;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TedHistoryState {
+    after_cursor: Option<String>,
+    total_count: usize,
+    exhausted: bool,
+}
+
+pub fn is_latest_show(show: &Show) -> bool {
+    show.kind == "ted" && is_ted_latest_url(&show.feed_url)
+}
+
+fn load_ted_history_state(state: &SipState, show_id: &str) -> Option<TedHistoryState> {
+    db::get_blob(&state.subcast.db.lock(), show_id, TED_HISTORY_BLOB_KIND)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn save_ted_history_state(state: &SipState, show_id: &str, hs: &TedHistoryState) {
+    if let Ok(raw) = serde_json::to_string(hs) {
+        let _ = db::set_blob(&state.subcast.db.lock(), show_id, TED_HISTORY_BLOB_KIND, &raw);
+    }
+}
+
+pub fn history_status(state: &SipState, show_id: &str, show: &Show) -> (bool, bool) {
+    if !is_latest_show(show) {
+        return (false, false);
+    }
+    let exhausted = load_ted_history_state(state, show_id).is_some_and(|hs| hs.exhausted);
+    (true, exhausted)
+}
+
+fn ted_node_to_episode(state: &SipState, show_id: &str, show_title: &str, t: &Value) -> Option<Episode> {
+    let slug = t["slug"].as_str().filter(|s| is_valid_slug_token(s))?;
+    let guid = make_ted_video_id(slug);
+    Some(Episode {
+        id: short_hash(&format!("{show_id}:{guid}"), 20),
+        show_id: show_id.to_string(),
+        guid,
+        title: t["title"].as_str().unwrap_or(slug).trim().to_string(),
+        published: parse_iso_ms(t["publishedAt"].as_str()),
+        duration: t["duration"].as_f64(),
+        audio_url: None,
+        video_id: Some(make_ted_video_id(slug)),
+        link: Some(talk_web_url(slug)),
+        cover: proxy_cover(state, pick_best_cover(t)),
+        notes: t["description"].as_str().map(|s| s.trim().to_string()),
+        transcript_url: None,
+        transcript_type: None,
+        progress: 0.0,
+        has_transcript: false,
+        show_title: Some(show_title.to_string()),
+        deep: false,
+        watched_override: None,
+        origin: String::new(),
+        platform: Some("ted".into()),
+        content_hash: None,
+    })
+}
+
+pub async fn load_more_latest_history(state: &SipState, show: &Show, count: usize) -> Result<Value> {
+    if !is_latest_show(show) {
+        return Err(anyhow!("仅支持为 TED 最新演讲加载更多历史"));
+    }
+    let existing_ids: HashSet<String> = db::list_show_episode_ids(&state.subcast.db.lock(), &show.id)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let existing_total = existing_ids.len();
+    let mut hs = load_ted_history_state(state, &show.id).unwrap_or_else(|| TedHistoryState {
+        after_cursor: (existing_total > 0).then(|| existing_total.to_string()),
+        total_count: 0,
+        exhausted: false,
+    });
+    if hs.exhausted {
+        return Ok(json!({
+            "added": 0,
+            "total": existing_total,
+            "hasMore": false,
+            "exhausted": true,
+            "engine": "ted",
+        }));
+    }
+
+    let batch = count.clamp(10, 50);
+    let after_arg = hs
+        .after_cursor
+        .as_deref()
+        .map(|c| {
+            let escaped = c.replace('\\', "\\\\").replace('"', "\\\"");
+            format!(", after: \"{escaped}\"")
+        })
+        .unwrap_or_default();
+    let gql_q = format!(
+        "{{ videos(first: {batch}{after_arg}) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ id slug title duration presenterDisplayName viewedCount publishedAt description hasTranslations primaryImageSet {{ url aspectRatioName }} }} }} }}"
+    );
+    let resp = ted_graphql(&gql_q, None).await?;
+    let videos = &resp["data"]["videos"];
+    let total_count = videos["totalCount"].as_u64().unwrap_or(0) as usize;
+    let has_next = videos["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false);
+    let end_cursor = videos["pageInfo"]["endCursor"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let nodes = videos["nodes"].as_array().cloned().unwrap_or_default();
+
+    let mut seen = existing_ids;
+    let mut fresh = Vec::new();
+    for n in &nodes {
+        if let Some(ep) = ted_node_to_episode(state, &show.id, &show.title, n) {
+            if seen.insert(ep.id.clone()) {
+                fresh.push(ep);
+            }
+        }
+    }
+    let added = fresh.len();
+    if added > 0 {
+        db::upsert_episodes(&mut state.subcast.db.lock(), &fresh)?;
+    }
+
+    if total_count > 0 {
+        hs.total_count = total_count;
+    }
+    hs.after_cursor = end_cursor;
+    hs.exhausted = !has_next || nodes.is_empty() || hs.after_cursor.is_none();
+    save_ted_history_state(state, &show.id, &hs);
+
+    Ok(json!({
+        "added": added,
+        "total": existing_total + added,
+        "hasMore": !hs.exhausted,
+        "exhausted": hs.exhausted,
+        "engine": "ted",
+    }))
+}
+
 pub async fn preview_media_input(state: &SipState, raw_input: &str) -> Result<Value> {
     if let Some(slug) = parse_ted_slug(raw_input) {
         let ep = fetch_single_talk(state, &slug).await?;
@@ -936,7 +1078,7 @@ pub async fn preview_media_input(state: &SipState, raw_input: &str) -> Result<Va
         }));
     }
     if is_ted_latest_url(raw_input) {
-        let (show, episodes) = fetch_latest_show(state, 10).await?;
+        let (show, episodes) = fetch_latest_show(state, TED_INITIAL_LIMIT).await?;
         let preview = subcast_core::ops::keep_preview(&state.subcast, show, episodes)?;
         return Ok(json!({
             "kind": "show",
@@ -968,7 +1110,7 @@ pub async fn subscribe_media_input(state: &SipState, raw_input: &str) -> Result<
         }));
     }
     if is_ted_latest_url(raw_input) {
-        let (show, episodes) = fetch_latest_show(state, 10).await?;
+        let (show, episodes) = fetch_latest_show(state, TED_INITIAL_LIMIT).await?;
         let mut conn = state.subcast.db.lock();
         db::upsert_show(&mut conn, &show)?;
         db::upsert_episodes(&mut conn, &episodes)?;
@@ -982,16 +1124,29 @@ pub async fn subscribe_media_input(state: &SipState, raw_input: &str) -> Result<
 }
 
 async fn fetch_latest_show(state: &SipState, limit: usize) -> Result<(Show, Vec<Episode>)> {
-    let cap = limit.clamp(5, 20);
+    let cap = limit.clamp(5, 30);
     let show_id = short_hash(TED_LATEST_URL, 16);
     let mut raw_talks: Vec<Value> = Vec::new();
+    let mut page_state: Option<TedHistoryState> = None;
 
-    let fetch_n = (cap * 2).min(24);
     let gql_q = format!(
-        "{{ videos(first: {fetch_n}) {{ nodes {{ id slug title duration presenterDisplayName viewedCount publishedAt description hasTranslations primaryImageSet {{ url aspectRatioName }} }} }} }}"
+        "{{ videos(first: {cap}) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ id slug title duration presenterDisplayName viewedCount publishedAt description hasTranslations primaryImageSet {{ url aspectRatioName }} }} }} }}"
     );
     if let Ok(resp) = ted_graphql(&gql_q, None).await {
-        if let Some(nodes) = resp["data"]["videos"]["nodes"].as_array() {
+        let videos = &resp["data"]["videos"];
+        if let Some(nodes) = videos["nodes"].as_array() {
+            let total_count = videos["totalCount"].as_u64().unwrap_or(0) as usize;
+            let has_next = videos["pageInfo"]["hasNextPage"].as_bool().unwrap_or(false);
+            let end_cursor = videos["pageInfo"]["endCursor"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            page_state = Some(TedHistoryState {
+                after_cursor: end_cursor.clone(),
+                total_count,
+                exhausted: !has_next || end_cursor.is_none(),
+            });
             // Prefer recent talks that already have official TED transcripts ready, then fill with newest.
             let mut with_sub: Vec<Value> = Vec::new();
             let mut without_sub: Vec<Value> = Vec::new();
@@ -1017,36 +1172,17 @@ async fn fetch_latest_show(state: &SipState, limit: usize) -> Result<(Show, Vec<
     let mut episodes = Vec::new();
     let mut seen = HashSet::new();
     for t in &raw_talks {
-        let Some(slug) = t["slug"].as_str().filter(|s| is_valid_slug_token(s)) else {
-            continue;
-        };
-        if !seen.insert(slug.to_string()) {
-            continue;
+        if let Some(ep) = ted_node_to_episode(state, &show_id, "TED 最新演讲", t) {
+            if seen.insert(ep.guid.clone()) {
+                episodes.push(ep);
+            }
         }
-        let guid = make_ted_video_id(slug);
-        episodes.push(Episode {
-            id: short_hash(&format!("{show_id}:{guid}"), 20),
-            show_id: show_id.clone(),
-            guid,
-            title: t["title"].as_str().unwrap_or(slug).trim().to_string(),
-            published: parse_iso_ms(t["publishedAt"].as_str()),
-            duration: t["duration"].as_f64(),
-            audio_url: None,
-            video_id: Some(make_ted_video_id(slug)),
-            link: Some(talk_web_url(slug)),
-            cover: proxy_cover(state, pick_best_cover(t)),
-            notes: t["description"].as_str().map(|s| s.trim().to_string()),
-            transcript_url: None,
-            transcript_type: None,
-            progress: 0.0,
-            has_transcript: false,
-            show_title: Some("TED 最新演讲".into()),
-            deep: false,
-            watched_override: None,
-            origin: String::new(),
-            platform: Some("ted".into()),
-            content_hash: None,
-        });
+    }
+
+    if let Some(hs) = page_state {
+        if load_ted_history_state(state, &show_id).is_none() {
+            save_ted_history_state(state, &show_id, &hs);
+        }
     }
 
     let cover = episodes.first().and_then(|e| e.cover.clone());
@@ -1174,7 +1310,7 @@ async fn fetch_topic_show(state: &SipState, topic: &str) -> Result<(Show, Vec<Ep
 
 pub async fn refresh_topic_show(state: &SipState, show: &Show) -> Result<Show> {
     let (mut fresh_show, mut episodes) = if is_ted_latest_url(&show.feed_url) {
-        fetch_latest_show(state, 10).await?
+        fetch_latest_show(state, TED_INITIAL_LIMIT).await?
     } else {
         let topic = parse_ted_topic(&show.feed_url)
             .ok_or_else(|| anyhow!("无效的 TED 主题订阅地址：{}", show.feed_url))?;

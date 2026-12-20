@@ -200,6 +200,10 @@ export interface HnComment {
   textPlain: string;
   url: string;
   publishedAt?: string | null;
+  parentId?: string | null;
+  replyTo?: string | null;
+  depth?: number;
+  isOp?: boolean;
 }
 
 export interface HnBestComment extends HnComment {
@@ -224,6 +228,33 @@ export interface HnDiscussionSection {
   body: string;
 }
 
+export interface HnStanceShare {
+  label: string;
+  pct: number;
+  tone: "support" | "skeptical" | "insight" | "neutral" | string;
+}
+
+export interface HnDebateSide {
+  stance: string;
+  summary: string;
+  authors: string[];
+}
+
+export interface HnDiscussionTopic {
+  heading: string;
+  summary: string;
+  authors: string[];
+  sides: HnDebateSide[];
+  opNote?: string | null;
+}
+
+export interface HnMentionedResource {
+  name: string;
+  url?: string | null;
+  why: string;
+  author?: string | null;
+}
+
 export interface HnDiscussionArticle {
   storyId: string;
   status: "generated" | "cached" | "fallback" | "disabled" | "error" | string;
@@ -234,6 +265,16 @@ export interface HnDiscussionArticle {
   commentQuotes: HnDiscussionQuote[];
   disagreements: string[];
   takeaways: string[];
+  schemaVersion?: number;
+  mood?: string | null;
+  verdict?: string | null;
+  factCheck?: string | null;
+  stances?: HnStanceShare[];
+  topics?: HnDiscussionTopic[];
+  resources?: HnMentionedResource[];
+  followUps?: string[];
+  bodyMd?: string | null;
+  mentionedAuthors?: string[];
   sourceCommentCount: number;
   model: string;
   updatedAt: string;
@@ -946,6 +987,7 @@ export interface TaskStatus {
   done: boolean;
   error?: string | null;
   updatedAt: number;
+  artifactPath?: string | null;
 }
 
 export interface ActivityHistoryRecord {
@@ -1322,6 +1364,10 @@ export interface AppSyncReport {
   vocabChangedLocal: boolean;
   memoryChangedLocal: boolean;
   settingsChangedLocal?: boolean;
+  addedMediaShowIds?: string[];
+  removedMediaShowIds?: string[];
+  addedPersonalFeedIds?: string[];
+  removedPersonalFeedIds?: string[];
 }
 
 export interface WebDavConfig {

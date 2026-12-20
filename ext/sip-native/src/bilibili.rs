@@ -673,37 +673,49 @@ fn format_count_zh(n: i64) -> String {
 // ============================================================================
 // Uploader Show & Single Video Fetch (Into SubCast DB)
 // ============================================================================
-pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, Vec<Episode>)> {
-    let uid = mid.trim();
-    let feed_url = uploader_feed_url(uid);
-    let show_id = short_hash(&feed_url, 16);
+const BILI_HISTORY_BLOB_KIND: &str = "bili-history-state";
+const BILI_PAGE_SIZE: usize = 20;
 
-    // 1. Fetch uploader card (lightweight, rarely rate-limited)
-    let card_url = format!("https://api.bilibili.com/x/web-interface/card?mid={uid}");
-    let card_res = bili_get_json(&card_url).await.ok();
-    let card = card_res.as_ref().and_then(|v| v.get("data")).and_then(|d| d.get("card"));
-    let mut name = card
-        .and_then(|c| c["name"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("")
-        .to_string();
-    let cover = card
-        .and_then(|c| c["face"].as_str())
-        .and_then(|u| proxy_bili_image(state, u));
-    let sign = card
-        .and_then(|c| c["sign"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BiliHistoryState {
+    next_page: usize,
+    total_count: usize,
+    exhausted: bool,
+}
 
-    // 2. Fetch latest videos via WBI space/arc/search (with dm_img_* anti-412 params)
+fn load_bili_history_state(state: &SipState, show_id: &str) -> Option<BiliHistoryState> {
+    db::get_blob(&state.subcast.db.lock(), show_id, BILI_HISTORY_BLOB_KIND)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn save_bili_history_state(state: &SipState, show_id: &str, hs: &BiliHistoryState) {
+    if let Ok(raw) = serde_json::to_string(hs) {
+        let _ = db::set_blob(&state.subcast.db.lock(), show_id, BILI_HISTORY_BLOB_KIND, &raw);
+    }
+}
+
+pub fn history_status(state: &SipState, show_id: &str) -> (bool, bool) {
+    let exhausted = load_bili_history_state(state, show_id).is_some_and(|hs| hs.exhausted);
+    (true, exhausted)
+}
+
+async fn fetch_uploader_page(
+    state: &SipState,
+    show_id: &str,
+    show_name: &str,
+    uid: &str,
+    pn: usize,
+    ps: usize,
+) -> Result<(Vec<Episode>, usize, String)> {
     let arc = bili_wbi_get(
         "https://api.bilibili.com/x/space/wbi/arc/search",
         &[
             ("mid", uid.to_string()),
-            ("ps", "30".into()),
-            ("pn", "1".into()),
+            ("ps", ps.to_string()),
+            ("pn", pn.to_string()),
             ("order", "pubdate".into()),
             ("platform", "web".into()),
             ("web_location", "1550101".into()),
@@ -727,37 +739,26 @@ pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, V
         ));
     }
 
+    let total_count = arc["data"]["page"]["count"].as_u64().unwrap_or(0) as usize;
     let vlist = arc["data"]["list"]["vlist"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if name.is_empty() {
-        name = vlist
-            .first()
-            .and_then(|v| v["author"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("B站 UP 主 {uid}"));
-    }
-
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
-
-    let show = Show {
-        id: show_id.clone(),
-        kind: "bilibili".into(),
-        title: name.clone(),
-        author: Some(name.clone()),
-        cover: cover.clone(),
-        feed_url: feed_url.clone(),
-        link: Some(feed_url),
-        description: sign,
-        updated_at: now_ms,
-        unplayed: 0,
-        ..Default::default()
+    let author_hint = vlist
+        .first()
+        .and_then(|v| v["author"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_default();
+    let effective_name = if show_name.is_empty() {
+        if author_hint.is_empty() {
+            format!("B站 UP 主 {uid}")
+        } else {
+            author_hint.clone()
+        }
+    } else {
+        show_name.to_string()
     };
 
     let mut episodes = Vec::with_capacity(vlist.len());
@@ -780,7 +781,7 @@ pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, V
             .and_then(|u| proxy_bili_image(state, u));
         episodes.push(Episode {
             id: ep_id,
-            show_id: show_id.clone(),
+            show_id: show_id.to_string(),
             guid,
             title,
             published: pub_ms,
@@ -794,7 +795,7 @@ pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, V
             transcript_type: None,
             progress: 0.0,
             has_transcript: false,
-            show_title: Some(name.clone()),
+            show_title: Some(effective_name.clone()),
             deep: false,
             watched_override: None,
             origin: String::new(),
@@ -802,11 +803,137 @@ pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, V
             content_hash: None,
         });
     }
+    Ok((episodes, total_count, author_hint))
+}
+
+async fn fetch_uploader_show_with_meta(state: &SipState, mid: &str) -> Result<(Show, Vec<Episode>, usize)> {
+    let uid = mid.trim();
+    let feed_url = uploader_feed_url(uid);
+    let show_id = short_hash(&feed_url, 16);
+
+    // 1. Fetch uploader card (lightweight, rarely rate-limited)
+    let card_url = format!("https://api.bilibili.com/x/web-interface/card?mid={uid}");
+    let card_res = bili_get_json(&card_url).await.ok();
+    let card = card_res.as_ref().and_then(|v| v.get("data")).and_then(|d| d.get("card"));
+    let mut name = card
+        .and_then(|c| c["name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    let cover = card
+        .and_then(|c| c["face"].as_str())
+        .and_then(|u| proxy_bili_image(state, u));
+    let sign = card
+        .and_then(|c| c["sign"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    // 2. Fetch page 1 (20 videos) via WBI space/arc/search (with dm_img_* anti-412 params)
+    let (mut episodes, total_count, author_hint) =
+        fetch_uploader_page(state, &show_id, &name, uid, 1, BILI_PAGE_SIZE).await?;
+    if name.is_empty() {
+        name = if author_hint.is_empty() {
+            format!("B站 UP 主 {uid}")
+        } else {
+            author_hint
+        };
+        for ep in &mut episodes {
+            ep.show_title = Some(name.clone());
+        }
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+
+    let show = Show {
+        id: show_id,
+        kind: "bilibili".into(),
+        title: name.clone(),
+        author: Some(name),
+        cover,
+        feed_url: feed_url.clone(),
+        link: Some(feed_url),
+        description: sign,
+        updated_at: now_ms,
+        unplayed: 0,
+        ..Default::default()
+    };
 
     if episodes.is_empty() {
         return Err(anyhow!("该 B 站 UP 主暂无公开视频投稿"));
     }
+    Ok((show, episodes, total_count))
+}
+
+pub async fn fetch_uploader_show(state: &SipState, mid: &str) -> Result<(Show, Vec<Episode>)> {
+    let (show, episodes, _) = fetch_uploader_show_with_meta(state, mid).await?;
     Ok((show, episodes))
+}
+
+pub async fn load_more_uploader_history(state: &SipState, show: &Show, count: usize) -> Result<Value> {
+    let uid = parse_bilibili_uid(&show.feed_url)
+        .ok_or_else(|| anyhow!("无效的 B 站 UP 主订阅地址：{}", show.feed_url))?;
+    let existing_ids: HashSet<String> = db::list_show_episode_ids(&state.subcast.db.lock(), &show.id)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let existing_total = existing_ids.len();
+    let mut hs = load_bili_history_state(state, &show.id).unwrap_or_else(|| BiliHistoryState {
+        next_page: (existing_total / BILI_PAGE_SIZE).max(1) + 1,
+        total_count: 0,
+        exhausted: false,
+    });
+    if hs.next_page < 1 {
+        hs.next_page = 1;
+    }
+
+    let target_added = count.clamp(BILI_PAGE_SIZE, 100);
+    let mut seen = existing_ids;
+    let mut collected = Vec::new();
+    for _ in 0..5 {
+        let pn = hs.next_page;
+        let (page_eps, total_count, _) =
+            fetch_uploader_page(state, &show.id, &show.title, &uid, pn, BILI_PAGE_SIZE).await?;
+        if total_count > 0 {
+            hs.total_count = total_count;
+        }
+        let page_len = page_eps.len();
+        for ep in page_eps {
+            if seen.insert(ep.id.clone()) {
+                collected.push(ep);
+            }
+        }
+        hs.next_page = pn + 1;
+        if page_len == 0
+            || page_len < BILI_PAGE_SIZE
+            || (hs.total_count > 0 && pn * BILI_PAGE_SIZE >= hs.total_count)
+        {
+            hs.exhausted = true;
+            break;
+        }
+        hs.exhausted = false;
+        if collected.len() >= target_added {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let added = collected.len();
+    if added > 0 {
+        db::upsert_episodes(&mut state.subcast.db.lock(), &collected)?;
+    }
+    save_bili_history_state(state, &show.id, &hs);
+    Ok(json!({
+        "added": added,
+        "total": existing_total + added,
+        "hasMore": !hs.exhausted,
+        "exhausted": hs.exhausted,
+        "engine": "bilibili",
+    }))
 }
 
 pub async fn fetch_single_video(state: &SipState, bvid: &str) -> Result<Episode> {
@@ -930,11 +1057,21 @@ pub async fn subscribe_media_input(state: &SipState, raw_input: &str) -> Result<
         }));
     }
     if let Some(uid) = parse_bilibili_uid(&resolved) {
-        let (show, episodes) = fetch_uploader_show(state, &uid).await?;
-        let mut conn = state.subcast.db.lock();
-        db::upsert_show(&mut conn, &show)?;
-        db::upsert_episodes(&mut conn, &episodes)?;
-        let saved = db::get_show(&conn, &show.id)?.unwrap_or(show);
+        let (show, episodes, total_count) = fetch_uploader_show_with_meta(state, &uid).await?;
+        let show_id = show.id.clone();
+        let ep_len = episodes.len();
+        let saved = {
+            let mut conn = state.subcast.db.lock();
+            db::upsert_show(&mut conn, &show)?;
+            db::upsert_episodes(&mut conn, &episodes)?;
+            db::get_show(&conn, &show_id)?.unwrap_or(show)
+        };
+        let hs = BiliHistoryState {
+            next_page: 2,
+            total_count,
+            exhausted: (total_count > 0 && total_count <= BILI_PAGE_SIZE) || ep_len < BILI_PAGE_SIZE,
+        };
+        save_bili_history_state(state, &show_id, &hs);
         return Ok(json!({
             "show": saved,
             "episode": Value::Null,
@@ -946,15 +1083,35 @@ pub async fn subscribe_media_input(state: &SipState, raw_input: &str) -> Result<
 pub async fn refresh_uploader_show(state: &SipState, show: &Show) -> Result<Show> {
     let uid = parse_bilibili_uid(&show.feed_url)
         .ok_or_else(|| anyhow!("无效的 B 站 UP 主订阅地址：{}", show.feed_url))?;
-    let (mut fresh_show, mut episodes) = fetch_uploader_show(state, &uid).await?;
+    let (mut fresh_show, mut episodes, total_count) = fetch_uploader_show_with_meta(state, &uid).await?;
     fresh_show.id = show.id.clone();
+    let ep_len = episodes.len();
     for ep in &mut episodes {
         ep.show_id = show.id.clone();
     }
-    let mut conn = state.subcast.db.lock();
-    db::upsert_show(&mut conn, &fresh_show)?;
-    db::upsert_episodes(&mut conn, &episodes)?;
-    Ok(db::get_show(&conn, &show.id)?.unwrap_or(fresh_show))
+    let saved = {
+        let mut conn = state.subcast.db.lock();
+        db::upsert_show(&mut conn, &fresh_show)?;
+        db::upsert_episodes(&mut conn, &episodes)?;
+        db::get_show(&conn, &show.id)?.unwrap_or(fresh_show)
+    };
+    if let Some(mut hs) = load_bili_history_state(state, &show.id) {
+        if total_count > hs.total_count {
+            hs.total_count = total_count;
+            if (hs.next_page.saturating_sub(1)) * BILI_PAGE_SIZE < total_count {
+                hs.exhausted = false;
+            }
+            save_bili_history_state(state, &show.id, &hs);
+        }
+    } else {
+        let hs = BiliHistoryState {
+            next_page: 2,
+            total_count,
+            exhausted: (total_count > 0 && total_count <= BILI_PAGE_SIZE) || ep_len < BILI_PAGE_SIZE,
+        };
+        save_bili_history_state(state, &show.id, &hs);
+    }
+    Ok(saved)
 }
 
 // ============================================================================

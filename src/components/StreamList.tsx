@@ -7,6 +7,7 @@
 import {enqueue,upNext} from "../store/study";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
+import { downloadEpisodeMedia } from "../utils/mediaContextMenu";
 import { t } from "../utils/i18n";
 import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -82,13 +83,12 @@ import { formatDuration, formatRelativeTime, isEpisodeWatched } from "../utils/f
 import {
   dedupeSocialSummary,
   extractArticleMediaFlags,
+  extractArticleSocialPlainText,
   extractArticleThumbnail,
-  extractSocialPlainText,
   parseSocialMeta,
   PLATFORM_ORDER,
   platformBadgeMeta,
   resolveSocialMediaUrl,
-  stripLegacyQuotedTail,
 } from "../utils/socialMeta";
 import { PlatformIcon } from "./PlatformIcon";
 import { SocialAvatar } from "./SocialAvatar";
@@ -107,7 +107,7 @@ import {
   startEpubSelectMode,
   toggleEpubBasketItem,
 } from "../store/epubBasket";
-import { SIP_BACKDROP, SIP_LAYOUT } from "../utils/tokens";
+import { SIP_LAYOUT } from "../utils/tokens";
 import {
   BookOpen,
   Bookmark,
@@ -557,11 +557,10 @@ export function StreamList() {
       class="bg-sidebar flex-col relative"
       style={{ width: streamWidth(), flexShrink: 0 }}
     >
-      {/* Stream Header: Unified 48px baseline + Traffic-Light Safe Inset + Native Header Vibrancy */}
+      {/* Stream Header: Unified 48px baseline + Traffic-Light Safe Inset */}
       <View
-        macos={SIP_BACKDROP.header}
         desktop={{ windowDrag: true }}
-        class="bg-sidebar/90 flex-col justify-center"
+        class="bg-sidebar flex-col justify-center"
       >
         <View
           class="flex-row items-center justify-between gap-2 pr-3 border-b border-border"
@@ -1579,7 +1578,7 @@ export function StreamList() {
           <If
             when={visibleArticles().length > 0}
             else={
-              <Scroll class="flex-1" contentClass="py-1.5 pb-10">
+              <Scroll smoothWheel class="flex-1" contentClass="py-1.5 pb-10">
                 <If
                   when={streamLoading()}
                   else={
@@ -1663,10 +1662,12 @@ export function StreamList() {
             <List
               ref={(r) => { articleListRef = r; }}
               class="flex-1"
+              smoothWheel
               testID="article-stream-list"
               viewabilityConfig={{ itemVisibleThreshold: 0.95 }}
               onViewableItemsChange={({ viewableItems }) => {
-                visibleArticleIds = new Set(viewableItems.map((row) => row.key));
+                visibleArticleIds.clear();
+                for (const row of viewableItems) visibleArticleIds.add(row.key);
               }}
               contentClass="py-1.5 pb-10"
               each={visibleArticles()}
@@ -1695,6 +1696,7 @@ export function StreamList() {
               {(item) => {
                   const selected = () => selectedArticleId() === item().id;
                   const sMeta = computed(() => parseSocialMeta(item().socialMetaJson));
+                  const resolvedZhTitle = computed(() => item().titleZh || translatedTitles()[item().id] || "");
                   const isSingleSocialAuthor = () => {
                     const ch = activeChannel();
                     return ch.mode === "social" && Boolean(ch.feedId);
@@ -1708,11 +1710,9 @@ export function StreamList() {
                       ) {
                         return "";
                       }
-                      const rawPlain = extractSocialPlainText(
-                        stripLegacyQuotedTail(item().summary || item().contentHtml || "", Boolean(m.quoted))
-                      );
+                      const rawPlain = extractArticleSocialPlainText(item(), Boolean(m.quoted));
                       const deduped = dedupeSocialSummary(item().title, rawPlain);
-                      const zhTitle = item().titleZh || translatedTitles()[item().id];
+                      const zhTitle = resolvedZhTitle();
                       return zhTitle && zhTitle !== item().title
                         ? dedupeSocialSummary(zhTitle, deduped)
                         : deduped;
@@ -1946,12 +1946,12 @@ export function StreamList() {
                                     : "line-clamp-2 text-[13.5px] leading-[19.5px] font-semibold text-foreground"
                                 }
                               >
-                                {item().titleZh || translatedTitles()[item().id] || item().title}
+                                {resolvedZhTitle() || item().title}
                               </Text>
                               <If
                                 when={
-                                  Boolean(item().titleZh || translatedTitles()[item().id]) &&
-                                  (item().titleZh || translatedTitles()[item().id]) !== item().title
+                                  Boolean(resolvedZhTitle()) &&
+                                  resolvedZhTitle() !== item().title
                                 }
                               >
                                 <Text class="line-clamp-1 text-[11px] leading-[15px] text-muted-foreground">
@@ -2236,10 +2236,11 @@ export function StreamList() {
               </If>
             }
           >
-            <List ref={(r) => { mediaListRef = r; }} class="flex-1" each={filteredEpisodes()} keyExtractor={ep=>ep.id}
+            <List ref={(r) => { mediaListRef = r; }} class="flex-1" smoothWheel each={filteredEpisodes()} keyExtractor={ep=>ep.id}
               viewabilityConfig={{ itemVisibleThreshold: 0.95 }}
               onViewableItemsChange={({ viewableItems }) => {
-                visibleEpisodeIds = new Set(viewableItems.map((row) => row.key));
+                visibleEpisodeIds.clear();
+                for (const row of viewableItems) visibleEpisodeIds.add(row.key);
               }}
               estimatedItemSize={108} onLoadMore={()=>void loadOlderEpisodes()}
               footer={
@@ -2266,7 +2267,7 @@ export function StreamList() {
                             else={
                               <View class="py-4 px-3 items-center">
                                 <Text class="text-[11.5px] text-muted-foreground/80">
-                                  已加载全部历史视频（共 {episodes().length} 条）
+                                  已加载全部内容（共 {episodes().length} 集）
                                 </Text>
                               </View>
                             }
@@ -2290,7 +2291,7 @@ export function StreamList() {
                                   <SipSpinner size={11.5} color={SIP_ACCENT.mark} />
                                 </If>
                                 <Text class="text-[12px] font-medium text-foreground">
-                                  {loadingRemoteHistory() ? "正在拉取更早视频…" : "加载更早的历史视频"}
+                                  {loadingRemoteHistory() ? "正在加载更早内容…" : "加载更多历史内容"}
                                 </Text>
                               </View>
                               <View
@@ -2322,9 +2323,60 @@ export function StreamList() {
                     </If>
                   }
                 >
-                  <View role="button" style={{ cursor: pagingEpisodes() ? "default" : "pointer" }} class="py-4 items-center flex-row justify-center gap-1.5 hover:opacity-85 active:opacity-75" onPress={()=>void loadOlderEpisodes()}>
-                    <If when={pagingEpisodes()}><SipSpinner size={12} color={SIP_ACCENT.mark} /></If>
-                    <Text class="text-[12px] text-muted-foreground">{pagingEpisodes()?"加载中…":"加载更多"}</Text>
+                  <View class="py-3.5 px-3 flex-row items-center justify-center gap-2">
+                    <View
+                      role="button"
+                      style={{ cursor: pagingEpisodes() ? "default" : "pointer" }}
+                      class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card hover:bg-accent px-3 py-1.5 active:opacity-75"
+                      onPress={() => void loadOlderEpisodes()}
+                    >
+                      <If when={pagingEpisodes()}><SipSpinner size={11.5} color={SIP_ACCENT.mark} /></If>
+                      <Text class="text-[12px] font-medium text-foreground">{pagingEpisodes() ? "加载中…" : "加载更多"}</Text>
+                    </View>
+                    <If
+                      when={(() => {
+                        const ch = activeChannel();
+                        return (
+                          ch.mode === "media" &&
+                          Boolean(ch.showId) &&
+                          canLoadRemoteHistory() &&
+                          !remoteHistoryExhausted()
+                        );
+                      })()}
+                    >
+                      {(() => {
+                        const curShowId = () => {
+                          const ch = activeChannel();
+                          return ch.mode === "media" ? ch.showId ?? "" : "";
+                        };
+                        const isBulkRunning = () =>
+                          Boolean(curShowId()) && loadingAllHistoryShowId() === curShowId();
+                        return (
+                          <View
+                            testID="stream-load-all-yt-history-btn"
+                            role="button"
+                            onPress={() => {
+                              const sid = curShowId();
+                              if (!sid) return;
+                              if (isBulkRunning()) {
+                                void cancelLoadAllShowHistory(sid);
+                              } else {
+                                void startLoadAllShowHistory(sid, activeChannel().label);
+                              }
+                            }}
+                            style={{ cursor: "pointer" }}
+                            class="flex-row items-center gap-1.5 rounded-lg border border-transparent hover:bg-accent px-2.5 py-1.5 active:opacity-75"
+                          >
+                            <If when={isBulkRunning()}>
+                              <SipSpinner size={11.5} color={SIP_ACCENT.mark} />
+                            </If>
+                            <Text class="text-[11.5px] text-muted-foreground">
+                              {isBulkRunning() ? "正在后台拉取… 点击停止" : "拉取全部历史"}
+                            </Text>
+                          </View>
+                        );
+                      })()}
+                    </If>
                   </View>
                 </If>
               }>
@@ -2394,25 +2446,34 @@ export function StreamList() {
                               onSelect: () => void relocateLocalMediaViaPicker(item.id),
                             }
                           );
-                        } else if (item.link) {
-                          locGroup.push(
-                            {
-                              label: "在浏览器打开原链接",
-                              symbol: "safari",
-                              onSelect: () => {
-                                if (item.link) void openUrl(item.link);
+                        } else {
+                          if (item.videoId || item.audioUrl) {
+                            locGroup.push({
+                              label: item.videoId ? "下载视频" : "下载音频",
+                              symbol: "arrow.down.circle",
+                              onSelect: () => void downloadEpisodeMedia(item),
+                            });
+                          }
+                          if (item.link) {
+                            locGroup.push(
+                              {
+                                label: "在浏览器打开原链接",
+                                symbol: "safari",
+                                onSelect: () => {
+                                  if (item.link) void openUrl(item.link);
+                                },
                               },
-                            },
-                            {
-                              label: "复制链接",
-                              symbol: "link",
-                              onSelect: () => {
-                                if (!item.link) return;
-                                void Clipboard.write({ text: item.link });
-                                notify("已复制链接");
-                              },
-                            }
-                          );
+                              {
+                                label: "复制链接",
+                                symbol: "link",
+                                onSelect: () => {
+                                  if (!item.link) return;
+                                  void Clipboard.write({ text: item.link });
+                                  notify("已复制链接");
+                                },
+                              }
+                            );
+                          }
                         }
                         if (locGroup.length > 0) groups.push(locGroup);
 
@@ -2646,7 +2707,7 @@ export function StreamList() {
                 >
                   <If when={loadingRemoteHistory()}><SipSpinner size={12} color={SIP_ACCENT.mark} /></If>
                   <Text class="text-[12px] text-muted-foreground">
-                    {loadingRemoteHistory() ? "正在拉取更早视频…" : "加载更早的历史视频"}
+                    {loadingRemoteHistory() ? "正在加载更早内容…" : "加载更多历史内容"}
                   </Text>
                 </View>
               </If>

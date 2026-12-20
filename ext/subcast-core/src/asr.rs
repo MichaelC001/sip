@@ -30,6 +30,9 @@ pub struct ModelSpec {
 
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec { id: "qwen3-asr", name: "Qwen3-ASR 0.6B（推荐）", engine: "qwen3", repo: "cstr/qwen3-asr-0.6b-GGUF", file: "qwen3-asr-0.6b-q8_0.gguf", size_mb: 960, note: "中英文都准，自带标点，专有名词识别好；首次使用另需下载约 20 MB 识别程序" },
+    ModelSpec { id: "qwen3-asr-q4", name: "Qwen3-ASR 0.6B 极速版 (Q4)", engine: "qwen3", repo: "cstr/qwen3-asr-0.6b-GGUF", file: "qwen3-asr-0.6b-q4_k.gguf", size_mb: 500, note: "体积减半、比 Q8 快约 30–50%，中英文与专有名词依然准确，支持简介热词" },
+    ModelSpec { id: "sensevoice", name: "SenseVoice Small（超快中英）", engine: "sensevoice", repo: "cstr/sensevoice-small-GGUF", file: "sensevoice-small-q4_k.gguf", size_mb: 129, note: "非自回归极速模型，Apple 芯片 2 小时约 1–3 分钟，自带中英标点" },
+    ModelSpec { id: "paraformer", name: "Paraformer 中文极速版", engine: "paraformer", repo: "cstr/paraformer-zh-GGUF", file: "paraformer-zh-q4_k.gguf", size_mb: 123, note: "中文播客与访谈超快识别，Apple 芯片 2 小时约 1–3 分钟" },
     ModelSpec { id: "large-v3-turbo", name: "Whisper large-v3-turbo", engine: "whisper", repo: "ggerganov/whisper.cpp", file: "ggml-large-v3-turbo-q5_0.bin", size_mb: 547, note: "支持语言最多，Apple 芯片上 1 小时音频约 3–5 分钟" },
     ModelSpec { id: "small", name: "Whisper small", engine: "whisper", repo: "ggerganov/whisper.cpp", file: "ggml-small-q5_1.bin", size_mb: 181, note: "体积小、速度快，准确率稍低" },
     ModelSpec { id: "base", name: "Whisper base", engine: "whisper", repo: "ggerganov/whisper.cpp", file: "ggml-base-q5_1.bin", size_mb: 57, note: "最快，适合试用或老电脑" },
@@ -69,9 +72,15 @@ pub fn list_models(data: &Path) -> Vec<ModelInfo> {
         let path = dir.join(&name);
         let size_mb = std::fs::metadata(&path).map(|m| (m.len() / 1_048_576) as u32).unwrap_or(0);
         let label = name.trim_start_matches("ggml-").trim_end_matches(".bin").trim_end_matches(".gguf");
+        let display_name = match engine {
+            "qwen3" => format!("Qwen3-ASR（{label}）"),
+            "sensevoice" => format!("SenseVoice（{label}）"),
+            "paraformer" => format!("Paraformer（{label}）"),
+            _ => format!("Whisper {label}"),
+        };
         out.push(ModelInfo {
             id: format!("file:{name}"),
-            name: if engine == "qwen3" { format!("Qwen3-ASR（{label}）") } else { format!("Whisper {label}") },
+            name: display_name,
             size_mb,
             note: String::new(),
             installed: path.is_file(),
@@ -94,11 +103,13 @@ pub fn resolve(data: &Path, id: &str) -> Option<Resolved> {
     Some(Resolved { id: id.into(), engine, path: models_dir(data).join(name) })
 }
 
-/// whisper.cpp ggml files and Qwen3-ASR GGUF files, by name.
+/// whisper.cpp ggml files and Qwen3-ASR / SenseVoice / Paraformer GGUF files, by name.
 fn engine_of(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
     if n.starts_with("ggml-") && n.ends_with(".bin") && !n.contains("silero") && !n.contains("vad") { Some("whisper") }
     else if n.starts_with("qwen3-asr") && n.ends_with(".gguf") { Some("qwen3") }
+    else if n.starts_with("sensevoice") && n.ends_with(".gguf") { Some("sensevoice") }
+    else if n.starts_with("paraformer") && n.ends_with(".gguf") { Some("paraformer") }
     else { None }
 }
 
@@ -124,11 +135,15 @@ fn extra_files(data: &Path) -> Vec<(String, &'static str)> {
 fn looks_like_model(path: &Path, engine: &str) -> bool {
     use std::io::Read;
     let Ok(meta) = std::fs::metadata(path) else { return false };
-    let min = if engine == "qwen3" { 300 } else { 30 } * 1_048_576;
+    let min = match engine {
+        "qwen3" => 300,
+        "sensevoice" | "paraformer" => 60,
+        _ => 30,
+    } * 1_048_576;
     if meta.len() < min { return false; }
     let mut magic = [0u8; 4];
     std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok()
-        && if engine == "qwen3" { &magic == b"GGUF" } else { &magic == b"lmgg" || &magic == b"ggjt" || &magic == b"GGUF" }
+        && if matches!(engine, "qwen3" | "sensevoice" | "paraformer") { &magic == b"GGUF" } else { &magic == b"lmgg" || &magic == b"ggjt" || &magic == b"GGUF" }
 }
 
 /// Where other apps keep speech models (whisper.cpp front ends, screen recorders, Hugging Face's cache…).
@@ -1920,20 +1935,25 @@ pub async fn ensure_silero(data: &Path) -> Option<PathBuf> {
     None
 }
 
-async fn run_crispasr_one(bin: &Path, model: &Path, wav: &Path, offset: f64, samples: Option<&[f32]>, language: &str, ctx: &AsrContext, cancel: Arc<AtomicBool>, mut on_progress: impl FnMut(f64)) -> Result<Vec<Segment>> {
-    // With the aligner, CrispASR also times every word (`-am`, words in the full JSON). Should that run fail,
+#[allow(clippy::too_many_arguments)]
+async fn run_crispasr_one(bin: &Path, model: &Path, wav: &Path, offset: f64, samples: Option<&[f32]>, language: &str, ctx: &AsrContext, backend: &str, threads: usize, cancel: Arc<AtomicBool>, mut on_progress: impl FnMut(f64)) -> Result<Vec<Segment>> {
+    // With the aligner (Qwen3 only), CrispASR also times every word (`-am`, words in the full JSON). Should that run fail,
     // the same slice runs again without it: the aligner never costs a transcription.
-    let aligner = ctx.aligner.as_ref().map(|a| a.model.as_path()).filter(|p| p.is_file());
+    let aligner = if backend == "qwen3" {
+        ctx.aligner.as_ref().map(|a| a.model.as_path()).filter(|p| p.is_file())
+    } else {
+        None
+    };
     let v = match aligner {
-        Some(am) => match crispasr_json(bin, model, wav, language, ctx, Some(am), &cancel, &mut on_progress).await {
+        Some(am) => match crispasr_json_with_threads(bin, model, wav, language, ctx, Some(am), backend, threads, &cancel, &mut on_progress).await {
             Ok(v) => v,
             Err(_) if cancel.load(Ordering::Relaxed) => return Err(anyhow!("已取消")),
             Err(e) => {
                 eprintln!("[wordalign] Qwen3-ASR with aligner failed, retrying without: {e:#}");
-                crispasr_json(bin, model, wav, language, ctx, None, &cancel, &mut on_progress).await?
+                crispasr_json_with_threads(bin, model, wav, language, ctx, None, backend, threads, &cancel, &mut on_progress).await?
             }
         },
-        None => crispasr_json(bin, model, wav, language, ctx, None, &cancel, &mut on_progress).await?,
+        None => crispasr_json_with_threads(bin, model, wav, language, ctx, None, backend, threads, &cancel, &mut on_progress).await?,
     };
     let mut segs = Vec::new();
     for t in v["transcription"].as_array().into_iter().flatten() {
@@ -1966,21 +1986,133 @@ fn is_crispasr_no_speech_line(line: &str) -> bool {
         || lower.contains("final speech segments after filtering: 0")
 }
 
+fn system_ram_gb() -> u64 {
+    static RAM_GB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RAM_GB.get_or_init(|| {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(out) = std::process::Command::new("/usr/sbin/sysctl")
+                .args(["-n", "hw.memsize"])
+                .output()
+            {
+                if out.status.success() {
+                    if let Ok(bytes) = String::from_utf8_lossy(&out.stdout).trim().parse::<u64>() {
+                        return bytes / 1_073_741_824;
+                    }
+                }
+            }
+            0
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(txt) = std::fs::read_to_string("/proc/meminfo") {
+                for line in txt.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        if let Some(kb) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) {
+                            return kb / 1_048_576;
+                        }
+                    }
+                }
+            }
+            0
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            0
+        }
+    })
+}
+
+pub fn crispasr_parallelism(chunk_count: usize) -> usize {
+    if chunk_count <= 1 {
+        return 1;
+    }
+    if let Ok(raw) = std::env::var("SIP_CRISP_WORKERS") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            if n >= 1 {
+                return n.clamp(1, 4).min(chunk_count);
+            }
+        }
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let ram_gb = system_ram_gb();
+        let target = if ram_gb >= 32 && cores >= 10 {
+            3
+        } else if ram_gb >= 16 && cores >= 8 {
+            2
+        } else {
+            1
+        };
+        target.min(chunk_count)
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        let _ = chunk_count;
+        1
+    }
+}
+
+pub fn crispasr_threads(workers: usize) -> usize {
+    (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / workers.max(1)).clamp(2, 8)
+}
+
+pub fn cohere_parallelism() -> usize {
+    if let Ok(raw) = std::env::var("SIP_COHERE_WORKERS") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            if n >= 1 {
+                return n.clamp(1, 2);
+            }
+        }
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let ram_gb = system_ram_gb();
+        if ram_gb >= 16 && cores >= 8 { 2 } else { 1 }
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        1
+    }
+}
+
 /// One CrispASR run over a WAV: its JSON output (full JSON, with word times, when `aligner` is given).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(crate) async fn crispasr_json(bin: &Path, model: &Path, wav: &Path, language: &str, ctx: &AsrContext, aligner: Option<&Path>, cancel: &AtomicBool, on_progress: &mut impl FnMut(f64)) -> Result<serde_json::Value> {
+    crispasr_json_with_threads(bin, model, wav, language, ctx, aligner, "qwen3", crispasr_threads(1), cancel, on_progress).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn crispasr_json_with_threads(bin: &Path, model: &Path, wav: &Path, language: &str, ctx: &AsrContext, aligner: Option<&Path>, backend: &str, threads: usize, cancel: &AtomicBool, on_progress: &mut impl FnMut(f64)) -> Result<serde_json::Value> {
     let out = wav.with_extension("");
     if cfg!(windows) { place_runtime(bin); }
     let mut cmd = tokio::process::Command::new(bin);
+    if backend != "qwen3" && !backend.is_empty() {
+        cmd.args(["--backend", backend]);
+    }
     cmd.arg("-m").arg(model).arg("-f").arg(wav).args([if aligner.is_some() { "-ojf" } else { "-oj" }, "-np", "-pp"]).arg("-of").arg(&out);
-    if let Some(am) = aligner { cmd.arg("-am").arg(am); }
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
+    if backend == "qwen3" {
+        if let Some(am) = aligner { cmd.arg("-am").arg(am); }
+    }
+    let threads = threads.clamp(1, 8);
     cmd.args(["-t", &threads.to_string()]);
-    if language == "auto" { cmd.args(["-l", "auto", "--lid-backend", "off"]); } else { cmd.args(["-l", language]); }
-    // Qwen3-ASR reads --context (the show notes) and --hotwords; --prompt is whisper-only in CrispASR.
-    if !ctx.background.is_empty() { cmd.arg("--context").arg(&ctx.background); }
-    let words: Vec<&str> = ctx.hotwords.iter().map(|w| w.trim()).filter(|w| !w.is_empty() && !w.contains(',')).take(60).collect();
-    if !words.is_empty() { cmd.arg("--hotwords").arg(words.join(",")); }
+    match backend {
+        "paraformer" => {
+            cmd.args(["-l", "zh"]);
+        }
+        "sensevoice" => {
+            if language == "auto" { cmd.args(["-l", "auto", "--lid-backend", "off"]); } else { cmd.args(["-l", language]); }
+        }
+        _ => {
+            if language == "auto" { cmd.args(["-l", "auto", "--lid-backend", "off"]); } else { cmd.args(["-l", language]); }
+            // Qwen3-ASR reads --context (the show notes) and --hotwords; --prompt is whisper-only in CrispASR.
+            if !ctx.background.is_empty() { cmd.arg("--context").arg(&ctx.background); }
+            let words: Vec<&str> = ctx.hotwords.iter().map(|w| w.trim()).filter(|w| !w.is_empty() && !w.contains(',')).take(60).collect();
+            if !words.is_empty() { cmd.arg("--hotwords").arg(words.join(",")); }
+        }
+    }
     if let Some(vad) = ctx.vad_model.as_ref().filter(|p| p.is_file()) {
         // A short pause shouldn't split a sentence; a long stretch of speech is still cut near 30 s.
         cmd.arg("--vad").arg("-vm").arg(vad).args(["-vsd", "300", "-vmsd", "30", "-vp", "120"]);
@@ -2026,7 +2158,7 @@ pub(crate) async fn crispasr_json(bin: &Path, model: &Path, wav: &Path, language
 pub async fn run_crispasr(bin: &Path, model: &Path, wav: &Path, language: &str, ctx: &AsrContext, cancel: Arc<AtomicBool>, on_progress: impl FnMut(f64)) -> Result<Vec<Segment>> {
     let wav_clone = wav.to_path_buf();
     let samples = tokio::task::spawn_blocking(move || decode_16k_mono(&wav_clone).ok()).await.ok().flatten();
-    run_crispasr_one(bin, model, wav, 0.0, samples.as_deref(), language, ctx, cancel, on_progress).await
+    run_crispasr_one(bin, model, wav, 0.0, samples.as_deref(), language, ctx, "qwen3", crispasr_threads(1), cancel, on_progress).await
 }
 
 fn crisp_stream_chunks(samples: &[f32]) -> Vec<(f64, f64, usize, usize)> {
@@ -2059,7 +2191,8 @@ fn crisp_stream_chunks(samples: &[f32]) -> Vec<(f64, f64, usize, usize)> {
     chunks
 }
 
-/// Streams Qwen3-ASR over VAD-bounded chunks from in-memory 16k PCM (zero double WAV decode, fast ~4s TTFT).
+/// Streams Qwen3-ASR over VAD-bounded chunks from in-memory 16k PCM with adaptive parallel workers on Apple Silicon.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_crispasr_stream(
     bin: &Path,
     model: &Path,
@@ -2068,41 +2201,111 @@ pub async fn run_crispasr_stream(
     language: &str,
     ctx: &AsrContext,
     cancel: Arc<AtomicBool>,
+    on_progress: impl FnMut(f64),
+    on_segment: impl FnMut(Segment),
+) -> Result<Vec<Segment>> {
+    run_crispasr_stream_with_backend(bin, model, samples, work, language, ctx, "qwen3", cancel, on_progress, on_segment).await
+}
+
+/// Streams any CrispASR backend (`qwen3`, `sensevoice`, `paraformer`) over VAD-bounded chunks with adaptive parallel workers.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_crispasr_stream_with_backend(
+    bin: &Path,
+    model: &Path,
+    samples: &[f32],
+    work: &Path,
+    language: &str,
+    ctx: &AsrContext,
+    backend: &str,
+    cancel: Arc<AtomicBool>,
     mut on_progress: impl FnMut(f64),
     mut on_segment: impl FnMut(Segment),
 ) -> Result<Vec<Segment>> {
     let chunks = crisp_stream_chunks(samples);
+    let workers = crispasr_parallelism(chunks.len());
+    let threads = crispasr_threads(workers);
     let total_samples = samples.len().max(1) as f64;
-    let mut out = Vec::new();
-    for (ci, (c_start, _c_end, s_idx, e_idx)) in chunks.into_iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) { return Err(anyhow!("已取消")); }
-        let chunk_wav = work.join(format!("crisp-chunk-{ci}.wav"));
-        let slice = &samples[s_idx..e_idx];
-        let wav_path = chunk_wav.clone();
-        let slice_vec = slice.to_vec();
-        tokio::task::spawn_blocking(move || write_wav(&wav_path, &slice_vec)).await??;
-        let base_p = s_idx as f64 / total_samples;
-        let span_p = e_idx.saturating_sub(s_idx) as f64 / total_samples;
-        let segs = run_crispasr_one(
-            bin,
-            model,
-            &chunk_wav,
-            c_start,
-            Some(slice),
-            language,
-            ctx,
-            cancel.clone(),
-            |p| on_progress(base_p + p * span_p),
-        ).await;
-        let _ = tokio::fs::remove_file(&chunk_wav).await;
-        let segs = segs?;
-        for seg in segs {
-            on_segment(seg.clone());
-            out.push(seg);
+    let weights: Vec<f64> = chunks
+        .iter()
+        .map(|(_, _, s_idx, e_idx)| e_idx.saturating_sub(*s_idx) as f64 / total_samples)
+        .collect();
+    let progress_state = parking_lot::Mutex::new((vec![0.0f64; chunks.len()], 0.0f64, &mut on_progress));
+    let seg_sink = parking_lot::Mutex::new(&mut on_segment);
+    let slots = tokio::sync::Semaphore::new(workers);
+    let parts: Vec<Vec<Segment>> = futures_util::future::try_join_all(
+        chunks.into_iter().enumerate().map(|(ci, (c_start, _c_end, s_idx, e_idx))| {
+            let slots = &slots;
+            let weights = &weights;
+            let progress_state = &progress_state;
+            let seg_sink = &seg_sink;
+            let cancel = cancel.clone();
+            let slice = &samples[s_idx..e_idx];
+            async move {
+                let _slot = slots.acquire().await.map_err(|_| anyhow!("已取消"))?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(anyhow!("已取消"));
+                }
+                let chunk_wav = work.join(format!("crisp-chunk-{ci}.wav"));
+                let wav_path = chunk_wav.clone();
+                let slice_vec = slice.to_vec();
+                tokio::task::spawn_blocking(move || write_wav(&wav_path, &slice_vec)).await??;
+                let res = run_crispasr_one(
+                    bin,
+                    model,
+                    &chunk_wav,
+                    c_start,
+                    Some(slice),
+                    language,
+                    ctx,
+                    backend,
+                    threads,
+                    cancel.clone(),
+                    |p| {
+                        let mut st = progress_state.lock();
+                        let clamped = p.clamp(0.0, 1.0);
+                        if clamped > st.0[ci] {
+                            st.0[ci] = clamped;
+                            let sum: f64 = st.0.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
+                            if sum > st.1 {
+                                st.1 = sum;
+                                (st.2)(sum.min(1.0));
+                            }
+                        }
+                    },
+                )
+                .await;
+                let _ = tokio::fs::remove_file(&chunk_wav).await;
+                let segs = res?;
+                {
+                    let mut st = progress_state.lock();
+                    if st.0[ci] < 1.0 {
+                        st.0[ci] = 1.0;
+                        let sum: f64 = st.0.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
+                        if sum > st.1 {
+                            st.1 = sum;
+                            (st.2)(sum.min(1.0));
+                        }
+                    }
+                }
+                {
+                    let mut emit_seg = seg_sink.lock();
+                    for seg in &segs {
+                        emit_seg(seg.clone());
+                    }
+                }
+                Ok::<Vec<Segment>, anyhow::Error>(segs)
+            }
+        }),
+    )
+    .await?;
+    {
+        let mut st = progress_state.lock();
+        if st.1 < 1.0 {
+            st.1 = 1.0;
+            (st.2)(1.0);
         }
     }
-    on_progress(1.0);
-    Ok(out)
+    Ok(parts.into_iter().flatten().collect())
 }
 
 // ---- running the worker ---------------------------------------------------------------------------
@@ -2119,11 +2322,33 @@ pub struct WorkerResult {
 
 const DECODE_FLAG: &str = "--decode";
 
+/// Fast check for a standard 44-byte RIFF/WAVE 16 kHz mono 16-bit PCM file.
+pub fn is_wav_16k_mono_pcm(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut h = [0u8; 44];
+    if f.read_exact(&mut h).is_err() {
+        return false;
+    }
+    &h[0..4] == b"RIFF"
+        && &h[8..12] == b"WAVE"
+        && &h[12..16] == b"fmt "
+        && u16::from_le_bytes([h[20], h[21]]) == 1
+        && u16::from_le_bytes([h[22], h[23]]) == 1
+        && u32::from_le_bytes([h[24], h[25], h[26], h[27]]) == 16_000
+        && u16::from_le_bytes([h[34], h[35]]) == 16
+        && &h[36..40] == b"data"
+}
+
 /// Decodes `audio` to 16 kHz mono in a child process (`--asr-worker --decode`), the way whisper runs: a decoder
 /// crash or runaway allocation on a bad file ends the child, not SubCast. The child writes a 16-bit WAV under
 /// `work`; reading it back here is a plain PCM copy. When the child can't be started (tests, odd installs),
 /// it decodes in-process as before.
 pub async fn decode_16k_isolated(audio: &Path, work: &Path, cancel: &AtomicBool) -> Result<Vec<f32>> {
+    if is_wav_16k_mono_pcm(audio) {
+        let p = audio.to_path_buf();
+        return tokio::task::spawn_blocking(move || read_wav_16k(&p)).await?;
+    }
     let out = work.join(format!("decoded-{}.wav", uuid::Uuid::new_v4().simple()));
     let spawned = std::env::current_exe().ok().and_then(|me| {
         let mut cmd = tokio::process::Command::new(me);
@@ -2157,7 +2382,7 @@ pub async fn decode_16k_isolated(audio: &Path, work: &Path, cancel: &AtomicBool)
 }
 
 /// Reads back a WAV written by [`write_wav`] (16 kHz mono 16-bit PCM, 44-byte header).
-fn read_wav_16k(path: &Path) -> Result<Vec<f32>> {
+pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>> {
     let bytes = std::fs::read(path)?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[36..40] != b"data" { return Err(anyhow!("解码结果格式不对")); }
     Ok(bytes[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect())
@@ -2455,6 +2680,10 @@ mod decode_tests {
         let p = dir.join("a.wav");
         let pcm: Vec<f32> = (0..1600).map(|i| ((i as f32) / 40.0).sin() * 0.5).collect();
         write_wav(&p, &pcm).unwrap();
+        assert!(is_wav_16k_mono_pcm(&p));
+        let bad = dir.join("bad.wav");
+        std::fs::write(&bad, b"not a wav file at all").unwrap();
+        assert!(!is_wav_16k_mono_pcm(&bad));
         let back = read_wav_16k(&p).unwrap();
         assert_eq!(back.len(), pcm.len());
         assert!(back.iter().zip(&pcm).all(|(a, b)| (a - b).abs() < 1e-3));
@@ -2981,5 +3210,23 @@ mod crisp_stream_tests {
         for c in &chunks[2..] {
             assert!(c.1 - c.0 <= 365.0);
         }
+    }
+
+    #[test]
+    fn crispasr_parallelism_and_threads_are_bounded() {
+        assert_eq!(super::crispasr_parallelism(0), 1);
+        assert_eq!(super::crispasr_parallelism(1), 1);
+        let p = super::crispasr_parallelism(10);
+        assert!((1..=4).contains(&p));
+        let t = super::crispasr_threads(p);
+        assert!((2..=8).contains(&t));
+        assert!((1..=2).contains(&super::cohere_parallelism()));
+        assert_eq!(super::engine_of("qwen3-asr-0.6b-q4_k.gguf"), Some("qwen3"));
+        assert_eq!(super::engine_of("sensevoice-small-q4_k.gguf"), Some("sensevoice"));
+        assert_eq!(super::engine_of("paraformer-zh-q4_k.gguf"), Some("paraformer"));
+        let data = std::path::Path::new("/tmp/sip-model-resolve-test");
+        assert_eq!(super::resolve(data, "qwen3-asr-q4").unwrap().engine, "qwen3");
+        assert_eq!(super::resolve(data, "sensevoice").unwrap().engine, "sensevoice");
+        assert_eq!(super::resolve(data, "paraformer").unwrap().engine, "paraformer");
     }
 }

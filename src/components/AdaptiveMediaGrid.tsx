@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on Image, signal, Text, View from "nsh", resolveSocialMediaUrl from "../utils/socialMeta", and PixelSize from image onLoad
- * [OUTPUT]: exports AdaptiveMediaGrid smart aspect-ratio image gallery (explicit pixel heights preventing flex-row collapse, full-proportion single images, adaptive 2/3/4/9 grids, long-image indicator, zero hover jitter, shared ratio cache)
+ * [INPUT]: depends on Image, signal, Text, View from "nsh", resolveSocialMediaUrl from "../utils/socialMeta", showImageContextMenu from "../utils/mediaContextMenu", and PixelSize from image onLoad
+ * [OUTPUT]: exports AdaptiveMediaGrid smart aspect-ratio image gallery (explicit pixel heights preventing flex-row collapse, full-proportion single images, adaptive 2/3/4/9 grids, long-image indicator, zero hover jitter, shared ratio cache, zero-clutter native right-click copy/download menu)
  * [POS]: Reusable inline media gallery across ArticleReader, SocialStreamView, and quoted social posts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, signal, Text, View } from "nsh";
+import { showImageContextMenu } from "../utils/mediaContextMenu";
 import { resolveSocialMediaUrl } from "../utils/socialMeta";
 
 const imageRatioCache = new Map<string, number>();
@@ -13,6 +14,8 @@ const MAX_IMAGE_RATIO_CACHE = 2000;
 export interface AdaptiveMediaGridProps {
   images: string[];
   onOpen: (index: number) => void;
+  title?: string;
+  originUrl?: string | null;
   maxCount?: number;
   maxSingleHeight?: number;
   compact?: boolean;
@@ -63,6 +66,17 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
         testID={props.testID}
         accessibilityLabel={`查看图片 ${p.idx + 1}`}
         onPress={() => props.onOpen(p.idx)}
+        onContextMenu={(e) =>
+          showImageContextMenu(
+            {
+              src: resolvedSrc(),
+              title: props.title,
+              originUrl: props.originUrl,
+              onZoom: () => props.onOpen(p.idx),
+            },
+            e.pagePosition
+          )
+        }
         role="button"
         style={{ cursor: "zoom-in", height: p.height }}
         class={`flex-1 min-w-0 ${p.rounded ?? (props.compact ? "rounded-xl" : "rounded-2xl")} overflow-hidden border border-border bg-muted/50 active:opacity-85`}
@@ -118,6 +132,17 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
                   <View
                     testID={props.testID}
                     onPress={() => props.onOpen(0)}
+                    onContextMenu={(e) =>
+                      showImageContextMenu(
+                        {
+                          src: resolvedSrc,
+                          title: props.title,
+                          originUrl: props.originUrl,
+                          onZoom: () => props.onOpen(0),
+                        },
+                        e.pagePosition
+                      )
+                    }
                     role="button"
                     style={{
                       cursor: "zoom-in",
@@ -137,6 +162,17 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
                 <View
                   testID={props.testID}
                   onPress={() => props.onOpen(0)}
+                  onContextMenu={(e) =>
+                    showImageContextMenu(
+                      {
+                        src: resolvedSrc,
+                        title: props.title,
+                        originUrl: props.originUrl,
+                        onZoom: () => props.onOpen(0),
+                      },
+                      e.pagePosition
+                    )
+                  }
                   role="button"
                   style={{
                     cursor: "zoom-in",

@@ -20,8 +20,8 @@ def native_key():
     for key in ("version", "build"):
         config.pop(key, None)
     source = subprocess.check_output([
-        "git", "ls-tree", "-r", "HEAD", "--", "ext", "nsh.lock", "rust-toolchain.toml",
-        ".cargo", "scripts/pack-hackerbooks.py", "scripts/sample-books.json",
+        "git", "ls-tree", "-r", "HEAD", "--", "ext/sip-native", "ext/subcast-core", "nsh.lock",
+        "rust-toolchain.toml", ".cargo", "scripts/pack-hackerbooks.py", "scripts/sample-books.json",
     ])
     digest = hashlib.sha256(source)
     digest.update(json.dumps(config, sort_keys=True).encode())

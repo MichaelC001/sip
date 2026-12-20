@@ -416,7 +416,7 @@ export function PreviewDrawer(props: {
       </View>
 
       {/* Scrollable Preview Body */}
-      <Scroll class="flex-1" contentClass="px-8 py-6 gap-6 items-center">
+      <Scroll smoothWheel class="flex-1" contentClass="px-8 py-6 gap-6 items-center">
         <View class="w-full flex-col gap-6" style={{ maxWidth: 820 }}>
           {/* Editorial Show / Feed Hero Header */}
           <View class="flex-row items-start gap-5 rounded-2xl border border-border bg-card p-5">

@@ -248,9 +248,20 @@ async fn fetch_rss_hints(rss_id: &str) -> Vec<RssHint> {
 fn merge_upstream(
     show_id: &str,
     static_eps: &mut Vec<Episode>,
+    upstream_eps: Vec<Episode>,
+    rss_hints: &[RssHint],
+    zh_titles: &mut Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    merge_upstream_limit(show_id, static_eps, upstream_eps, rss_hints, zh_titles, crate::feeds::MAX_EPISODES)
+}
+
+fn merge_upstream_limit(
+    show_id: &str,
+    static_eps: &mut Vec<Episode>,
     mut upstream_eps: Vec<Episode>,
     rss_hints: &[RssHint],
     zh_titles: &mut Vec<(String, String)>,
+    limit: usize,
 ) -> Vec<(String, String)> {
     const MAX_SUPPLEMENT: usize = 15;
     const WINDOW_MS: i64 = 30 * 24 * 3600 * 1000;
@@ -336,7 +347,7 @@ fn merge_upstream(
         added.append(static_eps);
         *static_eps = added;
         static_eps.sort_by(|a, b| b.published.unwrap_or(0).cmp(&a.published.unwrap_or(0)));
-        static_eps.truncate(crate::feeds::MAX_EPISODES);
+        static_eps.truncate(limit);
     }
     rss_rewrites
 }
@@ -393,7 +404,7 @@ pub async fn channel(id: &str) -> Result<Channel> {
         ..Default::default()
     };
     let mut zh_titles = vec![];
-    let mut episodes: Vec<Episode> = list.iter().take(crate::feeds::MAX_EPISODES).filter_map(|e| {
+    let mut episodes: Vec<Episode> = list.iter().take(crate::feeds::INITIAL_EPISODES).filter_map(|e| {
         let slug = e["s"].as_str()?.to_string();
         let t = e["t"].as_str()?.to_string();
         if let Some(zh) = e["zh"].as_str().filter(|z| !z.is_empty() && *z != t) { zh_titles.push((t.clone(), zh.to_string())); }
@@ -419,7 +430,7 @@ pub async fn channel(id: &str) -> Result<Channel> {
             ..Default::default()
         })
     }).collect();
-    let rss_rewrites = merge_upstream(&show_id, &mut episodes, upstream_eps, &rss_hints, &mut zh_titles);
+    let rss_rewrites = merge_upstream_limit(&show_id, &mut episodes, upstream_eps, &rss_hints, &mut zh_titles, crate::feeds::INITIAL_EPISODES);
     // Episodes the site has no video for (the Chinese shows, mostly) get one from the show's YouTube channel.
     let videos_checked = tokio::time::timeout(
         Duration::from_secs(12),
@@ -428,6 +439,65 @@ pub async fn channel(id: &str) -> Result<Channel> {
     .await
     .unwrap_or(false);
     Ok(Channel { show, episodes, zh_titles, videos_checked, rss_rewrites })
+}
+
+/// Fetches the complete episode catalog for a curated static `*.qiaomu.ai` channel without truncation.
+pub async fn channel_all_episodes(id: &str) -> Result<(Show, Vec<Episode>)> {
+    let base = feed_url(id);
+    let data_url = format!("{base}data/episodes.json");
+    let upstream_f = async {
+        match upstream_for(id) {
+            Some(u) => fetch_upstream_episodes(&u).await,
+            None => vec![],
+        }
+    };
+    let (data, upstream_eps) = tokio::join!(net::get_text(&data_url), upstream_f);
+    let v: serde_json::Value = serde_json::from_str(&data?).map_err(|_| anyhow!("精读频道数据格式不对"))?;
+    let list = v["episodes"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() && upstream_eps.is_empty() {
+        return Err(anyhow!("这个精读频道还没有节目"));
+    }
+    let abs = |u: &str| if u.starts_with("http") { u.to_string() } else { format!("{}{}", base.trim_end_matches('/'), if u.starts_with('/') { u.to_string() } else { format!("/{u}") }) };
+    let show_id = short_hash(&base, 16);
+    let show = Show {
+        id: show_id.clone(),
+        kind: "qiaomu".into(),
+        title: title_for(id).map(String::from).unwrap_or_else(|| format!("{id}.qiaomu.ai")),
+        author: Some("乔木精读".into()),
+        cover: cover_for(id),
+        feed_url: base.clone(),
+        link: Some(base.clone()),
+        updated_at: now_ms(),
+        ..Default::default()
+    };
+    let mut zh_titles = vec![];
+    let mut episodes: Vec<Episode> = list.iter().filter_map(|e| {
+        let slug = e["s"].as_str()?.to_string();
+        let t = e["t"].as_str()?.to_string();
+        let link = e["u"].as_str().map(abs).unwrap_or_else(|| format!("{base}ep/{slug}/"));
+        let published = e["d"].as_str().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).and_then(|d| d.and_hms_opt(12, 0, 0)).map(|d| d.and_utc().timestamp_millis());
+        let video = e["y"].as_str().filter(|y| y.len() == 11).map(String::from);
+        Some(Episode {
+            id: short_hash(&format!("{show_id}:{slug}"), 20),
+            show_id: show_id.clone(),
+            guid: slug,
+            title: t,
+            published,
+            duration: e["du"].as_f64(),
+            audio_url: e["a"].as_str().filter(|a| a.starts_with("http")).map(String::from),
+            cover: e["c"].as_str().map(abs).or_else(|| video.as_ref().map(|y| format!("https://i.ytimg.com/vi/{y}/hqdefault.jpg"))),
+            video_id: video,
+            link: Some(link),
+            notes: e["ds"].as_str().map(String::from),
+            transcript_url: None,
+            transcript_type: Some("qiaomu".into()),
+            deep: true,
+            ..Default::default()
+        })
+    }).collect();
+    let _ = merge_upstream_limit(&show_id, &mut episodes, upstream_eps, &[], &mut zh_titles, usize::MAX);
+    episodes.sort_by(|a, b| b.published.unwrap_or(0).cmp(&a.published.unwrap_or(0)));
+    Ok((show, episodes))
 }
 
 #[derive(Serialize, Default)]
@@ -697,15 +767,9 @@ pub async fn rss_channel(id: &str) -> Result<Channel> {
             .ok_or_else(|| anyhow!("rss.qiaomu.ai 上没有这个频道"))
     };
     let pages_f = async {
-        let mut entries: Vec<serde_json::Value> = vec![];
-        let mut cursor = String::new();
-        for _ in 0..3 {
-            let url = format!("{RSS}/api/sources/{id}/entries?limit=100{}", if cursor.is_empty() { String::new() } else { format!("&cursor={}", urlencoding::encode(&cursor)) });
-            let page = net::get_json(&url).await?;
-            entries.extend(page["entries"].as_array().cloned().unwrap_or_default());
-            if entries.len() >= crate::feeds::MAX_EPISODES { break; }
-            match page["nextCursor"].as_str() { Some(c) if page["hasMore"].as_bool() == Some(true) && !c.is_empty() => cursor = c.to_string(), _ => break }
-        }
+        let url = format!("{RSS}/api/sources/{id}/entries?limit={}", crate::feeds::INITIAL_EPISODES);
+        let page = net::get_json(&url).await?;
+        let entries = page["entries"].as_array().cloned().unwrap_or_default();
         Ok::<_, anyhow::Error>(entries)
     };
     let borrow_and_up_f = async {
@@ -802,6 +866,65 @@ pub async fn rss_channel(id: &str) -> Result<Channel> {
     .await
     .unwrap_or(false);
     Ok(Channel { show, episodes, zh_titles, videos_checked, rss_rewrites: vec![] })
+}
+
+/// Fetches a single paginated batch of entries from an `rss.qiaomu.ai` source.
+pub async fn rss_channel_page(
+    id: &str,
+    cursor: Option<&str>,
+    limit: usize,
+) -> Result<(Vec<Episode>, Option<String>, bool)> {
+    let podscribe = id.starts_with("podscribe-");
+    let page_limit = limit.clamp(10, 100);
+    let url = match cursor.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(c) => format!("{RSS}/api/sources/{id}/entries?limit={page_limit}&cursor={}", urlencoding::encode(c)),
+        None => format!("{RSS}/api/sources/{id}/entries?limit={page_limit}"),
+    };
+    let page = net::get_json(&url).await?;
+    let entries = page["entries"].as_array().cloned().unwrap_or_default();
+    let feed = rss_feed_url(id);
+    let show_id = short_hash(&feed, 16);
+    let episodes: Vec<Episode> = entries.iter().filter_map(|e| {
+        let guid = e["id"].as_str()?.to_string();
+        let title = e["title"].as_str()?.to_string();
+        let link = e["link"].as_str().map(String::from);
+        let audio = e["audio"]["url"].as_str().map(String::from);
+        let video = link.as_deref().and_then(crate::feeds::youtube_video_id);
+        if audio.is_none() && video.is_none() && !podscribe {
+            return None;
+        }
+        let transcript_url = if podscribe {
+            link.as_deref()
+                .and_then(|l| l.strip_prefix("https://podcasts.happyscribe.com/"))
+                .map(|p| format!("https://api.qiaomu.ai/podscribe/v1/episodes/{p}/transcript"))
+        } else {
+            None
+        };
+        Some(Episode {
+            id: short_hash(&format!("{show_id}:{guid}"), 20),
+            show_id: show_id.clone(),
+            guid,
+            title,
+            published: e["publishedTs"].as_i64(),
+            duration: None,
+            audio_url: audio,
+            video_id: video.clone(),
+            link,
+            cover: e["image"].as_str().map(String::from).or_else(|| video.map(|v| format!("https://i.ytimg.com/vi/{v}/hqdefault.jpg"))),
+            notes: e["summary"].as_str().map(String::from),
+            transcript_url,
+            transcript_type: Some(if podscribe { "podscribe" } else { "qiaomu-rss" }.into()),
+            deep: e["rewriteReady"].as_bool().unwrap_or(false),
+            ..Default::default()
+        })
+    }).collect();
+    let next_cursor = page["nextCursor"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let has_more = page["hasMore"].as_bool().unwrap_or(false) && next_cursor.is_some();
+    Ok((dedupe_episodes(episodes), next_cursor, has_more))
 }
 
 /// The 乔木改写 for an rss.qiaomu.ai entry, as HTML.

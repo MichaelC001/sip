@@ -184,7 +184,6 @@ import {
 import { ARTICLE_PROMPTS, AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
 import {
   AmbientRecallEndSection,
-  AmbientRecallPill,
   AmbientRecallSection,
   ReaderReturnButton,
 } from "./AmbientRecallCards";
@@ -289,6 +288,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
   const savingManualHighlight = signal(false);
   let articleScrollRef: ScrollRef | null = null;
   let currentArticleScrollY = 0;
+  let lastArticleScrollMaxY = 0;
   let scrollRestoreTimer: ReturnType<typeof setTimeout> | null = null;
   function clearScrollRestoreTimer() {
     if (scrollRestoreTimer) {
@@ -573,6 +573,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     } else {
       clearScrollRestoreTimer();
       currentArticleScrollY = 0;
+      lastArticleScrollMaxY = 0;
       articleScrollRef?.scrollTo({ y: 0, animated: false });
       readProgress.set(0);
     }
@@ -1074,6 +1075,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
         return;
       }
       currentArticleScrollY = 0;
+      lastArticleScrollMaxY = 0;
       articleScrollRef?.scrollTo({ y: 0, animated: false });
     }
   });
@@ -2077,14 +2079,6 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
               {/* Control 4: Expand Right AI Assistant (shown ONLY when right column is collapsed; close button lives inside right column!) */}
               <If when={!inspectorVisible()}>
-                <AmbientRecallPill
-                  connections={ambientConnections}
-                  refining={ambientRefining}
-                  onOpen={() => {
-                    inspectorVisible.set(true);
-                    inspectorTab.set("notes");
-                  }}
-                />
                 <View
                   onPress={() => inspectorVisible.set(true)}
                   role="button"
@@ -2556,7 +2550,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
           <View
             class="h-full"
             style={{
-              width: `${Math.round(readProgress() * 100)}%`,
+              width: `${readProgress()}%`,
               backgroundColor: SIP_ACCENT.mark,
             }}
           />
@@ -2579,6 +2573,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       {/* Main Article Scroll Canvas */}
       <Scroll
         ref={(r) => { articleScrollRef = r; }}
+        smoothWheel
+        scrollEventThrottle={48}
         class={
           companionPrefs().articlePaper === "paper"
             ? "flex-1 bg-[#FBF8F1] dark:bg-[#141311]"
@@ -2590,7 +2586,16 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
         onScroll={(e) => {
           currentArticleScrollY = e.offset.y;
           const maxY = Math.max(1, e.contentSize.height - e.size.height);
-          readProgress.set(Math.min(1, Math.max(0, e.offset.y / maxY)));
+          lastArticleScrollMaxY = maxY;
+          readProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
+        }}
+        onScrollEnd={(e) => {
+          currentArticleScrollY = e.offset.y;
+          if (lastArticleScrollMaxY > 0) {
+            readProgress.set(
+              Math.round(Math.min(1, Math.max(0, e.offset.y / lastArticleScrollMaxY)) * 100)
+            );
+          }
         }}
       >
           <If
@@ -3008,6 +3013,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                     return (
                       <AdaptiveMediaGrid
                         images={m.images}
+                        title={displayTitle()}
+                        originUrl={art().link}
                         maxCount={9}
                         maxSingleHeight={500}
                         testID="social-image-item"
@@ -3258,7 +3265,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                       <View class="gap-4">
                         {/* Native Inline Video / GIF Player */}
                         <If when={Boolean(resolvedVideo)}>
-                          <SocialVideoPlayer video={resolvedVideo!} originUrl={art().link} />
+                          <SocialVideoPlayer video={resolvedVideo!} originUrl={art().link} title={displayTitle()} />
                         </If>
 
                         {/* Image Gallery with Click-to-Zoom Lightbox (non-visual platforms) */}
@@ -3271,6 +3278,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                         >
                           <AdaptiveMediaGrid
                             images={m.images}
+                            title={displayTitle()}
+                            originUrl={art().link}
                             maxCount={9}
                             maxSingleHeight={480}
                             testID="social-image-item"
@@ -3503,13 +3512,20 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                             </If>
 
                             <If when={(!qLong || qExpanded) && Boolean(q!.video)}>
-                              <SocialVideoPlayer video={q!.video!} compact originUrl={q!.url || art().link} />
+                              <SocialVideoPlayer
+                                video={q!.video!}
+                                compact
+                                originUrl={q!.url || art().link}
+                                title={q!.author ? `${q!.author} - ${displayTitle()}` : displayTitle()}
+                              />
                             </If>
 
                             <If when={(!qLong || qExpanded) && q!.images.length > 0}>
                               <View class="pt-1">
                                 <AdaptiveMediaGrid
                                   images={q!.images}
+                                  title={q!.author ? `${q!.author} - ${displayTitle()}` : displayTitle()}
+                                  originUrl={q!.url || art().link}
                                   maxCount={4}
                                   maxSingleHeight={240}
                                   compact
@@ -3548,6 +3564,11 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                     onContextMenuSelect={handleTextContextMenu}
                     onOpenInMedia={openInMediaBridge}
                     mediaBridgeBusy={mediaBridgeBusy}
+                    onAskFollowUp={(q) => {
+                      inspectorVisible.set(true);
+                      inspectorTab.set("ai");
+                      void submitAiQuestion(q);
+                    }}
                     onImagePress={({ image }) =>
                       openDocumentImageLightbox(
                         preparedArticleDoc()?.images ?? [],
@@ -3575,11 +3596,14 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                           poster: xBookmarkFallbackImages()[0] || art().image || null,
                         }}
                         originUrl={art().link}
+                        title={displayTitle()}
                       />
                     </If>
                     <If when={sipSettings().showImages && xBookmarkFallbackImages().length > 0}>
                       <AdaptiveMediaGrid
                         images={xBookmarkFallbackImages()}
+                        title={displayTitle()}
+                        originUrl={art().link}
                         maxCount={9}
                         maxSingleHeight={500}
                         testID="x-bookmark-image-item"
@@ -3911,6 +3935,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 />
                 <Scroll
                   class="flex-1"
+                  smoothWheel
+                  scrollEventThrottle={48}
                   contentClass="p-3.5 gap-3"
                   onScroll={articleChatScroll.onScroll}
                   onScrollDragStart={articleChatScroll.onScrollDragStart}
@@ -4225,7 +4251,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 const panelLh = () => Math.round(panelFs() * 1.58);
                 const metaFs = () => Math.max(11, panelFs() - 2);
                 return (
-                  <Scroll class="flex-1" contentClass="p-3.5 gap-3">
+                  <Scroll smoothWheel class="flex-1" contentClass="p-3.5 gap-3">
                     {/* Calm 3-State Document Note + Lazy Tag Picker */}
                     <If when={activeArticle()}>
                       {(art) => {

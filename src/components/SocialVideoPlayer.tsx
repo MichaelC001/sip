@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on effect/Image/openUrl/signal/Text/Video/View/WebView from "nsh", Icons (ExternalLink, Globe, Ico, Maximize2, Play), SipSpinner from ./SipArt, sipApi from ../api/client, SocialVideoMeta from "../types", lightboxActive from "../store/appStore", MAC_SAFARI_UA and resolveSocialMediaUrl from "../utils/socialMeta", and MediaLightbox from "./MediaLightbox"
- * [OUTPUT]: exports SocialVideoPlayer component for inline social video & GIF playback with on-demand Jike/Weibo video URL resolution/refresh, fullscreen zoom, and seamless Safari WKWebView fallback across ArticleReader and SocialStreamView
+ * [INPUT]: depends on effect/Image/openUrl/signal/Text/Video/View/WebView from "nsh", Icons (ExternalLink, Globe, Ico, Maximize2, Play), SipSpinner from ./SipArt, sipApi from ../api/client, SocialVideoMeta from "../types", lightboxActive from "../store/appStore", MAC_SAFARI_UA and resolveSocialMediaUrl from "../utils/socialMeta", showVideoContextMenu from "../utils/mediaContextMenu", and MediaLightbox from "./MediaLightbox"
+ * [OUTPUT]: exports SocialVideoPlayer component for inline social video & GIF playback with on-demand Jike/Weibo video URL resolution/refresh, fullscreen zoom, zero-clutter native right-click download/copy menu, and seamless Safari WKWebView fallback across ArticleReader and SocialStreamView
  * [POS]: Shared inline video player component supporting direct X/Bluesky streaming, proxy MP4/HLS URLs, on-demand Jike mediaMeta/interactive & Weibo statuses/show refresh, poster previews, fullscreen lightbox playback, and WKWebView/browser fallback
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import { effect, Image, openUrl, signal, Text, Video, View, WebView } from "nsh"
 import { sipApi } from "../api/client";
 import { lightboxActive } from "../store/appStore";
 import type { SocialVideoMeta } from "../types";
+import { showVideoContextMenu } from "../utils/mediaContextMenu";
 import { MAC_SAFARI_UA, resolveSocialMediaUrl } from "../utils/socialMeta";
 import { ExternalLink, Globe, Ico, Maximize2, Play } from "./Icons";
 import { MediaLightbox } from "./MediaLightbox";
@@ -27,6 +28,7 @@ export function SocialVideoPlayer(props: {
   compact?: boolean;
   onOpenOrigin?: () => void;
   originUrl?: string | null;
+  title?: string;
 }) {
   const playing = signal(false);
   const failed = signal(false);
@@ -142,9 +144,23 @@ export function SocialVideoPlayer(props: {
 
   const fallbackHref = () => props.originUrl || props.video.url;
 
+  function openVideoMenu(pos?: { x: number; y: number }) {
+    showVideoContextMenu(
+      {
+        url: resolvedOverride() ?? props.video.url,
+        isGif: props.video.isGif,
+        title: props.title,
+        originUrl: props.originUrl,
+        onFullscreen: () => void handleOpenFullscreen(),
+      },
+      pos
+    );
+  }
+
   return (
     <View
       testID="social-video-card"
+      onContextMenu={(e) => openVideoMenu(e.pagePosition)}
       class="w-full rounded-xl overflow-hidden border border-[#E6E3DB] dark:border-[#2E2D2A] bg-[#141413]"
       style={{ height: ratioHeight() }}
     >
@@ -273,6 +289,7 @@ export function SocialVideoPlayer(props: {
                 poster={posterUrl() || undefined}
                 controls={true}
                 paused={false}
+                onContextMenu={(e) => openVideoMenu(e.pagePosition)}
                 onError={() => {
                   if (isJikeVideoContext() && !retriedRefresh()) {
                     retriedRefresh.set(true);
@@ -418,6 +435,7 @@ export function SocialVideoPlayer(props: {
             : null
         }
         originUrl={() => props.originUrl ?? null}
+        title={() => props.title}
         onClose={() => {
           fullscreen.set(false);
           lightboxActive.set(false);

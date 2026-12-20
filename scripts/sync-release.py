@@ -145,6 +145,17 @@ def publish(path, files, tag):
     run("git","push","origin","main",cwd=path)
 
 
+def ensure_site_deps(site):
+    lockfile = site / "package-lock.json"
+    stamp = site / "node_modules" / ".sip-lock.sha256"
+    expected = hashlib.sha256(lockfile.read_bytes()).hexdigest()
+    if (site / "node_modules").is_dir() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == expected:
+        return False
+    run("npm", "ci", "--no-audit", "--no-fund", cwd=site)
+    stamp.write_text(expected + "\n", encoding="utf-8")
+    return True
+
+
 def live(data):
     def get(path):
         return run("curl","-fsSL","--max-time","15",WEB+path)
@@ -152,7 +163,7 @@ def live(data):
     paths = ["/", "/en/", "/download/", "/en/download/", "/llms.txt"]
     hashes = [data[k] for k in ("dmgSha256", "intelSha", "winSha", "linuxSha") if k in data]
     with ThreadPoolExecutor(max_workers=len(paths)) as pool:
-        for _ in range(36):
+        for _ in range(60):
             try:
                 zh, en, zh_download, en_download, llms = pool.map(get, paths)
                 if (all(url + '"' in home for home in (zh, en)) and url in llms and
@@ -160,7 +171,7 @@ def live(data):
                     return
             except subprocess.CalledProcessError:
                 pass
-            time.sleep(5)
+            time.sleep(3)
     raise RuntimeError("官网尚未同步，请检查 sip-website 的部署任务")
 
 
@@ -191,7 +202,7 @@ def main():
         og = SITE/"public/og.png"
         original, image = meta.read_bytes(), og.read_bytes()
         try:
-            run("npm","ci","--no-audit","--no-fund",cwd=SITE)
+            ensure_site_deps(SITE)
             meta.write_text(json.dumps(data,indent=2)+"\n")
             for step in ("og","build","check:analytics"):
                 run("npm","run",step,cwd=SITE)
