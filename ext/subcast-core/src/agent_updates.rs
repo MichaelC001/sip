@@ -1,4 +1,5 @@
 //! Smart update checking and safe in-app upgrading for local third-party CLI agents.
+//! OAR supervises maintenance commands, deadlines and interactive prompt detection.
 //! Absorbs Orca's release-feed lookup, package-manager ownership detection, unwritable-directory
 //! guarding, interactive-prompt aborting, ANSI-stripped failure output, and post-update verification.
 use crate::agents::{self, Kind};
@@ -10,10 +11,7 @@ use serde_json::Value;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, Semaphore};
 
 const RELEASE_CACHE_TTL: Duration = Duration::from_secs(3600);
@@ -624,14 +622,10 @@ async fn fetch_acp_registry_version(id: &str, force: bool) -> Option<String> {
 }
 
 async fn fetch_grok_latest(path: &Path) -> Option<String> {
-    let mut c = agents::base_command(path);
-    c.args(["update", "--check", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let out = tokio::time::timeout(HTTP_TIMEOUT, c.output()).await.ok()?.ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let v: Value = serde_json::from_str(text.trim()).ok()?;
+    let (_, text) = agents::run_cli(path, &["update", "--check", "--json"], HTTP_TIMEOUT.as_secs())
+        .await.ok()?;
+    // A CLI may print diagnostics on stderr following its JSON document.
+    let v = serde_json::Deserializer::from_str(&text).into_iter::<Value>().next()?.ok()?;
     for key in ["latestVersion", "latest", "version"] {
         if let Some(raw) = v[key].as_str() {
             if let Some(ver) = parse_cli_version(Kind::Grok, raw) {
@@ -788,12 +782,26 @@ pub fn plain_updater_output(raw: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-fn push_tail(buf: &mut Vec<u8>, chunk: &[u8]) {
-    buf.extend_from_slice(chunk);
-    if buf.len() > MAX_OUTPUT_BYTES {
-        let drop_n = buf.len() - MAX_OUTPUT_BYTES;
-        buf.drain(0..drop_n);
+/// Self-update is explicit. Leave the vendor's own update setting intact.
+async fn run_updater(path: &Path, plan: &UpdatePlan) -> Result<(bool, String)> {
+    let result = oar::local::run_command(
+        path, &agents::command_env(), dirs::home_dir().as_deref(), plan.args.iter().cloned(),
+        UPDATER_TIMEOUT, Some(UNANSWERABLE_PROMPT),
+    ).await.map_err(|e| anyhow!("无法启动升级命令 `{}`：{e}", plan.command))?;
+    let start = result.output.len().saturating_sub(MAX_OUTPUT_BYTES);
+    let output = &result.output[result.output.ceil_char_boundary(start)..];
+    let mut cleaned = plain_updater_output(output);
+    let reason = if result.prompted {
+        Some("更新程序弹出了交互式确认（Install anyways?），无法在后台自动应答，请在终端手动执行升级命令。")
+    } else if result.timed_out {
+        Some("更新超过 15 分钟未完成，已自动中止。")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        cleaned = format!("{reason}\n\n{cleaned}").trim_end().to_owned();
     }
+    Ok((result.success, cleaned))
 }
 
 pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
@@ -834,88 +842,7 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
     // Close warm idle processes for this CLI before replacing its binary.
     let _ = agents::reset_pool(Some(kind)).await;
 
-    let mut cmd = agents::base_command(&bin_path);
-    cmd.args(&plan.args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(h) = dirs::home_dir() {
-        cmd.current_dir(h);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| anyhow!("无法启动升级命令 `{}`：{e}", plan.command))?;
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
-    let output_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let prompt_hit = Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-    fn spawn_stream_reader<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
-        stream: Option<R>,
-        buf: Arc<Mutex<Vec<u8>>>,
-        hit: Arc<std::sync::atomic::AtomicBool>,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
-            let Some(mut s) = stream else { return };
-            let mut tmp = [0u8; 4096];
-            let mut carry = String::new();
-            loop {
-                match s.read(&mut tmp).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let slice = &tmp[..n];
-                        push_tail(&mut *buf.lock().await, slice);
-                        let text = format!("{carry}{}", String::from_utf8_lossy(slice));
-                        if text.contains(UNANSWERABLE_PROMPT) {
-                            hit.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                        let keep_from = text.len().saturating_sub(32);
-                        carry = text[keep_from..].to_string();
-                    }
-                }
-            }
-        })
-    }
-
-    let out_task = spawn_stream_reader(stdout.take(), Arc::clone(&output_buf), Arc::clone(&prompt_hit));
-    let err_task = spawn_stream_reader(stderr.take(), Arc::clone(&output_buf), Arc::clone(&prompt_hit));
-
-    let started = Instant::now();
-    let mut stopped_because: Option<String> = None;
-    let exit_status = loop {
-        if prompt_hit.load(std::sync::atomic::Ordering::Relaxed) {
-            stopped_because = Some(
-                "更新程序弹出了交互式确认（Install anyways?），无法在后台自动应答，请在终端手动执行升级命令。"
-                    .to_string(),
-            );
-            let _ = child.start_kill();
-            break child.wait().await.ok();
-        }
-        if started.elapsed() > UPDATER_TIMEOUT {
-            stopped_because = Some("更新超过 15 分钟未完成，已自动中止。".to_string());
-            let _ = child.start_kill();
-            break child.wait().await.ok();
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => tokio::time::sleep(Duration::from_millis(120)).await,
-            Err(_) => break None,
-        }
-    };
-
-    let _ = tokio::time::timeout(Duration::from_secs(3), out_task).await;
-    let _ = tokio::time::timeout(Duration::from_secs(3), err_task).await;
-
-    let raw_bytes = output_buf.lock().await.clone();
-    let mut cleaned = plain_updater_output(&String::from_utf8_lossy(&raw_bytes));
-    if let Some(reason) = &stopped_because {
-        if cleaned.is_empty() {
-            cleaned = reason.clone();
-        } else {
-            cleaned = format!("{reason}\n\n{cleaned}");
-        }
-    }
+    let (completed, mut cleaned) = run_updater(&bin_path, &plan).await?;
 
     // Re-probe the installed version after the updater exits.
     let re_bin = agents::path_of(kind).unwrap_or_else(|| bin_path.clone());
@@ -924,7 +851,7 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
 
     let ok = match (&installed_after, &latest) {
         (Some(after), Some(lat)) => compare_versions(after, lat) != Ordering::Less,
-        _ => stopped_because.is_none() && exit_status.is_some_and(|s| s.success()),
+        _ => completed,
     };
 
     if ok {
@@ -964,6 +891,36 @@ pub async fn run_update(kind: Kind) -> Result<AgentCliUpdateRunResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn updater_stops_at_a_split_prompt_and_trims_on_a_utf8_boundary() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mock update");
+        std::fs::write(&path, r#"#!/usr/bin/env python3
+import sys, time
+if sys.argv[1] == "prompt":
+    print("正在检查", flush=True)
+    print("Install any", end="", file=sys.stderr, flush=True)
+    time.sleep(0.05)
+    print("ways?", end="", file=sys.stderr, flush=True)
+    time.sleep(10)
+else:
+    print("好" * 26001)
+    print("完成")
+"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (ok, output) = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_updater(&path, &self_plan("mock", &["prompt"])),
+        ).await.unwrap().unwrap();
+        assert!(!ok && output.contains("交互式确认") && output.contains("正在检查"));
+        let (ok, output) = run_updater(&path, &self_plan("mock", &["finish"])).await.unwrap();
+        assert!(ok && output.ends_with("完成"));
+        assert!(output.starts_with('好') && !output.contains('�'));
+        assert!(output.len() <= MAX_OUTPUT_BYTES);
+    }
 
     #[test]
     fn parses_and_compares_semver_and_cursor_calendar_versions() {

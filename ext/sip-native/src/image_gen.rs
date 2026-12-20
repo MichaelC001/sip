@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
+ * [INPUT]: depends on state::SipState, subcast_core::{agents, llm, settings}, OAR local Codex image worker, reqwest, tokio::sync::Notify, once_cell, base64, serde_json, chrono
  * [OUTPUT]: exports generate_chat_image, cancel_image_job, fetch_image_models, map_aspect_ratio_to_size
  * [POS]: Multi-engine conversational image generation module inside ext/sip-native supporting OpenAI-compatible /images/generations (Volcengine Ark Seedream, self-hosted Jimeng API, OpenAI, SiliconFlow), Codex app-server built-in imageGeneration, Google Gemini native image output, and cooperative cancellation
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
-use subcast_core::{llm, settings};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use subcast_core::{agents, llm, settings};
 use tokio::sync::Notify;
 
 struct ImageCancelToken {
@@ -549,29 +547,18 @@ async fn generate_gemini_native(
 }
 
 fn find_codex_binary() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("QIAOMU_CODEX_BIN") {
-        let pb = PathBuf::from(p);
-        if pb.is_file() {
-            return Some(pb);
-        }
-    }
-    let mut candidates = vec![
-        PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
-        PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex"),
-        PathBuf::from("/opt/homebrew/bin/codex"),
-        PathBuf::from("/usr/local/bin/codex"),
-    ];
-    if let Some(home) = dirs::home_dir() {
-        for rel in [".local/bin/codex", ".npm-global/bin/codex", ".bun/bin/codex", ".volta/bin/codex", ".cargo/bin/codex"] {
-            candidates.push(home.join(rel));
-        }
-    }
-    if let Ok(path_env) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_env) {
-            candidates.push(dir.join("codex"));
-        }
-    }
-    candidates.into_iter().find(|p| p.is_file())
+    // Respect Sip's dedicated image override and bundled macOS CLI before
+    // falling back to the configured text-agent path and normal discovery.
+    std::env::var_os("QIAOMU_CODEX_BIN")
+        .and_then(|p| std::path::absolute(p).ok())
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            [
+                "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                "/Applications/ChatGPT.app/Contents/Resources/codex",
+            ].into_iter().map(PathBuf::from).find(|p| p.is_absolute() && p.is_file())
+        })
+        .or_else(|| agents::path_of(agents::Kind::Codex))
 }
 
 async fn generate_codex_builtin(
@@ -582,195 +569,33 @@ async fn generate_codex_builtin(
 ) -> Result<(PathBuf, Option<String>)> {
     let bin = find_codex_binary()
         .ok_or_else(|| anyhow!("未找到本机 Codex CLI，请先安装并登录 codex，或在设置中切换其他生图模型"))?;
+    let full_prompt = format!(
+        "Please generate one high-quality image directly using your built-in image generation tool. Aspect ratio: {aspect_ratio}. Do not run shell commands or write code. Prompt:\n{prompt}"
+    );
+    let model = model.map(str::trim).filter(|m| !m.is_empty() && *m != "codex-builtin");
+    let image = agents::codex_image(&bin, out_dir, &full_prompt, model).await?;
+    save_codex_image(out_dir, image)
+}
 
-    let mut child = Command::new(&bin)
-        .args(["app-server", "--listen", "stdio://", "-c", "mcp_servers={}"])
-        .current_dir(out_dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .with_context(|| format!("无法启动 Codex app-server ({})", bin.display()))?;
-
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("Codex stdin 不可用"))?;
-    let stdout = child.stdout.take().ok_or_else(|| anyhow!("Codex stdout 不可用"))?;
-    let mut reader = BufReader::new(stdout).lines();
-
-    async fn send_rpc(stdin: &mut tokio::process::ChildStdin, val: &Value) -> Result<()> {
-        let mut line = serde_json::to_string(val)?;
-        line.push('\n');
-        stdin.write_all(line.as_bytes()).await?;
-        stdin.flush().await?;
-        Ok(())
+fn save_codex_image(
+    out_dir: &Path,
+    image: agents::ImageResponse,
+) -> Result<(PathBuf, Option<String>)> {
+    let note = image.message.trim();
+    let revised = if note.is_empty() { image.revised_prompt } else { Some(note.to_owned()) };
+    if let Some(bytes) = image.base64.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+        && !bytes.is_empty()
+    {
+        return Ok((save_image_bytes(out_dir, &bytes, "png")?, revised));
     }
-
-    async fn wait_response(
-        reader: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-        expected_id: u64,
-    ) -> Result<Value> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        loop {
-            let line = tokio::time::timeout_at(deadline, reader.next_line())
-                .await
-                .map_err(|_| anyhow!("等待 Codex 响应超时"))??
-                .ok_or_else(|| anyhow!("Codex 进程意外退出"))?;
-            let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if v.get("id").and_then(Value::as_u64) == Some(expected_id) {
-                if let Some(err) = v.get("error") {
-                    return Err(anyhow!(
-                        "Codex 请求失败：{}",
-                        err["message"].as_str().unwrap_or("未知错误")
-                    ));
-                }
-                return Ok(v["result"].clone());
-            }
-        }
+    if let Some(path) = image.saved_path.filter(|p| p.is_absolute() && p.is_file()) {
+        return Ok((path, revised));
     }
-
-    let result: Result<(PathBuf, Option<String>)> = async {
-        send_rpc(
-            &mut stdin,
-            &json!({
-                "id": 1,
-                "method": "initialize",
-                "params": { "clientInfo": { "name": "sip", "title": "Sip", "version": "0.1.0" } }
-            }),
-        )
-        .await?;
-        let _ = wait_response(&mut reader, 1).await?;
-        send_rpc(&mut stdin, &json!({ "method": "initialized", "params": {} })).await?;
-
-        let mut thread_params = json!({
-            "cwd": out_dir.to_string_lossy(),
-            "approvalPolicy": "never",
-            "sandbox": "workspace-write",
-            "ephemeral": true,
-            "serviceName": "sip_imagegen",
-        });
-        if let Some(m) = model.filter(|m| !m.trim().is_empty() && *m != "codex-builtin") {
-            thread_params["model"] = json!(m.trim());
-        }
-        send_rpc(
-            &mut stdin,
-            &json!({ "id": 2, "method": "thread/start", "params": thread_params }),
-        )
-        .await?;
-        let thread_res = wait_response(&mut reader, 2).await?;
-        let thread_id = thread_res
-            .pointer("/thread/id")
-            .or_else(|| thread_res.get("threadId"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("Codex 未返回会话 ID"))?
-            .to_string();
-
-        let full_prompt = format!(
-            "Please generate one high-quality image directly using your built-in image generation tool. Aspect ratio: {aspect_ratio}. Do not run shell commands or write code. Prompt:\n{prompt}"
-        );
-        send_rpc(
-            &mut stdin,
-            &json!({
-                "id": 3,
-                "method": "turn/start",
-                "params": {
-                    "threadId": thread_id,
-                    "input": [{ "type": "text", "text": full_prompt }]
-                }
-            }),
-        )
-        .await?;
-        let _ = wait_response(&mut reader, 3).await?;
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(210);
-        let mut saved_path: Option<PathBuf> = None;
-        let mut agent_note = String::new();
-        loop {
-            let line = tokio::time::timeout_at(deadline, reader.next_line())
-                .await
-                .map_err(|_| anyhow!("Codex 生图超时（210 秒）"))??
-                .ok_or_else(|| anyhow!("Codex 进程提前结束"))?;
-            let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            let method = v["method"].as_str().unwrap_or("");
-            if v.get("id").is_some() && !method.is_empty() {
-                // Reject unexpected approval requests.
-                let _ = send_rpc(
-                    &mut stdin,
-                    &json!({ "id": v["id"], "error": { "code": -32000, "message": "not allowed" } }),
-                )
-                .await;
-                continue;
-            }
-            match method {
-                "item/agentMessage/delta" => {
-                    if let Some(d) = v["params"]["delta"].as_str() {
-                        agent_note.push_str(d);
-                    }
-                }
-                "item/completed" => {
-                    let item = &v["params"]["item"];
-                    let item_type = item["type"].as_str().unwrap_or("");
-                    if item_type == "imageGeneration" || item_type == "imageView" {
-                        if let Some(b64) = item["result"].as_str().filter(|s| !s.is_empty()) {
-                            let clean = b64
-                                .split_once(";base64,")
-                                .map(|(_, rest)| rest)
-                                .unwrap_or(b64);
-                            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(clean)
-                            {
-                                saved_path = Some(save_image_bytes(out_dir, &bytes, "png")?);
-                            }
-                        } else if let Some(p) = item["savedPath"]
-                            .as_str()
-                            .or_else(|| item["path"].as_str())
-                        {
-                            let clean_p = p.strip_prefix("file://").unwrap_or(p);
-                            let pb = PathBuf::from(clean_p);
-                            if pb.is_file() {
-                                saved_path = Some(pb);
-                            }
-                        }
-                    }
-                }
-                "turn/completed" => {
-                    if let Some(path) = saved_path {
-                        let note = if agent_note.trim().is_empty() {
-                            None
-                        } else {
-                            Some(agent_note.trim().to_string())
-                        };
-                        return Ok((path, note));
-                    }
-                    let err_msg = v
-                        .pointer("/params/turn/error/message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_else(|| {
-                            if agent_note.trim().is_empty() {
-                                "Codex 未返回生成图片（请确认当前 ChatGPT/Codex 账号支持内置生图）"
-                            } else {
-                                agent_note.trim()
-                            }
-                        });
-                    return Err(anyhow!("{err_msg}"));
-                }
-                "error" => {
-                    let msg = v["params"]["error"]["message"]
-                        .as_str()
-                        .or_else(|| v["params"]["message"].as_str())
-                        .unwrap_or("Codex 生图出错");
-                    return Err(anyhow!("{msg}"));
-                }
-                _ => {}
-            }
-        }
-    }
-    .await;
-
-    let _ = child.kill().await;
-    result
+    Err(anyhow!("{}", if note.is_empty() {
+        "Codex 未返回生成图片（请确认当前 ChatGPT/Codex 账号支持内置生图）"
+    } else {
+        note
+    }))
 }
 
 fn should_enhance_image_prompt(raw: &str) -> bool {
@@ -1033,6 +858,41 @@ pub async fn generate_chat_image(state: &SipState, payload: &Value) -> Result<Va
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_saves_inline_data_or_uses_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = agents::ImageResponse {
+            base64: Some("b2Fy".into()),
+            revised_prompt: Some("generated prompt".into()),
+            ..Default::default()
+        };
+        let (path, revised) = save_codex_image(dir.path(), image).unwrap();
+        assert_eq!(path.parent(), Some(dir.path()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"oar");
+        assert_eq!(revised.as_deref(), Some("generated prompt"));
+
+        let fallback = agents::ImageResponse {
+            base64: Some("invalid!".into()),
+            saved_path: Some(path.clone()),
+            message: " 说明 ".into(),
+            ..Default::default()
+        };
+        assert_eq!(save_codex_image(dir.path(), fallback).unwrap(), (path, Some("说明".into())));
+    }
+
+    #[test]
+    fn codex_missing_image_preserves_the_agent_explanation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut image = agents::ImageResponse {
+            saved_path: Some(dir.path().join("missing.png")),
+            ..Default::default()
+        };
+        let err = save_codex_image(dir.path(), Default::default()).unwrap_err();
+        assert!(err.to_string().contains("账号支持内置生图"));
+        image.message = " 不支持该模型 ".into();
+        assert_eq!(save_codex_image(dir.path(), image).unwrap_err().to_string(), "不支持该模型");
+    }
 
     #[test]
     fn maps_aspect_ratios_for_ark_and_openai() {

@@ -2413,7 +2413,7 @@ dependencies = [
 [[package]]
 name = "oar"
 version = "0.155.4"
-source = "git+https://github.com/botiverse/oar-rs.git?rev=ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2#ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2"
+source = "git+https://github.com/botiverse/oar-rs.git?rev=43f44eacb2fda22f36a7527b957b95777414294a#43f44eacb2fda22f36a7527b957b95777414294a"
 dependencies = [
  "futures-util",
  "nix 0.30.1",
@@ -2424,6 +2424,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -3764,7 +3765,6 @@ dependencies = [
  "sha2 0.10.9",
  "symphonia",
  "tar",
- "tempfile",
  "tiny-skia",
  "tiny_http",
  "tokio",

@@ -464,3 +464,205 @@ async fn shutdown_waits_for_active_workspaces_before_reporting_success() {
     assert_eq!(next.ask(Kind::Gemini, "sample").await, "s1好");
     assert!(agents::shutdown_pool(Duration::from_secs(1)).await);
 }
+
+#[tokio::test]
+async fn dropping_an_active_request_wakes_the_fifo_queue_in_order() {
+    use futures_util::poll;
+
+    let _guard = SERIAL.lock().await;
+    agents::set_max_parallel(0);
+    let kind = Kind::Opencode;
+    assert_eq!(kind.max_parallel(), 1);
+    let first = Peer::new("stall-init");
+    let other = Peer::new("normal");
+    let mut active = Box::pin(agents::complete(
+        kind,
+        &first.path,
+        request("a"),
+        Default::default(),
+        |_| {},
+    ));
+    assert!(poll!(&mut active).is_pending());
+
+    let events = Mutex::new(Vec::new());
+    let queued = |id| {
+        agents::complete_with_status(
+            kind,
+            &other.path,
+            request("a"),
+            Default::default(),
+            |_| {},
+            {
+                let events = &events;
+                move |label| events.lock().unwrap().push((id, label.to_owned()))
+            },
+        )
+    };
+    let mut second = Box::pin(queued(2));
+    let mut third = Box::pin(queued(3));
+    assert!(poll!(&mut second).is_pending());
+    assert!(poll!(&mut third).is_pending());
+    let status = agents::pool_status()
+        .into_iter()
+        .find(|s| s.kind == kind)
+        .unwrap();
+    assert_eq!((status.active, status.queued), (1, 2));
+    drop(active);
+    // Deliberately poll the last arrival first after capacity is released.
+    let (last, next) = timeout(Duration::from_secs(10), async {
+        tokio::join!(biased; third, second)
+    })
+    .await
+    .unwrap();
+    assert_eq!(next.unwrap(), "s1好");
+    assert_eq!(last.unwrap(), "s2好");
+    let events = events.into_inner().unwrap();
+    assert_eq!(events.len(), 4);
+    assert!(events[0].1.contains("排队中") && events[0].1.contains("第 1 位"));
+    assert!(events[1].1.contains("第 2 位"));
+    assert_eq!(&events[2..], &[(2, String::new()), (3, String::new())]);
+    agents::reset_pool(Some(kind)).await;
+    agents::set_max_parallel(3);
+}
+
+#[tokio::test]
+async fn resizing_and_resetting_are_visible_to_running_and_queued_callers() {
+    use futures_util::poll;
+
+    let _guard = SERIAL.lock().await;
+    let kind = Kind::Qwen;
+    agents::set_max_parallel(1);
+    let blocked = Peer::new("stall-init");
+    let flags: [Arc<AtomicBool>; 3] = Default::default();
+    let mut jobs = flags.each_ref().map(|flag| {
+        Box::pin(agents::complete(
+            kind,
+            &blocked.path,
+            request("m"),
+            flag.clone(),
+            |_| {},
+        ))
+    });
+    for job in &mut jobs {
+        assert!(poll!(job).is_pending());
+    }
+    agents::set_max_parallel(2);
+    assert!(poll!(&mut jobs[1]).is_pending());
+    let status = agents::pool_status()
+        .into_iter()
+        .find(|s| s.kind == kind)
+        .unwrap();
+    assert_eq!((status.active, status.queued), (2, 1));
+    agents::reset_pool(Some(kind)).await;
+    assert!(flags.iter().all(|f| f.load(Ordering::Relaxed)));
+    let [one, two, three] = jobs;
+    let (one, two, three) = timeout(Duration::from_secs(2), async {
+        tokio::join!(one, two, three)
+    })
+    .await
+    .unwrap();
+    assert!(one.unwrap_err().to_string().contains("取消"));
+    assert!(two.unwrap_err().to_string().contains("取消"));
+    assert!(three.unwrap_err().to_string().contains("重置"));
+    assert!(
+        !agents::pool_status()
+            .iter()
+            .any(|s| s.kind == kind && (s.active + s.queued + s.idle > 0))
+    );
+    agents::set_max_parallel(12);
+    assert_eq!(agents::max_parallel_limit(), 6);
+    agents::set_max_parallel(3);
+}
+
+#[tokio::test]
+async fn older_clis_and_rejected_model_ids_keep_their_upgrade_guidance() {
+    let _guard = SERIAL.lock().await;
+    for (kind, hint) in [
+        (Kind::Gemini, "@google/gemini-cli"),
+        (Kind::Qwen, "@qwen-code/qwen-code"),
+        (Kind::Antigravity, "agy update"),
+    ] {
+        let peer = Peer::new("old");
+        let err = agents::models(kind, &peer.path)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(hint), "{kind:?}: {err}");
+    }
+    for id in ["unknown-high", "family-turbo", "family-medium-high"] {
+        let peer = Peer::new("reject-model");
+        let err = agents::complete(
+            Kind::Antigravity,
+            &peer.path,
+            request(id),
+            Default::default(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains(id));
+        assert!(peer.params("session/prompt").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn codex_image_jobs_are_one_shot_and_do_not_relax_text_policy() {
+    let _guard = SERIAL.lock().await;
+    let peer = Peer::new("image");
+    let kind = Kind::Codex;
+    agents::warm(kind, &peer.path).await;
+    let out = tempfile::tempdir().unwrap();
+    let image = agents::codex_image(&peer.path, out.path(), "fixture", Some("pick"))
+        .await
+        .unwrap();
+    assert_eq!(image.base64.as_deref(), Some("b2Fy"));
+    assert_eq!(image.message, "note");
+    assert_eq!(peer.params("initialize").len(), 2);
+    let thread = &peer.params("thread/start")[0];
+    assert_eq!(thread["model"], "pick");
+    assert_eq!(thread["serviceName"], "sip_imagegen");
+    assert_eq!(thread["cwd"], out.path().to_str().unwrap());
+    assert_eq!(thread["approvalPolicy"], "never");
+    assert_eq!(thread["sandbox"], "workspace-write");
+    assert_eq!(thread["ephemeral"], true);
+    assert_eq!(thread["experimentalRawEvents"], true);
+    let status = agents::pool_status()
+        .into_iter()
+        .find(|s| s.kind == kind)
+        .unwrap();
+    assert_eq!((status.idle, status.active), (1, 0));
+    agents::reset_pool(Some(kind)).await;
+}
+
+#[tokio::test]
+async fn codex_auto_effort_and_multilingual_claude_instructions_are_preserved() {
+    let _guard = SERIAL.lock().await;
+    let peer = Peer::new("normal");
+    let mut req = request("m");
+    req.effort = Some("auto");
+    agents::complete(Kind::Codex, &peer.path, req, Default::default(), |_| {})
+        .await
+        .unwrap();
+    assert_eq!(peer.params("turn/start")[0]["effort"], "low");
+    let claude = Peer::new("normal");
+    let mut req = request("m");
+    req.system = "long transcript\n中文测试";
+    agents::complete(Kind::Claude, &claude.path, req, Default::default(), |_| {})
+        .await
+        .unwrap();
+    let log = claude.log();
+    let args = log[0]["argv"].as_array().unwrap();
+    let path = PathBuf::from(
+        args.windows(2)
+            .find(|pair| pair[0] == "--system-prompt-file")
+            .unwrap()[1]
+            .as_str()
+            .unwrap(),
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "long transcript\n中文测试"
+    );
+    assert!(agents::shutdown_pool(Duration::from_secs(4)).await);
+    assert!(!path.exists());
+}

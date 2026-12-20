@@ -7,7 +7,7 @@ are documented in assets/upstream/brands/NOTICE.md.
 
 OAR for Rust
 Adapted from botiverse/oar 0.155.4, with updates through commit
-53740badc1d402f097977d866f51a6c22dcb518e. The original Rust implementation
+82dde9bfbe4e6833085e49cfcde9e8f3e387084f. The original Rust implementation
 was developed in botiverse/oar#1627 at a4f2d28cce15836d825c26f56262b59ca3196259.
 The files in assets/upstream and tests/upstream are from botiverse/oar
 at the revision above and are provided under its Apache-2.0 license,

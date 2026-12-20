@@ -7,10 +7,13 @@ import sys
 
 base = Path(__file__).parent
 args = sys.argv[1:]
+mode = (base / "mode").read_text()
 if args == ["acp", "--help"]:
+    if mode == "old":
+        print("Usage: agy")
+        sys.exit()
     print("Agent Client Protocol --agent --disable-telemetry --include-default-customizations")
     sys.exit()
-mode = (base / "mode").read_text()
 trace = (base / "wire.jsonl").open("a", encoding="utf8")
 
 def log(value):
@@ -27,6 +30,8 @@ config = Path(".agents/agents/subcast/agent.md")
 log({"argv": args, "cwd": str(Path.cwd()), "pid": os.getpid(),
      "agent": config.read_text() if config.exists() else "",
      "noBrowser": os.getenv("NO_BROWSER"), "noUpdate": os.getenv("AGY_CLI_DISABLE_AUTO_UPDATE")})
+if mode == "old" and args[0] in ("--acp", "--experimental-acp"):
+    sys.exit(f"Unknown argument: {args[0]}")
 if mode == "legacy" and args == ["--acp"]:
     sys.exit("Unknown argument: acp")
 
@@ -52,6 +57,13 @@ for line in sys.stdin:
     elif method == "turn/start":
         thread = params["threadId"]
         answer["result"] = {"turn": {"id": "turn"}}
+        if mode == "image":
+            send(answer, {"method": "rawResponseItem/completed", "params": {
+                    "threadId": thread, "turnId": "turn",
+                    "item": {"type": "image_generation_call", "result": "b2Fy"}}},
+                 {"method": "item/agentMessage/delta", "params": {"threadId": thread, "delta": "note"}},
+                 {"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}})
+            continue
         send(answer, {"method": "item/agentMessage/delta", "params": {"threadId": thread, "delta": thread}},
              {"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": "turn", "status": "completed"}}})
     elif method == "session/new":
@@ -62,7 +74,7 @@ for line in sys.stdin:
         if mode == "stall-config":
             (base / "stalled").touch()
             continue
-        if mode == "levels" and params["value"] == "family-high":
+        if mode == "reject-model" or (mode == "levels" and params["value"] == "family-high"):
             answer["result"] = {"configOptions": [{"id": "model", "currentValue": "other", "options": [{"value": "family"}]}]}
         send(answer)
     elif method == "session/set_model":
