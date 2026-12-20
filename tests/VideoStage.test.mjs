@@ -1,9 +1,10 @@
 /**
- * [INPUT]: videoStageFixture 提供画布。videoStageFontCases 与 videoStageMarginCases 分别验证错参与边注。
+ * [INPUT]: videoStageFixture 提供画布。独立用例检验错参、边注及译文行框。
  * [OUTPUT]: node --test tests/VideoStage.test.mjs 校验启动错误、字号字色、转场角标与边注位移。覆盖字距、取景、长译文合排、双语停顿、字幕遮挡、贴图灰底、跨镜轨迹与故障恢复。
  * [POS]: 用内存节点校验台词和绘制顺序。WebKit 负责最终排版。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import './videoCaptionWrapCases.mjs'
 import './videoStageFontCases.mjs'
 import './videoStageMarginCases.mjs'
 import { test } from 'node:test'
