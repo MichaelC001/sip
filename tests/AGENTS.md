@@ -44,6 +44,7 @@ Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官�
 VideoSetupDialog.tsx: 独立挂载讲解视频配置弹窗。隔离模型和真实制片任务。
 VideoSetupDialog.test.tsx: 校验展开、收起与重开时的选中项。验证偏好写入和单次授权。
 VideoStudio.tsx: 窄栏挂载视频配置与作品卡。回显发往任务入口的风格和来源，隔离外部请求。
+videoCaptionWrapCases.mjs: 验证双行译文的专名、数量和句首断点。模拟越界和 WebKit 内联盒高度差。核对倒放、字体重载和高亮切换。
 videoStageFontCases.mjs: 在内存画布复核误填宽度和字号字色互换。仅同一标签的阴影共享复原字号。
 videoStageMarginCases.mjs: 检验下角边注的稳定留白、字幕边界与冲突保护。核对拼图、录制和倒放坐标。验证密集镜头的采样上限。
 videoStageFixture.mjs: 用 Node 载入真实舞台脚本。模拟画布、坐标变换和像素。检查原型复原与拼图配色。
