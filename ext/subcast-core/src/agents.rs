@@ -1,25 +1,23 @@
-//! Local AI agents the listener already has (their own subscription, no API key), kept running between requests:
-//!
-//! - Claude Code: `claude -p --input-format stream-json --output-format stream-json` (its own long-lived mode).
-//! - Codex: `codex app-server` (JSON-RPC: thread/start with base instructions, read-only sandbox, turn/start).
-//! - Gemini CLI, Qwen Code, Kimi Code, OpenCode: the Agent Client Protocol (ACP) over stdio.
-//!
-//! Every agent runs in an empty temporary folder with its tools off: no file access, no commands, every permission
-//! request refused. It answers text only. Executables are started directly (never through a shell: a user alias
-//! such as `claude --dangerously-skip-permissions` must not apply), with a PATH that includes the usual install
-//! folders, since apps opened from the Dock don't get the terminal's PATH.
+//! Local subscription agents. Sip owns discovery, login, vendor options, model selection and the FIFO pool.
+//! OAR's text clients supervise the subprocesses and speak Claude stream-json, Codex app-server and ACP.
+//! Each process gets a private temporary workspace. Hosts call shutdown_pool on exit.
+//! The host refuses tool, file and terminal requests.
+//! Only run trusted CLIs. The protocol restrictions do not sandbox an executable's own actions.
+mod transport;
+use transport::{Conn, cancelled};
 use anyhow::{anyhow, Result};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::process::Command;
+use tokio::sync::{oneshot, watch, Mutex, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -511,11 +509,34 @@ pub(crate) async fn version_output(path: &Path, secs: u64) -> String {
         .collect()
 }
 
+// A quit must also wake agents that are still starting, streaming or listing
+// models. The write lock excludes new work until every subscriber has dropped
+// its client and scratch files, or the host's exit deadline has expired.
+static QUIT: once_cell::sync::Lazy<RwLock<watch::Sender<()>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(watch::Sender::new(())));
+
+fn until_quit<T>(work: impl Future<Output = T>) -> impl Future<Output = Result<T>> {
+    // Register before spawning a background close. Otherwise the task may
+    // still own a workspace when shutdown observes no outstanding work.
+    let job = QUIT.try_read().ok().map(|tx| (tx.subscribe(), work));
+    async move {
+        let (mut quit, work) = job.ok_or_else(|| anyhow!("已取消"))?;
+        tokio::select! {
+            biased;
+            _ = quit.changed() => Err(anyhow!("已取消")),
+            value = work => Ok(value),
+        }
+    }
+}
+
 async fn output(path: &Path, args: &[&str], secs: u64) -> Option<String> {
-    let mut c = command(path);
-    c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(work_dir().ok()?);
-    let out = tokio::time::timeout(Duration::from_secs(secs), c.output()).await.ok()?.ok()?;
-    Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    until_quit(async {
+        let mut c = command(path);
+        let dir = work_dir().ok()?;
+        c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(dir.path());
+        let out = tokio::time::timeout(Duration::from_secs(secs), c.output()).await.ok()?.ok()?;
+        Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }).await.ok().flatten()
 }
 
 /// Runs an agent's own command line (`claude mcp add …`) with the PATH and proxy it needs: success and its output.
@@ -527,11 +548,9 @@ pub async fn run_cli(path: &Path, args: &[&str], secs: u64) -> Result<(bool, Str
     Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
 }
 
-/// An empty folder agents run in, so there is nothing for them to read or change.
-fn work_dir() -> Result<PathBuf> {
-    let d = std::env::temp_dir().join("subcast-agent");
-    std::fs::create_dir_all(&d)?;
-    Ok(d)
+/// Keep vendor-specific configuration and working files out of other agents' directories.
+fn work_dir() -> Result<tempfile::TempDir> {
+    Ok(tempfile::Builder::new().prefix("subcast-agent-").tempdir()?)
 }
 
 /// Whether the agent has a login, from what it keeps on disk or reports; "unknown" when it can't be told without
@@ -592,19 +611,22 @@ pub async fn detect() -> Vec<Found> {
 
 /// Starts an agent's session once to see whether it answers (no model call): ready, needsLogin or an error.
 pub async fn probe(kind: Kind, path: &Path) -> Result<&'static str> {
-    match kind {
-        Kind::Claude | Kind::Codex | Kind::Antigravity => Ok(login(kind, path).await),
-        _ => {
-            let conn = Acp::start(kind, path).await?;
-            let r = conn.new_session().await;
-            conn.close().await;
-            match r {
-                Ok(_) => Ok("ready"),
-                Err(e) if e.to_string().contains("auth") || e.to_string().contains("登录") => Ok("needsLogin"),
-                Err(e) => Err(e),
+    until_quit(async {
+        match kind {
+            Kind::Claude | Kind::Codex | Kind::Antigravity => Ok(login(kind, path).await),
+            _ => {
+                let dir = work_dir()?;
+                let mut agent = transport::open_acp(kind, path, dir.path()).await?;
+                let r = agent.session().await.map(|_| ());
+                let _ = agent.close().await;
+                match r {
+                    Ok(()) => Ok("ready"),
+                    Err(e) if e.to_string().contains("auth") || e.to_string().contains("登录") => Ok("needsLogin"),
+                    Err(e) => Err(e.into()),
+                }
             }
         }
-    }
+    }).await?
 }
 
 /// A model the agent offers (its id, as passed back when asking, a display name, and optional native reasoning efforts).
@@ -621,25 +643,28 @@ pub struct AgentModel {
 
 /// The models the agent itself says it can use. Claude Code has no listing (its aliases are fixed in the app).
 pub async fn models(kind: Kind, path: &Path) -> Result<Vec<AgentModel>> {
-    match kind {
-        Kind::Claude => Ok(Vec::new()),
-        Kind::Codex => {
-            let c = Codex::start(path).await?;
-            let r = c.rpc.request("model/list", json!({}), 30).await;
-            c.rpc.close().await;
-            Ok(parse_codex_models(&r?))
+    until_quit(async {
+        match kind {
+            Kind::Claude => Ok(Vec::new()),
+            Kind::Codex => {
+                let dir = work_dir()?;
+                let mut agent = oar::text::Client::codex(transport::options(path, dir.path())).await?;
+                let models = agent.models().await;
+                let _ = agent.close().await;
+                Ok(parse_codex_models(&models?))
+            }
+            _ => {
+                let dir = work_dir()?;
+                let mut agent = transport::open_acp(kind, path, dir.path()).await.map_err(|e| friendly(kind, e))?;
+                let models = agent.session().await.map(|s| parse_acp_models(s.metadata()));
+                let _ = agent.close().await;
+                models.map_err(|e| friendly(kind, e.into()))
+            }
         }
-        _ => {
-            let conn = Acp::start(kind, path).await.map_err(|e| friendly(kind, e))?;
-            let r = conn.rpc.request("session/new", json!({ "cwd": work_dir()?.to_string_lossy(), "mcpServers": [] }), 60).await;
-            conn.close().await;
-            Ok(parse_acp_models(&r.map_err(|e| friendly(kind, e))?))
-        }
-    }
+    }).await?
 }
 
-fn parse_codex_models(v: &Value) -> Vec<AgentModel> {
-    let list = v["data"].as_array().or(v["models"].as_array()).cloned().unwrap_or_default();
+fn parse_codex_models(list: &[Value]) -> Vec<AgentModel> {
     list.iter().filter(|m| m["hidden"].as_bool() != Some(true)).filter_map(|m| {
         let id = m["model"].as_str().or(m["id"].as_str())?.to_string();
         let name = m["displayName"].as_str().or(m["name"].as_str()).unwrap_or(&id).to_string();
@@ -761,17 +786,35 @@ pub async fn complete_with_status(
 ) -> Result<String> {
     let reminded;
     if req.json { reminded = format!("{}\n\n(Answer with the JSON only, no Markdown fences, no other text.)", req.user); req.user = &reminded; }
-    let _guard = POOL.acquire(kind, cancel.clone(), &on_status).await.map_err(|e| friendly(kind, e))?;
-    on_status("");
-    let conn = POOL.take_conn(kind, path, req.system, req.model).await.map_err(|e| friendly(kind, e))?;
-    let result = conn.ask(&req, cancel, &on_delta).await;
-    POOL.return_idle(conn, result.is_ok()).await;
-    drop(_guard);
+    let result = until_quit(async {
+        let _guard = POOL.acquire(kind, cancel.clone(), &on_status).await?;
+        on_status("");
+        let mut pooled = tokio::select! {
+            biased;
+            _ = cancelled(&cancel) => return Err(anyhow!("已取消")),
+            result = POOL.take_conn(kind, path, req.system, req.model) => result?,
+        };
+        let result = pooled.conn.ask(kind, &req, &cancel, on_delta).await;
+        POOL.return_idle(pooled, result.is_ok(), &cancel).await;
+        result
+    }).await?;
     match result {
         // An agent can finish a turn with nothing to show (only thinking, a refusal, a cut-off): say so.
         Ok(text) if text.trim().is_empty() => Err(anyhow!("{} 没有给出回答（可能只输出了思考过程，或被中途打断），请重试或换一个模型", display(kind))),
         Ok(text) => Ok(text),
         Err(e) => Err(friendly(kind, e)),
+    }
+}
+
+/// Keep process exit attribution available to CLI callers even if a vendor
+/// diagnostic happens to contain a word like "disconnected".
+pub fn runtime_exit_reason(error: &anyhow::Error) -> Option<&str> {
+    match error.downcast_ref::<oar::Error>() {
+        Some(oar::Error::Rejected {
+            code: oar::RejectionCode::RuntimeExited,
+            reason,
+        }) => Some(reason.as_str()),
+        _ => None,
     }
 }
 
@@ -788,6 +831,9 @@ fn friendly(kind: Kind, e: anyhow::Error) -> anyhow::Error {
         anyhow!("{name} 需要登录：在终端运行 {} 完成登录后，回到 SubCast 点「重新检测」", kind.exe())
     } else if l.contains("rate limit") || l.contains("usage limit") || l.contains("quota") || l.contains("429") || l.contains("limit reached") {
         anyhow!("{name} 的订阅额度暂时用完了（请求太频繁或额度不足）：{}", m.chars().take(160).collect::<String>())
+    } else if let Some(reason) = runtime_exit_reason(&e) {
+        let message = format!("本机 AI 意外退出：{reason}");
+        e.context(message)
     } else { e }
 }
 
@@ -878,9 +924,7 @@ const IDLE: Duration = Duration::from_secs(240);
 /// don't pile up in every new request.
 const CLAUDE_TURNS: u32 = 6;
 
-enum Conn { Claude(ClaudeConn), Codex(Codex), Acp(Acp) }
-
-struct Pooled { kind: Kind, key: String, conn: Conn, idle_since: Instant, turns: u32 }
+struct Pooled { kind: Kind, path: PathBuf, key: String, conn: Conn, idle_since: Instant, turns: u32 }
 
 struct Waiter {
     id: u64,
@@ -952,13 +996,15 @@ static POOL: once_cell::sync::Lazy<Pool> = once_cell::sync::Lazy::new(|| {
         handle.spawn(async {
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                let stale: Vec<Pooled> = {
-                    let mut v = POOL.idle.lock().await;
-                    let (old, keep) = v.drain(..).partition(|p| p.idle_since.elapsed() > IDLE);
-                    *v = keep;
-                    old
-                };
-                for p in stale { p.conn.close().await; }
+                let _ = until_quit(async {
+                    let stale: Vec<Pooled> = {
+                        let mut v = POOL.idle.lock().await;
+                        let (old, keep) = v.drain(..).partition(|p| p.idle_since.elapsed() > IDLE);
+                        *v = keep;
+                        old
+                    };
+                    for p in stale { p.conn.close().await; }
+                }).await;
             }
         });
     }
@@ -1055,14 +1101,14 @@ impl Pool {
         loop {
             let candidate = {
                 let mut idle = self.idle.lock().await;
-                if let Some(i) = idle.iter().position(|p| p.kind == kind && p.key == key) {
+                if let Some(i) = idle.iter().position(|p| p.kind == kind && p.path == path && p.key == key) {
                     Some(idle.remove(i))
                 } else {
                     None
                 }
             };
             if let Some(p) = candidate {
-                if p.conn.verify_alive().await {
+                if p.conn.is_alive() {
                     return Ok(p);
                 }
                 p.conn.close().await;
@@ -1083,29 +1129,32 @@ impl Pool {
             }
             break;
         }
-        let conn = match kind {
-            Kind::Claude => ClaudeConn::start(path, system, model).await.map(Conn::Claude),
-            Kind::Codex => Codex::start(path).await.map(Conn::Codex),
-            _ => Acp::start(kind, path).await.map(Conn::Acp),
-        }?;
-        Ok(Pooled { kind, key, conn, idle_since: Instant::now(), turns: 0 })
+        let conn = Conn::open(kind, path, system, model).await?;
+        Ok(Pooled { kind, path: path.to_owned(), key, conn, idle_since: Instant::now(), turns: 0 })
     }
 
-    async fn return_idle(&self, mut p: Pooled, ok: bool) {
+    async fn return_idle(&self, mut p: Pooled, ok: bool, cancel: &AtomicBool) {
         p.turns += 1;
-        if !ok || !p.conn.verify_alive().await || (p.kind == Kind::Claude && p.turns >= CLAUDE_TURNS) {
+        if !ok || !p.conn.is_alive() || (p.kind == Kind::Claude && p.turns >= CLAUDE_TURNS) {
             p.conn.close().await;
             return;
         }
         p.idle_since = Instant::now();
         let cap = max_parallel_limit().max(2);
         let mut idle = self.idle.lock().await;
+        // A reset can race a completed turn or a warm-up. Its old process must
+        // not be reinserted after the idle list has been drained.
+        if cancel.load(Ordering::Relaxed) {
+            drop(idle);
+            p.conn.close().await;
+            return;
+        }
         let kind = p.kind;
         idle.push(p);
         while idle.iter().filter(|x| x.kind == kind).count() > cap {
             if let Some(i) = idle.iter().position(|x| x.kind == kind) {
                 let old = idle.remove(i);
-                old.conn.close_now();
+                tokio::spawn(until_quit(old.conn.close()));
             } else {
                 break;
             }
@@ -1142,6 +1191,32 @@ pub fn pool_status() -> Vec<PoolStatus> {
 
 /// Cancels all active/queued tasks and terminates warm processes for `target` (or all CLI kinds if `None`).
 pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
+    let _ = until_quit(async {
+        cancel_requests(target);
+        close_idle(target).await;
+    }).await;
+    pool_status()
+}
+
+/// On host exit, cancel queued and active work and release warm processes.
+/// Avoid starting the pool or scanning PATH in commands that never used an agent.
+/// The return value reports whether the drain finished within the host's budget.
+pub async fn shutdown_pool(budget: Duration) -> bool {
+    tokio::time::timeout(budget, async {
+        let quit = QUIT.write().await;
+        let has_pool = once_cell::sync::Lazy::get(&POOL).is_some();
+        if has_pool {
+            cancel_requests(None);
+        }
+        quit.send_replace(());
+        if has_pool {
+            close_idle(None).await;
+        }
+        quit.closed().await;
+    }).await.is_ok()
+}
+
+fn cancel_requests(target: Option<Kind>) {
     let mut waiters_to_fail: Vec<oneshot::Sender<Result<SlotGuard>>> = Vec::new();
     {
         let mut map = POOL.state.lock();
@@ -1163,6 +1238,9 @@ pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
     for tx in waiters_to_fail {
         let _ = tx.send(Err(anyhow!("AI 连接已重置")));
     }
+}
+
+async fn close_idle(target: Option<Kind>) {
     let to_close: Vec<Pooled> = {
         let mut idle = POOL.idle.lock().await;
         let (drop_list, keep_list): (Vec<_>, Vec<_>) = idle
@@ -1171,341 +1249,28 @@ pub async fn reset_pool(target: Option<Kind>) -> Vec<PoolStatus> {
         *idle = keep_list;
         drop_list
     };
-    for p in to_close {
-        p.conn.close().await;
-    }
-    pool_status()
-}
-
-impl Pooled {
-    async fn ask(&self, req: &Request<'_>, cancel: Arc<AtomicBool>, on_delta: &(impl Fn(&str) + Send)) -> Result<String> {
-        match &self.conn {
-            Conn::Claude(c) => c.ask(req, cancel, on_delta).await,
-            Conn::Codex(c) => c.ask(req, cancel, on_delta).await,
-            Conn::Acp(c) => c.ask(req, cancel, on_delta).await,
-        }
-    }
-}
-
-impl Conn {
-    async fn verify_alive(&self) -> bool {
-        match self {
-            Conn::Claude(c) => c.rpc.verify_alive().await,
-            Conn::Codex(c) => c.rpc.verify_alive().await,
-            Conn::Acp(c) => c.rpc.verify_alive().await,
-        }
-    }
-    async fn close(self) { match self { Conn::Claude(c) => c.rpc.close().await, Conn::Codex(c) => c.rpc.close().await, Conn::Acp(c) => c.close().await } }
-    fn close_now(self) { tokio::spawn(self.close()); }
+    // Release each connection independently. A slow CLI must not use up
+    // the entire quit deadline before another client even sees EOF.
+    futures_util::future::join_all(to_close.into_iter().map(|p| p.conn.close())).await;
 }
 
 /// Warms an agent up (opening the Q&A panel), so the first question doesn't wait for it to start.
 pub async fn warm(kind: Kind, path: &Path) {
-    if kind == Kind::Claude { return; } // its process is bound to a system prompt; nothing to share yet
-    let cancel = Arc::new(AtomicBool::new(false));
-    if let Ok(_guard) = POOL.acquire(kind, cancel, &|_| {}).await {
-        if let Ok(p) = POOL.take_conn(kind, path, "", None).await {
-            POOL.return_idle(p, true).await;
-        }
-    }
-}
-
-// ---- line-oriented JSON over a child's stdio -------------------------------------------------------------------
-
-/// A child process speaking newline-delimited JSON. Responses to our requests (by id) go to their waiters; every
-/// other message goes to `events`.
-struct Rpc {
-    child: Mutex<Option<Child>>,
-    stdin: Mutex<ChildStdin>,
-    next: AtomicU64,
-    waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>,
-    events: Mutex<mpsc::UnboundedReceiver<Value>>,
-    dead: Arc<AtomicBool>,
-    stderr: Arc<parking_lot::Mutex<String>>,
-    /// Set once the child's stderr has closed, so everything it wrote before exiting is in `stderr`.
-    stderr_done: Arc<AtomicBool>,
-}
-
-impl Rpc {
-    async fn spawn(path: &Path, args: &[&str]) -> Result<Rpc> {
-        Self::spawn_with_env(path, args, &[], &[]).await
-    }
-
-    async fn spawn_with_env(path: &Path, args: &[&str], env_set: &[(&str, &str)], env_remove: &[&str]) -> Result<Rpc> {
-        let mut c = command(path);
-        for key in env_remove {
-            c.env_remove(key);
-        }
-        for (k, v) in env_set {
-            c.env(k, v);
-        }
-        c.args(args).current_dir(work_dir()?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = c.spawn().map_err(|e| anyhow!("无法启动 {}：{e}", path.display()))?;
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let waiting: Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>> = Arc::default();
-        let (tx, rx) = mpsc::unbounded_channel();
-        let dead = Arc::new(AtomicBool::new(false));
-        let err_tail = Arc::new(parking_lot::Mutex::new(String::new()));
-        let err_done = Arc::new(AtomicBool::new(false));
-        {
-            let (waiting, dead) = (waiting.clone(), dead.clone());
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
-                    // A response: has an id and a result or error, and no method.
-                    if v.get("method").is_none() && (v.get("result").is_some() || v.get("error").is_some()) {
-                        if let Some(id) = v["id"].as_u64() { if let Some(w) = waiting.lock().await.remove(&id) { let _ = w.send(v); continue; } }
-                    }
-                    let _ = tx.send(v);
+    let _ = until_quit(async {
+        if kind == Kind::Claude { return; } // its process is bound to a system prompt; nothing to share yet
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(_guard) = POOL.acquire(kind, cancel.clone(), &|_| {}).await {
+            tokio::select! {
+                _ = cancelled(&cancel) => {}
+                result = POOL.take_conn(kind, path, "", None) => {
+                    if let Ok(p) = result { POOL.return_idle(p, true, &cancel).await; }
                 }
-                dead.store(true, Ordering::Relaxed);
-                waiting.lock().await.clear();
-            });
-        }
-        {
-            let (tail, done) = (err_tail.clone(), err_done.clone());
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let mut t = tail.lock();
-                    t.push_str(&line); t.push('\n');
-                    if t.len() > 4000 { let cut = t.len() - 2000; *t = t[cut..].to_string(); }
-                }
-                done.store(true, Ordering::Relaxed);
-            });
-        }
-        Ok(Rpc { child: Mutex::new(Some(child)), stdin: Mutex::new(stdin), next: AtomicU64::new(1), waiting, events: Mutex::new(rx), dead, stderr: err_tail, stderr_done: err_done })
-    }
-
-    fn alive(&self) -> bool { !self.dead.load(Ordering::Relaxed) }
-
-    async fn verify_alive(&self) -> bool {
-        if self.dead.load(Ordering::Relaxed) {
-            return false;
-        }
-        let mut guard = self.child.lock().await;
-        match guard.as_mut() {
-            Some(child) => match child.try_wait() {
-                Ok(None) => true,
-                _ => {
-                    self.dead.store(true, Ordering::Relaxed);
-                    false
-                }
-            },
-            None => {
-                self.dead.store(true, Ordering::Relaxed);
-                false
             }
         }
-    }
-
-    /// Everything the child wrote to stderr, once it has exited (waiting a moment for the last lines); None while
-    /// it still runs.
-    async fn stderr_after_exit(&self) -> Option<String> {
-        if self.alive() { return None; }
-        let t = Instant::now();
-        while !self.stderr_done.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(2) { tokio::time::sleep(Duration::from_millis(50)).await; }
-        Some(self.stderr.lock().clone())
-    }
-
-    fn last_error(&self) -> String { self.stderr.lock().lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect() }
-
-    async fn send(&self, v: &Value) -> Result<()> {
-        let mut s = self.stdin.lock().await;
-        s.write_all(format!("{v}\n").as_bytes()).await?;
-        s.flush().await?;
-        Ok(())
-    }
-
-    async fn request(&self, method: &str, params: Value, secs: u64) -> Result<Value> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        self.waiting.lock().await.insert(id, tx);
-        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).await?;
-        let v = tokio::time::timeout(Duration::from_secs(secs), rx).await
-            .map_err(|_| anyhow!("{method} 超时"))?
-            .map_err(|_| anyhow!("本机 AI 意外退出：{}", self.last_error()))?;
-        if let Some(e) = v.get("error") { return Err(anyhow!("{}", e["message"].as_str().unwrap_or(&e.to_string()))); }
-        Ok(v["result"].clone())
-    }
-
-    async fn notify(&self, method: &str, params: Value) -> Result<()> { self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params })).await }
-
-    async fn reply(&self, id: &Value, result: Value) -> Result<()> { self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result })).await }
-
-    async fn reply_error(&self, id: &Value, message: &str) -> Result<()> { self.send(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": message } })).await }
-
-    /// The next message that isn't a response, waiting at most `secs`.
-    async fn event(&self, secs: u64) -> Result<Value> {
-        let mut rx = self.events.lock().await;
-        match tokio::time::timeout(Duration::from_secs(secs), rx.recv()).await {
-            Ok(Some(v)) => Ok(v),
-            Ok(None) => Err(anyhow!("本机 AI 意外退出：{}", self.last_error())),
-            Err(_) => Err(anyhow!("本机 AI 长时间没有回应")),
-        }
-    }
-
-    async fn close(&self) {
-        self.dead.store(true, Ordering::Relaxed);
-        if let Some(mut c) = self.child.lock().await.take() {
-            let _ = c.start_kill();
-            let _ = tokio::time::timeout(Duration::from_secs(3), c.wait()).await;
-        }
-    }
+    }).await;
 }
 
-impl Drop for Rpc {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.child.try_lock() {
-            if let Some(mut c) = guard.take() {
-                let _ = c.start_kill();
-            }
-        }
-    }
-}
-
-/// Waits for the next event, giving up when the request is cancelled.
-async fn next_event(rpc: &Rpc, cancel: &AtomicBool, started: Instant) -> Result<Value> {
-    loop {
-        if cancel.load(Ordering::Relaxed) { return Err(anyhow!("已取消")); }
-        if !rpc.alive() { return Err(anyhow!("本机 AI 意外退出：{}", rpc.last_error())); }
-        if started.elapsed() > Duration::from_secs(600) { return Err(anyhow!("本机 AI 超过 10 分钟没有答完")); }
-        match rpc.event(1).await {
-            Ok(v) => return Ok(v),
-            Err(e) if e.to_string().contains("长时间没有回应") => continue,
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-// ---- Claude Code: stream-json in, stream-json out ------------------------------------------------------------
-
-struct ClaudeConn { rpc: Rpc, _system_file: TempPromptFile }
-
-struct TempPromptFile(PathBuf);
-
-impl Drop for TempPromptFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-fn write_system_prompt_file(system: &str) -> Result<TempPromptFile> {
-    let path = std::env::temp_dir().join(format!("subcast-claude-sys-{}.txt", uuid::Uuid::new_v4()));
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-        f.write_all(system.as_bytes())?;
-    }
-    #[cfg(not(unix))]
-    std::fs::write(&path, system.as_bytes())?;
-    Ok(TempPromptFile(path))
-}
-
-impl ClaudeConn {
-    async fn start(path: &Path, system: &str, model: Option<&str>) -> Result<ClaudeConn> {
-        let sys_file = write_system_prompt_file(system)?;
-        let sys_path = sys_file.0.to_string_lossy().into_owned();
-        let mut args = vec!["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-            "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt-file", &sys_path];
-        if let Some(m) = model.filter(|m| !m.is_empty()) { args.extend(["--model", m]); }
-        Ok(ClaudeConn { rpc: Rpc::spawn(path, &args).await?, _system_file: sys_file })
-    }
-
-    async fn ask(&self, req: &Request<'_>, cancel: Arc<AtomicBool>, on_delta: &(impl Fn(&str) + Send)) -> Result<String> {
-        self.rpc.send(&json!({ "type": "user", "message": { "role": "user", "content": req.user } })).await?;
-        let started = Instant::now();
-        let mut text = String::new();
-        loop {
-            let v = match next_event(&self.rpc, &cancel, started).await { Ok(v) => v, Err(e) => { if cancel.load(Ordering::Relaxed) { self.rpc.close().await; } return Err(e); } };
-            match v["type"].as_str() {
-                Some("stream_event") => {
-                    let ev = &v["event"];
-                    if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta" {
-                        if let Some(d) = ev["delta"]["text"].as_str() { text.push_str(d); on_delta(d); }
-                    }
-                }
-                Some("result") => {
-                    if v["is_error"].as_bool() == Some(true) { return Err(anyhow!("{}", v["result"].as_str().unwrap_or("Claude Code 出错"))); }
-                    if text.is_empty() { text = v["result"].as_str().unwrap_or("").to_string(); on_delta(&text); }
-                    return Ok(text);
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-// ---- Codex app-server ---------------------------------------------------------------------------------------------
-
-struct Codex { rpc: Rpc }
-
-impl Codex {
-    async fn start(path: &Path) -> Result<Codex> {
-        // Disable user MCP servers for Sip's pure-text app-server sessions: empirically cuts model/list
-        // from 2.65s → 0.07s (38×) and thread/start from 3.00s → 0.28s (10×).
-        let rpc = Rpc::spawn(path, &["app-server", "-c", "mcp_servers={}"]).await?;
-        rpc.request("initialize", json!({ "clientInfo": { "name": "subcast", "title": "SubCast", "version": env!("CARGO_PKG_VERSION") } }), 30).await?;
-        rpc.notify("initialized", json!({})).await?;
-        Ok(Codex { rpc })
-    }
-
-    async fn ask(&self, req: &Request<'_>, cancel: Arc<AtomicBool>, on_delta: &(impl Fn(&str) + Send)) -> Result<String> {
-        let cwd = work_dir()?.to_string_lossy().to_string();
-        let mut thread = json!({ "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "ephemeral": true, "baseInstructions": req.system });
-        if let Some(m) = req.model.filter(|m| !m.is_empty()) { thread["model"] = json!(m); }
-        let t = self.rpc.request("thread/start", thread, 60).await?;
-        let thread_id = t["thread"]["id"].as_str().or(t["threadId"].as_str()).ok_or_else(|| anyhow!("Codex 没有返回会话"))?.to_string();
-        // Default to low reasoning effort when unset so short translations/answers stay responsive,
-        // while honoring any explicit native effort selected by the user (e.g. medium/high/xhigh).
-        let effort = req
-            .effort
-            .map(str::trim)
-            .filter(|e| !e.is_empty() && !matches!(*e, "auto" | "default"))
-            .unwrap_or("low");
-        let turn = json!({ "threadId": thread_id, "input": [{ "type": "text", "text": req.user }], "effort": effort });
-        self.rpc.request("turn/start", turn, 60).await?;
-        let started = Instant::now();
-        let mut text = String::new();
-        loop {
-            let v = match next_event(&self.rpc, &cancel, started).await {
-                Ok(v) => v,
-                Err(e) => { if cancel.load(Ordering::Relaxed) { let _ = self.rpc.request("turn/interrupt", json!({ "threadId": thread_id }), 5).await; } return Err(e); }
-            };
-            let m = v["method"].as_str().unwrap_or("");
-            // The server asking us something (approvals): refuse everything.
-            if v.get("id").is_some() && !m.is_empty() { let _ = self.rpc.reply_error(&v["id"], "SubCast 不允许本机 AI 执行操作").await; continue; }
-            if v["params"]["threadId"].as_str().is_some_and(|t| t != thread_id) { continue; }
-            match m {
-                "item/agentMessage/delta" => if let Some(d) = v["params"]["delta"].as_str() { text.push_str(d); on_delta(d); },
-                // The finished message, in case its pieces never came as deltas.
-                "item/completed" => if text.is_empty() && v["params"]["item"]["type"].as_str() == Some("agentMessage") {
-                    if let Some(t) = v["params"]["item"]["text"].as_str() { text.push_str(t); on_delta(t); }
-                },
-                "turn/completed" => {
-                    let turn = &v["params"]["turn"];
-                    if turn["status"].as_str() == Some("failed") {
-                        return Err(anyhow!("{}", turn["error"]["message"].as_str().unwrap_or("Codex 没有完成回答")));
-                    }
-                    return Ok(text);
-                }
-                "error" => return Err(anyhow!("{}", v["params"]["error"]["message"].as_str().or(v["params"]["message"].as_str()).unwrap_or("Codex 出错"))),
-                _ => {}
-            }
-        }
-    }
-}
-
-// ---- Agent Client Protocol (Gemini CLI, Qwen Code, Kimi Code, OpenCode) -------------------------------------
-
-/// `spare`: a session already asked for while the process was idle, so the next question skips the ~2–3 s
-/// session/new (each request still gets its own session, so answers never see each other's text).
-struct Acp { kind: Kind, rpc: Rpc, spare: parking_lot::Mutex<Option<oneshot::Receiver<Value>>> }
+// ---- Vendor configuration and compatibility ---------------------------------------------------------------
 
 /// Marks a start refused because this agy has no `acp` (agy_friendly turns it into an upgrade hint).
 const AGY_TOO_OLD: &str = "agy has no acp server";
@@ -1634,186 +1399,6 @@ fn too_old(kind: Kind, path: &Path) -> anyhow::Error {
     anyhow!("{name} 版本太旧，不支持 SubCast 需要的 ACP 模式（{at}）。请在终端运行 {cmd} 升级，再回到 SubCast 点「重新检测」")
 }
 
-async fn initialize(rpc: &Rpc) -> Result<()> {
-    // No file system and no terminal for the agent.
-    rpc.request("initialize", json!({ "protocolVersion": 1, "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-        "clientInfo": { "name": "subcast", "version": env!("CARGO_PKG_VERSION") } }), 60).await?;
-    Ok(())
-}
-
-/// Starts Gemini CLI or Qwen Code with the ACP flag its version knows.
-async fn spawn_with_acp_flag(kind: Kind, path: &Path) -> Result<Rpc> {
-    let known = ACP_FLAG.lock().get(path).copied();
-    for flag in acp_flag_order(known) {
-        let rpc = Rpc::spawn_with_env(path, &[flag], acp_env(kind), acp_scrub_env(kind)).await?;
-        match initialize(&rpc).await {
-            Ok(()) => { ACP_FLAG.lock().insert(path.to_path_buf(), flag); return Ok(rpc); }
-            Err(e) => {
-                let rejected = rpc.stderr_after_exit().await.is_some_and(|s| is_unknown_acp_arg(&s));
-                rpc.close().await;
-                if !rejected { return Err(e); }
-            }
-        }
-    }
-    // Not remembered: after upgrading, 重新检测 tries again.
-    ACP_FLAG.lock().remove(path);
-    Err(too_old(kind, path))
-}
-
-impl Acp {
-    async fn start(kind: Kind, path: &Path) -> Result<Acp> {
-        let mut args: Vec<&str> = acp_args(kind).to_vec();
-        if kind == Kind::Antigravity {
-            args.extend(agy_flags(&agy_acp_help(path).await)?);
-            let dir = work_dir()?.join(".agents/agents/subcast");
-            std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join("agent.md"), "---\nname: subcast\ndescription: Answers in text only\nmainAgent: true\nsubagent: false\ntools: []\ninheritMcp: false\ninheritCustomizations: false\nexcludeDefaultComponents: true\n---\nAnswer in text only. You have no tools.\n")?;
-        }
-        let rpc = if uses_acp_flag(kind) { spawn_with_acp_flag(kind, path).await? } else {
-            let rpc = Rpc::spawn_with_env(path, &args, acp_env(kind), acp_scrub_env(kind)).await?;
-            initialize(&rpc).await?;
-            rpc
-        };
-        let acp = Acp { kind, rpc, spare: parking_lot::Mutex::new(None) };
-        acp.prepare_session().await;
-        Ok(acp)
-    }
-
-    /// Asks for the next session without waiting for it.
-    async fn prepare_session(&self) {
-        let Ok(dir) = work_dir() else { return };
-        let id = self.rpc.next.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = oneshot::channel();
-        self.rpc.waiting.lock().await.insert(id, tx);
-        if self.rpc.send(&json!({ "jsonrpc": "2.0", "id": id, "method": "session/new", "params": { "cwd": dir.to_string_lossy(), "mcpServers": [] } })).await.is_ok() {
-            *self.spare.lock() = Some(rx);
-        }
-    }
-
-    /// The prepared session if it came through, else a new one.
-    async fn session(&self) -> Result<String> {
-        let spare = self.spare.lock().take();
-        if let Some(rx) = spare {
-            if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(30), rx).await {
-                if let Some(id) = v["result"]["sessionId"].as_str() { return Ok(id.to_string()); }
-            }
-        }
-        self.new_session().await
-    }
-
-    async fn new_session(&self) -> Result<String> {
-        let r = self.rpc.request("session/new", json!({ "cwd": work_dir()?.to_string_lossy(), "mcpServers": [] }), 60).await?;
-        r["sessionId"].as_str().map(str::to_string).ok_or_else(|| anyhow!("本机 AI 没有返回会话"))
-    }
-
-    async fn ask(&self, req: &Request<'_>, cancel: Arc<AtomicBool>, on_delta: &(impl Fn(&str) + Send)) -> Result<String> {
-        // A session per request (cheap in a running agent), so one answer never sees another's text.
-        let session = self.session().await?;
-        let explicit_effort = req
-            .effort
-            .map(str::trim)
-            .filter(|e| !e.is_empty() && !matches!(*e, "auto" | "default"));
-        if let Some(m) = req.model.filter(|m| !m.is_empty()) {
-            // A model the agent doesn't take answers with its own default; agy's is a slow high-thinking one, and its
-            // choice is the listener's, so it says so rather than answering on another model.
-            if !self.select_model(&session, m, explicit_effort).await && self.kind == Kind::Antigravity {
-                return Err(anyhow!("Antigravity CLI 现在不提供所选的模型「{m}」，请在设置里重新选一个模型"));
-            }
-        } else if let Some(lvl) = explicit_effort {
-            let _ = self.rpc.request("session/set_config_option", json!({ "sessionId": session, "configId": "thought_level", "value": lvl }), 15).await;
-        }
-        // ACP has no system prompt: it goes first in the message.
-        let prompt = if req.system.is_empty() { req.user.to_string() } else { format!("{}\n\n---\n\n{}", req.system, req.user) };
-        let id = self.rpc.next.fetch_add(1, Ordering::Relaxed);
-        let (tx, mut rx) = oneshot::channel();
-        self.rpc.waiting.lock().await.insert(id, tx);
-        self.rpc.send(&json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": { "sessionId": session, "prompt": [{ "type": "text", "text": prompt }] } })).await?;
-        let started = Instant::now();
-        let mut last_activity = Instant::now();
-        let mut text = String::new();
-        loop {
-            match rx.try_recv() {
-                Ok(done) => {
-                    if let Some(e) = done.get("error") { return Err(anyhow!("{}", e["message"].as_str().unwrap_or("本机 AI 出错"))); }
-                    // Late chunks can still be queued: take what is there.
-                    while let Ok(v) = self.rpc.event(0).await { self.on_update(&v, &session, &mut text, on_delta).await; }
-                    self.prepare_session().await;
-                    // agy's failed model call is an ordinary reply: its last line is the error (friendly() words it).
-                    if self.kind == Kind::Antigravity { if let Some(line) = agy_error_line(&text) { return Err(anyhow!("{line}")); } }
-                    return Ok(text);
-                }
-                Err(oneshot::error::TryRecvError::Closed) => {
-                    return Err(anyhow!("本机 AI 意外退出：{}", self.rpc.last_error()));
-                }
-                Err(oneshot::error::TryRecvError::Empty) => {}
-            }
-            if cancel.load(Ordering::Relaxed) {
-                let _ = self.rpc.notify("session/cancel", json!({ "sessionId": session })).await;
-                return Err(anyhow!("已取消"));
-            }
-            if !self.rpc.alive() {
-                return Err(anyhow!("本机 AI 意外退出：{}", self.rpc.last_error()));
-            }
-            if last_activity.elapsed() > Duration::from_secs(240) {
-                return Err(anyhow!("本机 AI 超过 4 分钟没有新响应"));
-            }
-            if started.elapsed() > Duration::from_secs(600) {
-                return Err(anyhow!("本机 AI 超过 10 分钟没有答完"));
-            }
-            let v = match tokio::time::timeout(Duration::from_millis(200), async { self.rpc.events.lock().await.recv().await }).await {
-                Ok(Some(v)) => {
-                    last_activity = Instant::now();
-                    v
-                }
-                Ok(None) => return Err(anyhow!("本机 AI 意外退出：{}", self.rpc.last_error())),
-                Err(_) => continue,
-            };
-            self.on_update(&v, &session, &mut text, on_delta).await;
-        }
-    }
-
-    /// Sets the session's model and optional native thought_level: first as a config option (newer agents),
-    /// else with set_model (older ones), else legacy leveled ID fallback (`model-level` split into family + level).
-    async fn select_model(&self, session: &str, m: &str, effort: Option<&str>) -> bool {
-        let set = |id: &str, value: &str| self.rpc.request("session/set_config_option", json!({ "sessionId": session, "configId": id, "value": value }), 15);
-        let first = set("model", m).await;
-        if first.as_ref().is_ok_and(|r| config_applied(r, "model", m)) {
-            if let Some(lvl) = effort {
-                let _ = set("thought_level", lvl).await;
-            }
-            return true;
-        }
-        if self.rpc.request("session/set_model", json!({ "sessionId": session, "modelId": m }), 15).await.is_ok() {
-            if let Some(lvl) = effort {
-                let _ = set("thought_level", lvl).await;
-            }
-            return true;
-        }
-        let Some((family, legacy_level)) = first.ok().and_then(|r| split_leveled(&r["configOptions"], m)) else { return false };
-        let target_level = effort.unwrap_or(&legacy_level);
-        // The family first: a model change can replace the thinking levels on offer.
-        set("model", &family).await.is_ok_and(|r| config_applied(&r, "model", &family))
-            && set("thought_level", target_level).await.is_ok_and(|r| config_applied(&r, "thought_level", target_level))
-    }
-
-    async fn on_update(&self, v: &Value, session: &str, text: &mut String, on_delta: &(impl Fn(&str) + Send)) {
-        let m = v["method"].as_str().unwrap_or("");
-        if v.get("id").is_some() && !m.is_empty() {
-            // Requests from the agent: permissions are refused, anything else (files, terminals) is unsupported.
-            let _ = if m == "session/request_permission" { self.rpc.reply(&v["id"], json!({ "outcome": { "outcome": "cancelled" } })).await }
-                else { self.rpc.reply_error(&v["id"], "not supported").await };
-            return;
-        }
-        if m != "session/update" || v["params"]["sessionId"].as_str() != Some(session) { return; }
-        let u = &v["params"]["update"];
-        if u["sessionUpdate"] == "agent_message_chunk" && u["content"]["type"] == "text" {
-            if let Some(d) = u["content"]["text"].as_str() { text.push_str(d); on_delta(d); }
-        }
-    }
-
-    async fn close(&self) { self.rpc.close().await }
-}
-
 #[cfg(test)]
 mod live {
     use super::*;
@@ -1860,7 +1445,7 @@ mod model_list_tests {
             ]
         });
         assert_eq!(
-            parse_codex_models(&codex),
+            parse_codex_models(codex["data"].as_array().unwrap()),
             vec![AgentModel {
                 id: "gpt-x".into(),
                 name: "GPT X".into(),
@@ -2012,8 +1597,8 @@ mod acp_flag_tests {
     fn writes_and_cleans_up_claude_system_prompt_file() {
         let path;
         {
-            let f = write_system_prompt_file("long transcript\n中文测试").unwrap();
-            path = f.0.clone();
+            let f = transport::write_system_prompt_file("long transcript\n中文测试").unwrap();
+            path = f.path().to_owned();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "long transcript\n中文测试");
         }
         assert!(!path.exists());

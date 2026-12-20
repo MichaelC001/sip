@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。depends on open/expect/test from "nsh/test" and App.tsx / tests/Subscriptions.tsx, PixelFriends scene data, Hacker Books 完整或示例快照、相对模块定位的 EPUB、resolveFontFamily
- * [OUTPUT]: 检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗与重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/导读/问答), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
+ * [OUTPUT]: 检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/导读/问答), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
  * [POS]: Automated regression suite run via `nsh test`
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -496,9 +496,11 @@ test("macOS 反复关窗并从 Dock 重开同一主窗口", async () => {
   for (let i = 0; i < 2; i++) {
     await main.pressClose();
     expect(main.state()?.visible).toBe(false);
+    expect(app.quit()).toBe(false);
     await app.reopen();
     expect(main.state()?.visible).toBe(true);
     expect(main.state()?.focused).toBe(true);
     expect(app.windowIds().join(",")).toBe("main");
+    expect(app.quit()).toBe(false);
   }
 });

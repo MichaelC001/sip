@@ -10,6 +10,7 @@ check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对�
 release_api.py: 统一 GitHub 仓库、包名和只读查询。并发核对线上文件大小及清单、签名原文。
 desktop_release.py: 统一三个平台的版本数据。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。
 release_transfer.py: 向指定草稿复制桌面候选包和镜像别名。按本地记录核对草稿和续传。仅本机公开。
+test-agent-shutdown.py: 通过 NSH 无界面测试运行真实 App 入口，验证退出时在途的模型查询、临时文件和子进程均已清理。
 test-release-transfer.py: 模拟草稿上传。覆盖远端半成品、目标变化、续传拒绝和清单顺序。
 test-desktop-release.py: 用微型 ZIP 和 tar.gz 验证候选包。覆盖临时包隔离、原生缓存损坏、公证失败、源码漂移、失败中断、缓存续跑与版本不符。
 test-sync-release.py: 测试清单原文、线上大小、完整包、热更新、查询重试、分批上传、超时和新版本抢先发布。

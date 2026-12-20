@@ -22,6 +22,27 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 `scripts/prepare.sh` 只在缺少快照时写入示例数据。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
 
+## 本机 CLI Agent
+
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 文本客户端](https://github.com/botiverse/oar-rs/tree/ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2/src/runtimes/text)。Sip 关闭 OAR 默认功能，只启用 `text`。首次构建需要 Cargo 能访问 GitHub。更新版本时同步检查 `subcast-core`、`sip-native` 和 `sip-cli` 的 `Cargo.lock`。用 `cargo tree --locked --manifest-path ext/subcast-core/Cargo.toml -e features -i oar` 确认 OAR 仅启用了 `text`。
+
+Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与并发队列。OAR 管理子进程、协议和流式回复，不需要额外运行 OAR 服务。各厂商 CLI 仍有各自的运行环境要求。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
+
+在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、取消、异常退出和预热连接复用。
+
+```sh
+cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --lib agents::
+cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
+cargo test --locked --manifest-path ext/sip-cli/Cargo.toml --test agent_exit
+python3 scripts/test-agent-shutdown.py
+```
+
+`agent_exit` 直接运行 `sip ask`，检查退出后工作目录和系统提示文件是否清理，也验证进程断开时返回 `runtime_exited`。最后一项测试通过 NSH 运行真实的应用入口，在模拟 CLI 尚未回答模型查询时关闭应用，检查子进程和工作目录是否已清理。
+
+桌面端收到 `quit` 事件后会停止接收新请求，通知正在进行的探测、模型查询、预热和问答释放临时文件，并在退出时限内关闭空闲连接。macOS 仅隐藏窗口时保留连接。
+
+协议层拒绝宿主工具请求，不能限制可执行文件自身的行为。只选择可信程序。Claude Code 在一次预热进程的生命周期内保留上下文，Codex 和 ACP 每次请求分别创建临时线程和独立会话。
+
 ## 可选：重建离线资源 / Optional asset rebuild
 
 常规构建无需 Node.js。更新离线脚本时，在独立的空父目录下准备 Sip 和下列依赖。以下命令从 Sip 根目录执行，假定已完成 `nsh check`。使用 Node.js 24、npm 和本机 Chrome。Joka 的本地目录名沿用 `joka-mobile`。

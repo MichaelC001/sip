@@ -1266,31 +1266,7 @@ mod tests {
 
     #[test]
     fn single_episode_dedup_reconcile_and_delete() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE shows(
-                id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, author TEXT, cover TEXT,
-                feed_url TEXT NOT NULL, link TEXT, description TEXT, updated_at INTEGER NOT NULL DEFAULT 0, seen_at INTEGER);
-             CREATE TABLE episodes(
-                id TEXT PRIMARY KEY, show_id TEXT NOT NULL, guid TEXT NOT NULL, title TEXT NOT NULL,
-                published INTEGER, duration REAL, audio_url TEXT, video_id TEXT, link TEXT, cover TEXT, notes TEXT,
-                transcript_url TEXT, transcript_type TEXT, progress REAL NOT NULL DEFAULT 0,
-                deep INTEGER NOT NULL DEFAULT 0, watched_override TEXT);
-             CREATE TABLE transcripts(
-                episode_id TEXT PRIMARY KEY, source TEXT NOT NULL, language TEXT NOT NULL, segments TEXT NOT NULL, created_at INTEGER NOT NULL);
-             CREATE TABLE blobs(
-                episode_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(episode_id, kind));
-             CREATE TABLE listens(
-                day TEXT NOT NULL, hour INTEGER NOT NULL, episode_id TEXT NOT NULL, show_id TEXT NOT NULL,
-                seconds REAL NOT NULL, translated INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, hour, episode_id));
-             CREATE TABLE sync_subs(
-                feed_url TEXT PRIMARY KEY, deleted_at INTEGER, updated_at INTEGER NOT NULL);
-             CREATE TABLE sync_episodes(
-                episode_id TEXT PRIMARY KEY, progress REAL NOT NULL DEFAULT 0, watched_override TEXT, updated_at INTEGER NOT NULL);
-             CREATE TABLE sync_blobs(
-                episode_id TEXT NOT NULL, kind TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(episode_id, kind));",
-        )
-        .unwrap();
+        let mut conn = open(Path::new(":memory:")).unwrap();
 
         let single_ep = Episode {
             id: "single_vid1".into(),

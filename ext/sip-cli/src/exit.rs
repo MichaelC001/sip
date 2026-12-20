@@ -1,6 +1,6 @@
 /**
- * [INPUT]: anyhow::Error, std::io::Error, serde_json::Error
- * [OUTPUT]: Semantic CLI exit codes (0/1/2/3/4/5/130) and CliError classification
+ * [INPUT]: subcast_core::agents::runtime_exit_reason, anyhow::Error, std::io::Error, serde_json::Error
+ * [OUTPUT]: Local agent exits and semantic CLI exit codes (0/1/2/3/4/5/130) and CliError classification
  * [POS]: Shared error type for all ext/sip-cli subcommands
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -51,6 +51,9 @@ impl CliError {
     }
 
     pub fn from_anyhow(err: anyhow::Error) -> Self {
+        if subcast_core::agents::runtime_exit_reason(&err).is_some() {
+            return Self::new(ERR, "runtime_exited", err.to_string());
+        }
         let msg = format!("{err:#}");
         if msg.contains("HTTP")
             || msg.contains("error sending request")
