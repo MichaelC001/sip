@@ -23,17 +23,320 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { Claude, Codex, Antigravity, Gemini, Qwen, Kimi, Opencode }
+pub enum Kind {
+    Claude,
+    Codex,
+    Antigravity,
+    Gemini,
+    Qwen,
+    Kimi,
+    Opencode,
+    Copilot,
+    Cursor,
+    Grok,
+    Dsh,
+    Codebuddy,
+    Kilo,
+    Mimo,
+    Goose,
+    Kiro,
+    Auggie,
+    Droid,
+    Cline,
+    Hermes,
+    Devin,
+    Omp,
+    #[serde(rename = "qoder-cn")]
+    QoderCn,
+}
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::Claude, Kind::Codex, Kind::Antigravity, Kind::Gemini, Kind::Qwen, Kind::Kimi, Kind::Opencode];
-    pub fn parse(s: &str) -> Option<Kind> { Kind::ALL.into_iter().find(|k| k.id() == s) }
-    pub fn id(self) -> &'static str {
-        match self { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Antigravity => "antigravity", Kind::Gemini => "gemini", Kind::Qwen => "qwen", Kind::Kimi => "kimi", Kind::Opencode => "opencode" }
+    pub const ALL: [Kind; 23] = [
+        Kind::Claude,
+        Kind::Codex,
+        Kind::Antigravity,
+        Kind::Gemini,
+        Kind::Qwen,
+        Kind::Kimi,
+        Kind::Opencode,
+        Kind::Copilot,
+        Kind::Cursor,
+        Kind::Grok,
+        Kind::Dsh,
+        Kind::Codebuddy,
+        Kind::Kilo,
+        Kind::Mimo,
+        Kind::Goose,
+        Kind::Kiro,
+        Kind::Auggie,
+        Kind::Droid,
+        Kind::Cline,
+        Kind::Hermes,
+        Kind::Devin,
+        Kind::Omp,
+        Kind::QoderCn,
+    ];
+    pub fn parse(s: &str) -> Option<Kind> {
+        let key = s.trim().to_ascii_lowercase();
+        let key = key.strip_prefix("cli-").unwrap_or(&key);
+        match key {
+            "qwen-code" => return Some(Kind::Qwen),
+            "opencode2" => return Some(Kind::Opencode),
+            "mimo-code" => return Some(Kind::Mimo),
+            "aug" => return Some(Kind::Auggie),
+            "qoder" | "qodercli" | "qoderclicn" => return Some(Kind::QoderCn),
+            "agy" => return Some(Kind::Antigravity),
+            "cursor-agent" => return Some(Kind::Cursor),
+            "kiro-cli" => return Some(Kind::Kiro),
+            _ => {}
+        }
+        Kind::ALL.into_iter().find(|k| k.id() == key)
     }
-    fn exe(self) -> &'static str { if self == Kind::Antigravity { "agy" } else { self.id() } }
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::Claude => "claude",
+            Kind::Codex => "codex",
+            Kind::Antigravity => "antigravity",
+            Kind::Gemini => "gemini",
+            Kind::Qwen => "qwen",
+            Kind::Kimi => "kimi",
+            Kind::Opencode => "opencode",
+            Kind::Copilot => "copilot",
+            Kind::Cursor => "cursor",
+            Kind::Grok => "grok",
+            Kind::Dsh => "dsh",
+            Kind::Codebuddy => "codebuddy",
+            Kind::Kilo => "kilo",
+            Kind::Mimo => "mimo",
+            Kind::Goose => "goose",
+            Kind::Kiro => "kiro",
+            Kind::Auggie => "auggie",
+            Kind::Droid => "droid",
+            Kind::Cline => "cline",
+            Kind::Hermes => "hermes",
+            Kind::Devin => "devin",
+            Kind::Omp => "omp",
+            Kind::QoderCn => "qoder-cn",
+        }
+    }
+    pub fn exe(self) -> &'static str {
+        match self {
+            Kind::Antigravity => "agy",
+            Kind::Cursor => "cursor-agent",
+            Kind::Kiro => "kiro-cli",
+            Kind::QoderCn => "qoderclicn",
+            _ => self.id(),
+        }
+    }
+    fn alt_exes(self) -> &'static [&'static str] {
+        match self {
+            Kind::Opencode => &["opencode2"],
+            Kind::QoderCn => &["qodercli"],
+            _ => &[],
+        }
+    }
     /// Most parallel requests worth running: each is a process (or a session in one) on the user's subscription.
     pub fn max_parallel(self) -> usize { max_parallel_limit() }
+}
+
+/// Static catalog metadata for a supported local CLI agent (aligned with Orca's setup registry).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCatalogItem {
+    pub id: String,
+    pub kind: Kind,
+    pub name: &'static str,
+    pub exe: &'static str,
+    pub login_command: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login_slash: Option<&'static str>,
+    pub install_command: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub windows_install_command: Option<&'static str>,
+    pub docs_url: &'static str,
+    pub summary: &'static str,
+}
+
+pub fn catalog_meta(kind: Kind) -> AgentCatalogItem {
+    let (login_command, login_slash, install_command, windows_install_command, docs_url, summary) = match kind {
+        Kind::Claude => (
+            "claude auth login", None,
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            Some("irm https://claude.ai/install.ps1 | iex"),
+            "https://docs.anthropic.com/claude/docs/claude-code",
+            "Anthropic 官方编程助手，支持 stream-json 长连接",
+        ),
+        Kind::Codex => (
+            "codex login", None,
+            "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+            Some("irm https://chatgpt.com/codex/install.ps1 | iex"),
+            "https://github.com/openai/codex",
+            "OpenAI Codex CLI，复用 ChatGPT 订阅额度",
+        ),
+        Kind::Antigravity => (
+            "agy", None,
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            Some("irm https://antigravity.google/cli/install.ps1 | iex"),
+            "https://antigravity.google/docs/getting-started?tab=cli",
+            "Google Antigravity CLI（ACP 协议）",
+        ),
+        Kind::Gemini => (
+            "gemini", Some("/auth"),
+            "npm install -g @google/gemini-cli",
+            Some("npm install -g @google/gemini-cli"),
+            "https://github.com/google-gemini/gemini-cli",
+            "Google Gemini CLI（适合 API Key / 企业账号）",
+        ),
+        Kind::Qwen => (
+            "qwen", Some("/auth"),
+            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
+            Some("irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex"),
+            "https://github.com/QwenLM/qwen-code",
+            "阿里通义 Qwen Code CLI",
+        ),
+        Kind::Kimi => (
+            "kimi login", None,
+            "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+            None,
+            "https://www.kimi.com/code/docs/en/kimi-code-cli/getting-started.html",
+            "月之暗面 Kimi Code CLI",
+        ),
+        Kind::Opencode => (
+            "opencode auth login", None,
+            "curl -fsSL https://opencode.ai/install | bash",
+            None,
+            "https://opencode.ai/docs/cli/",
+            "开源多模型编程助手 OpenCode（1.x / 2.x）",
+        ),
+        Kind::Copilot => (
+            "copilot login", None,
+            "curl -fsSL https://gh.io/copilot-install | bash",
+            None,
+            "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli",
+            "GitHub Copilot CLI，复用 GitHub 订阅",
+        ),
+        Kind::Cursor => (
+            "cursor-agent login", None,
+            "curl https://cursor.com/install -fsS | bash",
+            None,
+            "https://cursor.com/cli",
+            "Cursor CLI（cursor-agent ACP 模式）",
+        ),
+        Kind::Grok => (
+            "grok login", None,
+            "npm install -g @xai-org/grok-cli",
+            None,
+            "https://x.ai/cli",
+            "xAI Grok CLI",
+        ),
+        Kind::Dsh => (
+            "dsh web", None,
+            "npm install -g @deepseek-ai/dsh",
+            Some("npm install -g @deepseek-ai/dsh"),
+            "https://deepseek-harness.github.io/deepseek-harness/",
+            "DeepSeek Harness 官方 CLI（dsh --profile acp）",
+        ),
+        Kind::Codebuddy => (
+            "codebuddy", Some("/login"),
+            "npm install -g @tencent-ai/codebuddy-code",
+            Some("npm install -g @tencent-ai/codebuddy-code"),
+            "https://www.codebuddy.ai/cli",
+            "腾讯 CodeBuddy CLI",
+        ),
+        Kind::Kilo => (
+            "kilo auth login", None,
+            "curl -fsSL https://kilo.ai/cli/install | bash",
+            None,
+            "https://kilo.ai/docs/cli",
+            "Kilocode CLI（OpenCode 生态）",
+        ),
+        Kind::Mimo => (
+            "mimo auth login", None,
+            "curl -fsSL https://mimo.xiaomi.com/install | bash",
+            Some("irm https://mimo.xiaomi.com/install.ps1 | iex"),
+            "https://mimo.xiaomi.com",
+            "小米 MiMo Code CLI",
+        ),
+        Kind::Goose => (
+            "goose configure", None,
+            "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
+            Some("irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex"),
+            "https://goose-docs.ai/docs/quickstart/",
+            "Block 开源 Goose Agent CLI",
+        ),
+        Kind::Kiro => (
+            "kiro-cli login", None,
+            "curl -fsSL https://cli.kiro.dev/install | bash",
+            None,
+            "https://kiro.dev/docs/cli/",
+            "Kiro CLI（v3 ACP 引擎）",
+        ),
+        Kind::Auggie => (
+            "auggie auth login --headless", None,
+            "npm install -g @augmentcode/auggie",
+            Some("npm install -g @augmentcode/auggie"),
+            "https://docs.augmentcode.com/cli/overview",
+            "Augment Auggie CLI",
+        ),
+        Kind::Droid => (
+            "droid", Some("/login"),
+            "curl -fsSL https://app.factory.ai/cli | sh",
+            None,
+            "https://docs.factory.ai/cli/getting-started/quickstart",
+            "Factory Droid CLI",
+        ),
+        Kind::Cline => (
+            "cline auth", None,
+            "npm install -g cline",
+            Some("npm install -g cline"),
+            "https://docs.cline.bot/cline-cli/overview",
+            "Cline CLI（本地 ACP 会话）",
+        ),
+        Kind::Hermes => (
+            "hermes model", None,
+            "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+            None,
+            "https://hermes-agent.nousresearch.com/docs/",
+            "NousResearch Hermes Agent CLI",
+        ),
+        Kind::Devin => (
+            "devin auth login", None,
+            "curl -fsSL https://cli.devin.ai/install.sh | bash",
+            Some("irm https://cli.devin.ai/install.ps1 | iex"),
+            "https://devin.ai/cli",
+            "Devin CLI（进程内 ACP 模式）",
+        ),
+        Kind::Omp => (
+            "omp", Some("/login"),
+            "npm install -g @oh-my-pi/pi-coding-agent",
+            Some("npm install -g @oh-my-pi/pi-coding-agent"),
+            "https://omp.sh",
+            "Oh My Pi（OMP）编码代理 CLI",
+        ),
+        Kind::QoderCn => (
+            "qoderclicn", Some("/login"),
+            "curl -fsSL https://qoder.com.cn/install | bash",
+            Some("irm https://qoder.com.cn/install.ps1 | iex"),
+            "https://docs.qoder.com/cli/overview",
+            "Qoder CLI（含中国版 qoderclicn）",
+        ),
+    };
+    AgentCatalogItem {
+        id: format!("cli-{}", kind.id()),
+        kind,
+        name: display(kind),
+        exe: kind.exe(),
+        login_command,
+        login_slash,
+        install_command,
+        windows_install_command,
+        docs_url,
+        summary,
+    }
+}
+
+pub fn catalog() -> Vec<AgentCatalogItem> {
+    Kind::ALL.into_iter().map(catalog_meta).collect()
 }
 
 static MAX_PARALLEL: AtomicUsize = AtomicUsize::new(3);
@@ -59,6 +362,17 @@ pub struct PoolStatus {
     pub max_parallel: usize,
 }
 
+static PATH_OVERRIDES: once_cell::sync::Lazy<parking_lot::RwLock<HashMap<Kind, PathBuf>>> =
+    once_cell::sync::Lazy::new(Default::default);
+
+pub fn set_path_overrides(map: HashMap<Kind, PathBuf>) {
+    *PATH_OVERRIDES.write() = map;
+}
+
+pub fn path_overrides() -> HashMap<Kind, PathBuf> {
+    PATH_OVERRIDES.read().clone()
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
@@ -67,6 +381,10 @@ pub struct Found {
     pub version: String,
     /// ready | needsLogin | unknown
     pub login: &'static str,
+    pub custom_path: bool,
+    pub login_command: &'static str,
+    pub install_command: &'static str,
+    pub docs_url: &'static str,
 }
 
 fn home() -> PathBuf { dirs::home_dir().unwrap_or_default() }
@@ -75,8 +393,38 @@ fn home() -> PathBuf { dirs::home_dir().unwrap_or_default() }
 fn search_dirs() -> Vec<PathBuf> {
     let h = home();
     let mut v: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    for rel in [".local/bin", ".antigravity/bin", ".antigravity/antigravity/bin", ".claude/local", ".bun/bin", ".npm-global/bin", ".cargo/bin", ".opencode/bin", ".kimi-code/bin", ".volta/bin", "bin"] { v.push(h.join(rel)); }
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/Applications/Antigravity.app/Contents/Resources/app/bin"] { v.push(PathBuf::from(d)); }
+    if let Some(gh) = std::env::var_os("GROK_HOME") {
+        v.push(PathBuf::from(gh).join("bin"));
+    }
+    for rel in [
+        ".local/bin",
+        ".antigravity/bin",
+        ".antigravity/antigravity/bin",
+        ".claude/local",
+        ".bun/bin",
+        ".npm-global/bin",
+        ".cargo/bin",
+        ".opencode/bin",
+        ".kimi-code/bin",
+        ".kilo/bin",
+        ".mimocode/bin",
+        ".grok/bin",
+        ".dsh/bin",
+        ".qoder/bin",
+        ".volta/bin",
+        "bin",
+    ] {
+        v.push(h.join(rel));
+    }
+    for d in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/Applications/Antigravity.app/Contents/Resources/app/bin",
+        "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli",
+    ] {
+        v.push(PathBuf::from(d));
+    }
     for base in [h.join(".nvm/versions/node"), h.join(".volta/tools/image/node")] {
         if let Ok(rd) = std::fs::read_dir(&base) {
             let mut vers: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("bin")).collect();
@@ -96,34 +444,71 @@ fn search_dirs() -> Vec<PathBuf> {
 /// PATH for the agents themselves (they start node, git and the like).
 pub fn child_path() -> std::ffi::OsString { std::env::join_paths(search_dirs()).unwrap_or_default() }
 
-fn find(kind: Kind) -> Option<PathBuf> {
-    let names: Vec<String> = if cfg!(windows) { ["exe", "cmd", "bat"].iter().map(|e| format!("{}.{e}", kind.exe())).collect() } else { vec![kind.exe().to_string()] };
+fn find_with_origin(kind: Kind) -> Option<(PathBuf, bool)> {
+    if let Some(ov) = PATH_OVERRIDES.read().get(&kind).cloned() {
+        if ov.is_file() {
+            return Some((ov, true));
+        }
+    }
+    let candidates: Vec<&str> = std::iter::once(kind.exe()).chain(kind.alt_exes().iter().copied()).collect();
     for d in search_dirs() {
-        for n in &names {
-            let p = d.join(n);
-            if p.is_file() { return Some(p); }
+        for base in &candidates {
+            let names: Vec<String> = if cfg!(windows) {
+                ["exe", "cmd", "bat"].iter().map(|e| format!("{base}.{e}")).collect()
+            } else {
+                vec![(*base).to_string()]
+            };
+            for n in &names {
+                let p = d.join(n);
+                if p.is_file() {
+                    return Some((p, false));
+                }
+            }
         }
     }
     None
 }
 
+fn find(kind: Kind) -> Option<PathBuf> {
+    find_with_origin(kind).map(|(p, _)| p)
+}
+
 /// Where an agent is installed, if it is.
 pub fn path_of(kind: Kind) -> Option<PathBuf> { find(kind) }
 
-/// A Command for an agent executable. Windows .cmd shims need cmd.exe; no console windows either way.
-fn command(path: &Path) -> Command {
+/// Base Command with PATH and proxy, without disabling CLI self-updates (used by `agent_updates`).
+pub(crate) fn base_command(path: &Path) -> Command {
     let is_script = cfg!(windows) && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     let mut c = if is_script { let mut c = Command::new("cmd"); c.arg("/C").arg(path); c } else { Command::new(path) };
     c.env("PATH", child_path()).kill_on_drop(true);
-    // agy updates itself when it starts: the first start after a release downloads ~230 MB before answering, which
-    // made SubCast's first question hang. The terminal agy keeps updating; the copy SubCast starts doesn't.
-    if path.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("agy")) { c.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1"); }
     #[cfg(windows)]
     { c.creation_flags(0x08000000); }
     // CLIs only honour HTTPS_PROXY; apps opened from the Dock don't inherit it from the shell.
     let proxy = crate::net::effective_proxy();
     if !proxy.is_empty() { c.env("HTTPS_PROXY", &proxy).env("HTTP_PROXY", &proxy); }
     c
+}
+
+/// A Command for an agent executable. Windows .cmd shims need cmd.exe; no console windows either way.
+fn command(path: &Path) -> Command {
+    let mut c = base_command(path);
+    // agy updates itself when it starts: the first start after a release downloads ~230 MB before answering, which
+    // made SubCast's first question hang. The terminal agy keeps updating; the copy SubCast starts doesn't.
+    if path.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("agy")) { c.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1"); }
+    c
+}
+
+pub(crate) async fn version_output(path: &Path, secs: u64) -> String {
+    output(path, &["--version"], secs)
+        .await
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(60)
+        .collect()
 }
 
 async fn output(path: &Path, args: &[&str], secs: u64) -> Option<String> {
@@ -176,18 +561,31 @@ async fn login(kind: Kind, path: &Path) -> &'static str {
             } else { "unknown" }
         }
         // Gemini CLI: Google no longer serves personal accounts here (they go to Antigravity); an API key works.
-        Kind::Gemini => if std::env::var_os("GEMINI_API_KEY").is_some() { "ready" } else if h.join(".gemini/oauth_creds.json").is_file() || std::env::var_os("GEMINI_API_KEY").is_some() { "ready" } else { "unknown" },
+        Kind::Gemini => if std::env::var_os("GEMINI_API_KEY").is_some() || h.join(".gemini/oauth_creds.json").is_file() { "ready" } else { "unknown" },
         Kind::Kimi => if h.join(".kimi/credentials").exists() { "ready" } else { "unknown" },
-        Kind::Qwen | Kind::Opencode => "unknown",
+        Kind::Copilot => if std::env::var_os("GH_TOKEN").is_some() || std::env::var_os("GITHUB_TOKEN").is_some() || h.join(".copilot").exists() { "ready" } else { "unknown" },
+        Kind::Grok => if std::env::var_os("XAI_API_KEY").is_some() || h.join(".grok").exists() { "ready" } else { "unknown" },
+        Kind::Dsh => if std::env::var_os("DEEPSEEK_API_KEY").is_some() || h.join(".dsh").exists() { "ready" } else { "unknown" },
+        _ => "unknown",
     }
 }
 
 /// Every agent found on this computer, with its login state. Fast (a few seconds at most, run in parallel).
 pub async fn detect() -> Vec<Found> {
-    let jobs = Kind::ALL.into_iter().filter_map(|k| find(k).map(|p| (k, p))).map(|(kind, path)| async move {
-        let version = output(&path, &["--version"], 8).await.unwrap_or_default().lines().next().unwrap_or("").trim().chars().take(60).collect();
+    let jobs = Kind::ALL.into_iter().filter_map(|k| find_with_origin(k).map(|(p, custom)| (k, p, custom))).map(|(kind, path, custom_path)| async move {
+        let version = version_output(&path, 8).await;
         let login = login(kind, &path).await;
-        Found { kind, path: path.to_string_lossy().into(), version, login }
+        let meta = catalog_meta(kind);
+        Found {
+            kind,
+            path: path.to_string_lossy().into(),
+            version,
+            login,
+            custom_path,
+            login_command: meta.login_command,
+            install_command: meta.install_command,
+            docs_url: meta.docs_url,
+        }
     });
     futures_util::future::join_all(jobs).await
 }
@@ -446,7 +844,31 @@ fn agy_error_line(text: &str) -> Option<&str> {
 }
 
 pub fn display(kind: Kind) -> &'static str {
-    match kind { Kind::Claude => "Claude Code", Kind::Codex => "Codex", Kind::Antigravity => "Antigravity CLI", Kind::Gemini => "Gemini CLI", Kind::Qwen => "Qwen Code", Kind::Kimi => "Kimi Code", Kind::Opencode => "OpenCode" }
+    match kind {
+        Kind::Claude => "Claude Code",
+        Kind::Codex => "Codex",
+        Kind::Antigravity => "Antigravity CLI",
+        Kind::Gemini => "Gemini CLI",
+        Kind::Qwen => "Qwen Code",
+        Kind::Kimi => "Kimi Code",
+        Kind::Opencode => "OpenCode",
+        Kind::Copilot => "GitHub Copilot CLI",
+        Kind::Cursor => "Cursor CLI",
+        Kind::Grok => "Grok CLI",
+        Kind::Dsh => "DeepSeek Harness",
+        Kind::Codebuddy => "CodeBuddy",
+        Kind::Kilo => "Kilocode",
+        Kind::Mimo => "MiMo Code",
+        Kind::Goose => "Goose",
+        Kind::Kiro => "Kiro CLI",
+        Kind::Auggie => "Auggie",
+        Kind::Droid => "Factory Droid",
+        Kind::Cline => "Cline CLI",
+        Kind::Hermes => "Hermes",
+        Kind::Devin => "Devin CLI",
+        Kind::Omp => "Oh My Pi",
+        Kind::QoderCn => "Qoder CLI",
+    }
 }
 
 // ---- the pool of warm processes ----------------------------------------------------------------------------
@@ -806,7 +1228,17 @@ struct Rpc {
 
 impl Rpc {
     async fn spawn(path: &Path, args: &[&str]) -> Result<Rpc> {
+        Self::spawn_with_env(path, args, &[], &[]).await
+    }
+
+    async fn spawn_with_env(path: &Path, args: &[&str], env_set: &[(&str, &str)], env_remove: &[&str]) -> Result<Rpc> {
         let mut c = command(path);
+        for key in env_remove {
+            c.env_remove(key);
+        }
+        for (k, v) in env_set {
+            c.env(k, v);
+        }
         c.args(args).current_dir(work_dir()?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = c.spawn().map_err(|e| anyhow!("无法启动 {}：{e}", path.display()))?;
         let stdin = child.stdin.take().unwrap();
@@ -1139,7 +1571,34 @@ fn acp_args(kind: Kind) -> &'static [&'static str] {
         // skills or customisations.
         // --include-default-customizations=false and --disable-telemetry too, where this agy has them (agy_flags).
         Kind::Antigravity => &["acp", "--agent", "subcast"],
-        Kind::Kimi => &["acp"], Kind::Opencode => &["acp"], _ => &[]
+        Kind::Kimi | Kind::Opencode | Kind::Kilo | Kind::Mimo | Kind::Goose | Kind::Hermes | Kind::Omp => &["acp"],
+        Kind::Copilot | Kind::Codebuddy | Kind::Auggie | Kind::Cline | Kind::QoderCn => &["--acp"],
+        Kind::Cursor => &["--disable-auto-update", "acp"],
+        Kind::Grok => &["agent", "stdio"],
+        Kind::Dsh => &["--profile", "acp"],
+        Kind::Kiro => &["acp", "--agent-engine", "v3", "--auth-method", "cli"],
+        Kind::Droid => &["exec", "--output-format", "acp"],
+        Kind::Devin => &["acp", "--process-model", "in-process"],
+        _ => &[],
+    }
+}
+
+fn acp_env(kind: Kind) -> &'static [(&'static str, &'static str)] {
+    match kind {
+        Kind::Gemini => &[("NO_BROWSER", "true")],
+        Kind::Kilo => &[("KILO_ENABLE_QUESTION_TOOL", "false")],
+        Kind::Mimo => &[("MIMOCODE_ENABLE_QUESTION_TOOL", "false")],
+        Kind::Droid => &[("DROID_DISABLE_AUTO_UPDATE", "true"), ("FACTORY_DROID_AUTO_UPDATE_ENABLED", "false")],
+        Kind::Cline => &[("CLINE_SESSION_BACKEND_MODE", "local")],
+        Kind::Omp => &[("PI_NO_PTY", "1")],
+        _ => &[],
+    }
+}
+
+fn acp_scrub_env(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Copilot => &["COPILOT_ALLOW_ALL", "COPILOT_ASSISTED_APPROVAL"],
+        _ => &[],
     }
 }
 
@@ -1186,7 +1645,7 @@ async fn initialize(rpc: &Rpc) -> Result<()> {
 async fn spawn_with_acp_flag(kind: Kind, path: &Path) -> Result<Rpc> {
     let known = ACP_FLAG.lock().get(path).copied();
     for flag in acp_flag_order(known) {
-        let rpc = Rpc::spawn(path, &[flag]).await?;
+        let rpc = Rpc::spawn_with_env(path, &[flag], acp_env(kind), acp_scrub_env(kind)).await?;
         match initialize(&rpc).await {
             Ok(()) => { ACP_FLAG.lock().insert(path.to_path_buf(), flag); return Ok(rpc); }
             Err(e) => {
@@ -1211,7 +1670,7 @@ impl Acp {
             std::fs::write(dir.join("agent.md"), "---\nname: subcast\ndescription: Answers in text only\nmainAgent: true\nsubagent: false\ntools: []\ninheritMcp: false\ninheritCustomizations: false\nexcludeDefaultComponents: true\n---\nAnswer in text only. You have no tools.\n")?;
         }
         let rpc = if uses_acp_flag(kind) { spawn_with_acp_flag(kind, path).await? } else {
-            let rpc = Rpc::spawn(path, &args).await?;
+            let rpc = Rpc::spawn_with_env(path, &args, acp_env(kind), acp_scrub_env(kind)).await?;
             initialize(&rpc).await?;
             rpc
         };

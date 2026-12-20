@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod agent_updates;
 pub mod ai;
 pub mod ai_sync;
 pub mod align;

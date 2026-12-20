@@ -5,6 +5,7 @@ prepare.sh: 核验内嵌 SubCast 与压缩词典资产，缺少书目时生成�
 assets-manifest.py: 生成与校验 `ext/sip-native/assets/assets-manifest.json` 核心打包资产 SHA-256 与字节大小清单。
 sample-books.json: 仅提供六条书目与统计值。不含书评与封面。
 dev.sh: 使用指定 Rust 工具链运行本地应用。
+install-local.sh: 本地 macOS 交付门禁脚本，打包前自动清理陈旧 `target/runner/` 与 `.built` 缓存、执行 `nsh package --target macos`、强制核验产物与最新 runner 的 SHA-256 及可选 `--verify-symbol`、覆盖安装到 `/Applications/Sip.app` 并刷新启动。
 check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
 release_api.py: 统一 GitHub 仓库、包名和只读查询。并发核对线上文件大小及清单、签名原文。
 desktop_release.py: 统一三个平台的版本数据。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。

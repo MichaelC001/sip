@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (openUrl, signal, computed, effect, View, Text, Each, If), TextView/TextViewProps from "nsh/base", sipApi from ../api/client, appStore (notify, openPosterForQuote, patchArticleContentHtml, saveHighlight, sipSettings), articleImages (prepareDocumentImages, openDocumentImageLightbox), BilingualArticleBody, SipButton, SipArt, Icons, and formatRelativeTime
- * [OUTPUT]: exports HnReaderPane dual-core Hacker News reader (`原文正文` default tab with auto-fulltext, bilingual & image Lightbox support + `讨论速读` + `评论区 (N)`)
+ * [OUTPUT]: exports HnReaderPane dual-core Hacker News reader (`原文正文` default tab with auto-fulltext / YouTube subtitle extraction & AI subtitle summary, bilingual & image Lightbox support + `讨论速读` + `评论区 (N)`)
  * [POS]: Specialized reading stage mounted inside ArticleReader when active article's socialMeta.platform === "hn"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,6 +21,7 @@ import type {
   HnDiscussionBundle,
   RssArticle,
   SocialPostMeta,
+  YoutubeVideoSummary,
 } from "../types";
 import { formatRelativeTime } from "../utils/format";
 import { openDocumentImageLightbox, prepareDocumentImages } from "../utils/articleImages";
@@ -39,7 +40,9 @@ import {
   ImageIcon,
   Languages,
   MessageSquare,
+  Play,
   RefreshCw,
+  Subtitles,
 } from "./Icons";
 import { SipArticleSkeleton, SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
@@ -64,6 +67,15 @@ export interface HnReaderPaneProps {
   onSelectionChange: TextViewProps["onSelectionChange"];
   onContextMenuSelect: TextViewProps["onContextMenuSelect"];
   onImagePress?: TextViewProps["onImagePress"];
+  onOpenInMedia?: (url: string) => void | Promise<void>;
+  mediaBridgeBusy?: () => boolean;
+}
+
+function isYoutubeLink(url?: string): boolean {
+  if (!url) return false;
+  return /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch|shorts|live|embed)|youtu\.be\/)/i.test(
+    url.trim()
+  );
 }
 
 function extractHnId(art: RssArticle, meta: SocialPostMeta): string {
@@ -82,6 +94,9 @@ export function HnReaderPane(props: HnReaderPaneProps) {
   const discussionError = signal<string | null>(null);
   const discussion = signal<HnDiscussionBundle | null>(null);
   const summaryGenerating = signal(false);
+  const ytSummary = signal<YoutubeVideoSummary | null>(null);
+  const ytSummaryBusy = signal(false);
+  const ytSummaryError = signal<string | null>(null);
   const commentsTranslating = signal(false);
   const commentFilter = signal<"all" | "best">("all");
   const commentLang = signal<BilingualDisplayMode>(
@@ -91,8 +106,55 @@ export function HnReaderPane(props: HnReaderPaneProps) {
 
   let fulltextReqId = 0;
   let discussionReqId = 0;
+  let ytSummaryReqId = 0;
   let lastArtId = "";
   let autoTranslatedKey = "";
+
+  async function loadCachedYtSummary(art: RssArticle) {
+    if (!isYoutubeLink(art.link)) return;
+    const req = ++ytSummaryReqId;
+    try {
+      const res = await sipApi.summarizeYoutubeUrl(art.link, {
+        articleId: art.id,
+        cacheOnly: true,
+      });
+      if (req !== ytSummaryReqId) return;
+      if (res?.summary) {
+        ytSummary.set(res.summary);
+      }
+    } catch {
+      // silent cache miss
+    }
+  }
+
+  async function handleGenerateYtSummary(force = false) {
+    const art = props.article();
+    if (!isYoutubeLink(art.link) || ytSummaryBusy()) return;
+    const req = ++ytSummaryReqId;
+    ytSummaryBusy.set(true);
+    ytSummaryError.set(null);
+    try {
+      const res = await sipApi.summarizeYoutubeUrl(art.link, {
+        articleId: art.id,
+        force,
+      });
+      if (req !== ytSummaryReqId) return;
+      if (res?.summary) {
+        auxiliaryModelHealth.reportSuccess("hnSummary");
+        ytSummary.set(res.summary);
+        notify("已生成 YouTube 视频字幕总结");
+      } else {
+        ytSummaryError.set("未能生成视频字幕总结，请稍后重试。");
+      }
+    } catch (e) {
+      if (req !== ytSummaryReqId) return;
+      auxiliaryModelHealth.reportFailure("hnSummary", e);
+      ytSummaryError.set(String(e));
+      notify(`总结视频字幕失败：${String(e)}`, "error");
+    } finally {
+      if (req === ytSummaryReqId) ytSummaryBusy.set(false);
+    }
+  }
 
   async function fetchFulltextForArticle(art: RssArticle) {
     if (!art.link || !art.link.startsWith("http")) return;
@@ -143,12 +205,18 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     fulltextError.set(null);
     discussion.set(null);
     discussionError.set(null);
+    ytSummary.set(null);
+    ytSummaryError.set(null);
+    ytSummaryBusy.set(false);
     commentFilter.set("all");
     focusedAuthor.set(null);
     commentLang.set((sipSettings().bilingualDefaultMode as BilingualDisplayMode) || "bilingual");
 
     const hnId = extractHnId(art, meta);
     const isSelf = Boolean(meta.hn?.isSelfPost);
+    if (isYoutubeLink(art.link)) {
+      void loadCachedYtSummary(art);
+    }
     if (!isSelf && (!art.contentHtml || art.contentHtml.trim().length < 180)) {
       void fetchFulltextForArticle(art);
     } else {
@@ -158,6 +226,8 @@ export function HnReaderPane(props: HnReaderPaneProps) {
       void loadDiscussion(hnId, false);
     }
   });
+
+  const isYoutube = computed(() => isYoutubeLink(props.article().link));
 
   const hnId = computed(() => extractHnId(props.article(), props.meta()));
   const commentsUrl = computed(
@@ -213,7 +283,7 @@ export function HnReaderPane(props: HnReaderPaneProps) {
     if (!id || summaryGenerating()) return;
     summaryGenerating.set(true);
     try {
-      const bundle = await sipApi.generateHnDiscussion(id, force);
+      const bundle = await sipApi.generateHnDiscussion(id, force, props.article().id);
       auxiliaryModelHealth.reportSuccess("hnSummary");
       discussion.set(bundle);
       notify("已生成中文讨论速读");
@@ -395,6 +465,195 @@ export function HnReaderPane(props: HnReaderPaneProps) {
       {/* TAB 1: 原文正文 (Default) */}
       <If when={activeTab() === "original"}>
         <View class="gap-4">
+          <If when={isYoutube()}>
+            <If
+              when={Boolean(ytSummary())}
+              else={
+                <View
+                  testID="hn-youtube-summary-cta"
+                  class="rounded-2xl border border-border bg-card p-4 gap-3"
+                >
+                  <View class="flex-row items-start gap-2.5">
+                    <View class="rounded-lg bg-[#FFF3EB] dark:bg-[#2F2117] p-1.5" style={{ flexShrink: 0 }}>
+                      <Ico icon={Subtitles} size={14} class={SIP_ACCENT.icon} />
+                    </View>
+                    <View class="flex-1 min-w-0 gap-1">
+                      <Text class="text-[13.5px] font-semibold text-foreground">
+                        已识别 YouTube 视频链接
+                      </Text>
+                      <Text class="text-[12.5px] leading-[20px] text-muted-foreground">
+                        可直接基于视频字幕生成结构化中文总结，下方保留完整字幕支持双语对照与 AI 问答。
+                      </Text>
+                    </View>
+                  </View>
+                  <If when={Boolean(ytSummaryError())}>
+                    <Text class="text-[12px] leading-[18px] text-red-600 dark:text-red-400">
+                      {ytSummaryError()!}
+                    </Text>
+                  </If>
+                  <View class="flex-row items-center flex-wrap gap-2">
+                    <SipButton
+                      testID="hn-yt-summarize-btn"
+                      size="sm"
+                      variant="primary"
+                      icon={Feather}
+                      label="AI 总结视频字幕"
+                      loadingLabel="总结字幕中…"
+                      loading={() => ytSummaryBusy()}
+                      onPress={() => void handleGenerateYtSummary(false)}
+                    />
+                    <If when={Boolean(props.onOpenInMedia)}>
+                      <SipButton
+                        testID="hn-yt-open-media-btn"
+                        size="sm"
+                        variant="secondary"
+                        icon={Play}
+                        label="在视频页观看"
+                        loadingLabel="解析中…"
+                        loading={() => Boolean(props.mediaBridgeBusy?.())}
+                        onPress={() => void props.onOpenInMedia?.(props.article().link)}
+                      />
+                    </If>
+                    <SipButton
+                      size="sm"
+                      variant="ghost"
+                      icon={ExternalLink}
+                      label="打开 YouTube"
+                      onPress={() => void openUrl(props.article().link)}
+                    />
+                  </View>
+                </View>
+              }
+            >
+              {(() => {
+                const s = ytSummary()!;
+                return (
+                  <View
+                    testID="hn-youtube-summary-card"
+                    class="rounded-2xl border border-[#E8E2D6] dark:border-[#2C2923] bg-[#FAF7F2] dark:bg-[#1A1815] p-5 gap-3.5"
+                  >
+                    <View class="flex-row items-center justify-between gap-2 flex-wrap">
+                      <View class="flex-row items-center gap-2">
+                        <View class="rounded bg-[#FFF3EB] dark:bg-[#2F2117] px-2 py-0.5 flex-row items-center gap-1">
+                          <Ico icon={Subtitles} size={11} class={SIP_ACCENT.icon} />
+                          <Text class="text-[10.5px] font-semibold text-[#C85A17] dark:text-[#FFA266]">
+                            {s.hasCaptions ? "YouTube 字幕总结" : "YouTube 简介速读"}
+                          </Text>
+                        </View>
+                        <If when={Boolean(s.model)}>
+                          <Text class="text-[11px] text-muted-foreground">{s.model}</Text>
+                        </If>
+                      </View>
+                      <View class="flex-row items-center gap-1.5 flex-wrap">
+                        <SipButton
+                          size="xs"
+                          variant="secondary"
+                          icon={Feather}
+                          label="重新总结"
+                          loadingLabel="总结中…"
+                          loading={() => ytSummaryBusy()}
+                          onPress={() => void handleGenerateYtSummary(true)}
+                        />
+                        <If when={Boolean(props.onOpenInMedia)}>
+                          <SipButton
+                            size="xs"
+                            variant="secondary"
+                            icon={Play}
+                            label="在视频页观看"
+                            loadingLabel="解析中…"
+                            loading={() => Boolean(props.mediaBridgeBusy?.())}
+                            onPress={() => void props.onOpenInMedia?.(props.article().link)}
+                          />
+                        </If>
+                        <SipButton
+                          size="xs"
+                          variant="ghost"
+                          icon={ExternalLink}
+                          label="打开 YouTube"
+                          onPress={() => void openUrl(props.article().link)}
+                        />
+                      </View>
+                    </View>
+
+                    <If when={Boolean(ytSummaryError())}>
+                      <Text class="text-[12px] leading-[18px] text-red-600 dark:text-red-400">
+                        {ytSummaryError()!}
+                      </Text>
+                    </If>
+
+                    <If when={Boolean(s.lead)}>
+                      <View class="gap-1">
+                        <Text class={`text-[11px] font-semibold tracking-wide ${SIP_ACCENT.text}`}>
+                          核心主旨
+                        </Text>
+                        <Text
+                          class="text-[14.5px] leading-[24px] text-foreground"
+                          style={{ fontFamily: props.activeFontFamily() }}
+                        >
+                          {s.lead}
+                        </Text>
+                      </View>
+                    </If>
+
+                    <If when={(s.highlights?.length ?? 0) > 0}>
+                      <View class="rounded-xl border border-border bg-card p-3.5 gap-2">
+                        <Text class="text-[12px] font-semibold text-foreground">关键要点</Text>
+                        <View class="gap-1.5">
+                          <Each of={s.highlights}>
+                            {(item) => (
+                              <View class="flex-row items-start gap-2">
+                                <Text class={`text-[12.5px] font-bold ${SIP_ACCENT.text}`}>•</Text>
+                                <Text class="flex-1 text-[13px] leading-[21px] text-foreground">
+                                  {item()}
+                                </Text>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </View>
+                    </If>
+
+                    <If when={(s.sections?.length ?? 0) > 0}>
+                      <View class="gap-2">
+                        <Text class="text-[12px] font-semibold text-foreground">内容拆解</Text>
+                        <View class="gap-2.5">
+                          <Each of={s.sections}>
+                            {(sec) => (
+                              <View class="rounded-xl border border-border bg-card p-3.5 gap-1">
+                                <Text class="text-[13px] font-semibold text-foreground">
+                                  {sec().heading}
+                                </Text>
+                                <Text class="text-[12.5px] leading-[21px] text-foreground/90">
+                                  {sec().body}
+                                </Text>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </View>
+                    </If>
+
+                    <If when={(s.takeaways?.length ?? 0) > 0}>
+                      <View class="rounded-xl border border-border bg-card p-3.5 gap-1.5">
+                        <Text class="text-[12px] font-semibold text-foreground">启发与结论</Text>
+                        <Each of={s.takeaways}>
+                          {(tk) => (
+                            <View class="flex-row items-start gap-2">
+                              <Text class="text-[12px] text-emerald-600 dark:text-emerald-400">✓</Text>
+                              <Text class="flex-1 text-[12.5px] leading-[20px] text-foreground">
+                                {tk()}
+                              </Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  </View>
+                );
+              })()}
+            </If>
+          </If>
+
           <If when={summaryReady()}>
             <View
               role="button"
@@ -446,6 +705,17 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                         loading={() => fulltextBusy()}
                         onPress={() => void fetchFulltextForArticle(props.article())}
                       />
+                      <If when={isYoutube() && Boolean(props.onOpenInMedia)}>
+                        <SipButton
+                          size="sm"
+                          variant="secondary"
+                          icon={Play}
+                          label="在视频页观看并转写"
+                          loadingLabel="解析中…"
+                          loading={() => Boolean(props.mediaBridgeBusy?.())}
+                          onPress={() => void props.onOpenInMedia?.(props.article().link)}
+                        />
+                      </If>
                       <SipButton
                         size="sm"
                         variant="accent"
@@ -498,7 +768,7 @@ export function HnReaderPane(props: HnReaderPaneProps) {
               <View class="flex-row items-center gap-2">
                 <SipSpinner size={13} color={SIP_ACCENT.mark} />
                 <Text class="text-[12px] text-muted-foreground">
-                  正在抓取并解析原文正文…
+                  {isYoutube() ? "正在获取 YouTube 视频字幕…" : "正在抓取并解析原文正文…"}
                 </Text>
               </View>
               <SipArticleSkeleton />
@@ -523,17 +793,27 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                     <Text class="text-[13px] leading-[21px] text-muted-foreground">
                       {discussionError()
                         ? `拉取讨论失败：${discussionError()}`
-                        : totalComments() > 0
-                          ? `已获取 ${totalComments()} 条评论，你可以用 Sip 本机 AI 立即整理一份结构化中文讨论速读。`
-                          : "该帖子暂时还没有可用评论，可以打开评论区刷新或前往 HN 原讨论。"}
+                        : isYoutube()
+                          ? totalComments() > 0
+                            ? `已获取 ${totalComments()} 条评论，并检测到 YouTube 视频，用 Sip AI 可结合视频字幕与 HN 讨论生成结构化中文速读。`
+                            : "当前帖子暂无可用评论，但检测到 YouTube 视频，用 Sip AI 可直接基于视频字幕生成结构化中文速读。"
+                          : totalComments() > 0
+                            ? `已获取 ${totalComments()} 条评论，你可以用 Sip 本机 AI 立即整理一份结构化中文讨论速读。`
+                            : "该帖子暂时还没有可用评论，可以打开评论区刷新或前往 HN 原讨论。"}
                     </Text>
                     <View class="flex-row items-center flex-wrap gap-2 pt-1">
-                      <If when={totalComments() > 0}>
+                      <If when={totalComments() > 0 || isYoutube()}>
                         <SipButton
                           size="sm"
                           variant="primary"
                           icon={Feather}
-                          label="用 Sip AI 生成中文讨论速读"
+                          label={
+                            isYoutube()
+                              ? totalComments() > 0
+                                ? "用 Sip AI 总结视频与讨论"
+                                : "用 Sip AI 总结视频内容"
+                              : "用 Sip AI 生成中文讨论速读"
+                          }
                           loadingLabel="AI 整理中…"
                           loading={() => summaryGenerating()}
                           onPress={() => void handleGenerateSummary(false)}

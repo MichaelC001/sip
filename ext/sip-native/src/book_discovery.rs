@@ -7,13 +7,38 @@
 use crate::book_db::{sha256_bytes, supported_book_format, BookItem};
 use crate::state::SipState;
 use anyhow::{anyhow, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use once_cell::sync::Lazy;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::time::Duration;
 
 const GUTENBERG_ORIGIN: &str = "https://www.gutenberg.org";
 const EBOOK_MCP_API: &str = "https://ebook-mcp.qiaomu.ai/reader/api";
 const EBOOK_MCP_KEY_SLOT: &str = "qiaomu_ebook_refresh_token";
 const MAX_DOWNLOAD_BYTES: usize = 35 * 1024 * 1024;
+static EBOOK_REFRESH_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+static EBOOK_ACCESS_CACHE: Lazy<parking_lot::Mutex<Option<(String, i64)>>> =
+    Lazy::new(|| parking_lot::Mutex::new(None));
+
+fn parse_jwt_expiry_ms(token: &str) -> Option<i64> {
+    let mut parts = token.split('.');
+    let _header = parts.next()?;
+    let payload = parts.next()?;
+    let _sig = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let decoded = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let claims: Value = serde_json::from_slice(&decoded).ok()?;
+    let exp_secs = claims.get("exp").and_then(Value::as_i64)?;
+    (exp_secs > 0).then_some(exp_secs * 1000)
+}
+
+fn clear_ebook_access_cache() {
+    *EBOOK_ACCESS_CACHE.lock() = None;
+}
 
 // ── 1. Hacker Books (Want/Read Lists) ───────
 pub fn hackerbooks_get_lists(state: &SipState) -> Value {
@@ -226,34 +251,106 @@ fn save_ebook_mcp_state(state: &SipState, val: &Value) -> Result<()> {
 }
 
 fn get_refresh_token(state: &SipState) -> Option<String> {
-    state
-        .local_keys
-        .lock()
-        .get(EBOOK_MCP_KEY_SLOT)
-        .cloned()
-        .filter(|s| !s.trim().is_empty())
+    state.reload_local_api_key(EBOOK_MCP_KEY_SLOT)
 }
 
 async fn ebook_mcp_access_token(state: &SipState) -> Result<String> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    if let Some((ref tok, exp_ms)) = *EBOOK_ACCESS_CACHE.lock() {
+        if exp_ms > now_ms + 60_000 {
+            return Ok(tok.clone());
+        }
+    }
+
+    let _guard = EBOOK_REFRESH_LOCK.lock().await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    if let Some((ref tok, exp_ms)) = *EBOOK_ACCESS_CACHE.lock() {
+        if exp_ms > now_ms + 60_000 {
+            return Ok(tok.clone());
+        }
+    }
+
     let refresh = get_refresh_token(state).ok_or_else(|| anyhow!("请先输入激活码激活乔木书库"))?;
-    let resp = state
-        .http()
-        .post(format!("{EBOOK_MCP_API}/refresh"))
-        .json(&json!({ "refreshToken": refresh }))
-        .send()
-        .await?;
+    let payload = json!({ "refreshToken": refresh });
+    let mut resp = None;
+    let mut last_err = None;
+    for attempt in 0..2u8 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        match state
+            .http()
+            .post(format!("{EBOOK_MCP_API}/refresh"))
+            .timeout(Duration::from_secs(20))
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => {
+                let st = r.status();
+                if attempt == 0 && (st.as_u16() == 429 || st.is_server_error()) {
+                    eprintln!(
+                        "ebook-mcp: transient HTTP {} during token refresh, retrying once",
+                        st.as_u16()
+                    );
+                    continue;
+                }
+                resp = Some(r);
+                break;
+            }
+            Err(e) => {
+                let retryable = e.is_connect() || e.is_timeout();
+                last_err = Some(e);
+                if attempt == 0 && retryable {
+                    eprintln!("ebook-mcp: transient transport error during token refresh, retrying once");
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    let resp = match resp {
+        Some(r) => r,
+        None => {
+            let e = last_err.unwrap();
+            eprintln!("ebook-mcp: token refresh transport failed: {e}");
+            return Err(anyhow!("刷新乔木书库访问令牌失败：{e}"));
+        }
+    };
     if !resp.status().is_success() {
-        return Err(anyhow!("乔木书库凭证已失效，请重新激活 (HTTP {})", resp.status()));
+        let status = resp.status().as_u16();
+        eprintln!("ebook-mcp: token refresh failed (HTTP {status})");
+        if matches!(status, 400 | 401) {
+            clear_ebook_access_cache();
+            return Err(anyhow!("乔木书库凭证已失效，请重新激活 (HTTP {status})"));
+        }
+        return Err(anyhow!("刷新乔木书库访问令牌失败（HTTP {status}），请稍后重试"));
     }
     let body: Value = resp.json().await?;
     let access = body
         .get("accessToken")
         .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| anyhow!("乔木书库服务返回异常"))?
         .to_string();
-    if let Some(next_refresh) = body.get("refreshToken").and_then(Value::as_str) {
-        let _ = state.set_local_api_key(EBOOK_MCP_KEY_SLOT, next_refresh);
+    if let Some(next_refresh) = body
+        .get("refreshToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        if let Err(err) = state.set_local_api_key(EBOOK_MCP_KEY_SLOT, next_refresh) {
+            eprintln!("ebook-mcp: failed to persist rotated refresh token: {err}");
+        }
     }
+    let exp_ms = parse_jwt_expiry_ms(&access)
+        .or_else(|| {
+            body.get("expiresIn")
+                .and_then(Value::as_i64)
+                .filter(|s| *s > 0)
+                .map(|s| chrono::Utc::now().timestamp_millis() + s * 1000)
+        })
+        .unwrap_or_else(|| chrono::Utc::now().timestamp_millis() + 5 * 60 * 1000);
+    *EBOOK_ACCESS_CACHE.lock() = Some((access.clone(), exp_ms));
     Ok(access)
 }
 
@@ -272,7 +369,14 @@ pub async fn qiaomu_ebook_status(state: &SipState) -> Result<Value> {
             let profile: Value = resp.json().await.unwrap_or_else(|_| json!({}));
             Ok(json!({ "activated": true, "profile": profile }))
         }
-        Err(e) => Ok(json!({ "activated": false, "error": e.to_string() })),
+        Err(e) => {
+            let msg = e.to_string();
+            let is_terminal = msg.contains("凭证已失效") || msg.contains("请先输入激活码");
+            Ok(json!({
+                "activated": !is_terminal,
+                "error": msg,
+            }))
+        }
     }
 }
 
@@ -318,6 +422,7 @@ pub async fn qiaomu_ebook_activate(state: &SipState, code: &str) -> Result<Value
         .get("refreshToken")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("激活响应缺少凭证"))?;
+    clear_ebook_access_cache();
     state.set_local_api_key(EBOOK_MCP_KEY_SLOT, refresh)?;
     qiaomu_ebook_status(state).await
 }
@@ -332,6 +437,7 @@ pub async fn qiaomu_ebook_logout(state: &SipState) -> Result<Value> {
             .send()
             .await;
     }
+    clear_ebook_access_cache();
     state.set_local_api_key(EBOOK_MCP_KEY_SLOT, "")?;
     Ok(json!({ "activated": false }))
 }
@@ -584,4 +690,21 @@ pub fn import_downloaded_book(
     };
     db.upsert_book(&book)?;
     Ok(book)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_jwt_expiry_extracts_exp_ms_and_rejects_opaque_tokens() {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(r#"{"sub":"u1","exp":1800000000}"#);
+        let token = format!("{header}.{payload}.sig");
+        assert_eq!(parse_jwt_expiry_ms(&token), Some(1_800_000_000_000));
+        assert!(parse_jwt_expiry_ms("opaque-token").is_none());
+        assert!(parse_jwt_expiry_ms("a.b").is_none());
+        let no_exp = URL_SAFE_NO_PAD.encode(r#"{"sub":"u1"}"#);
+        assert!(parse_jwt_expiry_ms(&format!("{header}.{no_exp}.sig")).is_none());
+    }
 }

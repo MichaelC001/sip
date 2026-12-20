@@ -8,6 +8,7 @@ import { computed, effect, signal } from "nsh";
 import { sipApi } from "../api/client";
 import { upsertClientActivity } from "../store/activity";
 import { notify, unifiedSettings } from "../store/appStore";
+import { classifyAiError } from "./aiErrorAction";
 import { enrichImagePromptWithContext } from "../components/AiChatPrimitives";
 import {
   applyImageStyleToPrompt,
@@ -273,7 +274,9 @@ export function useChatImageGen(getTargetKey?: () => string) {
         onRetry: () => void start({ ...input, aspectRatio: effectiveRatio, style: effectiveStyle }),
       });
       input.onError(
-        `生图失败：${msg}\n\n你可以在「设置 → AI 模型 → 按场景分配 → 对话生图与视觉图解」中切换或配置生图模型。`,
+        classifyAiError(msg)?.kind === "relogin"
+          ? `生图失败：${msg}\n\n请点击下方按钮前往「设置 → AI 模型」重新登录后再试。`
+          : `生图失败：${msg}\n\n你可以在「设置 → AI 模型 → 按场景分配 → 对话生图与视觉图解」中切换或配置生图模型。`,
         key
       );
       notify(`生图失败：${msg}`, "error");

@@ -950,8 +950,237 @@ async fn fetch_via_wayback(state: &SipState, url: &str) -> Result<ExtractedArtic
     Ok(art)
 }
 
+fn escape_yt_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn format_yt_timestamp(secs: f64) -> String {
+    let total = secs.max(0.0).floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3040}'..='\u{30ff}'
+            | '\u{3400}'..='\u{4dbf}'
+            | '\u{4e00}'..='\u{9fff}'
+            | '\u{ac00}'..='\u{d7af}'
+            | '\u{f900}'..='\u{faff}'
+    )
+}
+
+fn ends_with_sentence_punct(s: &str) -> bool {
+    matches!(
+        s.trim_end().chars().last(),
+        Some('.' | '!' | '?' | '。' | '！' | '？' | '…')
+    )
+}
+
+fn group_youtube_segments(segments: &[subcast_core::model::Segment]) -> Vec<(f64, String)> {
+    let mut paragraphs: Vec<(f64, String)> = Vec::new();
+    let mut buf = String::new();
+    let mut para_start = 0.0f64;
+    let mut last_end = 0.0f64;
+    let mut prev_cue = String::new();
+
+    for seg in segments {
+        let normalized = seg.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() || normalized == prev_cue {
+            continue;
+        }
+        prev_cue = normalized.clone();
+
+        if !buf.is_empty() && (seg.start - last_end) > 4.0 && buf.chars().count() >= 60 {
+            paragraphs.push((para_start, std::mem::take(&mut buf)));
+        }
+
+        if buf.is_empty() {
+            para_start = seg.start.max(0.0);
+            buf.push_str(&normalized);
+        } else {
+            let last_c = buf.chars().last();
+            let first_c = normalized.chars().next();
+            let needs_space = match (last_c, first_c) {
+                (Some(a), Some(b)) => !(is_cjk_char(a) || is_cjk_char(b)),
+                _ => true,
+            };
+            if needs_space {
+                buf.push(' ');
+            }
+            buf.push_str(&normalized);
+        }
+        last_end = seg.end.max(seg.start);
+
+        let len = buf.chars().count();
+        if (len >= 260 && ends_with_sentence_punct(&buf))
+            || len >= 520
+            || ((last_end - para_start) >= 90.0 && len >= 180)
+        {
+            paragraphs.push((para_start, std::mem::take(&mut buf)));
+        }
+    }
+
+    if !buf.is_empty() {
+        paragraphs.push((para_start, buf));
+    }
+    paragraphs
+}
+
+fn build_youtube_article_html(
+    video_id: &str,
+    info: &subcast_core::youtube::VideoInfo,
+    track: Option<&subcast_core::youtube::Track>,
+    segments: &[subcast_core::model::Segment],
+) -> (String, String) {
+    let thumb = format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg");
+    let title_esc = escape_yt_html(if info.title.trim().is_empty() {
+        "YouTube 视频"
+    } else {
+        info.title.trim()
+    });
+    let mut parts = Vec::new();
+    parts.push(format!(
+        "<figure><img src=\"{thumb}\" alt=\"{title_esc}\" /></figure>"
+    ));
+
+    let mut meta_items = Vec::new();
+    if !segments.is_empty() {
+        meta_items.push("<strong>YouTube 视频字幕</strong>".to_string());
+    } else {
+        meta_items.push("<strong>YouTube 视频简介</strong>".to_string());
+    }
+    if !info.author.trim().is_empty() {
+        meta_items.push(escape_yt_html(info.author.trim()));
+    }
+    if let Some(dur) = info.duration.filter(|d| *d > 0.0) {
+        meta_items.push(format_yt_timestamp(dur));
+    }
+    if !segments.is_empty() {
+        if let Some(t) = track {
+            let kind = if t.auto { "自动字幕" } else { "人工字幕" };
+            meta_items.push(format!("字幕：{}（{kind}）", escape_yt_html(&t.language)));
+        }
+    }
+    parts.push(format!("<p>{}</p>", meta_items.join(" · ")));
+
+    if !segments.is_empty() {
+        parts.push("<h3>视频字幕全文</h3>".to_string());
+        for (start, text) in group_youtube_segments(segments) {
+            let ts = format_yt_timestamp(start);
+            parts.push(format!(
+                "<p><strong>[{ts}]</strong> {}</p>",
+                escape_yt_html(&text)
+            ));
+        }
+        (parts.join("\n"), "youtube-captions".to_string())
+    } else {
+        parts.push(
+            "<p>该 YouTube 视频暂无公开字幕，以下为视频简介（可点击「在视频页观看」使用本机语音转写）。</p>"
+                .to_string(),
+        );
+        parts.push("<h3>视频简介</h3>".to_string());
+        let clipped: String = info.description.trim().chars().take(4000).collect();
+        for para in clipped.split('\n') {
+            let line = para.trim();
+            if !line.is_empty() {
+                parts.push(format!("<p>{}</p>", escape_yt_html(line)));
+            }
+        }
+        (parts.join("\n"), "youtube-metadata".to_string())
+    }
+}
+
+async fn extract_youtube_video_article(url: &str, video_id: &str) -> Result<ExtractedArticle> {
+    let info = subcast_core::youtube::video_info(video_id).await?;
+    let primary = subcast_core::youtube::choose(
+        &info.tracks,
+        info.original_language.as_deref(),
+        subcast_core::youtube::script_hint(&info.title),
+        "zh-CN",
+    );
+
+    let mut chosen_track: Option<subcast_core::youtube::Track> = None;
+    let mut segments: Vec<subcast_core::model::Segment> = Vec::new();
+    let mut tried_urls: Vec<String> = Vec::new();
+
+    if let Some(t) = primary {
+        tried_urls.push(t.base_url.clone());
+        if let Ok(segs) = subcast_core::youtube::fetch_track(t).await {
+            if !segs.is_empty() {
+                chosen_track = Some(t.clone());
+                segments = segs;
+            }
+        }
+    }
+
+    if segments.is_empty() {
+        let mut fallback_attempts = 0usize;
+        for t in &info.tracks {
+            if tried_urls.contains(&t.base_url) {
+                continue;
+            }
+            if fallback_attempts >= 2 {
+                break;
+            }
+            fallback_attempts += 1;
+            tried_urls.push(t.base_url.clone());
+            if let Ok(segs) = subcast_core::youtube::fetch_track(t).await {
+                if !segs.is_empty() {
+                    chosen_track = Some(t.clone());
+                    segments = segs;
+                    break;
+                }
+            }
+        }
+    }
+
+    if segments.is_empty() && info.description.trim().is_empty() {
+        return Err(anyhow!(
+            "该 YouTube 视频暂无公开字幕，可点击「在视频页观看」使用本机语音转写"
+        ));
+    }
+
+    let (content_html, engine) =
+        build_youtube_article_html(video_id, &info, chosen_track.as_ref(), &segments);
+    let content_markdown = html_to_markdown(&content_html);
+    let text_content = plain_text_from_html(&content_html);
+    let title = if info.title.trim().is_empty() {
+        "YouTube 视频".to_string()
+    } else {
+        info.title.trim().to_string()
+    };
+    let byline = (!info.author.trim().is_empty()).then(|| info.author.trim().to_string());
+    let excerpt = Some(text_content.chars().take(240).collect());
+
+    Ok(ExtractedArticle {
+        url: url.to_string(),
+        title,
+        byline,
+        site_name: Some("YouTube".to_string()),
+        excerpt,
+        published_time: None,
+        lead_image: Some(format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")),
+        content_html,
+        content_markdown,
+        text_content,
+        engine,
+    })
+}
+
 /// Full 3-layer extraction pipeline:
-/// Google Docs `/mobilebasic` | HTTP fetch -> X short-link expansion -> Layer 0/1 -> Layer 2 (WKWebView + Defuddle) -> polite Wayback fallback.
+/// Google Docs `/mobilebasic` | YouTube captions | HTTP fetch -> X short-link expansion -> Layer 0/1 -> Layer 2 (WKWebView + Defuddle) -> polite Wayback fallback.
 pub async fn fetch_and_extract_article(
     state: &SipState,
     url: &str,
@@ -994,6 +1223,11 @@ async fn fetch_and_extract_article_inner(
         let mut art = extract_from_html(&html, &mb_url)?;
         art.url = trimmed.to_string();
         return Ok(art);
+    }
+
+    // Dedicated YouTube caption extraction path (never fall back to WKWebView / Wayback)
+    if let Some(video_id) = subcast_core::feeds::youtube_video_id(trimmed) {
+        return extract_youtube_video_article(trimmed, &video_id).await;
     }
 
     let http_attempt: Result<ExtractedArticle> = async {
@@ -1274,5 +1508,76 @@ mod tests {
         assert!(is_private_or_local_url("http://127.0.0.1:41937/mcp"));
         assert!(is_private_or_local_url("http://localhost:3000"));
         assert!(!is_private_or_local_url("https://example.com/article"));
+    }
+
+    #[test]
+    fn youtube_caption_formatting_grouping_and_fallback() {
+        assert_eq!(format_yt_timestamp(0.0), "00:00");
+        assert_eq!(format_yt_timestamp(125.9), "02:05");
+        assert_eq!(format_yt_timestamp(3723.0), "1:02:03");
+
+        let segs = vec![
+            subcast_core::model::Segment {
+                start: 0.0,
+                end: 3.0,
+                text: "Hello   world".into(),
+                words: None,
+                speaker: None,
+            },
+            subcast_core::model::Segment {
+                start: 3.0,
+                end: 6.0,
+                text: "Hello world".into(),
+                words: None,
+                speaker: None,
+            },
+            subcast_core::model::Segment {
+                start: 6.1,
+                end: 9.0,
+                text: "this is a long enough sentence to stay together before a pause arrives.".into(),
+                words: None,
+                speaker: None,
+            },
+            subcast_core::model::Segment {
+                start: 16.0,
+                end: 20.0,
+                text: "After a long pause this starts a new paragraph.".into(),
+                words: None,
+                speaker: None,
+            },
+        ];
+        let grouped = group_youtube_segments(&segs);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].0, 0.0);
+        assert_eq!(grouped[0].1.matches("Hello world").count(), 1);
+        assert!(grouped[1].1.starts_with("After a long pause"));
+
+        let info = subcast_core::youtube::VideoInfo {
+            title: "Linux in the Land of LLMs".into(),
+            author: "ExampleConf".into(),
+            duration: Some(1842.0),
+            description: "First line of talk.\n\nSecond line of talk.".into(),
+            tracks: vec![],
+            original_language: Some("en".into()),
+            channel_id: None,
+            author_url: None,
+            playability_error: None,
+        };
+        let track = subcast_core::youtube::Track {
+            base_url: "https://example.com".into(),
+            language: "en".into(),
+            auto: true,
+        };
+        let (cap_html, cap_engine) = build_youtube_article_html("abc123def45", &info, Some(&track), &segs);
+        assert_eq!(cap_engine, "youtube-captions");
+        assert!(cap_html.contains("视频字幕全文"));
+        assert!(cap_html.contains("自动字幕"));
+        assert!(cap_html.contains("[00:00]"));
+        assert!(cap_html.contains("https://i.ytimg.com/vi/abc123def45/hqdefault.jpg"));
+
+        let (meta_html, meta_engine) = build_youtube_article_html("abc123def45", &info, None, &[]);
+        assert_eq!(meta_engine, "youtube-metadata");
+        assert!(meta_html.contains("暂无公开字幕"));
+        assert!(meta_html.contains("First line of talk."));
     }
 }

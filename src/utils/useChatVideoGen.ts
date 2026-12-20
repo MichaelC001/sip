@@ -8,6 +8,7 @@ import { computed, effect, signal } from "nsh";
 import { sipApi } from "../api/client";
 import { upsertClientActivity } from "../store/activity";
 import { notify, unifiedSettings } from "../store/appStore";
+import { classifyAiError } from "./aiErrorAction";
 import {
   readVideoDefaultsFromSettings,
   serializeVideoArtifactBlock,
@@ -393,7 +394,9 @@ export function useChatVideoGen(getTargetKey?: () => string) {
               onRetry: () => void start(input),
             });
             input.onError(
-              `视频生成失败：${errMsg}\n\n你可以在「设置 → AI 模型 → AI 讲解视频生成」中调整模型、清晰度或 TTS 配置。`,
+              classifyAiError(errMsg)?.kind === "relogin"
+                ? `视频生成失败：${errMsg}\n\n请点击下方按钮前往「设置 → AI 模型」重新登录后再试。`
+                : `视频生成失败：${errMsg}\n\n你可以在「设置 → AI 模型 → AI 讲解视频生成」中调整模型、清晰度或 TTS 配置。`,
               key
             );
             notify(`《${displayTitle}》视频生成失败：${errMsg}`, "error");
@@ -459,7 +462,9 @@ export function useChatVideoGen(getTargetKey?: () => string) {
         onRetry: () => void start(input),
       });
       input.onError(
-        `视频生成启动失败：${msg}\n\n你可以在「设置 → AI 模型 → AI 讲解视频生成」中检查模型配置。`,
+        classifyAiError(msg)?.kind === "relogin"
+          ? `视频生成启动失败：${msg}\n\n请点击下方按钮前往「设置 → AI 模型」重新登录后再试。`
+          : `视频生成启动失败：${msg}\n\n你可以在「设置 → AI 模型 → AI 讲解视频生成」中检查模型配置。`,
         key
       );
       notify(`视频生成失败：${msg}`, "error");

@@ -38,6 +38,7 @@ import {
   mediaPanelWidth,
   notify,
   notifyFileSaved,
+  openAiProviderSettings,
   openEpisode,
   openSettingsPage,
   requestChatFocus,
@@ -53,6 +54,7 @@ import type { EpisodeDetail } from "../types";
 import { openMarkdownImageLightbox } from "../utils/articleImages";
 import { resolveFontFamily } from "../utils/fonts";
 import { formatDuration } from "../utils/format";
+import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
 import {
   BookOpen,
   Volume2,
@@ -1888,6 +1890,20 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       />
                     </If>
                     <If when={turn().role === "assistant"}>
+                      <If when={classifyAiAssistantFailureTurn(turn().content)}>
+                        {(g) => (
+                          <View class="flex-row items-center gap-2 pt-1">
+                            <SipButton
+                              label={g().label}
+                              size="xs"
+                              variant="primary"
+                              onPress={() =>
+                                openAiProviderSettings(g().providerId, g().subTab)
+                              }
+                            />
+                          </View>
+                        )}
+                      </If>
                       <AiSourceStack
                         sources={() =>
                           extractAnswerSources(

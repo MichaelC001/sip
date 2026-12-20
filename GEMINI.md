@@ -34,7 +34,7 @@ App.test.tsx - 验证 macOS 关窗与重开、全部音视频、启动直达阅�
 </config>
 
 <delivery>
-每次功能开发或修复完成并通过 `nsh check && SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test` 后，自动执行 Release 打包（`nsh package --target macos`），覆盖安装到 `/Applications/Sip.app`、刷新 LaunchServices 并自动启动供用户直接测试；Windows 桌面端由 `.github/workflows/build-windows.yml` 在 `windows-latest` 上自动构建。对外发版（`ota`/`app` × `stable`/`beta`）前**必须先阅读 `docs/RELEASING.md`**，一律通过 `scripts/release.sh` 执行（内含 OTA 原生改动护栏与发版后线上 HTTP 200/字节数自动验真），严禁手动拼装 `gh release`。
+每次功能开发或修复完成并通过 `nsh check && SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test` 后，统一执行 **`./scripts/install-local.sh`**（凡涉及 `ext/` Rust 改动时附带 `--verify-symbol <新增路由或字段名>`），由脚本自动清理陈旧 `target/runner/nsh-app-*-macos-app`（防止 NSH `.built` 缓存误复用旧二进制导致前端新/内核旧）、执行 Release 打包、校验 `.app/Contents/MacOS/Sip` 与最新 runner 的 SHA-256 完全一致、覆盖安装到 `/Applications/Sip.app`、刷新 LaunchServices 并自动启动供用户直接测试，禁止手敲裸 `nsh package` + `ditto`；Windows 桌面端由 `.github/workflows/build-windows.yml` 在 `windows-latest` 上自动构建。对外发版（`ota`/`app` × `stable`/`beta`）前**必须先阅读 `docs/RELEASING.md`**，一律通过 `scripts/release.sh` 执行（内含 OTA 原生改动护栏、双 target 目录防污染校验与发版后线上 HTTP 200/字节数自动验真），严禁手动拼装 `gh release`。
 </delivery>
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

@@ -62,18 +62,28 @@ function detectBlockKind(part: string): BilingualBlockKind {
   return "paragraph";
 }
 
+const URL_LIKE_RE =
+  /(^|[\s(\["'<>])(?:https?:\/\/\S+|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+\S*|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,15}\/\S*)/gi;
+
+const BARE_DOMAIN_RE =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|io|ai|dev|app|co|me|tv|gg|cn|uk|jp|de|fr|ca|au|eu|in|kr|tw|hk|sg|ch|nl|se|no|es|it|br|ru|pl|xyz|info|biz|tech|cloud|page|site|news|blog|sh|so|to|ly|gl|be|cc|us|fm|vc|ac|pro|pub|run|top|fun|ink|art|bio|fyi|how|new|now|one|vip|win|wtf)\.?$/i;
+
+function stripUrls(text: string): string {
+  return text.replace(URL_LIKE_RE, "$1");
+}
+
 function isPureNoiseLine(plain: string): boolean {
   const t = plain.trim();
   if (!t) return true;
+  if (BARE_DOMAIN_RE.test(t)) return true;
   // CSS declarations (e.g. "display:inline-block;", "border-radius:999px;") or raw HTML attribute fragments (e.g. 'target="_blank"')
   if (/^[a-z\-]+\s*:\s*[^;]{1,80};?$/i.test(t)) return true;
   if (/^(?:[a-z\-:]+=(?:"[^"]*"|'[^']*')\s*)+>?$/i.test(t)) return true;
   // Pure URLs, pure @handles, hashtags, or numeric/symbol strings need no translation
-  const withoutRefs = t
-    .replace(/https?:\/\/\S+/gi, "")
+  const withoutRefs = stripUrls(t)
     .replace(/@[A-Za-z0-9_.\-]+/g, "")
     .replace(/#[A-Za-z0-9_.\-]+/g, "")
-    .replace(/[\d.,:%$/+\-–—()[\]{}•·;="'<>_\\\s]+/g, "")
+    .replace(/[\d.,:%$/+\-–—…()[\]{}•·;="'<>_\\\s]+/g, "")
     .trim();
   return withoutRefs.length < 4;
 }
@@ -83,7 +93,7 @@ function isPureNoiseLine(plain: string): boolean {
  * 规则：排除 URL/@handle/数字与代码块后，若存在足够外文字符且汉字占比低于 15%，则判定为需翻译的非中文段落。
  */
 export function isNonChineseText(raw: string): boolean {
-  const plain = stripTagsToPlain(raw).replace(/https?:\/\/\S+/gi, "").trim();
+  const plain = stripUrls(stripTagsToPlain(raw)).trim();
   if (plain.length < 8 || isPureNoiseLine(plain)) return false;
   const cjkMatches = plain.match(/[\u4E00-\u9FFF]/g);
   const cjkCount = cjkMatches ? cjkMatches.length : 0;
@@ -101,9 +111,7 @@ export function isNonChineseText(raw: string): boolean {
  * 避免中文长文（如科技周刊、中文博客）仅因夹杂 1–2 句英文引用、仓库名或图片说明而误触发全文双语翻译与错误提示。
  */
 export function isPredominantlyForeignArticle(htmlOrText: string, title = ""): boolean {
-  const plain = stripTagsToPlain(htmlOrText)
-    .replace(/https?:\/\/\S+/gi, "")
-    .trim();
+  const plain = stripUrls(stripTagsToPlain(htmlOrText)).trim();
   if (!plain) return isNonChineseText(title);
   const cjkCount = plain.match(/[\u4E00-\u9FFF]/g)?.length ?? 0;
   const kanaCount = plain.match(/[\u3040-\u30FF]/g)?.length ?? 0;

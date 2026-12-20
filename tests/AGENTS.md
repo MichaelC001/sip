@@ -27,6 +27,7 @@ SettingsRedesign.tsx: 内存中单航道（singleflight）初始化并模拟 Cla
 SettingsRedesign.test.tsx: 验证大量 Agent 模型默认折叠与关键词搜索选型、按模型条件显露原始原生推理档（无推理档模型自动隐藏）、8 大场景路由（含知识卡片与双语对照及条件推理档选择）下拉搜索分配及设置左栏全局搜索直达。
 SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文件夹导入与书房三项聚合导航提供离线隔离窗口。
 SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
+SidebarVisibility.test.tsx: 验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 SubcastAbsorption.test.tsx: 验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、无左竖线 A4 PDF HTML 生成以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
 StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作，区分首次同步与空搜索。

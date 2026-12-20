@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on crate::{llm, net}, tokio::net::TcpListener, reqwest, ring (RS256 JWKS verification), sha2, base64, uuid, chrono, serde_json
- * [OUTPUT]: exports OAuthKind, ChatGptCredentials, start_oauth_login, cancel_oauth_login, oauth_status, sign_out_oauth, ensure_chatgpt_access_token, build_chatgpt_responses_body
+ * [OUTPUT]: exports OAuthKind, ChatGptCredentials, start_oauth_login, cancel_oauth_login, oauth_status, sign_out_oauth, ensure_chatgpt_access_token, force_refresh_chatgpt_access_token, build_chatgpt_responses_body
  * [POS]: Unified OAuth 2.0 PKCE loopback authentication engine in subcast-core powering ChatGPT (SIWC), TokenDance (词元跳动), and OpenRouter one-click login
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -69,6 +69,8 @@ pub struct ChatGptCredentials {
     #[serde(default)]
     pub id_token: String,
     pub expires: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earliest_refresh_at: Option<i64>,
     #[serde(default)]
     pub scopes: Vec<String>,
 }
@@ -520,6 +522,124 @@ fn compute_expiry_ms(expires_in: Option<i64>) -> i64 {
     chrono::Utc::now().timestamp_millis() + secs * 1000
 }
 
+fn parse_earliest_refresh_ms(val: Option<&Value>) -> Option<i64> {
+    let v = val?;
+    if let Some(n) = v.as_i64() {
+        if n <= 0 {
+            return None;
+        }
+        // Heuristic: Unix seconds (< 1e12) vs milliseconds.
+        return Some(if n < 1_000_000_000_000 { n * 1000 } else { n });
+    }
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+            return Some(dt.timestamp_millis());
+        }
+        if let Ok(n) = trimmed.parse::<i64>() {
+            if n > 0 {
+                return Some(if n < 1_000_000_000_000 { n * 1000 } else { n });
+            }
+        }
+    }
+    None
+}
+
+fn parse_oauth_error(status: u16, body: &str) -> (Option<String>, String) {
+    let trimmed = body.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        let (code, desc) = match &v["error"] {
+            Value::String(s) => {
+                let code = s.trim();
+                let d = v["error_description"]
+                    .as_str()
+                    .or_else(|| v["message"].as_str())
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty());
+                (
+                    (!code.is_empty()).then(|| code.to_string()),
+                    d.map(str::to_string),
+                )
+            }
+            Value::Object(obj) => {
+                let c = obj
+                    .get("code")
+                    .or_else(|| obj.get("type"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string);
+                let d = obj
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string);
+                (c, d)
+            }
+            _ => {
+                let c = v["code"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string);
+                let d = v["error_description"]
+                    .as_str()
+                    .or_else(|| v["message"].as_str())
+                    .map(str::trim)
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_string);
+                (c, d)
+            }
+        };
+        let detail = match (&code, &desc) {
+            (Some(c), Some(d)) if !d.eq_ignore_ascii_case(c) => format!("{c}: {d}"),
+            (Some(c), _) => c.clone(),
+            (None, Some(d)) => d.clone(),
+            (None, None) => format!("HTTP {status}"),
+        };
+        return (code, detail);
+    }
+    if trimmed.is_empty() {
+        return (None, format!("HTTP {status}"));
+    }
+    let snippet: String = trimmed.chars().take(160).collect();
+    (None, snippet.replace(['\r', '\n'], " "))
+}
+
+fn is_terminal_refresh_error(status: u16, err_code: Option<&str>, desc: &str) -> bool {
+    if !matches!(status, 400 | 401) {
+        return false;
+    }
+    if let Some(code) = err_code.map(|s| s.trim().to_ascii_lowercase()) {
+        if matches!(
+            code.as_str(),
+            "invalid_grant"
+                | "refresh_token_invalidated"
+                | "refresh_token_reused"
+                | "refresh_token_expired"
+                | "invalid_client"
+                | "unauthorized_client"
+        ) {
+            return true;
+        }
+        // Explicitly do NOT misclassify invalid_request / invalid_scope / server_error as expired login.
+        if matches!(code.as_str(), "invalid_request" | "invalid_scope" | "temporarily_unavailable" | "server_error") {
+            return false;
+        }
+    }
+    let lower = desc.to_ascii_lowercase();
+    lower.contains("refresh token")
+        && (lower.contains("expired")
+            || lower.contains("revoked")
+            || lower.contains("invalidated")
+            || lower.contains("already been used")
+            || lower.contains("reused"))
+}
+
 pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
     let kind = OAuthKind::from_provider(provider)
         .ok_or_else(|| anyhow!("该服务商暂不支持 OAuth 一键登录"))?;
@@ -534,7 +654,7 @@ pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
     let challenge = pkce_s256_challenge(&verifier);
     let host_id = get_or_create_host_id();
     let existing = if kind == OAuthKind::ChatGpt {
-        llm::get_key("chatgpt").and_then(|raw| read_chatgpt_credentials(&raw))
+        llm::reload_key("chatgpt").and_then(|raw| read_chatgpt_credentials(&raw))
     } else {
         None
     };
@@ -591,7 +711,9 @@ pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
             if !res.status().is_success() {
                 let status = res.status().as_u16();
                 let txt = res.text().await.unwrap_or_default();
-                return Err(anyhow!("授权交换失败（HTTP {status}）：{}", txt.trim()));
+                let (_, detail) = parse_oauth_error(status, &txt);
+                eprintln!("oauth ({}): code exchange failed (HTTP {status}): {detail}", kind.provider_id());
+                return Err(anyhow!("授权交换失败（HTTP {status}）：{detail}"));
             }
             let data: Value = res.json().await.context("解析授权密钥响应失败")?;
             let api_key = data["key"]
@@ -642,7 +764,10 @@ pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
                 .context("无法换取 ChatGPT 访问令牌")?;
             if !res.status().is_success() {
                 let status = res.status().as_u16();
-                return Err(anyhow!("ChatGPT 授权换取令牌失败（HTTP {status}）"));
+                let body = res.text().await.unwrap_or_default();
+                let (_, detail) = parse_oauth_error(status, &body);
+                eprintln!("chatgpt oauth: code exchange failed (HTTP {status}): {detail}");
+                return Err(anyhow!("ChatGPT 授权换取令牌失败（HTTP {status}）：{detail}"));
             }
             let data: Value = res.json().await?;
             let id_token = data["id_token"]
@@ -684,6 +809,7 @@ pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
                 refresh,
                 id_token: id_token.to_string(),
                 expires: compute_expiry_ms(data["expires_in"].as_i64()),
+                earliest_refresh_at: parse_earliest_refresh_ms(data.get("earliest_refresh_at")),
                 scopes,
             };
             let secret_json = serde_json::to_string(&creds)?;
@@ -703,41 +829,101 @@ pub async fn start_oauth_login(provider: &str) -> Result<OAuthLoginOutcome> {
 }
 
 pub async fn ensure_chatgpt_access_token() -> Result<String> {
+    refresh_chatgpt_access_token(false).await
+}
+
+pub async fn force_refresh_chatgpt_access_token() -> Result<String> {
+    refresh_chatgpt_access_token(true).await
+}
+
+async fn refresh_chatgpt_access_token(force: bool) -> Result<String> {
     let raw = llm::get_key("chatgpt")
         .ok_or_else(|| anyhow!("尚未登录 ChatGPT 账号，请前往「设置 → AI 模型」完成一键登录"))?;
     let creds = read_chatgpt_credentials(&raw)
         .ok_or_else(|| anyhow!("ChatGPT 登录态已失效，请重新登录"))?;
     let now_ms = chrono::Utc::now().timestamp_millis();
-    if creds.expires > now_ms + 180_000 {
+    if !force && creds.expires > now_ms + 180_000 {
         return Ok(creds.access);
     }
 
     let _guard = REFRESH_LOCK.lock().await;
-    // Double-check after acquiring lock in case another task already refreshed.
-    let latest_raw = llm::get_key("chatgpt")
+    // Reload latest credential from persistent store (e.g. disk) after acquiring lock
+    // so another process/task that already rotated the single-use refresh token is picked up.
+    let latest_raw = llm::reload_key("chatgpt")
         .ok_or_else(|| anyhow!("ChatGPT 登录态已失效，请重新登录"))?;
     let latest = read_chatgpt_credentials(&latest_raw)
         .ok_or_else(|| anyhow!("ChatGPT 登录态已失效，请重新登录"))?;
     let now_ms = chrono::Utc::now().timestamp_millis();
-    if latest.expires > now_ms + 180_000 {
+    if !force && latest.expires > now_ms + 180_000 {
         return Ok(latest.access);
     }
 
-    let res = net::client()
-        .post(OPENAI_TOKEN_URL)
-        .timeout(Duration::from_secs(30))
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", latest.client_id.as_str()),
-            ("refresh_token", latest.refresh.as_str()),
-            ("resource", OPENAI_RESOURCE),
-        ])
-        .send()
-        .await
-        .context("刷新 ChatGPT 访问令牌失败")?;
-    if !res.status().is_success() {
-        return Err(anyhow!("ChatGPT 登录已过期，请前往设置重新登录"));
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("client_id", latest.client_id.as_str()),
+        ("refresh_token", latest.refresh.as_str()),
+        ("resource", OPENAI_RESOURCE),
+    ];
+
+    let mut res = None;
+    let mut last_transport_err = None;
+    for attempt in 0..2u8 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        }
+        match net::client()
+            .post(OPENAI_TOKEN_URL)
+            .timeout(Duration::from_secs(30))
+            .form(&form)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if attempt == 0 && (status.as_u16() == 429 || status.is_server_error()) {
+                    eprintln!(
+                        "chatgpt oauth: transient HTTP {} during token refresh, retrying once",
+                        status.as_u16()
+                    );
+                    continue;
+                }
+                res = Some(resp);
+                break;
+            }
+            Err(err) => {
+                let retryable = err.is_connect() || err.is_timeout();
+                last_transport_err = Some(err);
+                if attempt == 0 && retryable {
+                    eprintln!("chatgpt oauth: transient transport error during token refresh, retrying once");
+                    continue;
+                }
+                break;
+            }
+        }
     }
+
+    let res = match res {
+        Some(r) => r,
+        None => {
+            let err = last_transport_err.unwrap();
+            eprintln!("chatgpt oauth: refresh transport failed: {err}");
+            return Err(anyhow!("刷新 ChatGPT 访问令牌失败：{}", net::describe(err)));
+        }
+    };
+
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap_or_default();
+        let (err_code, detail) = parse_oauth_error(status, &body);
+        eprintln!("chatgpt oauth: token refresh failed (HTTP {status}): {detail}");
+        if is_terminal_refresh_error(status, err_code.as_deref(), &detail) {
+            return Err(anyhow!("ChatGPT 登录已过期（{detail}），请前往设置重新登录"));
+        }
+        return Err(anyhow!(
+            "刷新 ChatGPT 访问令牌失败（HTTP {status}：{detail}），请稍后重试或检查网络代理"
+        ));
+    }
+
     let data: Value = res.json().await?;
     let access = data["access_token"]
         .as_str()
@@ -756,10 +942,19 @@ pub async fn ensure_chatgpt_access_token() -> Result<String> {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .unwrap_or(latest.refresh.clone());
+    let id_token = data["id_token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(latest.id_token.clone());
+    let earliest_refresh_at =
+        parse_earliest_refresh_ms(data.get("earliest_refresh_at")).or(latest.earliest_refresh_at);
     let next = ChatGptCredentials {
         access: access.clone(),
         refresh,
+        id_token,
         expires: compute_expiry_ms(data["expires_in"].as_i64()),
+        earliest_refresh_at,
         scopes,
         ..latest
     };
@@ -770,7 +965,7 @@ pub async fn ensure_chatgpt_access_token() -> Result<String> {
 pub async fn sign_out_oauth(provider: &str) -> Result<bool> {
     let kind = OAuthKind::from_provider(provider)
         .ok_or_else(|| anyhow!("不支持的 OAuth 服务商"))?;
-    let saved = llm::get_key(kind.provider_id());
+    let saved = llm::reload_key(kind.provider_id());
     // Clear local key first so in-flight refreshes cannot restore the session.
     llm::set_key(kind.provider_id(), "")?;
     if kind != OAuthKind::ChatGpt {
@@ -924,5 +1119,63 @@ mod tests {
         assert_eq!(body["reasoning"]["effort"], json!("medium"));
         assert!(body.get("temperature").is_none());
         assert!(body.get("max_output_tokens").is_none());
+    }
+
+    #[test]
+    fn parse_oauth_error_handles_standard_nested_and_plain_bodies() {
+        let (code, detail) = parse_oauth_error(
+            400,
+            r#"{"error":"invalid_grant","error_description":"Refresh token revoked"}"#,
+        );
+        assert_eq!(code.as_deref(), Some("invalid_grant"));
+        assert_eq!(detail, "invalid_grant: Refresh token revoked");
+
+        let (code, detail) = parse_oauth_error(400, r#"{"error":"invalid_grant"}"#);
+        assert_eq!(code.as_deref(), Some("invalid_grant"));
+        assert_eq!(detail, "invalid_grant");
+
+        let (code, detail) = parse_oauth_error(
+            401,
+            r#"{"error":{"code":"refresh_token_reused","message":"Token already used"}}"#,
+        );
+        assert_eq!(code.as_deref(), Some("refresh_token_reused"));
+        assert_eq!(detail, "refresh_token_reused: Token already used");
+
+        let (code, detail) = parse_oauth_error(502, "<html>\nBad Gateway\n</html>");
+        assert!(code.is_none());
+        assert_eq!(detail, "<html> Bad Gateway </html>");
+    }
+
+    #[test]
+    fn classifies_terminal_vs_transient_refresh_errors() {
+        assert!(is_terminal_refresh_error(400, Some("invalid_grant"), "invalid_grant"));
+        assert!(is_terminal_refresh_error(401, Some("refresh_token_reused"), "reused"));
+        assert!(is_terminal_refresh_error(400, Some("refresh_token_invalidated"), "revoked"));
+        assert!(is_terminal_refresh_error(400, Some("invalid_client"), "bad client"));
+        assert!(is_terminal_refresh_error(400, None, "Your refresh token has expired"));
+
+        assert!(!is_terminal_refresh_error(403, Some("invalid_grant"), "forbidden"));
+        assert!(!is_terminal_refresh_error(429, Some("rate_limit_exceeded"), "too many"));
+        assert!(!is_terminal_refresh_error(502, None, "Bad Gateway"));
+        assert!(!is_terminal_refresh_error(400, Some("invalid_request"), "missing resource"));
+    }
+
+    #[test]
+    fn credentials_deserialize_without_earliest_refresh_at() {
+        let legacy = json!({
+            "version": 1,
+            "clientId": "oaiapp_test",
+            "subject": "user_123",
+            "email": "a@b.com",
+            "hostId": "urn:uuid:1",
+            "access": "acc",
+            "refresh": "ref",
+            "idToken": "id",
+            "expires": 1234567890000i64,
+            "scopes": ["offline_access", "chatgpt.tokens.use.direct"]
+        });
+        let creds = read_chatgpt_credentials(&legacy.to_string()).expect("legacy creds should parse");
+        assert!(creds.earliest_refresh_at.is_none());
+        assert_eq!(creds.client_id, "oaiapp_test");
     }
 }

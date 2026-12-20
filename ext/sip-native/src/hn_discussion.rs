@@ -15,6 +15,7 @@ use crate::social::{domain_from_url, strip_tags_keep_breaks};
 use crate::state::SipState;
 use crate::walk_translation::{has_cjk_chars, translate_lines_batch};
 use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -296,6 +297,50 @@ fn is_article_ready(a: &HnDiscussionArticle) -> bool {
         && (!a.lead.trim().is_empty() || !a.highlights.is_empty())
 }
 
+fn merge_cloud_with_local_discussion(
+    mut cloud: HnDiscussionBundle,
+    local: HnDiscussionBundle,
+) -> HnDiscussionBundle {
+    if cloud.story.title.trim().is_empty() && !local.story.title.trim().is_empty() {
+        cloud.story.title = local.story.title;
+    }
+    if cloud.story.url.trim().is_empty() && !local.story.url.trim().is_empty() {
+        cloud.story.url = local.story.url;
+    }
+    if cloud.story.comments_url.trim().is_empty() && !local.story.comments_url.trim().is_empty() {
+        cloud.story.comments_url = local.story.comments_url;
+    }
+    if cloud.story.domain.trim().is_empty() && !local.story.domain.trim().is_empty() {
+        cloud.story.domain = local.story.domain;
+    }
+    if cloud.story.author.trim().is_empty() && !local.story.author.trim().is_empty() {
+        cloud.story.author = local.story.author;
+    }
+    if cloud.story.story_text.trim().is_empty() && !local.story.story_text.trim().is_empty() {
+        cloud.story.story_text = local.story.story_text;
+    }
+    if cloud.story.points.is_none() {
+        cloud.story.points = local.story.points;
+    }
+    if cloud.story.comments.is_none() {
+        cloud.story.comments = local.story.comments;
+    }
+    if cloud.story.published_at.is_none() {
+        cloud.story.published_at = local.story.published_at;
+    }
+    if cloud.story.published_ts == 0 && local.story.published_ts > 0 {
+        cloud.story.published_ts = local.story.published_ts;
+    }
+    if !local.comments.is_empty() {
+        cloud.comments = local.comments;
+        cloud.best_comments = select_best_comments(&cloud.comments, &cloud.translations, 4);
+        cloud.comments_status = "ready".to_string();
+        cloud.source_mode = "hybrid".to_string();
+    }
+    cloud.fetched_at = cloud.fetched_at.max(local.fetched_at);
+    cloud
+}
+
 pub async fn get_hn_discussion(
     state: &SipState,
     hn_id: &str,
@@ -309,9 +354,7 @@ pub async fn get_hn_discussion(
     };
     if !force_refresh {
         if let Some(ref cached) = existing {
-            if now - cached.fetched_at < CACHE_TTL_SECS
-                && (!cached.comments.is_empty() || cached.article.is_some())
-            {
+            if now - cached.fetched_at < CACHE_TTL_SECS && !cached.comments.is_empty() {
                 return Ok(cached.clone());
             }
         }
@@ -321,7 +364,11 @@ pub async fn get_hn_discussion(
     let origin = clean_hn_origin(&settings.hn_origin);
     let mut bundle = if settings.hn_source_mode != "local" {
         match fetch_cloud_discussion(state, &origin, hn_id).await {
-            Ok(b) => b,
+            Ok(cloud) if !cloud.comments.is_empty() => cloud,
+            Ok(cloud) => match fetch_local_discussion(state, hn_id, Some(cloud.story.clone())).await {
+                Ok(local) => merge_cloud_with_local_discussion(cloud, local),
+                Err(_) => cloud,
+            },
             Err(_) => fetch_local_discussion(state, hn_id, hint).await?,
         }
     } else {
@@ -346,16 +393,229 @@ pub async fn get_hn_discussion(
     Ok(bundle)
 }
 
-fn make_signature(story: &HnStory, comments: &[HnComment]) -> String {
+fn make_signature(story: &HnStory, comments: &[HnComment], has_video_transcript: bool) -> String {
     let material = json!({
         "version": DISCUSSION_ARTICLE_VERSION,
         "id": story.id,
         "title": story.title,
+        "hasVideoTranscript": has_video_transcript,
         "comments": comments.iter().map(|c| json!([c.id, c.text_plain.len(), c.text_plain.chars().take(120).collect::<String>()])).collect::<Vec<_>>(),
     });
     let mut hasher = Sha256::new();
     hasher.update(material.to_string().as_bytes());
     hex::encode(hasher.finalize())[..20].to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YoutubeVideoSummary {
+    pub video_id: String,
+    pub title: String,
+    pub author: String,
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub has_captions: bool,
+    pub lead: String,
+    #[serde(default)]
+    pub highlights: Vec<String>,
+    #[serde(default)]
+    pub sections: Vec<HnDiscussionSection>,
+    #[serde(default)]
+    pub takeaways: Vec<String>,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+fn resolve_summary_provider(state: &SipState) -> Result<settings::ResolvedProvider> {
+    settings::resolve_guide_provider(&state.subcast, None, None)
+        .ok()
+        .filter(settings::provider_ready)
+        .or_else(|| {
+            settings::resolve_chat_provider(&state.subcast, None, None)
+                .ok()
+                .filter(settings::provider_ready)
+        })
+        .or_else(|| {
+            settings::resolve_translate_provider(&state.subcast, None, None)
+                .filter(settings::provider_ready)
+        })
+        .ok_or_else(|| anyhow!("请先在「设置 → AI 模型」中配置模型，再生成中文总结"))
+}
+
+async fn load_youtube_transcript_text(
+    state: &SipState,
+    url: &str,
+    article_id: Option<&str>,
+) -> Result<(String, String, Option<f64>, String, bool)> {
+    if let Some(aid) = article_id.filter(|s| !s.trim().is_empty()) {
+        let cached_art = state.resolve_article_or_cache(aid, None).ok().flatten();
+        if let Some(art) = cached_art {
+            if let Some(html) = art.content_html.as_deref() {
+                if html.contains("视频字幕全文") || html.contains("YouTube 视频") {
+                    let plain = strip_tags_keep_breaks(html);
+                    if plain.chars().count() >= 160 {
+                        let has_captions = html.contains("视频字幕全文");
+                        let author = art
+                            .social_meta_json
+                            .as_deref()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                            .and_then(|v| v.get("author").and_then(Value::as_str).map(String::from))
+                            .unwrap_or_default();
+                        return Ok((art.title, author, None, plain, has_captions));
+                    }
+                }
+            }
+        }
+    }
+
+    let extracted = crate::readability::fetch_and_extract_article(state, url, false).await?;
+    if let Some(aid) = article_id.filter(|s| !s.trim().is_empty()) {
+        let _ = state.rss_db.lock().update_article_versions(
+            aid,
+            Some(&extracted.content_html),
+            None,
+            None,
+            None,
+        );
+        state.update_preview_article_html(aid, &extracted.content_html);
+    }
+    let has_captions = extracted.engine == "youtube-captions";
+    let video_id = subcast_core::feeds::youtube_video_id(url);
+    let duration = if let Some(vid) = video_id {
+        subcast_core::youtube::video_info(&vid)
+            .await
+            .ok()
+            .and_then(|i| i.duration)
+    } else {
+        None
+    };
+    Ok((
+        extracted.title,
+        extracted.byline.unwrap_or_default(),
+        duration,
+        extracted.text_content,
+        has_captions,
+    ))
+}
+
+pub async fn summarize_youtube_url(
+    state: &SipState,
+    url: &str,
+    article_id: Option<&str>,
+    force: bool,
+    cache_only: bool,
+) -> Result<Option<YoutubeVideoSummary>> {
+    let video_id = subcast_core::feeds::youtube_video_id(url)
+        .ok_or_else(|| anyhow!("不是有效的 YouTube 视频链接"))?;
+
+    if !force {
+        let cached = state.rss_db.lock().get_youtube_summary(&video_id)?;
+        if let Some(raw) = cached {
+            if let Ok(parsed) = serde_json::from_str::<YoutubeVideoSummary>(&raw) {
+                if !parsed.lead.trim().is_empty() || !parsed.highlights.is_empty() {
+                    return Ok(Some(parsed));
+                }
+            }
+        }
+    }
+
+    if cache_only {
+        return Ok(None);
+    }
+
+    let (title, author, duration, transcript, has_captions) =
+        load_youtube_transcript_text(state, url, article_id).await?;
+    let trimmed_transcript: String = transcript.chars().take(14_000).collect();
+    if trimmed_transcript.trim().len() < 40 {
+        return Err(anyhow!("该视频字幕内容过短，暂无法生成可靠总结"));
+    }
+
+    let provider = resolve_summary_provider(state)?;
+    let system_prompt = if has_captions {
+        "你是中文技术媒体编辑。请根据提供的 YouTube 视频字幕，提炼一篇结构清晰、准确克制的中文速读总结。严格基于字幕内容，不要编造字幕中未提及的事实或数字。只返回 JSON。"
+    } else {
+        "你是中文技术媒体编辑。该视频暂无公开字幕，请仅根据提供的视频简介，提炼一篇准确克制的中文速读说明，明确说明素材来自视频简介，不要编造未提及的内容。只返回 JSON。"
+    };
+    let user_payload = json!({
+        "schema": "Return {\"title\":\"中文标题\",\"lead\":\"90字内核心主旨\",\"highlights\":[\"3-5条视频核心要点\"],\"sections\":[{\"heading\":\"小标题\",\"body\":\"130字内分节提炼\"}],\"takeaways\":[\"2-4条启发与结论\"]}",
+        "sourceType": if has_captions { "youtube-captions" } else { "youtube-description" },
+        "video": {
+            "id": video_id,
+            "title": title,
+            "author": author,
+            "durationSeconds": duration,
+        },
+        "transcript": trimmed_transcript,
+    });
+
+    let raw = ops::llm_chat(
+        &state.subcast,
+        &format!("yt-summary-{video_id}"),
+        &provider.provider,
+        system_prompt,
+        &[llm::Message {
+            role: "user".into(),
+            content: user_payload.to_string(),
+        }],
+        Some(2000),
+        Some(true),
+        Some(false),
+        &NoopSink,
+    )
+    .await?;
+
+    let parsed = extract_json_object(&raw)?;
+    let summary_title = parsed
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(title.as_str())
+        .to_string();
+    let summary = YoutubeVideoSummary {
+        video_id: video_id.clone(),
+        title: summary_title,
+        author,
+        duration,
+        has_captions,
+        lead: parsed.get("lead").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+        highlights: parsed
+            .get("highlights")
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .take(5)
+            .collect(),
+        sections: parsed
+            .get("sections")
+            .and_then(|v| serde_json::from_value::<Vec<HnDiscussionSection>>(v.clone()).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.heading.trim().is_empty() && !s.body.trim().is_empty())
+            .take(5)
+            .collect(),
+        takeaways: parsed
+            .get("takeaways")
+            .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .take(4)
+            .collect(),
+        model: provider.provider.model.clone(),
+        updated_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let summary_json = serde_json::to_string(&summary)?;
+    let now = chrono::Utc::now().timestamp();
+    state
+        .rss_db
+        .lock()
+        .upsert_youtube_summary(&video_id, &summary_json, now)?;
+    Ok(Some(summary))
 }
 
 fn extract_json_object(raw: &str) -> Result<Value> {
@@ -372,9 +632,23 @@ pub async fn generate_hn_discussion_summary(
     state: &SipState,
     hn_id: &str,
     force: bool,
+    article_id: Option<&str>,
 ) -> Result<HnDiscussionBundle> {
     let mut bundle = get_hn_discussion(state, hn_id, None, false).await?;
-    let sig = make_signature(&bundle.story, &bundle.comments);
+    let is_youtube = subcast_core::feeds::youtube_video_id(&bundle.story.url).is_some();
+    let video_transcript: Option<(String, bool)> = if is_youtube {
+        load_youtube_transcript_text(state, &bundle.story.url, article_id)
+            .await
+            .ok()
+            .and_then(|(_, _, _, text, has_caps)| {
+                let clipped: String = text.chars().take(9_000).collect();
+                (clipped.trim().len() >= 40).then_some((clipped, has_caps))
+            })
+    } else {
+        None
+    };
+
+    let sig = make_signature(&bundle.story, &bundle.comments, video_transcript.is_some());
     if !force {
         if let Some(ref existing) = bundle.article {
             if is_article_ready(existing) && existing.signature == sig {
@@ -382,23 +656,11 @@ pub async fn generate_hn_discussion_summary(
             }
         }
     }
-    if bundle.comments.is_empty() {
-        return Err(anyhow!("当前帖子暂无可用评论，无法生成讨论速读"));
+    if bundle.comments.is_empty() && video_transcript.is_none() {
+        return Err(anyhow!("当前帖子暂无可用评论或视频字幕，无法生成讨论速读"));
     }
 
-    let provider = settings::resolve_guide_provider(&state.subcast, None, None)
-        .ok()
-        .filter(settings::provider_ready)
-        .or_else(|| {
-            settings::resolve_chat_provider(&state.subcast, None, None)
-                .ok()
-                .filter(settings::provider_ready)
-        })
-        .or_else(|| {
-            settings::resolve_translate_provider(&state.subcast, None, None)
-                .filter(settings::provider_ready)
-        })
-        .ok_or_else(|| anyhow!("请先在「设置 → AI 模型」中配置模型，再生成中文讨论速读"))?;
+    let provider = resolve_summary_provider(state)?;
 
     let best_ids: HashSet<String> = select_best_comments(&bundle.comments, &bundle.translations, 6)
         .into_iter()
@@ -424,15 +686,42 @@ pub async fn generate_hn_discussion_summary(
         })
         .collect();
 
-    let system_prompt = "你是中文技术媒体编辑。把 Hacker News 评论讨论改写成一篇克制、准确、便于快速阅读的中文文章。不要编造评论里没有的信息，不写政治军事扩展，不营销。Hacker News 不提供评论点赞数，所以不要写高赞、点赞最多等表述；只能说精选评论或评论观点。只返回 JSON。";
-    let user_payload = json!({
+    let (system_prompt, rules) = if let Some((_, has_caps)) = &video_transcript {
+        let src_label = if *has_caps { "视频字幕" } else { "视频简介" };
+        if bundle.comments.is_empty() {
+            (
+                format!("你是中文技术媒体编辑。请根据提供的 YouTube {src_label}，整理一篇克制、准确、便于快速阅读的中文速读文章。不要编造素材里没有的信息，不营销。当前没有 HN 评论，所以 commentQuotes 必须返回空数组。只返回 JSON。"),
+                vec![
+                    "当前帖子暂无评论，commentQuotes 必须为 []，disagreements 可为 []。",
+                    "严禁编造评论者或不存在的社区观点。",
+                ],
+            )
+        } else {
+            (
+                format!("你是中文技术媒体编辑。请结合提供的 YouTube {src_label} 与 Hacker News 评论讨论，整理一篇克制、准确、便于快速阅读的中文速读文章：先概括视频本身讲了什么，再提炼 HN 社区的补充、反驳与实操讨论。不要编造输入里没有的信息，不写政治军事扩展，不营销。Hacker News 不提供评论点赞数，所以不要写高赞、点赞最多等表述。只返回 JSON。"),
+                vec![
+                    "highlights 和 sections 需同时覆盖视频核心内容与 HN 评论讨论重点。",
+                    "commentQuotes 选 2-4 条，优先 bestCandidate=true 且观点具体、有经验或反驳价值的评论。",
+                    "quote 必须来自评论原意，可以压缩改写成自然中文，但不能加入评论没有的信息。",
+                    "point 是编辑提炼的核心观点，不要重复 quote 原句。",
+                    "不要使用高赞、点赞最多、投票最高等无法从输入验证的词。",
+                ],
+            )
+        }
+    } else {
+        (
+            "你是中文技术媒体编辑。把 Hacker News 评论讨论改写成一篇克制、准确、便于快速阅读的中文文章。不要编造评论里没有的信息，不写政治军事扩展，不营销。Hacker News 不提供评论点赞数，所以不要写高赞、点赞最多等表述；只能说精选评论或评论观点。只返回 JSON。".to_string(),
+            vec![
+                "commentQuotes 选 2-4 条，优先 bestCandidate=true 且观点具体、有经验或反驳价值的评论。",
+                "quote 必须来自评论原意，可以压缩改写成自然中文，但不能加入评论没有的信息。",
+                "point 是编辑提炼的核心观点，不要重复 quote 原句。",
+                "不要使用高赞、点赞最多、投票最高等无法从输入验证的词。",
+            ],
+        )
+    };
+    let mut user_payload = json!({
         "schema": "Return {\"title\":\"中文文章标题\",\"lead\":\"80字内导语\",\"sections\":[{\"heading\":\"小标题\",\"body\":\"120字内正文\"}],\"highlights\":[\"3-5条要点\"],\"commentQuotes\":[{\"author\":\"HN用户名\",\"point\":\"22字内核心观点\",\"quote\":\"45字内中文原意引用\"}],\"disagreements\":[\"0-3条分歧\"],\"takeaways\":[\"2-4条给开发者/产品人的启发\"]}",
-        "rules": [
-            "commentQuotes 选 2-4 条，优先 bestCandidate=true 且观点具体、有经验或反驳价值的评论。",
-            "quote 必须来自评论原意，可以压缩改写成自然中文，但不能加入评论没有的信息。",
-            "point 是编辑提炼的核心观点，不要重复 quote 原句。",
-            "不要使用高赞、点赞最多、投票最高等无法从输入验证的词。"
-        ],
+        "rules": rules,
         "story": {
             "title": bundle.story.title,
             "titleZh": bundle.story.title_zh,
@@ -443,12 +732,16 @@ pub async fn generate_hn_discussion_summary(
         },
         "comments": comments_payload,
     });
+    if let Some((text, has_caps)) = video_transcript {
+        user_payload["videoSourceType"] = json!(if has_caps { "youtube-captions" } else { "youtube-description" });
+        user_payload["videoTranscript"] = json!(text);
+    }
 
     let raw = ops::llm_chat(
         &state.subcast,
         &format!("hn-summary-{hn_id}"),
         &provider.provider,
-        system_prompt,
+        &system_prompt,
         &[llm::Message { role: "user".into(), content: user_payload.to_string() }],
         Some(2200),
         Some(true),
@@ -665,6 +958,116 @@ mod tests {
         assert_eq!(bundle.source_mode, "cloud");
         assert_eq!(bundle.comments.len(), 1);
         assert_eq!(bundle.comments[0].author, "pg");
+        Ok(())
+    }
+
+    #[test]
+    fn merges_preparing_cloud_bundle_with_local_comments() {
+        let cloud = HnDiscussionBundle {
+            hn_id: "50972876".into(),
+            story: HnStory {
+                id: "50972876".into(),
+                title: "Cloud Title".into(),
+                title_zh: "云端中文标题".into(),
+                comments: Some(39),
+                ..Default::default()
+            },
+            comments: vec![],
+            translations: BTreeMap::new(),
+            best_comments: vec![],
+            article: Some(HnDiscussionArticle {
+                status: "generated".into(),
+                lead: "已有云端速读导语".into(),
+                ..Default::default()
+            }),
+            comments_status: "preparing".into(),
+            source_mode: "cloud".into(),
+            fetched_at: 100,
+        };
+        let local = HnDiscussionBundle {
+            hn_id: "50972876".into(),
+            story: HnStory {
+                id: "50972876".into(),
+                title: "Local Title".into(),
+                url: "https://example.com/post".into(),
+                domain: "example.com".into(),
+                points: Some(96),
+                ..Default::default()
+            },
+            comments: vec![HnComment {
+                id: "1".into(),
+                author: "alice".into(),
+                text_plain: "This is a substantive technical comment with real experience about latency and trade-offs.".into(),
+                ..Default::default()
+            }],
+            translations: BTreeMap::new(),
+            best_comments: vec![],
+            article: None,
+            comments_status: "ready".into(),
+            source_mode: "local".into(),
+            fetched_at: 200,
+        };
+        let merged = merge_cloud_with_local_discussion(cloud, local);
+        assert_eq!(merged.comments_status, "ready");
+        assert_eq!(merged.source_mode, "hybrid");
+        assert_eq!(merged.comments.len(), 1);
+        assert_eq!(merged.story.title_zh, "云端中文标题");
+        assert_eq!(merged.story.domain, "example.com");
+        assert_eq!(merged.article.as_ref().unwrap().lead, "已有云端速读导语");
+        assert_eq!(merged.fetched_at, 200);
+        assert!(!merged.best_comments.is_empty());
+
+        let cloud_empty = HnDiscussionBundle {
+            hn_id: "99".into(),
+            story: HnStory::default(),
+            comments: vec![],
+            translations: BTreeMap::new(),
+            best_comments: vec![],
+            article: None,
+            comments_status: "preparing".into(),
+            source_mode: "cloud".into(),
+            fetched_at: 10,
+        };
+        let local_empty = HnDiscussionBundle {
+            hn_id: "99".into(),
+            story: HnStory::default(),
+            comments: vec![],
+            translations: BTreeMap::new(),
+            best_comments: vec![],
+            article: None,
+            comments_status: "empty".into(),
+            source_mode: "local".into(),
+            fetched_at: 20,
+        };
+        let still_empty = merge_cloud_with_local_discussion(cloud_empty, local_empty);
+        assert_eq!(still_empty.comments_status, "preparing");
+        assert_eq!(still_empty.source_mode, "cloud");
+    }
+
+    #[test]
+    fn persists_and_loads_youtube_summary() -> Result<()> {
+        let dir = tempdir()?;
+        let db = RssDb::open(&dir.path().join("sip-yt-summary-test.db"))?;
+        assert!(db.get_youtube_summary("abc123def45")?.is_none());
+        let summary = YoutubeVideoSummary {
+            video_id: "abc123def45".into(),
+            title: "LLM 时代的 Linux".into(),
+            author: "ExampleConf".into(),
+            duration: Some(1200.0),
+            has_captions: true,
+            lead: "核心主旨".into(),
+            highlights: vec!["要点一".into()],
+            sections: vec![],
+            takeaways: vec!["启发一".into()],
+            model: "test-model".into(),
+            updated_at: "2026-12-20T00:00:00Z".into(),
+        };
+        let raw = serde_json::to_string(&summary)?;
+        db.upsert_youtube_summary(&summary.video_id, &raw, 1_700_000_000)?;
+        let loaded = db.get_youtube_summary("abc123def45")?.expect("summary exists");
+        let parsed: YoutubeVideoSummary = serde_json::from_str(&loaded)?;
+        assert_eq!(parsed.title, "LLM 时代的 Linux");
+        assert!(parsed.has_captions);
         Ok(())
     }
 }

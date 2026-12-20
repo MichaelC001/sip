@@ -253,6 +253,20 @@ export interface HnDiscussionBundle {
   fetchedAt: number;
 }
 
+export interface YoutubeVideoSummary {
+  videoId: string;
+  title: string;
+  author: string;
+  duration?: number | null;
+  hasCaptions: boolean;
+  lead: string;
+  highlights: string[];
+  sections: HnDiscussionSection[];
+  takeaways: string[];
+  model: string;
+  updatedAt: string;
+}
+
 export interface SocialPostMeta {
   platform: "x" | "weibo" | "bluesky" | "jike" | "mastodon" | "hn" | "web" | string;
   author: string;
@@ -953,6 +967,8 @@ export interface ActivityHistoryRecord {
 }
 
 export type StreamSortMode = "latest" | "recommended";
+export type SidebarCollectionVisibility = "auto" | "show" | "hide";
+export type SidebarSubGrouping = "flat" | "kind";
 
 export interface SipSettings {
   rssOrigin: string;
@@ -963,11 +979,23 @@ export interface SipSettings {
   lineHeight: number;
   maxWidth: number;
   showImages: boolean;
+  showDiscover?: boolean;
+  showForYou?: boolean;
+  showWalk?: boolean;
+  showFeatured?: boolean;
+  showBookshelf?: boolean;
+  showClips?: boolean;
+  showSaved?: boolean;
   showHighlights: boolean;
   showVocab: boolean;
   showSocial?: boolean;
   showStats?: boolean;
   showXBookmarks?: boolean;
+  showAllSubs?: boolean;
+  showLinkImports?: SidebarCollectionVisibility;
+  showLocalFiles?: SidebarCollectionVisibility;
+  showQiaomuCollection?: boolean;
+  showHn?: boolean | null;
   socialViewMode?: "split" | "cards";
   wechatBridgeBaseUrl?: string;
   listDensity: "comfortable" | "compact";
@@ -1014,6 +1042,8 @@ export interface SipSettings {
   streamSortMode?: StreamSortMode;
   sidebarExpandedFolders?: string[];
   sidebarPinnedKeys?: string[];
+  sidebarHiddenKeys?: string[];
+  sidebarSubGrouping?: SidebarSubGrouping;
   cardAspectRatio?: "3:4" | "4:5" | "1:1" | "16:9" | "9:16";
   cardTargetCount?: number | null;
   cardBrandMode?: "auto" | "custom" | "hidden";
@@ -1088,6 +1118,55 @@ export interface LocalAgentInfo {
   path: string;
   version: string;
   login: "ready" | "needsLogin" | "unknown";
+  customPath?: boolean;
+  loginCommand?: string;
+  installCommand?: string;
+  docsUrl?: string;
+}
+
+export interface AgentCatalogItem {
+  id: string;
+  kind: string;
+  name: string;
+  exe: string;
+  loginCommand: string;
+  loginSlash?: string;
+  installCommand: string;
+  windowsInstallCommand?: string;
+  docsUrl: string;
+  summary: string;
+}
+
+export interface AgentCliUpdateInfo {
+  id: string;
+  kind: string;
+  name: string;
+  installedVersion: string;
+  latestVersion: string;
+  runnable: boolean;
+  command: string;
+  url?: string;
+  message?: string;
+  binaryPath: string;
+  realPath: string;
+}
+
+export interface AgentCliUpdateRunResult {
+  ok: boolean;
+  kind: string;
+  installedVersion?: string | null;
+  latestVersion?: string | null;
+  command: string;
+  output: string;
+}
+
+export interface AgentCliUpdateRunState {
+  phase: "idle" | "queued" | "running" | "done" | "failed";
+  command?: string;
+  output?: string;
+  installedVersion?: string | null;
+  latestVersion?: string | null;
+  finishedAt?: number;
 }
 
 export interface AgentModelOption {

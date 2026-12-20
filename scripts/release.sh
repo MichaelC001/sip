@@ -490,12 +490,54 @@ if [[ "$MODE" == "app" ]]; then
     ARCH_OUT="$ROOT_DIR/.nsh/out-${arch}"
     rm -rf "$ARCH_OUT"
     mkdir -p "$ARCH_OUT"
+
+    # Guard against stale ./target/.../runner binaries shadowing .nsh/rust-describe/target/...
+    case "$arch" in
+      arm64)
+        DESCRIBE_RUNNER_DIR="$ROOT_DIR/.nsh/rust-describe/target/runner"
+        STALE_RUNNER_DIR="$ROOT_DIR/target/runner"
+        ;;
+      x86_64)
+        DESCRIBE_RUNNER_DIR="$ROOT_DIR/.nsh/rust-describe/target/x86_64-apple-darwin/runner"
+        STALE_RUNNER_DIR="$ROOT_DIR/target/x86_64-apple-darwin/runner"
+        ;;
+    esac
+    if [[ -d "$DESCRIBE_RUNNER_DIR" && -d "$STALE_RUNNER_DIR" ]]; then
+      shopt -s nullglob
+      stale_bins=( "$STALE_RUNNER_DIR"/nsh-app-*-macos-app )
+      describe_bins=( "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app )
+      shopt -u nullglob
+      if [[ ${#stale_bins[@]} -gt 0 && ${#describe_bins[@]} -gt 0 ]]; then
+        echo "    ↳ [arch=$arch] 清理陈旧 $STALE_RUNNER_DIR 防止误复用旧内核..."
+        rm -f "${stale_bins[@]}"
+        rm -f "$ROOT_DIR"/.nsh/rust-describe/.built/*macos-app*profile-runner*.json
+      fi
+    fi
+
     nsh package --target macos --arch "$arch" -o "$ARCH_OUT" "${PKG_SIGN_ARGS[@]}" --app-version "$NEW_VER" --build "$NEW_BUILD"
 
     APP_BUNDLE="$ARCH_OUT/Sip.app"
     if [[ ! -x "$APP_BUNDLE/Contents/MacOS/Sip" ]]; then
       echo "❌ [arch=$arch] 缺少可执行文件：$APP_BUNDLE/Contents/MacOS/Sip" >&2
       exit 1
+    fi
+
+    # Verify packaged binary matches freshly compiled runner before strip -x
+    if [[ -d "$DESCRIBE_RUNNER_DIR" ]]; then
+      shopt -s nullglob
+      fresh_runners=( "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app )
+      shopt -u nullglob
+      if [[ ${#fresh_runners[@]} -gt 0 ]]; then
+        EXPECTED_SHA="$(shasum -a 256 "${fresh_runners[0]}" | awk '{print $1}')"
+        ACTUAL_SHA="$(shasum -a 256 "$APP_BUNDLE/Contents/MacOS/Sip" | awk '{print $1}')"
+        if [[ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
+          echo "❌ [arch=$arch] 打包产物与 $DESCRIBE_RUNNER_DIR 最新 runner SHA-256 不一致！" >&2
+          echo "   expected: $EXPECTED_SHA (${fresh_runners[0]})" >&2
+          echo "   actual  : $ACTUAL_SHA ($APP_BUNDLE/Contents/MacOS/Sip)" >&2
+          exit 1
+        fi
+        echo "    ↳ [arch=$arch] 二进制新鲜度校验通过（SHA-256 一致）"
+      fi
     fi
 
     echo "    ↳ [arch=$arch] 剥离本地调试符号 (strip -x) 并重新签名..."

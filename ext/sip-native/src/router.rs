@@ -798,6 +798,22 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             }
             json!({ "contentHtml": html })
         }
+        "/rss/youtube-summary" => {
+            let url = payload
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少视频链接"))?;
+            let article_id = payload
+                .get("articleId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let force = payload.get("force").and_then(Value::as_bool).unwrap_or(false);
+            let cache_only = payload.get("cacheOnly").and_then(Value::as_bool).unwrap_or(false);
+            let summary = state.rt.block_on(hn_discussion::summarize_youtube_url(
+                &state, url, article_id, force, cache_only,
+            ))?;
+            json!({ "summary": summary })
+        }
         "/rss/personal/subscribe" => {
             let url = payload
                 .get("url")
@@ -1262,6 +1278,15 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("缺少订阅地址或名称"))?;
             let res = state.rt.block_on(media::subscribe_media(&state, input))?;
+            if let Some(show_id) = res["show"]["id"].as_str().map(str::to_string) {
+                let is_yt = res["show"]["kind"].as_str() == Some("youtube");
+                if is_yt && !show_id.is_empty() {
+                    let bg_state = std::sync::Arc::clone(&state);
+                    state.rt.spawn(async move {
+                        let _ = crate::youtube::load_more_show_history(&bg_state, &show_id, 45).await;
+                    });
+                }
+            }
             let mut shows = subcast_core::db::list_shows(&state.subcast.db.lock())?;
             let db = state.rss_db.lock();
             apply_media_show_names(&db, &mut shows);
@@ -1283,11 +1308,37 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("showId")
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("缺少 showId"))?;
+            crate::youtube::cancel_show_history(show_id);
             media::delete_show(&state, show_id)?;
             let mut shows = subcast_core::db::list_shows(&state.subcast.db.lock())?;
             let db = state.rss_db.lock();
             apply_media_show_names(&db, &mut shows);
             json!({ "shows": shows })
+        }
+        "/media/show/load-more" => {
+            let show_id = payload
+                .get("showId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 showId"))?;
+            let count = payload.get("count").and_then(Value::as_u64).unwrap_or(50) as usize;
+            state
+                .rt
+                .block_on(crate::youtube::load_more_show_history(&state, show_id, count))?
+        }
+        "/media/show/load-all-history" => {
+            let show_id = payload
+                .get("showId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 showId"))?
+                .to_string();
+            crate::youtube::start_load_all_show_history(std::sync::Arc::clone(&state), show_id)?
+        }
+        "/media/show/cancel-history" => {
+            let show_id = payload
+                .get("showId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 showId"))?;
+            json!({ "cancelled": crate::youtube::cancel_show_history(show_id) })
         }
         "/media/episode" => {
             let id = payload
@@ -1894,7 +1945,25 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         // ── Unified Settings, Local Agents, TTS Preview & Network Check ──────
         "/settings/get" => media::get_unified_settings(&state)?,
         "/settings/save" => media::save_unified_settings(&state, &payload)?,
-        "/agents/detect" => state.rt.block_on(media::detect_local_agents())?,
+        "/agents/detect" => state.rt.block_on(media::detect_local_agents(&state))?,
+        "/agents/updates/check" => {
+            let force = payload.get("force").and_then(Value::as_bool).unwrap_or(false);
+            state.rt.block_on(media::check_agent_updates(&state, force))?
+        }
+        "/agents/pick-executable" => {
+            let prompt = payload
+                .get("prompt")
+                .and_then(Value::as_str)
+                .unwrap_or("选择本机 CLI 可执行文件");
+            media::pick_agent_executable(prompt)?
+        }
+        "/agents/updates/run" => {
+            let kind = payload
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 kind"))?;
+            state.rt.block_on(media::run_agent_update(&state, kind))?
+        }
         "/agents/models" => {
             let kind = payload
                 .get("kind")
@@ -3018,9 +3087,13 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("force")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let bundle = state
-                .rt
-                .block_on(hn_discussion::generate_hn_discussion_summary(&state, hn_id, force))?;
+            let article_id = payload
+                .get("articleId")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let bundle = state.rt.block_on(hn_discussion::generate_hn_discussion_summary(
+                &state, hn_id, force, article_id,
+            ))?;
             serde_json::to_value(bundle)?
         }
         "/hn/comments/translate" => {

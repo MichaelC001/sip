@@ -10,8 +10,10 @@ import {
   activeColorMode,
   activeThemeId,
   activeUiLanguage,
+  enterSidebarEditMode,
   notify,
   openKnowledgeHub,
+  returnFromSettings,
   selectChannel,
   setAppColorMode,
   setAppTheme,
@@ -477,14 +479,28 @@ export function SettingsAppearanceSection() {
 
       {/* Sidebar & Study Hub Modules Card */}
       <View class="rounded-2xl border border-border bg-card p-5 gap-2">
-        <View class="flex-row items-center gap-2 pb-1">
-          <Ico icon={SlidersHorizontal} size={14} class={SIP_ACCENT.icon} />
-          <Text class="text-[14px] font-semibold text-foreground">
-            {t("appearance.sidebarModulesTitle")}
-          </Text>
-          <Text class="text-[12px] text-muted-foreground">
-            {t("appearance.sidebarModulesHint")}
-          </Text>
+        <View class="flex-row items-center justify-between gap-2 pb-1">
+          <View class="flex-row items-center gap-2 flex-1 min-w-0">
+            <Ico icon={SlidersHorizontal} size={14} class={SIP_ACCENT.icon} />
+            <Text class="text-[14px] font-semibold text-foreground">
+              {t("appearance.sidebarModulesTitle")}
+            </Text>
+            <Text class="text-[12px] text-muted-foreground line-clamp-1">
+              {t("appearance.sidebarModulesHint")}
+            </Text>
+          </View>
+          <View
+            testID="settings-edit-sidebar-btn"
+            role="button"
+            onPress={() => {
+              returnFromSettings();
+              enterSidebarEditMode();
+            }}
+            style={{ cursor: "pointer", flexShrink: 0 }}
+            class="rounded-lg border border-border bg-sidebar hover:bg-accent px-2.5 py-1 active:opacity-75"
+          >
+            <Text class="text-[11.5px] font-medium text-foreground">在侧栏中直接勾选…</Text>
+          </View>
         </View>
 
         <View class="border-t border-border/60">

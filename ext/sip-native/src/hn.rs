@@ -459,6 +459,7 @@ pub(crate) fn story_to_article(
         article_ready: meta_hint.is_some_and(|m| m.article_ready),
         comments_count: meta_hint
             .map(|m| m.comments_count)
+            .filter(|&n| n > 0)
             .unwrap_or_else(|| comments.max(0) as usize),
         best_count: meta_hint.map(|m| m.best_count).unwrap_or(0),
         reason: story.reason.clone(),

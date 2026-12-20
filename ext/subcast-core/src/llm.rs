@@ -21,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 const KEYRING_SERVICE: &str = "ai.qiaomu.subcast";
 static NO_KEYCHAIN: AtomicBool = AtomicBool::new(false);
 static KEY_PERSIST_HOOK: OnceLock<Arc<dyn Fn(&str, &str) + Send + Sync>> = OnceLock::new();
+static KEY_READ_HOOK: OnceLock<Arc<dyn Fn(&str) -> Option<String> + Send + Sync>> = OnceLock::new();
 
 pub fn set_no_keychain(skip: bool) {
     NO_KEYCHAIN.store(skip, Ordering::Relaxed);
@@ -31,6 +32,30 @@ pub fn set_no_keychain(skip: bool) {
 /// even when macOS Keychain is skipped.
 pub fn set_key_persist_hook(hook: Arc<dyn Fn(&str, &str) + Send + Sync>) {
     let _ = KEY_PERSIST_HOOK.set(hook);
+}
+
+/// Register a host read hook (e.g. reloading Sip's `keys.local.json` from disk) so rotating
+/// OAuth refresh tokens updated by another process/instance are picked up before refreshing.
+pub fn set_key_read_hook(hook: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>) {
+    let _ = KEY_READ_HOOK.set(hook);
+}
+
+/// Reload the latest persisted secret via `KEY_READ_HOOK` if available, keeping the process
+/// environment variable in sync, otherwise falling back to `get_key`.
+pub fn reload_key(provider: &str) -> Option<String> {
+    if let Some(hook) = KEY_READ_HOOK.get() {
+        if let Some(raw) = hook(provider) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let var = env_var_name(provider);
+                unsafe {
+                    std::env::set_var(&var, trimmed);
+                }
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    get_key(provider)
 }
 
 fn env_var_name(provider: &str) -> String {
@@ -471,13 +496,23 @@ async fn chat_chatgpt_siwc(
     let base = p.base_url.trim().trim_end_matches('/');
     let base = if base.is_empty() { "https://api.openai.com/v1" } else { base };
     let url = format!("{base}/responses");
-    let res = net::client()
+    let mut res = net::client()
         .post(&url)
         .bearer_auth(&token)
         .json(&body)
         .send()
         .await
         .map_err(|e| anyhow!("连不上 ChatGPT 服务：{e}"))?;
+    if res.status().as_u16() == 401 {
+        let refreshed = crate::oauth::force_refresh_chatgpt_access_token().await?;
+        res = net::client()
+            .post(&url)
+            .bearer_auth(&refreshed)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| anyhow!("连不上 ChatGPT 服务：{e}"))?;
+    }
     if !res.status().is_success() {
         let code = res.status().as_u16();
         let err_body = res.text().await.unwrap_or_default();

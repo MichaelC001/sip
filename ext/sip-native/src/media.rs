@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 use subcast_core::{
-    agents, ai, asr,
+    agent_updates, agents, ai, asr,
     ctx::{NoopSink, ProgressSink},
     db, feeds, llm, local_tts, netcheck, ops, picks, settings, speech,
 };
@@ -258,14 +258,23 @@ pub fn list_episodes(
         other => (other.filter(|s| !s.is_empty()), collection.map(str::trim).filter(|s| !s.is_empty())),
     };
     let norm_platform = platform.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
-    episode_page(
+    let mut val = episode_page(
         &state.subcast.db.lock(),
         norm_show,
         norm_collection,
         norm_platform.as_deref(),
         limit.clamp(1, 200),
         offset.max(0),
-    )
+    )?;
+    if let Some(sid) = norm_show {
+        let (can_load, exhausted, total) = crate::youtube::show_history_status(state, sid);
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("canLoadRemoteHistory".into(), json!(can_load));
+            obj.insert("remoteHistoryExhausted".into(), json!(exhausted));
+            obj.insert("totalEpisodes".into(), json!(total));
+        }
+    }
+    Ok(val)
 }
 
 pub fn delete_episode(state: &SipState, id: &str, delete_managed_file: bool) -> Result<Value> {
@@ -1755,7 +1764,26 @@ pub async fn ask_article(
     }))
 }
 
-pub async fn detect_local_agents() -> Result<Value> {
+pub fn sync_agent_path_overrides(subcast: &Value) {
+    let mut map = std::collections::HashMap::new();
+    if let Some(provs) = subcast["providers"].as_object() {
+        for kind in agents::Kind::ALL {
+            let key = format!("cli-{}", kind.id());
+            if let Some(raw) = provs.get(&key).and_then(|v| v["cliPath"].as_str()) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    map.insert(kind, PathBuf::from(trimmed));
+                }
+            }
+        }
+    }
+    agents::set_path_overrides(map);
+}
+
+pub async fn detect_local_agents(state: &SipState) -> Result<Value> {
+    if let Ok(subcast) = settings::load_effective(&state.subcast) {
+        sync_agent_path_overrides(&subcast);
+    }
     let found = agents::detect().await;
     let list: Vec<Value> = found
         .into_iter()
@@ -1767,10 +1795,63 @@ pub async fn detect_local_agents() -> Result<Value> {
                 "path": f.path,
                 "version": f.version,
                 "login": f.login,
+                "customPath": f.custom_path,
+                "loginCommand": f.login_command,
+                "installCommand": f.install_command,
+                "docsUrl": f.docs_url,
             })
         })
         .collect();
-    Ok(json!({ "agents": list }))
+    let catalog = agents::catalog();
+    Ok(json!({ "agents": list, "catalog": catalog }))
+}
+
+pub async fn check_agent_updates(state: &SipState, force: bool) -> Result<Value> {
+    if let Ok(subcast) = settings::load_effective(&state.subcast) {
+        sync_agent_path_overrides(&subcast);
+    }
+    let updates = agent_updates::check_all_updates(force).await;
+    Ok(json!({
+        "updates": updates,
+        "checkedAt": chrono::Utc::now().timestamp_millis(),
+    }))
+}
+
+pub fn pick_agent_executable(prompt: &str) -> Result<Value> {
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = prompt.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!(
+            "try\nset f to choose file with prompt \"{escaped}\" with invisibles\nreturn POSIX path of f\non error number -128\nreturn \"\"\nend try"
+        );
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .output()?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return Ok(json!({ "path": if path.is_empty() { Value::Null } else { json!(path) } }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let title = prompt.to_string();
+        let picked = std::thread::spawn(move || {
+            rfd::FileDialog::new().set_title(&title).pick_file()
+        })
+        .join()
+        .ok()
+        .flatten();
+        let path = picked.map(|p| p.display().to_string());
+        return Ok(json!({ "path": path }));
+    }
+}
+
+pub async fn run_agent_update(state: &SipState, kind_str: &str) -> Result<Value> {
+    if let Ok(subcast) = settings::load_effective(&state.subcast) {
+        sync_agent_path_overrides(&subcast);
+    }
+    let kind = agents::Kind::parse(kind_str)
+        .ok_or_else(|| anyhow!("未知的本地 Agent：{kind_str}"))?;
+    let result = agent_updates::run_update(kind).await?;
+    Ok(serde_json::to_value(result)?)
 }
 
 pub async fn fetch_local_agent_models(state: &SipState, kind_str: &str) -> Result<Value> {
@@ -2472,6 +2553,7 @@ pub fn get_unified_settings(state: &SipState) -> Result<Value> {
     let sip = state.rss_db.lock().get_sip_settings();
     let mut subcast = settings::load_effective(&state.subcast).unwrap_or_else(|_| settings::defaults_json());
     normalize_gemini_settings(&mut subcast);
+    sync_agent_path_overrides(&subcast);
     let providers: Vec<Value> = settings::PROVIDER_PRESETS
         .iter()
         .map(|p| {
@@ -2591,6 +2673,7 @@ pub fn save_unified_settings(state: &SipState, payload: &Value) -> Result<Value>
         if let Some(n) = normalized["cliMaxConcurrency"].as_u64() {
             agents::set_max_parallel(n as usize);
         }
+        sync_agent_path_overrides(&normalized);
         ops::set_settings(&state.subcast, &normalized)?;
         crate::http_client::invalidate();
     }

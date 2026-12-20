@@ -7,6 +7,7 @@
 import { Clipboard } from "nsh";
 import { sipApi } from "../api/client";
 import {
+  enterSidebarEditMode,
   inspectorVisible,
   loadCurrentStream,
   markCurrentAllRead,
@@ -114,6 +115,14 @@ export function buildCommandCatalog(): CommandAction[] {
       keywords: "walk 漫步 书摘",
       icon: Shuffle,
       run: () => void selectChannel({ mode: "walk", label: t("nav.walk") }),
+    },
+    {
+      id: "edit-sidebar",
+      label: "编辑侧栏显示项",
+      group: t("command.groupNav"),
+      keywords: "sidebar customize hide edit 侧栏 隐藏 自定义 编辑",
+      icon: Settings,
+      run: () => enterSidebarEditMode(),
     },
     {
       id: "nav-media",

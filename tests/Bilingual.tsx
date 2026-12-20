@@ -11,7 +11,7 @@ import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { ArticleReader } from "../src/components/ArticleReader";
 import { activeArticle, articleVersion } from "../src/store/appStore";
-import { clearPrefetchCache } from "../src/utils/articlePrefetch";
+import { clearPrefetchCache, mergePrefetchedBilingual } from "../src/utils/articlePrefetch";
 import type { RssArticle } from "../src/types";
 
 function article(id: string, size: number): RssArticle {
@@ -26,10 +26,28 @@ function article(id: string, size: number): RssArticle {
 const long = article("long", 97);
 const short = article("short", 1);
 const delayed = article("delayed", 68);
+const partial: RssArticle = {
+  id: "partial",
+  title: "Partial translation fixture",
+  origin: "personal",
+  sourceId: "fixture",
+  sourceName: "试读",
+  contentHtml: "<p>First translated paragraph about rivers.</p><p>Second missing paragraph about clouds.</p>",
+  link: "https://example.org/partial",
+  summary: "",
+  publishedTs: 0,
+  isRead: true,
+  isBookmarked: false,
+  hasRewrite: false,
+  hasTranslation: false,
+};
 const requests = signal<string[]>([]);
 let finish: (() => void) | undefined;
 let missed = false;
 clearPrefetchCache();
+mergePrefetchedBilingual("partial", {
+  "First translated paragraph about rivers.": "第一段关于河流的译文。",
+});
 articleVersion.set("original");
 sipApi.getArticleArchiveStatus = async () => ({ archived: false, bytes: 0 });
 sipApi.getAmbientConnections = async () => ({ connections: [] });
@@ -37,6 +55,9 @@ sipApi.translateBilingualParagraphs = async (batch) => {
   const id = activeArticle()?.id;
   requests.update((prev) => [...prev, id + "/" + batch.length]);
   if (id === "delayed") await new Promise<void>((resolve) => { finish = resolve; });
+  if (id === "partial") {
+    return { translations: batch.map(() => null), engine: "mock" };
+  }
   const translations = batch.map((text) => {
     const number = text.match(/\d+/)?.[0];
     if (id === "long" && number === "48" && !missed) {
@@ -56,6 +77,7 @@ mount(() => (
         <View testID="long" onPress={() => activeArticle.set(long)}><Text>长文</Text></View>
         <View testID="short" onPress={() => activeArticle.set(short)}><Text>短文</Text></View>
         <View testID="delayed" onPress={() => activeArticle.set(delayed)}><Text>慢响应</Text></View>
+        <View testID="partial" onPress={() => activeArticle.set(partial)}><Text>部分</Text></View>
         <View testID="finish" onPress={() => finish?.()}><Text>完成</Text></View>
         <Text>{"请求 " + requests().join(",") + " 完毕"}</Text>
       </View>

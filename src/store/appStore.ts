@@ -7,8 +7,17 @@
 import { colorScheme, computed, effect, lifecycle, signal, Storage } from "nsh";
 import { bumpSettingsWriteEpoch, getSettingsWriteEpoch, sipApi } from "../api/client";
 import { formatAiMemoryPrefix } from "../utils/aiMemoryPrompt";
+import { classifyAiError } from "../utils/aiErrorAction";
 import type { AiArtifact } from "../utils/aiArtifacts";
 import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
+import {
+  buildHideModulePatch,
+  DEFAULT_SIDEBAR_VISIBILITY_PATCH,
+  isChannelHiddenBySidebar,
+  resolveFallbackChannel,
+  SIDEBAR_MODULE_LABELS,
+  type SidebarModuleId,
+} from "../utils/sidebarVisibility";
 import {
   availableUpdate,
   setUpdaterNotifier,
@@ -39,6 +48,7 @@ import type {
   SettingsPrimarySectionId,
   SettingsSectionId,
   SidebarSortMode,
+  SidebarSubGrouping,
   SipColorMode,
   SipSettings,
   SipThemeId,
@@ -106,11 +116,25 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
   lineHeight: 1.85,
   maxWidth: 740,
   showImages: true,
+  showDiscover: true,
+  showForYou: true,
+  showWalk: true,
+  showFeatured: true,
+  showBookshelf: true,
+  showClips: true,
+  showSaved: true,
   showHighlights: true,
   showVocab: true,
   showSocial: true,
   showStats: true,
   showXBookmarks: true,
+  showAllSubs: true,
+  showLinkImports: "auto",
+  showLocalFiles: "auto",
+  showQiaomuCollection: true,
+  showHn: null,
+  sidebarHiddenKeys: [],
+  sidebarSubGrouping: "flat",
   listDensity: "comfortable",
   showThumbnails: true,
   showSummary: true,
@@ -142,6 +166,53 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
 // ── Navigation & Readwise Layout State ────────────────────────────────────────
 export const sidebarVisible = signal(true);
 export const sidebarCollapsed = signal(false);
+export const sidebarEditMode = signal(false);
+
+export function enterSidebarEditMode() {
+  sidebarCollapsed.set(false);
+  sidebarEditMode.set(true);
+}
+
+export function exitSidebarEditMode() {
+  sidebarEditMode.set(false);
+  const nextSettings = sipSettings();
+  if (isChannelHiddenBySidebar(activeChannel(), nextSettings, mediaCollections())) {
+    const fallback = resolveFallbackChannel(nextSettings, {
+      shows: subscribedShows(),
+      feeds: personalFeeds(),
+      counts: mediaCollections(),
+    });
+    void selectChannel(fallback);
+  }
+}
+
+export async function hideSidebarModule(id: SidebarModuleId) {
+  const cur = sipSettings();
+  const { patch, undoPatch } = buildHideModulePatch(cur, id);
+  await updateSipTypography(patch);
+  const nextSettings = sipSettings();
+  if (isChannelHiddenBySidebar(activeChannel(), nextSettings, mediaCollections())) {
+    const fallback = resolveFallbackChannel(nextSettings, {
+      shows: subscribedShows(),
+      feeds: personalFeeds(),
+      counts: mediaCollections(),
+    });
+    await selectChannel(fallback);
+  }
+  const label = SIDEBAR_MODULE_LABELS[id] ?? id;
+  notify(`已隐藏「${label}」，可随时在「编辑侧栏」中恢复`, "info", {
+    label: "撤销",
+    onPress: () => {
+      dismissToast();
+      void updateSipTypography(undoPatch);
+    },
+  });
+}
+
+export async function resetSidebarModules() {
+  await updateSipTypography({ ...DEFAULT_SIDEBAR_VISIBILITY_PATCH });
+  notify("已恢复默认侧栏显示项");
+}
 export const inspectorVisible = signal(false);
 export const inspectorTab = signal<"ai" | "cards" | "notes">("ai");
 export const sidebarWidth = signal(226);
@@ -154,6 +225,12 @@ export const activeChannel = signal<ChannelSelection>({
 });
 export const lastSavedTab = signal<"bookmarks" | "x_bookmarks">("bookmarks");
 export const lastKnowledgeTab = signal<"highlights" | "vocab" | "stats">("highlights");
+export const lastClipsTab = signal<
+  | { kind: "obsidian"; sourceId: string }
+  | { kind: "link" }
+  | { kind: "local" }
+  | null
+>(null);
 export const settingsOpen = signal(false);
 export const settingsSection = signal<SettingsPrimarySectionId>("ai");
 export const settingsSubTab = signal<string>("engines");
@@ -787,6 +864,85 @@ export async function muteSourceForRecommendation(article: RssArticle) {
 export const episodes = signal<MediaEpisode[]>([]);
 export const moreEpisodes=signal(false);
 export const pagingEpisodes=signal(false);
+export const canLoadRemoteHistory = signal(false);
+export const remoteHistoryExhausted = signal(false);
+export const loadingRemoteHistory = signal(false);
+export const loadingAllHistoryShowId = signal<string | null>(null);
+
+export async function loadMoreRemoteHistory(showId?: string, count = 50) {
+  const ch = activeChannel();
+  const targetShowId = showId ?? (ch.mode === "media" ? ch.showId : undefined);
+  if (!targetShowId || loadingRemoteHistory()) return;
+  loadingRemoteHistory.set(true);
+  try {
+    const res = await sipApi.loadMoreShowHistory(targetShowId, count);
+    const active = activeChannel();
+    const sameShow = active.mode === "media" && active.showId === targetShowId;
+    if (sameShow) {
+      remoteHistoryExhausted.set(Boolean(res.exhausted));
+    }
+    if (res.added > 0) {
+      if (sameShow) {
+        const page = await sipApi.listEpisodes(targetShowId, 80, episodes().length);
+        const seen = new Set(episodes().map((e) => e.id));
+        const fresh = page.episodes.filter((e) => !seen.has(e.id));
+        if (fresh.length > 0) {
+          episodes.update((prev) => [...prev, ...fresh]);
+          ensureBilingualTitles(fresh.map((e) => ({ id: e.id, text: e.title })));
+        }
+        moreEpisodes.set(Boolean(page.hasMore) && fresh.length > 0);
+        if (typeof page.remoteHistoryExhausted === "boolean") {
+          remoteHistoryExhausted.set(page.remoteHistoryExhausted);
+        }
+      }
+      void sipApi.listShows().then((s) => {
+        mediaShows.set(s.shows);
+        if (s.collections) mediaCollections.set(s.collections);
+      }).catch(() => {});
+      notify(
+        res.exhausted
+          ? `已加载 ${res.added} 条更早的视频，已到达频道最早内容`
+          : `已加载 ${res.added} 条更早的 YouTube 视频（共 ${res.total} 条）`
+      );
+    } else if (res.exhausted) {
+      notify("已到达该频道最早的历史视频");
+    } else {
+      notify("未发现更多新历史视频");
+    }
+  } catch (e) {
+    notify(`加载历史视频失败：${String(e)}`, "error");
+  } finally {
+    loadingRemoteHistory.set(false);
+  }
+}
+
+export async function startLoadAllShowHistory(showId: string, showTitle: string) {
+  if (!showId) return;
+  try {
+    const res = await sipApi.loadAllShowHistory(showId);
+    loadingAllHistoryShowId.set(showId);
+    if (res.alreadyRunning) {
+      notify(`「${showTitle}」正在后台拉取历史视频`);
+    } else {
+      notify(`已开始在后台拉取「${showTitle}」全部历史视频`);
+    }
+  } catch (e) {
+    notify(`启动历史拉取失败：${String(e)}`, "error");
+  }
+}
+
+export async function cancelLoadAllShowHistory(showId: string) {
+  if (!showId) return;
+  try {
+    await sipApi.cancelShowHistory(showId);
+    if (loadingAllHistoryShowId() === showId) {
+      loadingAllHistoryShowId.set(null);
+    }
+    notify("正在停止历史视频拉取…");
+  } catch (e) {
+    notify(`停止失败：${String(e)}`, "error");
+  }
+}
 let mediaPage=0;
 
 export function isUnifiedStreamChannel(ch: ChannelSelection): boolean {
@@ -1198,9 +1354,29 @@ export function notify(
   tone: "info" | "error" = "info",
   action?: { label: string; onPress: () => void }
 ) {
+  let resolvedAction = action;
+  if (tone === "error" && !resolvedAction) {
+    const guidance = classifyAiError(text);
+    const alreadyInAiSettings =
+      activeChannel().mode === "settings" && settingsSection() === "ai";
+    if (guidance && !alreadyInAiSettings) {
+      resolvedAction = {
+        label: guidance.label,
+        onPress: () => {
+          dismissToast();
+          openAiProviderSettings(guidance.providerId, guidance.subTab);
+        },
+      };
+    }
+  }
   toastHoverPaused = false;
-  toastMessage.set({ text, tone, action, dialogEpoch: currentDialogEpochGetter() });
-  scheduleToastDismiss(action ? 6000 : 3600);
+  toastMessage.set({
+    text,
+    tone,
+    action: resolvedAction,
+    dialogEpoch: currentDialogEpochGetter(),
+  });
+  scheduleToastDismiss(resolvedAction ? 6000 : 3600);
 }
 
 let currentDialogEpochGetter: () => number = () => 0;
@@ -1350,8 +1526,60 @@ export function startTaskPolling() {
         }
       }
       for (const t of tasks) {
+        if (t.kind === "youtube-history" && !t.done && t.id.startsWith("yt-history:")) {
+          const sid = t.id.slice("yt-history:".length);
+          const prevTask = prev.find((p) => p.id === t.id);
+          if (loadingAllHistoryShowId() !== sid) {
+            loadingAllHistoryShowId.set(sid);
+          }
+          const curCh = activeChannel();
+          if (
+            curCh.mode === "media" &&
+            curCh.showId === sid &&
+            prevTask &&
+            prevTask.updatedAt !== t.updatedAt
+          ) {
+            void sipApi.listEpisodes(sid, Math.max(80, episodes().length), 0).then((page) => {
+              const latestCh = activeChannel();
+              if (latestCh.mode === "media" && latestCh.showId === sid) {
+                const seen = new Set(episodes().map((e) => e.id));
+                const fresh = page.episodes.filter((e) => !seen.has(e.id));
+                if (fresh.length > 0) {
+                  episodes.update((cur) => [...cur, ...fresh]);
+                  ensureBilingualTitles(fresh.map((e) => ({ id: e.id, text: e.title })));
+                }
+                if (typeof page.remoteHistoryExhausted === "boolean") {
+                  remoteHistoryExhausted.set(page.remoteHistoryExhausted);
+                }
+              }
+            }).catch(() => {});
+          }
+        }
         const wasDone = prev.find((p) => p.id === t.id)?.done;
         if (t.done && !wasDone) {
+          if (t.kind === "youtube-history" && t.id.startsWith("yt-history:")) {
+            const sid = t.id.slice("yt-history:".length);
+            if (loadingAllHistoryShowId() === sid) {
+              loadingAllHistoryShowId.set(null);
+            }
+            const curCh = activeChannel();
+            if (curCh.mode === "media" && curCh.showId === sid) {
+              void sipApi.listEpisodes(sid, Math.max(80, episodes().length), 0).then((page) => {
+                const latestCh = activeChannel();
+                if (latestCh.mode === "media" && latestCh.showId === sid) {
+                  episodes.set(page.episodes);
+                  moreEpisodes.set(Boolean(page.hasMore));
+                  if (typeof page.remoteHistoryExhausted === "boolean") {
+                    remoteHistoryExhausted.set(page.remoteHistoryExhausted);
+                  }
+                }
+              }).catch(() => {});
+            }
+            void sipApi.listShows().then((s) => {
+              mediaShows.set(s.shows);
+              if (s.collections) mediaCollections.set(s.collections);
+            }).catch(() => {});
+          }
           if (t.error) {
             if(t.kind==="transcribe" || t.kind==="model") void reloadSettings();
             notify(t.message || t.error, "error");
@@ -1423,10 +1651,25 @@ export function isProviderReadyInSettings(s: UnifiedSettings | null, pid: string
   return !p.needsKey && Boolean(p.model?.trim()) && Boolean(p.baseUrl?.trim());
 }
 
+import {
+  checkAgentCliUpdates,
+  cliUpdateCheckEnabled,
+  hydrateCliUpdatePrefs,
+  localAgentCatalog,
+  setCliUpdateHooks,
+} from "./agentUpdates";
+
 function pickPreferredReadyAgent(agents: LocalAgentInfo[]): LocalAgentInfo | null {
   const ready = agents.filter((a) => a.login === "ready");
   if (ready.length === 0) return null;
-  for (const preferred of ["cli-claude", "cli-codex", "cli-gemini"]) {
+  for (const preferred of [
+    "cli-claude",
+    "cli-codex",
+    "cli-antigravity",
+    "cli-cursor",
+    "cli-copilot",
+    "cli-gemini",
+  ]) {
     const hit = ready.find((a) => a.id === preferred);
     if (hit) return hit;
   }
@@ -1457,8 +1700,11 @@ export async function scanLocalAgents(quiet = true) {
   if (agentsScanning()) return;
   agentsScanning.set(true);
   try {
-    const { agents } = await sipApi.detectAgents();
+    const { agents, catalog } = await sipApi.detectAgents();
     localAgents.set(agents);
+    if (Array.isArray(catalog)) {
+      localAgentCatalog.set(catalog);
+    }
     // Zero-config auto-activation: if user has no ready cloud/local provider yet, silently wire up a ready local CLI Agent
     const readyAgent = pickPreferredReadyAgent(agents);
     const u = unifiedSettings();
@@ -1584,6 +1830,15 @@ export interface SettingsReturnTarget {
 }
 
 export const settingsReturnTarget = signal<SettingsReturnTarget | null>(null);
+export const settingsAiFocusProvider = signal<string | null>(null);
+
+export function openAiProviderSettings(
+  providerId?: string,
+  subTab: "engines" | "scenarios" = "engines"
+) {
+  settingsAiFocusProvider.set(providerId ?? null);
+  openSettingsPage("ai", subTab);
+}
 
 export function openSettingsPage(section: SettingsSectionId = "ai", subTab?: string) {
   const cur = activeChannel();
@@ -1989,6 +2244,18 @@ export async function bootstrapApp() {
       inspectorWidth.set(Math.max(INSPECTOR_MIN_WIDTH, data.settings.sip.inspectorWidth || INSPECTOR_DEFAULT_WIDTH));
     }
 
+    // Startup landing guard: if the user hid the default startup channel, land on the first visible fallback.
+    const effectiveSettings = sipSettings();
+    if (isChannelHiddenBySidebar(activeChannel(), effectiveSettings, mediaCollections())) {
+      activeChannel.set(
+        resolveFallbackChannel(effectiveSettings, {
+          shows: subscribedShows(),
+          feeds: personalFeeds(),
+          counts: mediaCollections(),
+        })
+      );
+    }
+
     // 首次打开空列表时，loadCurrentStream 自行同步。其余启动任务不等网络。
     const initialStream = loadCurrentStream(false);
     const initialSeq = streamReqSeq;
@@ -2016,7 +2283,16 @@ export async function bootstrapApp() {
     // Wave 2 (+1200ms): slow system font scan, CLI agents, post-update What's New, silent OTA check, and fresh-user starter media
     setTimeout(() => {
       void loadSystemFonts(false);
-      void scanLocalAgents(true);
+      setCliUpdateHooks({ notify, rescan: scanLocalAgents });
+      void hydrateCliUpdatePrefs().then(() =>
+        scanLocalAgents(true).then(() => {
+          setTimeout(() => {
+            if (cliUpdateCheckEnabled() && localAgents().length > 0) {
+              void checkAgentCliUpdates(true, false);
+            }
+          }, 1500);
+        })
+      );
       void checkPostUpdateNoticeOnStartup();
       void checkQuietUpdateOnStartup();
       void import("./firstTouch")
@@ -2072,6 +2348,38 @@ export async function openSavedHub() {
     await selectChannel({ mode: "x_bookmarks", label: "X 书签" });
   } else {
     await selectChannel({ mode: "bookmarks", label: "收藏" });
+  }
+}
+
+export async function openClipsHub(
+  preferred?: { kind: "obsidian"; sourceId: string } | { kind: "link" } | { kind: "local" }
+) {
+  const obsList = obsidianSources();
+  const cols = mediaCollections();
+  const choice = preferred ?? lastClipsTab();
+  if (choice) {
+    if (choice.kind === "obsidian") {
+      const hit = obsList.find((o) => o.id === choice.sourceId);
+      if (hit) {
+        await selectChannel({ mode: "obsidian", sourceId: hit.id, label: hit.name });
+        return;
+      }
+    } else if (choice.kind === "link") {
+      await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+      return;
+    } else if (choice.kind === "local") {
+      await selectChannel({ mode: "media", collection: "local", label: "本地文件" });
+      return;
+    }
+  }
+  if (obsList.length > 0) {
+    await selectChannel({ mode: "obsidian", sourceId: obsList[0].id, label: obsList[0].name });
+  } else if (cols.linkCount > 0) {
+    await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
+  } else if (cols.localCount > 0) {
+    await selectChannel({ mode: "media", collection: "local", label: "本地文件" });
+  } else {
+    await selectChannel({ mode: "media", collection: "link", label: "链接导入" });
   }
 }
 
@@ -2134,6 +2442,12 @@ export async function selectChannel(next: ChannelSelection) {
     lastSavedTab.set(next.mode);
   } else if (next.mode === "highlights" || next.mode === "vocab" || next.mode === "stats") {
     lastKnowledgeTab.set(next.mode);
+  } else if (next.mode === "obsidian" && next.sourceId) {
+    lastClipsTab.set({ kind: "obsidian", sourceId: next.sourceId });
+  } else if (next.mode === "media" && next.collection === "link") {
+    lastClipsTab.set({ kind: "link" });
+  } else if (next.mode === "media" && next.collection === "local") {
+    lastClipsTab.set({ kind: "local" });
   }
   streamFilter.set("all");
   streamModality.set("all");
@@ -2331,8 +2645,14 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
       const generation=++mediaPage;
       moreEpisodes.set(false);
       pagingEpisodes.set(false);
+      canLoadRemoteHistory.set(false);
+      remoteHistoryExhausted.set(false);
       const res = await sipApi.listEpisodes(targetShowId, 80, 0, targetCollection);
       if(generation!==mediaPage || isStale())return;
+      if (targetShowId) {
+        canLoadRemoteHistory.set(Boolean(res.canLoadRemoteHistory));
+        remoteHistoryExhausted.set(Boolean(res.remoteHistoryExhausted));
+      }
       const allowedShowIds =
         ch.mode === "personal" && ch.groupName
           ? new Set((groupIndex().get(ch.groupName)?.shows ?? []).map((s) => s.id))
@@ -4546,6 +4866,40 @@ export async function setSidebarSortMode(mode: SidebarSortMode) {
   await updateSipTypography({ sidebarSortMode: mode });
 }
 
+export async function setSidebarSubGrouping(mode: SidebarSubGrouping) {
+  await updateSipTypography({ sidebarSubGrouping: mode });
+}
+
+export async function toggleSidebarHiddenKey(key: string) {
+  const cur = sipSettings().sidebarHiddenKeys ?? [];
+  const exists = cur.includes(key);
+  const next = exists ? cur.filter((k) => k !== key) : [...cur, key];
+  await updateSipTypography({ sidebarHiddenKeys: next });
+}
+
+export async function hideSidebarKey(key: string, label: string) {
+  const prev = sipSettings().sidebarHiddenKeys ?? [];
+  if (prev.includes(key)) return;
+  const next = [...prev, key];
+  await updateSipTypography({ sidebarHiddenKeys: next });
+  notify(`已从侧栏隐藏「${label}」（不退订），可在「编辑侧栏」中恢复`, "info", {
+    label: "撤销",
+    onPress: () => {
+      dismissToast();
+      void updateSipTypography({ sidebarHiddenKeys: prev });
+    },
+  });
+}
+
+export async function setSidebarHiddenKeysBatch(keys: string[], hide: boolean) {
+  const cur = new Set(sipSettings().sidebarHiddenKeys ?? []);
+  for (const k of keys) {
+    if (hide) cur.add(k);
+    else cur.delete(k);
+  }
+  await updateSipTypography({ sidebarHiddenKeys: Array.from(cur) });
+}
+
 export async function setSidebarExpandedFolders(folders: string[]) {
   await updateSipTypography({ sidebarExpandedFolders: Array.from(new Set(folders)) });
 }
@@ -5079,6 +5433,8 @@ export async function generateActiveDeepArticle(episodeId: string, regenerate = 
     const msg = String(e);
     if (msg.includes("已取消") || msg.includes("已重置")) {
       notify("已取消精读生成");
+    } else if (classifyAiError(e)?.kind === "relogin") {
+      notify(`生成精读失败：${msg}`, "error");
     } else if (isMissingAiKeyError(e)) {
       notify("尚未连接 AI 模型或本机 Agent，配置后即可生成精读", "info", {
         label: "去配置",
@@ -5169,6 +5525,8 @@ export async function generateActiveGuide(episodeId: string, regenerate = false)
     const msg = String(e);
     if (msg.includes("已取消") || msg.includes("已重置")) {
       notify("已取消导读生成");
+    } else if (classifyAiError(e)?.kind === "relogin") {
+      notify(`生成导读失败：${msg}`, "error");
     } else if (isMissingAiKeyError(e)) {
       notify("尚未连接 AI 模型或本机 Agent，配置后即可使用", "info", {
         label: "去配置",
@@ -5286,7 +5644,9 @@ export async function askActiveEpisode(
       activeEpisodeDetail.set({ ...cur, chat: res.chat });
     }
   } catch (e) {
-    if (isMissingAiKeyError(e)) {
+    if (classifyAiError(e)?.kind === "relogin") {
+      notify(`AI 问答失败：${String(e)}`, "error");
+    } else if (isMissingAiKeyError(e)) {
       notify("尚未连接 AI 模型或本机 Agent，配置后即可问答", "info", {
         label: "去配置",
         onPress: () => {
@@ -5388,6 +5748,18 @@ export async function updateSipTypography(patch: Partial<SipSettings>) {
     const saved = await sipApi.saveSettings({ sip: next });
     if (getSettingsWriteEpoch() <= writeEpoch + 1) {
       unifiedSettings.set(saved);
+    }
+    if (saved?.sip && typeof saved.sip === "object" && Object.keys(saved.sip).length > 5) {
+      const savedSip = saved.sip as unknown as Record<string, unknown>;
+      const missing = Object.entries(patch)
+        .filter(([k, v]) => v !== undefined && v !== null && !(k in savedSip))
+        .map(([k]) => k);
+      if (missing.length > 0) {
+        notify(
+          `当前原生内核版本滞后（缺少字段：${missing.join(", ")}），请重新完整打包并重启 Sip`,
+          "error"
+        );
+      }
     }
   } catch (e) {
     notify(`保存阅读偏好失败：${String(e)}`, "error");

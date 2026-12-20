@@ -6,12 +6,13 @@
  */
 import { SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   localAgents,
   notify,
+  settingsAiFocusProvider,
   settingsSubTab,
   sipSettings,
   switchChatModel,
@@ -132,15 +133,45 @@ export function SettingsAiPanel() {
     return [];
   });
 
+  let cloudProvidersRef: ViewRef | null = null;
+  let revealTimer: ReturnType<typeof setTimeout> | null = null;
+  function revealCloudProvidersCard() {
+    if (revealTimer) clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => {
+      revealTimer = null;
+      cloudProvidersRef?.reveal({ vertical: "center", animated: true });
+    }, 80);
+  }
+
   let hydrated = false;
   effect(() => {
     const u = unifiedSettings();
     if (hydrated || !u) return;
     hydrated = true;
+    const focusId = settingsAiFocusProvider();
     const rawDef = sub().defaultProvider;
     const defId = typeof rawDef === "string" && rawDef ? rawDef : "deepseek";
-    const initId = u.providers?.some((p) => p.id === defId) ? defId : (u.providers?.[0]?.id ?? "deepseek");
+    const matchedFocus =
+      focusId && u.providers?.some((p) => p.id === focusId) ? focusId : null;
+    const initId =
+      matchedFocus ??
+      (u.providers?.some((p) => p.id === defId) ? defId : (u.providers?.[0]?.id ?? "deepseek"));
     selectProv(initId);
+    if (focusId) {
+      settingsAiFocusProvider.set(null);
+      if (matchedFocus) revealCloudProvidersCard();
+    }
+  });
+
+  effect(() => {
+    const focusId = settingsAiFocusProvider();
+    const u = unifiedSettings();
+    if (!hydrated || !focusId || !u) return;
+    settingsAiFocusProvider.set(null);
+    if (u.providers?.some((p) => p.id === focusId)) {
+      selectProv(focusId);
+      revealCloudProvidersCard();
+    }
   });
 
   const activeTab = () => {
@@ -454,7 +485,12 @@ export function SettingsAiPanel() {
           <SettingsAiAgents />
 
           {/* Cloud & Local API Providers */}
-          <View class="rounded-2xl border border-border bg-card p-5 gap-4">
+          <View
+            ref={(r) => {
+              cloudProvidersRef = r;
+            }}
+            class="rounded-2xl border border-border bg-card p-5 gap-4"
+          >
             <View class="flex-row items-center gap-2">
               <Ico icon={Cpu} size={14} class={SIP_ACCENT.icon} />
               <Text class="text-[14px] font-semibold text-foreground">

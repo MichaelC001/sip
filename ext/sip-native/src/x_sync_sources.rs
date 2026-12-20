@@ -30,6 +30,63 @@ use tokio::net::TcpListener;
 
 pub const X_OAUTH_PORT: u16 = 41938;
 pub const X_OAUTH_REDIRECT_URI: &str = "http://127.0.0.1:41938/x-callback";
+static X_OAUTH_REFRESH_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+
+fn parse_x_oauth_error(status: u16, body: &str) -> (Option<String>, String) {
+    let trimmed = body.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        let code = v
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let desc = v
+            .get("error_description")
+            .or_else(|| v.get("detail"))
+            .or_else(|| v.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let detail = match (&code, &desc) {
+            (Some(c), Some(d)) if !d.eq_ignore_ascii_case(c) => format!("{c}: {d}"),
+            (Some(c), _) => c.clone(),
+            (None, Some(d)) => d.clone(),
+            (None, None) => format!("HTTP {status}"),
+        };
+        return (code, detail);
+    }
+    if trimmed.is_empty() {
+        return (None, format!("HTTP {status}"));
+    }
+    let snippet: String = trimmed.chars().take(160).collect();
+    (None, snippet.replace(['\r', '\n'], " "))
+}
+
+fn is_terminal_x_oauth_error(status: u16, err_code: Option<&str>, desc: &str) -> bool {
+    if !matches!(status, 400 | 401) {
+        return false;
+    }
+    if let Some(code) = err_code.map(|s| s.trim().to_ascii_lowercase()) {
+        if matches!(
+            code.as_str(),
+            "invalid_grant" | "invalid_client" | "unauthorized_client"
+        ) {
+            return true;
+        }
+        if matches!(
+            code.as_str(),
+            "invalid_request" | "invalid_scope" | "temporarily_unavailable" | "server_error"
+        ) {
+            return false;
+        }
+    }
+    let lower = desc.to_ascii_lowercase();
+    lower.contains("refresh token")
+        && (lower.contains("expired") || lower.contains("revoked") || lower.contains("invalid"))
+}
 
 #[derive(Clone, Debug, Default)]
 struct OAuthPending {
@@ -293,11 +350,15 @@ async fn exchange_x_oauth_code(
     let expires_in = body.get("expires_in").and_then(Value::as_i64).unwrap_or(7200);
     let expires_at = chrono::Utc::now().timestamp() + expires_in - 120;
 
-    state.set_local_api_key("x_oauth_access_token", access_token)?;
+    let expires_at_str = expires_at.to_string();
+    let mut updates: Vec<(&str, &str)> = vec![
+        ("x_oauth_access_token", access_token),
+        ("x_oauth_expires_at", expires_at_str.as_str()),
+    ];
     if !refresh_token.is_empty() {
-        state.set_local_api_key("x_oauth_refresh_token", refresh_token)?;
+        updates.push(("x_oauth_refresh_token", refresh_token));
     }
-    state.set_local_api_key("x_oauth_expires_at", &expires_at.to_string())?;
+    state.set_local_api_keys(&updates)?;
 
     // Fetch /2/users/me
     let me_resp = state
@@ -328,9 +389,11 @@ async fn exchange_x_oauth_code(
 }
 
 pub fn disconnect_x_oauth(state: &SipState) -> Result<()> {
-    let _ = state.set_local_api_key("x_oauth_access_token", "");
-    let _ = state.set_local_api_key("x_oauth_refresh_token", "");
-    let _ = state.set_local_api_key("x_oauth_expires_at", "");
+    let _ = state.set_local_api_keys(&[
+        ("x_oauth_access_token", ""),
+        ("x_oauth_refresh_token", ""),
+        ("x_oauth_expires_at", ""),
+    ]);
     let _ = save_x_sync_settings(state, &json!({ "apiUserId": "", "apiUsername": "" }));
     Ok(())
 }
@@ -360,34 +423,115 @@ pub(crate) async fn ensure_fresh_x_api_token(state: &SipState) -> Result<(String
     }
     let now = chrono::Utc::now().timestamp();
     let token = if exp > 0 && now >= exp && !refresh.trim().is_empty() && !settings.api_client_id.is_empty() {
-        let resp = state
-            .http()
-            .post("https://api.x.com/2/oauth2/token")
-            .form(&[
-                ("refresh_token", refresh.as_str()),
+        let _guard = X_OAUTH_REFRESH_LOCK.lock().await;
+        // Re-read latest rotated tokens from disk after acquiring the lock so concurrent
+        // tasks/processes reuse the fresh token instead of double-spending a rotating refresh token.
+        let latest_access = state
+            .reload_local_api_key("x_oauth_access_token")
+            .unwrap_or_default();
+        let latest_refresh = state
+            .reload_local_api_key("x_oauth_refresh_token")
+            .unwrap_or_default();
+        let latest_exp = state
+            .reload_local_api_key("x_oauth_expires_at")
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        let now = chrono::Utc::now().timestamp();
+        if latest_exp > 0 && now < latest_exp && !latest_access.trim().is_empty() {
+            latest_access
+        } else {
+            let active_refresh = if !latest_refresh.trim().is_empty() {
+                latest_refresh
+            } else {
+                refresh
+            };
+            let form = [
+                ("refresh_token", active_refresh.as_str()),
                 ("grant_type", "refresh_token"),
                 ("client_id", settings.api_client_id.as_str()),
-            ])
-            .send()
-            .await?;
-        if resp.status().is_success() {
-            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-            if let Some(new_access) = body.get("access_token").and_then(Value::as_str) {
-                let expires_in = body.get("expires_in").and_then(Value::as_i64).unwrap_or(7200);
-                let _ = state.set_local_api_key("x_oauth_access_token", new_access);
-                if let Some(new_ref) = body.get("refresh_token").and_then(Value::as_str) {
-                    let _ = state.set_local_api_key("x_oauth_refresh_token", new_ref);
+            ];
+            let mut resp = None;
+            let mut last_err = None;
+            for attempt in 0..2u8 {
+                if attempt > 0 {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
                 }
-                let _ = state.set_local_api_key(
-                    "x_oauth_expires_at",
-                    &(chrono::Utc::now().timestamp() + expires_in - 120).to_string(),
-                );
-                new_access.to_string()
-            } else {
-                access
+                match state
+                    .http()
+                    .post("https://api.x.com/2/oauth2/token")
+                    .timeout(Duration::from_secs(30))
+                    .form(&form)
+                    .send()
+                    .await
+                {
+                    Ok(r) => {
+                        let st = r.status();
+                        if attempt == 0 && (st.as_u16() == 429 || st.is_server_error()) {
+                            eprintln!(
+                                "x-oauth: transient HTTP {} during token refresh, retrying once",
+                                st.as_u16()
+                            );
+                            continue;
+                        }
+                        resp = Some(r);
+                        break;
+                    }
+                    Err(e) => {
+                        let retryable = e.is_connect() || e.is_timeout();
+                        last_err = Some(e);
+                        if attempt == 0 && retryable {
+                            eprintln!("x-oauth: transient transport error during token refresh, retrying once");
+                            continue;
+                        }
+                        break;
+                    }
+                }
             }
-        } else {
-            access
+            let resp = match resp {
+                Some(r) => r,
+                None => {
+                    let e = last_err.unwrap();
+                    eprintln!("x-oauth: token refresh transport failed: {e}");
+                    return Err(anyhow!("刷新 X OAuth 令牌失败：{e}"));
+                }
+            };
+            if !resp.status().is_success() {
+                let status = resp.status().as_u16();
+                let raw = resp.text().await.unwrap_or_default();
+                let (err_code, detail) = parse_x_oauth_error(status, &raw);
+                eprintln!("x-oauth: token refresh failed (HTTP {status}): {detail}");
+                if is_terminal_x_oauth_error(status, err_code.as_deref(), &detail) {
+                    return Err(anyhow!(
+                        "X OAuth 登录已过期（{detail}），请在设置中重新授权连接"
+                    ));
+                }
+                return Err(anyhow!(
+                    "刷新 X OAuth 令牌失败（HTTP {status}：{detail}），请稍后重试或检查网络代理"
+                ));
+            }
+            let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            let new_access = body
+                .get("access_token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow!("X OAuth 刷新响应缺少 access_token，请重新授权连接"))?;
+            let expires_in = body.get("expires_in").and_then(Value::as_i64).unwrap_or(7200);
+            let next_exp_str = (chrono::Utc::now().timestamp() + expires_in - 120).to_string();
+            let mut updates: Vec<(&str, &str)> = vec![
+                ("x_oauth_access_token", new_access),
+                ("x_oauth_expires_at", next_exp_str.as_str()),
+            ];
+            if let Some(new_ref) = body
+                .get("refresh_token")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                updates.push(("x_oauth_refresh_token", new_ref));
+            }
+            if let Err(err) = state.set_local_api_keys(&updates) {
+                eprintln!("x-oauth: failed to persist rotated tokens: {err}");
+            }
+            new_access.to_string()
         }
     } else {
         access
@@ -1000,5 +1144,23 @@ mod tests {
         assert_eq!(meta.images.len(), 1);
         assert_eq!(meta.quoted.as_ref().unwrap().handle, "@sama");
         assert!(meta.avatar.as_deref().unwrap().contains("_400x400"));
+    }
+
+    #[test]
+    fn classifies_x_oauth_refresh_errors() {
+        let (code, detail) = parse_x_oauth_error(
+            400,
+            r#"{"error":"invalid_grant","error_description":"Value passed for the token was invalid."}"#,
+        );
+        assert_eq!(code.as_deref(), Some("invalid_grant"));
+        assert!(is_terminal_x_oauth_error(400, code.as_deref(), &detail));
+
+        let (code, detail) = parse_x_oauth_error(401, r#"{"error":"invalid_client"}"#);
+        assert!(is_terminal_x_oauth_error(401, code.as_deref(), &detail));
+
+        assert!(!is_terminal_x_oauth_error(502, None, "Bad Gateway"));
+        assert!(!is_terminal_x_oauth_error(429, Some("too_many_requests"), "rate limited"));
+        assert!(!is_terminal_x_oauth_error(403, Some("invalid_grant"), "forbidden"));
+        assert!(!is_terminal_x_oauth_error(400, Some("invalid_request"), "bad param"));
     }
 }

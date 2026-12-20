@@ -1,0 +1,202 @@
+/**
+ * [INPUT]: sidebarVisibility.ts 纯可见性与回退路由函数，以及 SidebarOrder.tsx 隔离侧栏窗口。
+ * [OUTPUT]: 验证侧栏模块默认/自动/独立 HN 规则、回退路由与「原地编辑侧栏」勾选隐藏/空组收起/恢复默认流程。
+ * [POS]: 侧栏全量插拔与原地编辑模式的回归测试。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { expect, open, test } from "nsh/test";
+import type { MediaShow, PersonalFeed, SipSettings } from "../src/types";
+import {
+  buildHideModulePatch,
+  DEFAULT_SIDEBAR_VISIBILITY_PATCH,
+  hasVisibleStudySection,
+  hasVisibleTopNav,
+  isChannelHiddenBySidebar,
+  isSidebarKeyHidden,
+  isSidebarModuleVisible,
+  makeFolderHiddenKey,
+  resolveFallbackChannel,
+  toggleCollectionVisibility,
+} from "../src/utils/sidebarVisibility";
+
+function makeSettings(patch: Partial<SipSettings> = {}): SipSettings {
+  return {
+    rssOrigin: "https://rss.qiaomu.ai",
+    fontFamily: "LXGW WenKai",
+    fontSize: 17,
+    lineHeight: 1.85,
+    maxWidth: 740,
+    showImages: true,
+    showHighlights: true,
+    showVocab: true,
+    showSocial: true,
+    showStats: true,
+    showXBookmarks: true,
+    listDensity: "comfortable",
+    showThumbnails: true,
+    showSummary: true,
+    subtitleMode: "bilingual",
+    subtitleOrder: "zh-first",
+    mediaLayout: "side",
+    subtitleFontSize: 15,
+    videoSubtitleOverlay: true,
+    sidebarWidth: 240,
+    streamWidth: 320,
+    mediaPanelWidth: 420,
+    inspectorWidth: 330,
+    ...patch,
+  };
+}
+
+test("sidebarVisibility 纯函数正确处理 auto 空集合、showHn 继承与独立覆盖、分区自动收起及回退路由", () => {
+  const base = makeSettings();
+
+  // linkImports & localFiles default to "auto": hidden at 0, shown at >0
+  expect(isSidebarModuleVisible(base, "linkImports", { linkCount: 0 })).toBe(false);
+  expect(isSidebarModuleVisible(base, "linkImports", { linkCount: 2 })).toBe(true);
+  expect(isSidebarModuleVisible(base, "localFiles", { localCount: 0 })).toBe(false);
+  expect(isSidebarModuleVisible(base, "localFiles", { localCount: 1 })).toBe(true);
+  expect(isSidebarModuleVisible(makeSettings({ showLinkImports: "show" }), "linkImports", { linkCount: 0 })).toBe(true);
+  expect(isSidebarModuleVisible(makeSettings({ showLinkImports: "hide" }), "linkImports", { linkCount: 5 })).toBe(false);
+  expect(toggleCollectionVisibility(base, "linkImports", { linkCount: 0 })).toBe("show");
+  expect(toggleCollectionVisibility(base, "linkImports", { linkCount: 2 })).toBe("hide");
+
+  // showHn inherits showSocial when null/undefined, and overrides independently when set
+  expect(isSidebarModuleVisible(makeSettings({ showSocial: false, showHn: null }), "hn")).toBe(false);
+  expect(isSidebarModuleVisible(makeSettings({ showSocial: false, showHn: true }), "hn")).toBe(true);
+  expect(isSidebarModuleVisible(makeSettings({ showSocial: true, showHn: false }), "hn")).toBe(false);
+
+  // Top nav & Study section auto-collapse (3-drawer layout)
+  const minimal = makeSettings({
+    showDiscover: false,
+    showForYou: false,
+    showWalk: false,
+    showBookshelf: false,
+    showClips: false,
+    showSaved: false,
+    showHighlights: false,
+    showVocab: false,
+    showStats: false,
+    showAllSubs: false,
+    showQiaomuCollection: false,
+    sidebarHiddenKeys: [makeFolderHiddenKey("AI"), "show:yt-1"],
+  });
+  expect(hasVisibleTopNav(minimal)).toBe(false);
+  expect(hasVisibleStudySection(minimal)).toBe(false);
+  expect(isChannelHiddenBySidebar({ mode: "qiaomu", label: "乔木精选" }, minimal)).toBe(true);
+  expect(isChannelHiddenBySidebar({ mode: "obsidian", sourceId: "o1", label: "网页剪藏" }, minimal)).toBe(true);
+  expect(isChannelHiddenBySidebar({ mode: "media", collection: "link", label: "链接导入" }, minimal)).toBe(true);
+  expect(isSidebarKeyHidden(minimal, "folder:AI")).toBe(true);
+  expect(isSidebarKeyHidden(minimal, "show:yt-1")).toBe(true);
+  expect(isSidebarKeyHidden(minimal, "show:other")).toBe(false);
+
+  const shows: MediaShow[] = [
+    {
+      id: "show-yt",
+      kind: "youtube",
+      title: "Joe Rogan",
+      feedUrl: "https://www.youtube.com/feeds/videos.xml?playlist_id=UULFzQUP1qoWDoEbmsQxvdjxgQ",
+      updatedAt: 1,
+      unplayed: 15,
+      newCount: 15,
+    },
+  ];
+  const feeds: PersonalFeed[] = [];
+  expect(resolveFallbackChannel(minimal, { shows, feeds })).toEqual({
+    mode: "media",
+    showId: "show-yt",
+    label: "Joe Rogan",
+  });
+  expect(
+    resolveFallbackChannel(makeSettings({ showFeatured: false }), { shows, feeds })
+  ).toEqual({
+    mode: "all",
+    label: "全部订阅",
+  });
+
+  // Hide & undo patches
+  const { patch, undoPatch } = buildHideModulePatch(base, "knowledge");
+  expect(patch).toEqual({ showHighlights: false, showVocab: false, showStats: false });
+  expect(undoPatch).toEqual({ showHighlights: true, showVocab: true, showStats: true });
+  expect(DEFAULT_SIDEBAR_VISIBILITY_PATCH.showHn).toBeNull();
+});
+
+test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组、空分区收起及恢复默认", async () => {
+  using app = await open("./SidebarOrder.tsx", { platform: "macos" });
+  await app.setViewport(1180, 820);
+
+  await app.waitFor("id:sidebar-all-subs");
+  await app.waitFor("id:sidebar-more-btn");
+  await app.waitFor("id:sidebar-discover-btn");
+  await app.waitFor("id:sidebar-bookshelf-btn");
+  await app.waitFor("id:sidebar-clips-btn");
+  await app.waitFor("id:sidebar-saved-btn");
+  await app.waitFor("id:sidebar-knowledge-btn");
+  await app.waitFor("id:sidebar-folder-0");
+
+  // Duplicate top「精选栏目」entry removed (unified into 乔木精选)
+  expect(app.shows("id:sidebar-featured-btn")).toBe(false);
+
+  // Clicking「剪藏与导入」opens unified segmented hub tabs (链接导入 / 本地文件)
+  await app.press("id:sidebar-clips-btn");
+  await app.waitFor("id:clips-hub-tabs");
+  await app.waitFor("id:clips-tab-link");
+  await app.waitFor("id:clips-tab-local");
+
+  // Enter in-place edit mode via global bottom-bar「编辑侧栏」button
+  await app.waitFor("id:sidebar-edit-btn");
+  await app.press("id:sidebar-edit-btn");
+  await app.waitFor("id:sidebar-edit-done-btn");
+  await app.waitFor("id:sidebar-edit-summary");
+  await app.waitFor("id:sidebar-edit-discover");
+  await app.waitFor("id:sidebar-edit-clips");
+  await app.waitFor("id:sidebar-edit-qiaomu-collection");
+  await app.waitFor("id:sidebar-edit-folder-0");
+
+  // Single exit button in top header, no duplicate bottom「完成」
+  expect(app.count("text:完成")).toBe(1);
+
+  // While editing, subscription header actions (+ / ···) stay hidden for a calm checklist
+  expect(app.shows("id:sidebar-add-btn")).toBe(false);
+  expect(app.shows("id:sidebar-more-btn")).toBe(false);
+
+  // Uncheck top items, all 4 study entries, qiaomu collection, and first custom folder
+  await app.press("id:sidebar-edit-for-you");
+  await app.press("id:sidebar-edit-walk");
+  await app.press("id:sidebar-edit-discover");
+  await app.press("id:sidebar-edit-bookshelf");
+  await app.press("id:sidebar-edit-clips");
+  await app.press("id:sidebar-edit-saved");
+  await app.press("id:sidebar-edit-knowledge");
+  await app.press("id:sidebar-edit-qiaomu-collection");
+  await app.press("id:sidebar-edit-folder-0");
+  await app.press("id:sidebar-edit-done-btn");
+
+  await app.waitFor("id:sidebar-all-subs");
+  await app.waitFor("id:sidebar-add-btn");
+  await app.waitFor("id:sidebar-more-btn");
+  expect(app.shows("id:sidebar-for-you-btn")).toBe(false);
+  expect(app.shows("id:sidebar-walk-btn")).toBe(false);
+  expect(app.shows("id:sidebar-discover-btn")).toBe(false);
+  expect(app.shows("id:sidebar-bookshelf-btn")).toBe(false);
+  expect(app.shows("id:sidebar-clips-btn")).toBe(false);
+  expect(app.shows("id:sidebar-saved-btn")).toBe(false);
+  expect(app.shows("id:sidebar-knowledge-btn")).toBe(false);
+  expect(app.shows("id:sidebar-qiaomu-collection")).toBe(false);
+  expect(app.shows("text:书房")).toBe(false);
+  expect(app.shows("text:AI 与技术")).toBe(false);
+
+  // Re-enter edit mode via global bottom-bar button and reset to defaults (restores hidden folder too!)
+  await app.press("id:sidebar-edit-btn");
+  await app.waitFor("id:sidebar-edit-reset-btn");
+  await app.press("id:sidebar-edit-reset-btn");
+  await app.press("id:sidebar-edit-done-btn");
+
+  await app.waitFor("id:sidebar-discover-btn");
+  await app.waitFor("id:sidebar-bookshelf-btn");
+  await app.waitFor("id:sidebar-clips-btn");
+  await app.waitFor("id:sidebar-saved-btn");
+  await app.waitFor("id:sidebar-knowledge-btn");
+  await app.waitFor("id:sidebar-qiaomu-collection");
+  await app.waitFor("text:AI 与技术");
+});

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# [INPUT]: Optional repeatable --verify-symbol <symbol> flags; repository nsh.json and Rust crates.
+# [OUTPUT]: Cleans stale target/runner cache, packages .nsh/out/Sip.app, verifies SHA-256 freshness and embedded symbols, installs /Applications/Sip.app, refreshes LaunchServices, and launches Sip.
+# [POS]: Standard local macOS delivery script preventing stale Rust runner binaries from silently entering Sip.app.
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT_DIR"
+
+VERIFY_SYMBOLS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --verify-symbol)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "❌ --verify-symbol 缺少符号名参数" >&2
+        exit 1
+      fi
+      VERIFY_SYMBOLS+=("$2")
+      shift 2
+      ;;
+    -h|--help)
+      echo "用法: ./scripts/install-local.sh [--verify-symbol <symbol>]..."
+      exit 0
+      ;;
+    *)
+      echo "❌ 未知参数：$1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+echo "▶ 清理可能陈旧的本地 runner 缓存与旧产物..."
+rm -f target/runner/nsh-app-*-macos-app
+rm -f .nsh/rust-describe/.built/*macos-app*profile-runner.json
+rm -rf .nsh/out/Sip.app
+
+echo "▶ 执行 Release 打包（nsh package --target macos）..."
+nsh package --target macos
+
+PACKAGED_BIN="$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/Sip"
+if [[ ! -x "$PACKAGED_BIN" ]]; then
+  echo "❌ 缺少打包产物：$PACKAGED_BIN" >&2
+  exit 1
+fi
+
+BUILT_RUNNER=""
+shopt -s nullglob
+describe_runners=( "$ROOT_DIR"/.nsh/rust-describe/target/runner/nsh-app-*-macos-app )
+fallback_runners=( "$ROOT_DIR"/target/runner/nsh-app-*-macos-app )
+shopt -u nullglob
+if [[ ${#describe_runners[@]} -gt 0 ]]; then
+  BUILT_RUNNER="${describe_runners[0]}"
+elif [[ ${#fallback_runners[@]} -gt 0 ]]; then
+  BUILT_RUNNER="${fallback_runners[0]}"
+fi
+
+if [[ -z "$BUILT_RUNNER" || ! -f "$BUILT_RUNNER" ]]; then
+  echo "❌ 未找到刚编译出的 macOS runner 二进制，无法校验新鲜度" >&2
+  exit 1
+fi
+
+RUNNER_SHA="$(shasum -a 256 "$BUILT_RUNNER" | awk '{print $1}')"
+PACKAGED_SHA="$(shasum -a 256 "$PACKAGED_BIN" | awk '{print $1}')"
+if [[ "$RUNNER_SHA" != "$PACKAGED_SHA" ]]; then
+  echo "❌ 二进制校验失败：打包产物与最新编译的 runner SHA-256 不一致！" >&2
+  echo "   runner  : $RUNNER_SHA ($BUILT_RUNNER)" >&2
+  echo "   packaged: $PACKAGED_SHA ($PACKAGED_BIN)" >&2
+  exit 1
+fi
+echo "✓ 打包二进制 SHA-256 与最新 runner 一致：$PACKAGED_SHA"
+
+if [[ ${#VERIFY_SYMBOLS[@]} -gt 0 ]]; then
+  echo "▶ 校验新增原生符号是否已编入产物..."
+  BIN_STRINGS="$(strings "$PACKAGED_BIN")"
+  for sym in "${VERIFY_SYMBOLS[@]}"; do
+    if ! grep -Fq -- "$sym" <<<"$BIN_STRINGS"; then
+      echo "❌ 产物中未找到预期原生符号：$sym" >&2
+      exit 1
+    fi
+    echo "   ✓ 命中：$sym"
+  done
+fi
+
+echo "▶ 退出运行中的 Sip 并覆盖安装到 /Applications/Sip.app..."
+osascript -e 'quit app "Sip"' 2>/dev/null || true
+sleep 1
+rm -rf /Applications/Sip.app
+ditto "$ROOT_DIR/.nsh/out/Sip.app" /Applications/Sip.app
+
+INSTALLED_BIN="/Applications/Sip.app/Contents/MacOS/Sip"
+INSTALLED_SHA="$(shasum -a 256 "$INSTALLED_BIN" | awk '{print $1}')"
+if [[ "$INSTALLED_SHA" != "$PACKAGED_SHA" ]]; then
+  echo "❌ 安装校验失败：/Applications/Sip.app 二进制 SHA-256 与打包产物不一致！" >&2
+  exit 1
+fi
+
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Sip.app
+open /Applications/Sip.app
+echo "✓ 已安装并启动最新 /Applications/Sip.app（SHA-256: ${INSTALLED_SHA}）"

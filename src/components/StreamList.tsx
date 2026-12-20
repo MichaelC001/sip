@@ -30,18 +30,24 @@ import {
   loadOlderArticles,
   listedUnreadIds,
   markCurrentAllRead,
+  mediaCollections,
   moreArticles,
   muteSourceForRecommendation,
   notify,
+  obsidianSources,
   openArticle,
   openDiscoverPage,
   openEpisode, loadOlderEpisodes, moreEpisodes, pagingArticles, pagingEpisodes,
+  canLoadRemoteHistory, remoteHistoryExhausted, loadingRemoteHistory,
+  loadingAllHistoryShowId, loadMoreRemoteHistory, startLoadAllShowHistory,
+  cancelLoadAllShowHistory,
   openSettingsPage,
   queueArticleImpressions,
   registerStreamSearchTimerClearer,
   relocateLocalMediaViaPicker,
   renameMediaEpisodeById,
   rerankRecommendedStream,
+  rescanObsidianSource,
   revealLocalMediaById,
   searchOpen,
   searchQuery,
@@ -63,6 +69,7 @@ import {
   subscribedShows,
   subscribeSmart,
   supportsRecommendedSort,
+  toggleSidebarPin,
   retranslateTitles,
   translatedTitles,
   updateSipTypography,
@@ -127,6 +134,8 @@ import { SipButton } from "./SipButton";
 import { MediaDeleteDialog, MediaLinkImportDialog, MediaRenameDialog } from "./MediaStreamDialogs";
 import { SipEmptyState } from "./SipEmptyState";
 import { xBookmarkCount, xDeleteDialogTarget, xFolders } from "../store/xBookmarks";
+import { makeSubKey } from "../utils/sidebarOrder";
+import { showFolderDialog } from "./SettingsObsidianPanel";
 
 export function StreamList() {
   const menuOpenAnchor = popupAnchor();
@@ -854,6 +863,158 @@ export function StreamList() {
                   );
                 }}
               </Each>
+            </View>
+          </View>
+        </If>
+
+        {/* Clips & Imports Hub Tabs (本地/网页剪藏文件夹 | 链接导入 | 本地文件) */}
+        <If
+          when={(() => {
+            const ch = activeChannel();
+            return (
+              ch.mode === "obsidian" ||
+              (ch.mode === "media" && (ch.collection === "link" || ch.collection === "local"))
+            );
+          })()}
+        >
+          <View
+            testID="clips-hub-tabs"
+            class="px-3 py-1.5 border-b border-border bg-sidebar/50"
+          >
+            <View class="flex-row flex-wrap items-center gap-1">
+              <Each of={obsidianSources()}>
+                {(src, idx) => {
+                  const isActive = () => {
+                    const ch = activeChannel();
+                    return ch.mode === "obsidian" && ch.sourceId === src().id;
+                  };
+                  return (
+                    <View
+                      testID={`clips-tab-obsidian-${idx()}`}
+                      role="button"
+                      onPress={() =>
+                        void selectChannel({
+                          mode: "obsidian",
+                          sourceId: src().id,
+                          label: src().name,
+                        })
+                      }
+                      onContextMenu={(e) => {
+                        const s = src();
+                        void Menu.popup(
+                          [
+                            {
+                              label: "星标置顶到侧栏",
+                              onSelect: () =>
+                                void toggleSidebarPin(makeSubKey("obsidian", s.id), s.name),
+                            },
+                            {
+                              label: "重新扫描文件夹",
+                              onSelect: () => void rescanObsidianSource(s.id),
+                            },
+                            {
+                              label: "编辑文件夹…",
+                              onSelect: () => showFolderDialog(s),
+                            },
+                          ],
+                          e.pagePosition
+                        );
+                      }}
+                      style={{ cursor: "pointer", minHeight: 24 }}
+                      class={
+                        isActive()
+                          ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5 shadow-xs"
+                          : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
+                      }
+                    >
+                      <Text
+                        class={
+                          isActive()
+                            ? "text-[11.5px] font-medium text-foreground"
+                            : "text-[11.5px] text-muted-foreground"
+                        }
+                      >
+                        {src().name}
+                      </Text>
+                      <If when={(src().unreadCount || 0) > 0}>
+                        <Text class="text-[10px] tabular-nums text-muted-foreground/80">
+                          {String(src().unreadCount)}
+                        </Text>
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
+              {(() => {
+                const isLinkTabActive = () => {
+                  const ch = activeChannel();
+                  return ch.mode === "media" && ch.collection === "link";
+                };
+                const isLocalTabActive = () => {
+                  const ch = activeChannel();
+                  return ch.mode === "media" && ch.collection === "local";
+                };
+                return (
+                  <>
+                    <View
+                      testID="clips-tab-link"
+                      role="button"
+                      onPress={() =>
+                        void selectChannel({ mode: "media", collection: "link", label: "链接导入" })
+                      }
+                      style={{ cursor: "pointer", minHeight: 24 }}
+                      class={
+                        isLinkTabActive()
+                          ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5 shadow-xs"
+                          : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
+                      }
+                    >
+                      <Text
+                        class={
+                          isLinkTabActive()
+                            ? "text-[11.5px] font-medium text-foreground"
+                            : "text-[11.5px] text-muted-foreground"
+                        }
+                      >
+                        链接导入
+                      </Text>
+                      <If when={mediaCollections().linkCount > 0}>
+                        <Text class="text-[10px] tabular-nums text-muted-foreground/80">
+                          {String(mediaCollections().linkCount)}
+                        </Text>
+                      </If>
+                    </View>
+                    <View
+                      testID="clips-tab-local"
+                      role="button"
+                      onPress={() =>
+                        void selectChannel({ mode: "media", collection: "local", label: "本地文件" })
+                      }
+                      style={{ cursor: "pointer", minHeight: 24 }}
+                      class={
+                        isLocalTabActive()
+                          ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5 shadow-xs"
+                          : "flex-row items-center gap-1 rounded-md border border-transparent bg-muted/65 px-2 py-0.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.09] active:opacity-75"
+                      }
+                    >
+                      <Text
+                        class={
+                          isLocalTabActive()
+                            ? "text-[11.5px] font-medium text-foreground"
+                            : "text-[11.5px] text-muted-foreground"
+                        }
+                      >
+                        本地文件
+                      </Text>
+                      <If when={mediaCollections().localCount > 0}>
+                        <Text class="text-[10px] tabular-nums text-muted-foreground/80">
+                          {String(mediaCollections().localCount)}
+                        </Text>
+                      </If>
+                    </View>
+                  </>
+                );
+              })()}
             </View>
           </View>
         </If>
@@ -2052,10 +2213,92 @@ export function StreamList() {
                 visibleEpisodeIds = new Set(viewableItems.map((row) => row.key));
               }}
               estimatedItemSize={108} onLoadMore={()=>void loadOlderEpisodes()}
-              footer={<If when={moreEpisodes()}><View role="button" style={{ cursor: pagingEpisodes() ? "default" : "pointer" }} class="py-4 items-center flex-row justify-center gap-1.5 hover:opacity-85 active:opacity-75" onPress={()=>void loadOlderEpisodes()}>
-                <If when={pagingEpisodes()}><SipSpinner size={12} color={SIP_ACCENT.mark} /></If>
-                <Text class="text-[12px] text-muted-foreground">{pagingEpisodes()?"加载中…":"加载更多"}</Text>
-              </View></If>}>
+              footer={
+                <If
+                  when={moreEpisodes()}
+                  else={
+                    <If
+                      when={(() => {
+                        const ch = activeChannel();
+                        return ch.mode === "media" && Boolean(ch.showId) && canLoadRemoteHistory();
+                      })()}
+                    >
+                      {(() => {
+                        const curShowId = () => {
+                          const ch = activeChannel();
+                          return ch.mode === "media" ? ch.showId ?? "" : "";
+                        };
+                        const curShowTitle = () => activeChannel().label;
+                        const isBulkRunning = () =>
+                          Boolean(curShowId()) && loadingAllHistoryShowId() === curShowId();
+                        return (
+                          <If
+                            when={!remoteHistoryExhausted()}
+                            else={
+                              <View class="py-4 px-3 items-center">
+                                <Text class="text-[11.5px] text-muted-foreground/80">
+                                  已加载全部历史视频（共 {episodes().length} 条）
+                                </Text>
+                              </View>
+                            }
+                          >
+                            <View class="py-3.5 px-3 flex-row items-center justify-center gap-2">
+                              <View
+                                testID="stream-load-yt-history-btn"
+                                role="button"
+                                onPress={() => {
+                                  const sid = curShowId();
+                                  if (!sid || loadingRemoteHistory() || isBulkRunning()) return;
+                                  void loadMoreRemoteHistory(sid, 50);
+                                }}
+                                style={{
+                                  cursor: loadingRemoteHistory() || isBulkRunning() ? "default" : "pointer",
+                                  opacity: loadingRemoteHistory() || isBulkRunning() ? 0.65 : 1,
+                                }}
+                                class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card hover:bg-accent px-3 py-1.5 active:opacity-75"
+                              >
+                                <If when={loadingRemoteHistory()}>
+                                  <SipSpinner size={11.5} color={SIP_ACCENT.mark} />
+                                </If>
+                                <Text class="text-[12px] font-medium text-foreground">
+                                  {loadingRemoteHistory() ? "正在拉取更早视频…" : "加载更早的历史视频"}
+                                </Text>
+                              </View>
+                              <View
+                                testID="stream-load-all-yt-history-btn"
+                                role="button"
+                                onPress={() => {
+                                  const sid = curShowId();
+                                  if (!sid) return;
+                                  if (isBulkRunning()) {
+                                    void cancelLoadAllShowHistory(sid);
+                                  } else {
+                                    void startLoadAllShowHistory(sid, curShowTitle());
+                                  }
+                                }}
+                                style={{ cursor: "pointer" }}
+                                class="flex-row items-center gap-1.5 rounded-lg border border-transparent hover:bg-accent px-2.5 py-1.5 active:opacity-75"
+                              >
+                                <If when={isBulkRunning()}>
+                                  <SipSpinner size={11.5} color={SIP_ACCENT.mark} />
+                                </If>
+                                <Text class="text-[11.5px] text-muted-foreground">
+                                  {isBulkRunning() ? "正在后台拉取… 点击停止" : "拉取全部历史"}
+                                </Text>
+                              </View>
+                            </View>
+                          </If>
+                        );
+                      })()}
+                    </If>
+                  }
+                >
+                  <View role="button" style={{ cursor: pagingEpisodes() ? "default" : "pointer" }} class="py-4 items-center flex-row justify-center gap-1.5 hover:opacity-85 active:opacity-75" onPress={()=>void loadOlderEpisodes()}>
+                    <If when={pagingEpisodes()}><SipSpinner size={12} color={SIP_ACCENT.mark} /></If>
+                    <Text class="text-[12px] text-muted-foreground">{pagingEpisodes()?"加载中…":"加载更多"}</Text>
+                  </View>
+                </If>
+              }>
               {(ep) => {
                 const selected = () => selectedEpisodeId() === ep().id;
                 const eligible = () => Boolean(ep().deep || ep().hasTranscript);
@@ -2305,7 +2548,40 @@ export function StreamList() {
               }}
             </List>
           </If>
-          <If when={!filteredEpisodes().length && moreEpisodes()}>
+          <If
+            when={!filteredEpisodes().length && moreEpisodes()}
+            else={
+              <If
+                when={(() => {
+                  const ch = activeChannel();
+                  return (
+                    !filteredEpisodes().length &&
+                    ch.mode === "media" &&
+                    Boolean(ch.showId) &&
+                    canLoadRemoteHistory() &&
+                    !remoteHistoryExhausted()
+                  );
+                })()}
+              >
+                <View
+                  onPress={() => {
+                    const ch = activeChannel();
+                    if (ch.mode === "media" && ch.showId && !loadingRemoteHistory()) {
+                      void loadMoreRemoteHistory(ch.showId, 50);
+                    }
+                  }}
+                  role="button"
+                  style={{ cursor: loadingRemoteHistory() ? "default" : "pointer" }}
+                  class="py-4 items-center flex-row justify-center gap-1.5 hover:opacity-85 active:opacity-75"
+                >
+                  <If when={loadingRemoteHistory()}><SipSpinner size={12} color={SIP_ACCENT.mark} /></If>
+                  <Text class="text-[12px] text-muted-foreground">
+                    {loadingRemoteHistory() ? "正在拉取更早视频…" : "加载更早的历史视频"}
+                  </Text>
+                </View>
+              </If>
+            }
+          >
             <View
               onPress={() => void loadOlderEpisodes()}
               role="button"

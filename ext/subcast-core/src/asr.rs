@@ -1692,15 +1692,23 @@ pub struct FlatVideo {
 
 fn parse_flat_date(v: &serde_json::Value) -> Option<i64> {
     if let Some(ts) = v["timestamp"].as_i64().or_else(|| v["release_timestamp"].as_i64()) {
-        return Some(ts);
+        // Normalize Unix seconds to milliseconds to match feeds::parse_date across the DB.
+        return Some(if ts.abs() < 10_000_000_000 { ts * 1000 } else { ts });
     }
     let raw = v["upload_date"].as_str()?;
     let date = chrono::NaiveDate::parse_from_str(raw.trim(), "%Y%m%d").ok()?;
-    date.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc().timestamp())
+    date.and_hms_opt(0, 0, 0).map(|dt| dt.and_utc().timestamp_millis())
+}
+
+#[derive(Clone, Debug)]
+pub struct FlatPage {
+    pub items: Vec<FlatVideo>,
+    pub has_more: bool,
+    pub raw_count: usize,
 }
 
 /// Lists older videos from a YouTube channel or playlist via `yt-dlp --flat-playlist`.
-pub async fn youtube_channel_episodes(ytdlp: &Path, url: &str, start: usize, end: usize) -> Result<(Vec<FlatVideo>, bool)> {
+pub async fn youtube_channel_episodes(ytdlp: &Path, url: &str, start: usize, end: usize) -> Result<FlatPage> {
     warm_ytdlp(ytdlp).await;
     let mut cmd = ytdlp_command(ytdlp);
     cmd.args(["--flat-playlist", "-J", "--no-warnings", "--playlist-start"])
@@ -1717,9 +1725,14 @@ pub async fn youtube_channel_episodes(ytdlp: &Path, url: &str, start: usize, end
         anyhow!("无法获取历史节目：{reason}")
     })?;
     let entries = v["entries"].as_array().cloned().unwrap_or_default();
+    let raw_count = entries.len();
     let want = end.saturating_sub(start.max(1)) + 1;
-    let has_more = entries.len() >= want;
-    Ok((parse_flat_channel_entries(&entries), has_more))
+    let has_more = raw_count >= want;
+    Ok(FlatPage {
+        items: parse_flat_channel_entries(&entries),
+        has_more,
+        raw_count,
+    })
 }
 
 fn parse_flat_channel_entries(entries: &[serde_json::Value]) -> Vec<FlatVideo> {
@@ -1746,6 +1759,31 @@ fn parse_flat_channel_entries(entries: &[serde_json::Value]) -> Vec<FlatVideo> {
         });
     }
     out_items
+}
+
+#[cfg(test)]
+mod flat_playlist_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_flat_date_returns_milliseconds() {
+        // Unix seconds -> ms
+        let s = json!({ "timestamp": 1_700_000_000_i64 });
+        assert_eq!(parse_flat_date(&s), Some(1_700_000_000_000_i64));
+        // Already ms -> untouched
+        let ms = json!({ "release_timestamp": 1_700_000_000_123_i64 });
+        assert_eq!(parse_flat_date(&ms), Some(1_700_000_000_123_i64));
+        // YYYYMMDD -> ms UTC midnight
+        let d = json!({ "upload_date": "20240115" });
+        let expected = chrono::NaiveDate::from_ymd_opt(2024, 1, 15)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_millis();
+        assert_eq!(parse_flat_date(&d), Some(expected));
+    }
 }
 
 // ---- CrispASR (runs Qwen3-ASR) ----------------------------------------------------------------------

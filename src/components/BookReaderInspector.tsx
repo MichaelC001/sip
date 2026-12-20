@@ -22,6 +22,7 @@ import {
   saveHighlight,
   sipSettings,
   startAiStreamPoll,
+  openAiProviderSettings,
   vocabBook,
 } from "../store/appStore";
 import { openWordCard } from "./WordCard";
@@ -71,6 +72,7 @@ import {
 } from "./AiChatPrimitives";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
+import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
 import { useChatImageGen } from "../utils/useChatImageGen";
 import type { AiImageArtifactData } from "../utils/imageArtifacts";
 import type { VideoAspectRatio } from "../utils/videoArtifacts";
@@ -1008,6 +1010,20 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                     </If>
 
                     <If when={!isUser()}>
+                      <If when={classifyAiAssistantFailureTurn(turn().content)}>
+                        {(g) => (
+                          <View class="flex-row items-center gap-2 pt-1">
+                            <SipButton
+                              label={g().label}
+                              size="xs"
+                              variant="primary"
+                              onPress={() =>
+                                openAiProviderSettings(g().providerId, g().subTab)
+                              }
+                            />
+                          </View>
+                        )}
+                      </If>
                       <AiSourceStack
                         sources={() =>
                           extractAnswerSources(

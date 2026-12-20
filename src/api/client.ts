@@ -9,6 +9,9 @@ import type { VideoSource } from "../utils/videoSource";
 import { SipEngine } from "sip-native";
 import type {
   ActivityHistoryRecord,
+  AgentCatalogItem,
+  AgentCliUpdateInfo,
+  AgentCliUpdateRunResult,
   AgentModelOption,
   AgentPoolStatus,
   AmbientConnection,
@@ -38,6 +41,7 @@ import type {
   GutenbergResult,
   HighlightItem,
   HnDiscussionBundle,
+  YoutubeVideoSummary,
   HnTopicId,
   JikeFollowingResult,
   KindleConfig,
@@ -434,13 +438,37 @@ export const sipApi = {
     collection?: "link" | "local",
     platform?: string
   ) =>
-    rpc<{ episodes: MediaEpisode[]; hasMore: boolean }>("/media/episodes", {
+    rpc<{
+      episodes: MediaEpisode[];
+      hasMore: boolean;
+      canLoadRemoteHistory?: boolean;
+      remoteHistoryExhausted?: boolean;
+      totalEpisodes?: number;
+    }>("/media/episodes", {
       showId,
       limit,
       offset,
       ...(collection ? { collection } : {}),
       ...(platform ? { platform } : {}),
     }),
+
+  loadMoreShowHistory: (showId: string, count = 50) =>
+    rpc<{
+      added: number;
+      total: number;
+      hasMore: boolean;
+      exhausted: boolean;
+      engine: string;
+    }>("/media/show/load-more", { showId, count }),
+
+  loadAllShowHistory: (showId: string) =>
+    rpc<{ started: boolean; taskId: string; alreadyRunning?: boolean }>(
+      "/media/show/load-all-history",
+      { showId }
+    ),
+
+  cancelShowHistory: (showId: string) =>
+    rpc<{ cancelled: boolean }>("/media/show/cancel-history", { showId }),
 
   deleteMediaEpisode: (id: string, deleteManagedFile = false) =>
     rpc<{
@@ -1199,7 +1227,19 @@ export const sipApi = {
     saveSettingsImpl = fn;
   },
 
-  detectAgents: () => rpc<{ agents: LocalAgentInfo[] }>("/agents/detect"),
+  detectAgents: () =>
+    rpc<{ agents: LocalAgentInfo[]; catalog?: AgentCatalogItem[] }>("/agents/detect"),
+
+  checkAgentUpdates: (force = false) =>
+    rpc<{ updates: AgentCliUpdateInfo[]; checkedAt: number }>("/agents/updates/check", {
+      force: Boolean(force),
+    }),
+
+  pickAgentExecutable: (prompt?: string) =>
+    rpc<{ path: string | null }>("/agents/pick-executable", { prompt }),
+
+  runAgentUpdate: (kind: string) =>
+    rpc<AgentCliUpdateRunResult>("/agents/updates/run", { kind }),
 
   fetchAgentModels: (kind: string) =>
     rpc<{ models: AgentModelOption[]; providerId: string; savedIds: string[] }>("/agents/models", {
@@ -2116,8 +2156,19 @@ export const sipApi = {
   fetchHnDiscussion: (hnId: string, forceRefresh = false) =>
     rpc<HnDiscussionBundle>("/hn/discussion", { hnId, forceRefresh }),
 
-  generateHnDiscussion: (hnId: string, force = false) =>
-    rpc<HnDiscussionBundle>("/hn/discussion/generate", { hnId, force }),
+  generateHnDiscussion: (hnId: string, force = false, articleId?: string) =>
+    rpc<HnDiscussionBundle>("/hn/discussion/generate", { hnId, force, articleId }),
+
+  summarizeYoutubeUrl: (
+    url: string,
+    opts?: { articleId?: string; force?: boolean; cacheOnly?: boolean },
+  ) =>
+    rpc<{ summary: YoutubeVideoSummary | null }>("/rss/youtube-summary", {
+      url,
+      articleId: opts?.articleId,
+      force: opts?.force ?? false,
+      cacheOnly: opts?.cacheOnly ?? false,
+    }),
 
   translateHnComments: (hnId: string, force = false) =>
     rpc<HnDiscussionBundle>("/hn/comments/translate", { hnId, force }),

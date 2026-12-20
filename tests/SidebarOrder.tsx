@@ -52,7 +52,7 @@ let sipState: SipSettings = {
   sidebarPinnedKeys: ["rss:feed-u"],
 };
 
-const feeds: PersonalFeed[] = [
+let feeds: PersonalFeed[] = [
   {
     id: "feed-a",
     title: "阮一峰的网络日志",
@@ -125,6 +125,18 @@ sipApi.saveSettings = async (patch) => {
 sipApi.reorderFolders = async (ordered) => {
   folders = [...ordered];
   return { folders };
+};
+
+sipApi.updatePersonalFeed = async (id, title, group) => {
+  const cleanTitle = title.trim();
+  const cleanGroup = group.trim();
+  feeds = feeds.map((f) =>
+    f.id === id ? { ...f, title: cleanTitle || f.title, groupName: cleanGroup } : f
+  );
+  if (cleanGroup && !folders.includes(cleanGroup)) {
+    folders = [...folders, cleanGroup];
+  }
+  return { personalFeeds: feeds, folders };
 };
 
 sipApi.saveSubscriptionOrder = async (payload) => {

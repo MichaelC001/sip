@@ -223,7 +223,9 @@ fn default_theme_id() -> String { "frost-amber".to_string() }
 fn default_color_mode() -> String { "system".to_string() }
 fn default_social_sidebar_view() -> String { "people".to_string() }
 fn default_sidebar_sort_mode() -> String { "manual".to_string() }
+fn default_sidebar_sub_grouping() -> String { "flat".to_string() }
 fn default_stream_sort_mode() -> String { "latest".to_string() }
+fn default_auto() -> String { "auto".to_string() }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +248,20 @@ pub struct SipSettings {
     pub show_images: bool,
     // Customizable Sidebar Sections
     #[serde(default = "default_true")]
+    pub show_discover: bool,
+    #[serde(default = "default_true")]
+    pub show_for_you: bool,
+    #[serde(default = "default_true")]
+    pub show_walk: bool,
+    #[serde(default = "default_true")]
+    pub show_featured: bool,
+    #[serde(default = "default_true")]
+    pub show_bookshelf: bool,
+    #[serde(default = "default_true")]
+    pub show_clips: bool,
+    #[serde(default = "default_true")]
+    pub show_saved: bool,
+    #[serde(default = "default_true")]
     pub show_highlights: bool,
     #[serde(default = "default_true")]
     pub show_vocab: bool,
@@ -253,6 +269,16 @@ pub struct SipSettings {
     pub show_social: bool,
     #[serde(default = "default_true")]
     pub show_stats: bool,
+    #[serde(default = "default_true")]
+    pub show_all_subs: bool,
+    #[serde(default = "default_auto")]
+    pub show_link_imports: String,
+    #[serde(default = "default_auto")]
+    pub show_local_files: String,
+    #[serde(default = "default_true")]
+    pub show_qiaomu_collection: bool,
+    #[serde(default)]
+    pub show_hn: Option<bool>,
     #[serde(default = "default_social_view_mode")]
     pub social_view_mode: String,
     #[serde(default)]
@@ -353,6 +379,10 @@ pub struct SipSettings {
     #[serde(default)]
     pub sidebar_pinned_keys: Vec<String>,
     #[serde(default)]
+    pub sidebar_hidden_keys: Vec<String>,
+    #[serde(default = "default_sidebar_sub_grouping")]
+    pub sidebar_sub_grouping: String,
+    #[serde(default)]
     pub card_aspect_ratio: Option<String>,
     #[serde(default)]
     pub card_target_count: Option<u32>,
@@ -391,10 +421,22 @@ impl Default for SipSettings {
             line_height: default_line_height(),
             max_width: default_max_width(),
             show_images: true,
+            show_discover: true,
+            show_for_you: true,
+            show_walk: true,
+            show_featured: true,
+            show_bookshelf: true,
+            show_clips: true,
+            show_saved: true,
             show_highlights: true,
             show_vocab: true,
             show_social: true,
             show_stats: true,
+            show_all_subs: true,
+            show_link_imports: default_auto(),
+            show_local_files: default_auto(),
+            show_qiaomu_collection: true,
+            show_hn: None,
             social_view_mode: default_social_view_mode(),
             wechat_bridge_base_url: String::new(),
             list_density: default_list_density(),
@@ -442,6 +484,8 @@ impl Default for SipSettings {
             stream_sort_mode: default_stream_sort_mode(),
             sidebar_expanded_folders: Vec::new(),
             sidebar_pinned_keys: Vec::new(),
+            sidebar_hidden_keys: Vec::new(),
+            sidebar_sub_grouping: default_sidebar_sub_grouping(),
             card_aspect_ratio: None,
             card_target_count: None,
             card_brand_mode: None,
@@ -735,6 +779,11 @@ impl RssDb {
                 comments_status TEXT NOT NULL DEFAULT 'ready',
                 source_mode TEXT NOT NULL DEFAULT 'cloud',
                 fetched_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS youtube_summaries (
+                video_id TEXT PRIMARY KEY,
+                summary_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS rss_sync_tombstones (
                 scope TEXT NOT NULL,
@@ -3284,6 +3333,34 @@ impl RssDb {
         Ok(())
     }
 
+    pub fn get_youtube_summary(&self, video_id: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT summary_json FROM youtube_summaries WHERE video_id = ?1",
+                params![video_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn upsert_youtube_summary(
+        &self,
+        video_id: &str,
+        summary_json: &str,
+        updated_at: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO youtube_summaries(video_id, summary_json, updated_at)
+             VALUES(?1, ?2, ?3)
+             ON CONFLICT(video_id) DO UPDATE SET
+                summary_json = excluded.summary_json,
+                updated_at = excluded.updated_at",
+            params![video_id, summary_json, updated_at],
+        )?;
+        Ok(())
+    }
+
     // ── Known English Words (Difficult-Words Threshold Suppression) ─────────
     pub fn list_known_words(&self) -> Result<Vec<String>> {
         let mut stmt = self
@@ -4380,6 +4457,69 @@ fn list_article_doc_notes_as_highlights_projects_non_empty_notes() -> Result<()>
 
     let q_hit = db.list_article_doc_notes_as_highlights(None, Some("芯片"), 20)?;
     assert_eq!(q_hit.len(), 1);
+
+    let _ = std::fs::remove_file(&dir);
+    Ok(())
+}
+
+#[test]
+fn sip_settings_sidebar_visibility_roundtrip() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "sip-settings-roundtrip-{}-{}.db",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let db = RssDb::open(&dir)?;
+
+    let mut s = db.get_sip_settings();
+    s.show_discover = false;
+    s.show_for_you = false;
+    s.show_walk = false;
+    s.show_featured = false;
+    s.show_bookshelf = false;
+    s.show_clips = false;
+    s.show_saved = false;
+    s.show_highlights = false;
+    s.show_vocab = false;
+    s.show_social = false;
+    s.show_stats = false;
+    s.show_x_bookmarks = false;
+    s.show_all_subs = false;
+    s.show_link_imports = "hide".to_string();
+    s.show_local_files = "show".to_string();
+    s.show_qiaomu_collection = false;
+    s.show_hn = Some(false);
+    s.sidebar_hidden_keys = vec!["show:yt-1".to_string(), "folder:AI".to_string()];
+    s.sidebar_sub_grouping = "kind".to_string();
+
+    // JSON roundtrip (mirrors TSX <-> Rust IPC serialization)
+    let json_val = serde_json::to_value(&s)?;
+    let decoded: SipSettings = serde_json::from_value(json_val)?;
+    db.save_sip_settings(&decoded)?;
+
+    let loaded = db.get_sip_settings();
+    assert!(!loaded.show_discover);
+    assert!(!loaded.show_for_you);
+    assert!(!loaded.show_walk);
+    assert!(!loaded.show_featured);
+    assert!(!loaded.show_bookshelf);
+    assert!(!loaded.show_clips);
+    assert!(!loaded.show_saved);
+    assert!(!loaded.show_highlights);
+    assert!(!loaded.show_vocab);
+    assert!(!loaded.show_social);
+    assert!(!loaded.show_stats);
+    assert!(!loaded.show_x_bookmarks);
+    assert!(!loaded.show_all_subs);
+    assert_eq!(loaded.show_link_imports, "hide");
+    assert_eq!(loaded.show_local_files, "show");
+    assert!(!loaded.show_qiaomu_collection);
+    assert_eq!(loaded.show_hn, Some(false));
+    assert_eq!(
+        loaded.sidebar_hidden_keys,
+        vec!["show:yt-1".to_string(), "folder:AI".to_string()]
+    );
+    assert_eq!(loaded.sidebar_sub_grouping, "kind");
 
     let _ = std::fs::remove_file(&dir);
     Ok(())

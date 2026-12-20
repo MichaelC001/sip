@@ -3382,24 +3382,64 @@ fn apply_jike_api_headers(
     req
 }
 
+static JIKE_REFRESH_LOCK: Lazy<tokio::sync::Mutex<()>> =
+    Lazy::new(|| tokio::sync::Mutex::new(()));
+
 async fn refresh_jike_token(
     state: &SipState,
     refresh_token: &str,
     device_id: Option<&str>,
 ) -> Option<(String, Option<String>)> {
-    let mut req = state
-        .http()
-        .post("https://api.ruguoapp.com/app_auth_tokens.refresh")
-        .header("User-Agent", DESKTOP_UA)
-        .header("x-jike-refresh-token", refresh_token)
-        .header("platform", "web")
-        .header("Origin", "https://web.okjike.com")
-        .header("Referer", "https://web.okjike.com/")
-        .json(&json!({}));
-    if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
-        req = req.header("x-jike-device-id", did);
+    let _guard = JIKE_REFRESH_LOCK.lock().await;
+    // Re-read latest persisted Jike auth after locking: if another task/process already
+    // rotated the refresh token, reuse its fresh access token directly.
+    if let Some(raw_disk) = state.reload_local_api_key(KEY_JIKE_COOKIE) {
+        let latest = parse_jike_auth(&raw_disk);
+        if let (Some(fresh_access), Some(latest_rt)) =
+            (latest.access_token.as_deref(), latest.refresh_token.as_deref())
+        {
+            if fresh_access.len() >= 12 && latest_rt != refresh_token {
+                return Some((fresh_access.to_string(), Some(latest_rt.to_string())));
+            }
+        }
     }
-    let resp = req.send().await.ok()?;
+
+    let mut resp = None;
+    for attempt in 0..2u8 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        }
+        let mut req = state
+            .http()
+            .post("https://api.ruguoapp.com/app_auth_tokens.refresh")
+            .timeout(std::time::Duration::from_secs(20))
+            .header("User-Agent", DESKTOP_UA)
+            .header("x-jike-refresh-token", refresh_token)
+            .header("platform", "web")
+            .header("Origin", "https://web.okjike.com")
+            .header("Referer", "https://web.okjike.com/")
+            .json(&json!({}));
+        if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            req = req.header("x-jike-device-id", did);
+        }
+        match req.send().await {
+            Ok(r) => {
+                let st = r.status();
+                if attempt == 0 && (st.as_u16() == 429 || st.is_server_error()) {
+                    continue;
+                }
+                resp = Some(r);
+                break;
+            }
+            Err(e) => {
+                if attempt == 0 && (e.is_connect() || e.is_timeout()) {
+                    continue;
+                }
+                return None;
+            }
+        }
+    }
+    let resp = resp?;
     if !resp.status().is_success() {
         return None;
     }
@@ -3418,7 +3458,9 @@ async fn refresh_jike_token(
         .map(str::to_string)
         .or_else(|| Some(refresh_token.to_string()));
     let formatted = format_jike_auth(&new_access, new_refresh.as_deref(), device_id);
-    let _ = state.set_local_api_key(KEY_JIKE_COOKIE, &formatted);
+    if let Err(err) = state.set_local_api_key(KEY_JIKE_COOKIE, &formatted) {
+        eprintln!("jike: failed to persist rotated auth token: {err}");
+    }
     Some((new_access, new_refresh))
 }
 

@@ -60,8 +60,10 @@ test("书房导航与分组弹窗保留当前页面，设置共用分组顺序",
   await app.press("text:随机漫步");
   await app.press("id:sidebar-more-btn");
   await app.wait(120);
-  await app.chooseMenuItem("新建或管理分组…");
+  await app.chooseMenuItem("管理订阅与分组…");
   await app.waitFor("id:feed-groups-dialog");
+  await app.waitFor("id:group-tab-folders");
+  await app.press("id:group-tab-folders");
   for(const name of ["长文","新知"]){
     await app.type("id:group-name",name);
     await app.press("id:group-submit");

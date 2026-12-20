@@ -527,11 +527,11 @@ pub async fn load_more_episodes(ctx: &CoreCtx, show_id: &str, count: usize) -> R
     let mut last_err = None;
     for target in &targets {
         match asr::youtube_channel_episodes(&ytdlp, target, start, end).await {
-            Ok((items, has_more)) if !items.is_empty() || !has_more => {
-                fetched = Some((items, has_more));
+            Ok(page) if !page.items.is_empty() || !page.has_more => {
+                fetched = Some((page.items, page.has_more));
                 break;
             }
-            Ok(res) => { fetched = Some(res); }
+            Ok(page) => { fetched = Some((page.items, page.has_more)); }
             Err(e) => { last_err = Some(e); }
         }
     }

@@ -108,6 +108,8 @@ import { useNativeAppMenu } from "../utils/appMenu";
 import { sipApi } from "../api/client";
 import { SettingsView } from "./SettingsView";
 import { UpdateWhatsNewCard } from "./UpdateWhatsNewCard";
+import { AgentCliUpdateToast } from "./AgentCliUpdateToast";
+import { AgentCliUpdateFailedDialog } from "./AgentCliUpdateFailedDialog";
 import { SubscriptionActionDialog } from "./FeedGroups";
 import { FeedGroupDialog } from "./SettingsFeedsPanel";
 import { groupDialogOpen } from "./FeedGroups";
@@ -896,6 +898,10 @@ export function SipShell(props: PosterOptions = {}) {
 
       {/* Bottom-right non-modal post-update What's New card */}
       <UpdateWhatsNewCard walking={walking} />
+
+      {/* Bottom-right non-modal local CLI Agent updates card & failure dialog */}
+      <AgentCliUpdateToast walking={walking} />
+      <AgentCliUpdateFailedDialog />
 
       {/* Theme-Adaptive Floating Toast with Smooth Spring Entrance & Accessible Dark-Mode Contrast */}
       <SipToastLayer

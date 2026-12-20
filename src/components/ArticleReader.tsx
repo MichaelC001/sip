@@ -82,6 +82,7 @@ import {
   openArticle,
   openImageLightbox,
   openPosterForQuote,
+  openAiProviderSettings,
   openSettingsPage,
   findSubscribedChannelForPreview,
   previewSession,
@@ -196,6 +197,7 @@ import {
 } from "./AiChatPrimitives";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
+import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
 import { useChatImageGen } from "../utils/useChatImageGen";
 import { articleVideoSource } from "../utils/videoSource";
 import { useChatVideoGen } from "../utils/useChatVideoGen";
@@ -546,9 +548,11 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     ambientRefining.set(false);
     ambientEngine.set("local");
     expandedQuoteId.set(null);
-    bilingualJob = null;
+    if (bilingualJob?.id !== nextId) {
+      bilingualJob = null;
+      bilingualBusy.set(false);
+    }
     bilingualMap.set(art?.id ? (getPrefetchedBilingual(art.id) ?? {}) : {});
-    bilingualBusy.set(false);
     bilingualError.set(null);
     quotedZhMap.set({});
     expandedLinkUrl.set(null);
@@ -930,13 +934,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     // 切文时界面信号仍可指向上篇，按文章 ID 读取已完成的译文。
     const existing = force ? {} : (getPrefetchedBilingual(art.id) ?? {});
     const needQuote = qText.length >= 4 && isNonChineseText(qText);
+    const allTexts = extractTranslatableBlocks(rawHtml).translatableTexts;
+    const allTargets = new Set(allTexts);
+    if (needQuote) allTargets.add(qText);
     const pending = action === "retry" && sameBody
       ? new Set(previous.pending)
-      : new Set(extractTranslatableBlocks(rawHtml).translatableTexts.filter((t) => !existing[t]));
+      : new Set(allTexts.filter((t) => !existing[t]));
     if (needQuote && action !== "retry") {
       if (existing[qText]) quotedZhMap.update((prev) => ({ ...prev, [qText]: existing[qText] }));
       else pending.add(qText);
     }
+    const alreadyTranslatedCount = Math.max(0, allTargets.size - pending.size);
     const job = { id: art.id, html: rawHtml, quote: qText, pending };
     bilingualJob = job;
     const targetId = art.id;
@@ -966,7 +974,15 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     )
       .then((translatedCount) => {
         if (!isCurrent()) return;
-        if (translatedCount === 0) {
+        const remainingCount = Math.max(0, missing.length - translatedCount);
+        const totalTranslated = alreadyTranslatedCount + translatedCount;
+        if (remainingCount === 0) {
+          auxiliaryModelHealth.reportSuccess("bilingualArticle");
+          bilingualError.set(null);
+          if (force) {
+            notify("已更新全文双语对照");
+          }
+        } else if (totalTranslated === 0) {
           const msg = "未能获取双语译文，请检查网络代理或 AI 模型配置";
           auxiliaryModelHealth.reportFailure("bilingualArticle", msg);
           bilingualError.set(msg);
@@ -976,13 +992,11 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               onPress: () => openSettingsPage("ai"),
             });
           }
-        } else if (translatedCount < missing.length) {
-          bilingualError.set(`有 ${missing.length - translatedCount} 段未获得译文，请重试`);
         } else {
-          auxiliaryModelHealth.reportSuccess("bilingualArticle");
-          bilingualError.set(null);
-          if (force) {
-            notify("已更新全文双语对照");
+          const msg = `有 ${remainingCount} 段未获得译文，请重试`;
+          bilingualError.set(msg);
+          if (force && translatedCount === 0) {
+            notify(msg, "error");
           }
         }
       })
@@ -3374,6 +3388,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                     articleContextMenu={articleContextMenu}
                     onSelectionChange={handleSelectionChange}
                     onContextMenuSelect={handleTextContextMenu}
+                    onOpenInMedia={openInMediaBridge}
+                    mediaBridgeBusy={mediaBridgeBusy}
                     onImagePress={({ image }) =>
                       openDocumentImageLightbox(
                         preparedArticleDoc()?.images ?? [],
@@ -3839,23 +3855,19 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                                   }}
                                   class="text-foreground"
                                 />
-                                <If
-                                  when={
-                                    turn().content.includes("尚未就绪") ||
-                                    (turn().content.includes("抱歉，请求失败") &&
-                                      /尚未就绪|API|密钥|Key|模型|Agent|401|403|quota|额度|provider/i.test(
-                                        turn().content
-                                      ))
-                                  }
-                                >
-                                  <View class="flex-row items-center gap-2 pt-1">
-                                    <SipButton
-                                      label="去配置 AI 模型"
-                                      size="xs"
-                                      variant="primary"
-                                      onPress={() => openSettingsPage("ai")}
-                                    />
-                                  </View>
+                                <If when={classifyAiAssistantFailureTurn(turn().content)}>
+                                  {(g) => (
+                                    <View class="flex-row items-center gap-2 pt-1">
+                                      <SipButton
+                                        label={g().label}
+                                        size="xs"
+                                        variant="primary"
+                                        onPress={() =>
+                                          openAiProviderSettings(g().providerId, g().subTab)
+                                        }
+                                      />
+                                    </View>
+                                  )}
                                 </If>
                                 <AiSourceStack
                                   sources={() => extractAnswerSources(turn().content)}

@@ -22,7 +22,8 @@ import {
   type ActivityEntry,
   type ActivityTabId,
 } from "../store/activity";
-import { notify } from "../store/appStore";
+import { notify, openAiProviderSettings } from "../store/appStore";
+import { classifyAiError } from "../utils/aiErrorAction";
 import { formatDuration, formatRelativeTime } from "../utils/format";
 import { SIP_ACCENT } from "../utils/tokens";
 import {
@@ -342,7 +343,15 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
           />
         </View>
       </If>
-      <If when={Boolean(item().onOpen || item().onReveal || item().onRetry || item().onCancel)}>
+      <If
+        when={Boolean(
+          item().onOpen ||
+            item().onReveal ||
+            item().onRetry ||
+            item().onCancel ||
+            (isError() && classifyAiError(item().message))
+        )}
+      >
         <View class="flex-row items-center justify-end gap-1.5 pt-1">
           <If when={Boolean(item().onCancel && isRunning())}>
             <SipButton
@@ -352,6 +361,21 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
               size="xs"
               onPress={() => item().onCancel?.()}
             />
+          </If>
+          <If when={isError() ? classifyAiError(item().message) : null}>
+            {(g) => (
+              <SipButton
+                label={g().label}
+                icon={ExternalLink}
+                variant="accent"
+                size="xs"
+                onPress={() => {
+                  const guidance = g();
+                  closeActivityCenter();
+                  openAiProviderSettings(guidance.providerId, guidance.subTab);
+                }}
+              />
+            )}
           </If>
           <If when={Boolean(item().onRetry && isError())}>
             <SipButton

@@ -5,7 +5,12 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
-import { extractTranslatableBlocks, translateArticleBatches } from "../src/utils/bilingual";
+import {
+  extractTranslatableBlocks,
+  isNonChineseText,
+  isPredominantlyForeignArticle,
+  translateArticleBatches,
+} from "../src/utils/bilingual";
 
 function paragraphs(count: number) {
   return Array.from({ length: count }, (_, i) => `An English paragraph number ${i + 1}.`);
@@ -95,4 +100,49 @@ test("关闭双语时，迟到的首批译文不能触发下一批", async () =>
   await app.wait(30);
   expect(app.shows("id:bilingual-article-body")).toBe(false);
   expect(app.shows("text:请求 long/48,long/48,long/1,delayed/48 完毕")).toBe(true);
+});
+
+test("skips schemeless URLs and bare domains while keeping mixed prose translatable", () => {
+  const bareUrls = [
+    "alphaxiv.org/pdf/2612.birch-and-swinnerton-…",
+    "github.com/openai/codex",
+    "blog.qiaomu.ai",
+    "www.example.com/docs",
+  ];
+  for (const url of bareUrls) {
+    expect(isNonChineseText(url)).toBe(false);
+    expect(extractTranslatableBlocks(`<p>${url}</p>`).translatableTexts).toEqual([]);
+  }
+  expect(
+    extractTranslatableBlocks(
+      `<p><a href="https://alphaxiv.org/pdf/2612">alphaxiv.org/pdf/2612.birch-and-swinnerton-…</a></p>`,
+    ).translatableTexts,
+  ).toEqual([]);
+
+  const mixed = "Read the paper at alphaxiv.org/pdf/2612.birch-and-swinnerton-… today.";
+  expect(isNonChineseText(mixed)).toBe(true);
+  expect(extractTranslatableBlocks(`<p>${mixed}</p>`).translatableTexts).toEqual([mixed]);
+
+  const tweetHtml =
+    `<p>The rank conjecture of Birch and Swinnerton-Dyer for elliptic curves over Q:</p>` +
+    `<p><a href="https://alphaxiv.org/pdf/2612">alphaxiv.org/pdf/2612.birch-and-swinnerton-…</a></p>`;
+  expect(extractTranslatableBlocks(tweetHtml).translatableTexts).toEqual([
+    "The rank conjecture of Birch and Swinnerton-Dyer for elliptic curves over Q:",
+  ]);
+
+  const chineseWithBareUrl = "这篇论文很有意思 alphaxiv.org/pdf/2612.birch-and-swinnerton-…";
+  expect(isNonChineseText(chineseWithBareUrl)).toBe(false);
+  expect(isPredominantlyForeignArticle(`<p>${chineseWithBareUrl}</p>`)).toBe(false);
+});
+
+test("已有部分译文时，剩余段落失败不误报全篇未能获取译文", async () => {
+  using app = await open("./Bilingual.tsx", { locale: "zh-CN" });
+  await app.waitFor("id:bilingual-error-retry-btn");
+  await app.press("id:partial");
+  await app.waitFor("text:有 1 段未获得译文，请重试");
+  expect(app.shows("text:未能获取双语译文，请检查网络代理或 AI 模型配置")).toBe(false);
+  await app.press("id:bilingual-error-retry-btn");
+  await app.waitFor("text:有 1 段未获得译文，请重试");
+  expect(app.shows("text:未能获取双语译文，请检查网络代理或 AI 模型配置")).toBe(false);
+  await app.waitFor("text:请求 long/48,long/48,long/1,partial/1,partial/1 完毕");
 });

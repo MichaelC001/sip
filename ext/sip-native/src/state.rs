@@ -127,11 +127,20 @@ fn load_local_keys_file(data_dir: &std::path::Path) -> HashMap<String, String> {
 fn save_local_keys_file(data_dir: &std::path::Path, map: &HashMap<String, String>) -> Result<()> {
     let path = data_dir.join("keys.local.json");
     let body = serde_json::to_string_pretty(map)?;
-    std::fs::write(&path, body)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = data_dir.join(format!("keys.local.json.tmp.{}.{}", std::process::id(), nanos));
+    std::fs::write(&tmp_path, &body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, &path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err.into());
     }
     Ok(())
 }
@@ -253,13 +262,33 @@ impl SipState {
                 let hook_state = Arc::clone(&arc);
                 subcast_core::llm::set_key_persist_hook(Arc::new(move |provider, secret| {
                     let mut guard = hook_state.local_keys.lock();
+                    // Reload and merge from disk so concurrent processes never clobber
+                    // another key (e.g. a freshly rotated ChatGPT refresh token).
+                    let disk = load_local_keys_file(&hook_state.data_dir);
+                    for (k, v) in disk {
+                        guard.insert(k, v);
+                    }
                     let trimmed = secret.trim();
                     if trimmed.is_empty() {
                         guard.remove(provider);
                     } else {
                         guard.insert(provider.to_string(), trimmed.to_string());
                     }
-                    let _ = save_local_keys_file(&hook_state.data_dir, &guard);
+                    if let Err(err) = save_local_keys_file(&hook_state.data_dir, &guard) {
+                        eprintln!("sip: failed to persist key '{provider}': {err}");
+                    }
+                }));
+                let read_state = Arc::clone(&arc);
+                subcast_core::llm::set_key_read_hook(Arc::new(move |provider| {
+                    let disk = load_local_keys_file(&read_state.data_dir);
+                    let val = disk
+                        .get(provider)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    if let Some(ref fresh) = val {
+                        read_state.local_keys.lock().insert(provider.to_string(), fresh.clone());
+                    }
+                    val
                 }));
                 subcast_core::asr::set_cookie_provider(Box::new(|| {
                     Box::pin(async {
@@ -335,24 +364,63 @@ impl SipState {
         }
     }
 
-    pub fn set_local_api_key(&self, provider: &str, key: &str) -> Result<()> {
-        let mut guard = self.local_keys.lock();
-        let trimmed = key.trim();
-        let var = env_var_name_for_provider(provider);
-        if trimmed.is_empty() {
-            guard.remove(provider);
+    pub fn reload_local_api_key(&self, provider: &str) -> Option<String> {
+        let disk = load_local_keys_file(&self.data_dir);
+        if let Some(val) = disk
+            .get(provider)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            let mut guard = self.local_keys.lock();
+            guard.insert(provider.to_string(), val.clone());
+            let var = env_var_name_for_provider(provider);
             // SAFETY: Protected by local_keys mutex; only updates SUBCAST_API_KEY_* vars.
             unsafe {
-                std::env::remove_var(&var);
+                std::env::set_var(&var, &val);
             }
-        } else {
-            guard.insert(provider.to_string(), trimmed.to_string());
-            // SAFETY: Protected by local_keys mutex; only updates SUBCAST_API_KEY_* vars.
-            unsafe {
-                std::env::set_var(&var, trimmed);
+            return Some(val);
+        }
+        if !self.data_dir.join("keys.local.json").exists() {
+            return self
+                .local_keys
+                .lock()
+                .get(provider)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        None
+    }
+
+    pub fn set_local_api_keys(&self, updates: &[(&str, &str)]) -> Result<()> {
+        let mut guard = self.local_keys.lock();
+        // Merge latest on-disk keys before writing so updates to other slots never
+        // overwrite a rotated OAuth credential written by another process.
+        let disk = load_local_keys_file(&self.data_dir);
+        for (k, v) in disk {
+            guard.insert(k, v);
+        }
+        for (provider, key) in updates {
+            let trimmed = key.trim();
+            let var = env_var_name_for_provider(provider);
+            if trimmed.is_empty() {
+                guard.remove(*provider);
+                // SAFETY: Protected by local_keys mutex; only updates SUBCAST_API_KEY_* vars.
+                unsafe {
+                    std::env::remove_var(&var);
+                }
+            } else {
+                guard.insert((*provider).to_string(), trimmed.to_string());
+                // SAFETY: Protected by local_keys mutex; only updates SUBCAST_API_KEY_* vars.
+                unsafe {
+                    std::env::set_var(&var, trimmed);
+                }
             }
         }
         save_local_keys_file(&self.data_dir, &guard)
+    }
+
+    pub fn set_local_api_key(&self, provider: &str, key: &str) -> Result<()> {
+        self.set_local_api_keys(&[(provider, key)])
     }
 
     pub fn update_task(

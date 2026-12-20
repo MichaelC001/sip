@@ -1,6 +1,6 @@
 /**
  * [INPUT]: appStore 提供分组顺序、跨模态订阅索引和修改操作。sipApi 把顺序写入书库。
- * [OUTPUT]: FeedGroups 编辑分组。SubscriptionMark 用首字占位，原生头像加载完成后覆盖。SubscriptionActionDialog 提供全类型统一重命名与新建分组并移入弹窗。导出 openSubscriptionManager 与预设状态供侧栏/命令面板直达订阅整理台。
+ * [OUTPUT]: FeedGroups 编辑分组。SubscriptionMark 用首字占位，原生头像加载完成后覆盖。SubscriptionActionDialog 提供全类型统一重命名、新建分组（轻量单输入框）与新建分组并移入弹窗。导出 openSubscriptionManager 与预设状态供侧栏/命令面板直达订阅整理台。
  * [POS]: 设置页和侧栏弹窗共用。排序不改变分组成员。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -121,21 +121,25 @@ export type SubscriptionActionTarget =
   | { kind: "show"; id: string; title: string; groupName?: string }
   | { kind: "obsidian"; id: string; title: string; groupName?: string };
 
-export const subscriptionActionState = signal<{
-  mode: "rename" | "new-folder";
-  target: SubscriptionActionTarget;
-} | null>(null);
+export const subscriptionActionState = signal<
+  | { mode: "rename"; target: SubscriptionActionTarget }
+  | { mode: "new-folder"; target: SubscriptionActionTarget }
+  | { mode: "create-folder"; nonce?: number }
+  | null
+>(null);
 
 export function SubscriptionActionDialog() {
   const inputVal = signal("");
   const busy = signal(false);
   const activeKey = signal("");
+  const error = signal("");
 
   function close() {
     if (busy()) return;
     subscriptionActionState.set(null);
     activeKey.set("");
     inputVal.set("");
+    error.set("");
   }
 
   async function applyMove(target: SubscriptionActionTarget, groupName: string) {
@@ -154,9 +158,14 @@ export function SubscriptionActionDialog() {
     const state = subscriptionActionState();
     if (!state || busy()) return;
     const raw = overrideName !== undefined ? overrideName : inputVal().trim();
-    if (state.mode === "new-folder" && !raw) return;
+    if ((state.mode === "new-folder" || state.mode === "create-folder") && !raw) return;
     if (state.mode === "rename" && overrideName === undefined && !raw) return;
+    if (state.mode === "create-folder" && feedFolders().includes(raw)) {
+      error.set("已有这个分组，请换个名称");
+      return;
+    }
     busy.set(true);
+    error.set("");
     try {
       if (state.mode === "rename") {
         const t = state.target;
@@ -167,12 +176,23 @@ export function SubscriptionActionDialog() {
         } else if (t.kind === "show") {
           await updateMediaShowMeta(t.id, { title: raw });
         }
+      } else if (state.mode === "create-folder") {
+        const ok = await createFeedFolder(raw);
+        if (!ok) {
+          error.set("创建失败，请重试");
+          return;
+        }
       } else {
         await applyMove(state.target, raw);
       }
       subscriptionActionState.set(null);
       activeKey.set("");
       inputVal.set("");
+      error.set("");
+    } catch {
+      if (state.mode === "create-folder") {
+        error.set("创建失败，请重试");
+      }
     } finally {
       busy.set(false);
     }
@@ -183,10 +203,14 @@ export function SubscriptionActionDialog() {
       {(state) => {
         const cur = state();
         if (!cur) return <View />;
-        const key = `${cur.mode}:${cur.target.kind}:${cur.target.id}`;
+        const key =
+          cur.mode === "create-folder"
+            ? `create-folder:${cur.nonce ?? 0}`
+            : `${cur.mode}:${cur.target.kind}:${cur.target.id}`;
         if (activeKey() !== key) {
           activeKey.set(key);
           inputVal.set(cur.mode === "rename" ? cur.target.title : "");
+          error.set("");
         }
         const canResetOriginal =
           cur.mode === "rename" &&
@@ -198,12 +222,18 @@ export function SubscriptionActionDialog() {
           <SipDialog
             size="sm"
             testID="subscription-action-dialog"
-            title={() => (state()?.mode === "rename" ? "重命名订阅" : "新建分组并移入")}
-            subtitle={() =>
-              state()?.mode === "rename"
-                ? "仅保存在本地，远端同步不会覆盖"
-                : `为「${state()?.target.title ?? ""}」创建并归入新分组`
-            }
+            title={() => {
+              const s = state();
+              if (s?.mode === "rename") return "重命名订阅";
+              if (s?.mode === "create-folder") return "新建分组";
+              return "新建分组并移入";
+            }}
+            subtitle={() => {
+              const s = state();
+              if (s?.mode === "rename") return "仅保存在本地，远端同步不会覆盖";
+              if (s?.mode === "create-folder") return "创建新的侧栏订阅分组";
+              return `为「${s?.target.title ?? ""}」创建并归入新分组`;
+            }}
             closeDisabled={busy}
             onClose={close}
             footerLeft={
@@ -228,7 +258,13 @@ export function SubscriptionActionDialog() {
                 />
                 <SipButton
                   testID="subscription-action-confirm"
-                  label={state().mode === "rename" ? "保存" : "创建并移入"}
+                  label={
+                    state().mode === "rename"
+                      ? "保存"
+                      : state().mode === "create-folder"
+                        ? "创建"
+                        : "创建并移入"
+                  }
                   size="sm"
                   variant="primary"
                   loading={busy}
@@ -243,10 +279,20 @@ export function SubscriptionActionDialog() {
               class={inputClass}
               value={inputVal()}
               autoFocus
-              placeholder={state().mode === "rename" ? "输入新名称" : "输入新分组名称，例如 AI 前沿"}
-              onChange={(e) => inputVal.set(e.value)}
+              placeholder={
+                state().mode === "rename"
+                  ? "输入新名称"
+                  : "输入新分组名称，例如 AI 前沿"
+              }
+              onChange={(e) => {
+                inputVal.set(e.value);
+                if (error()) error.set("");
+              }}
               onSubmit={() => void submit()}
             />
+            <If when={!!error()}>
+              <Text class="text-[11.5px] text-red-500 mt-1.5">{error()}</Text>
+            </If>
           </SipDialog>
         );
       }}

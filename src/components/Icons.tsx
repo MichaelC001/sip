@@ -9,6 +9,7 @@ import { Icon } from "nsh-icon";
 import sipLogoAsset from "../../assets/sip-logo.png";
 import {
   Activity,
+  AlertCircle,
   Archive,
   ArrowLeft,
   ArrowLeftRight,
@@ -118,6 +119,7 @@ import {
 
 export {
   Activity,
+  AlertCircle,
   Archive,
   ArrowLeft,
   ArrowLeftRight,

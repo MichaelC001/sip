@@ -168,22 +168,22 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.waitFor("text:BestBlogs 精选");
   expect(app.texts().indexOf("阮一峰的网络日志") < app.texts().indexOf("BestBlogs 精选")).toBe(true);
 
-  // 3. 通过侧栏「···」菜单切换为「未读数优先」，验证组内和分组顺位均重排
+  // 3. 通过侧栏「···」菜单子菜单切换为「未读数优先」，验证组内和分组顺位均重排
   await app.press("id:sidebar-more-btn");
   await app.wait(120);
-  await app.chooseMenuItem("未读数优先");
+  await app.chooseMenuItem("排序方式 > 未读数优先");
   await app.waitFor("text:未读");
   expect(app.texts().indexOf("BestBlogs 精选") < app.texts().indexOf("阮一峰的网络日志")).toBe(true);
 
   // 切回手动排序
   await app.press("id:sidebar-more-btn");
   await app.wait(120);
-  await app.chooseMenuItem("手动排序（支持拖拽）");
+  await app.chooseMenuItem("排序方式 > 手动排序（支持拖拽）");
   await app.wait(150);
   expect(app.texts().indexOf("阮一峰的网络日志") < app.texts().indexOf("BestBlogs 精选")).toBe(true);
 
-  // 4. 通过「···」菜单连续添加两个本地 Obsidian 目录，并直接在一级平铺列表出现
-  await app.press("id:sidebar-more-btn");
+  // 4. 通过「+」菜单连续添加两个本地 Obsidian 目录，并直接在一级平铺列表出现
+  await app.press("id:sidebar-add-btn");
   await app.wait(120);
   await app.chooseMenuItem("添加本地 / Obsidian 文件夹…");
   await app.waitFor("id:folder-suggestion-0");
@@ -192,7 +192,7 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.press("id:folder-confirm");
   await app.waitFor("text:Clip");
 
-  await app.press("id:sidebar-more-btn");
+  await app.press("id:sidebar-add-btn");
   await app.wait(120);
   await app.chooseMenuItem("添加本地 / Obsidian 文件夹…");
   await app.waitFor("id:folder-suggestion-0");
@@ -201,6 +201,15 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.press("id:folder-confirm");
   await app.waitFor("text:ReadingNotes");
   expect(app.shows("text:Clip")).toBe(true);
+
+  // 5. 通过「+」菜单轻量新建分组弹窗创建新分组
+  await app.press("id:sidebar-add-btn");
+  await app.wait(120);
+  await app.chooseMenuItem("新建分组…");
+  await app.waitFor("id:subscription-action-input");
+  await app.type("id:subscription-action-input", "深度研究");
+  await app.press("id:subscription-action-confirm");
+  await app.waitFor("text:深度研究");
 });
 
 test("书房聚合为三项，支持收藏/知识本内部分页切换，设置关闭全部子项时自动隐藏", async () => {
@@ -248,4 +257,63 @@ test("书房聚合为三项，支持收藏/知识本内部分页切换，设置�
 
   await app.press("id:toggle-show-highlights");
   await app.waitFor("id:sidebar-knowledge-btn");
+});
+
+test("频道与分组右键菜单保持极简层级，二级子菜单包含分组与更多操作", async () => {
+  using app = await open("./SidebarOrder.tsx", { platform: "macos" });
+  await app.setViewport(1180, 820);
+
+  await app.waitFor("id:sidebar-pinned-feed-u");
+  await app.waitFor("id:sidebar-folder-0");
+
+  // 1. 右键单个订阅频道：顶层严格收敛为 7 项
+  await app.rightClick("id:sidebar-pinned-feed-u");
+  await app.wait(120);
+  const chMenu = app.menu();
+  expect(chMenu).not.toBeNull();
+  const chLabels = (chMenu ?? []).map((e) => e.label);
+  const chTopLevel = [...new Set(chLabels.map((l) => l.split(" > ")[0]))];
+  expect(chTopLevel).toEqual([
+    "立即刷新",
+    "全部标为已读",
+    "取消置顶",
+    "移至分组",
+    "更多",
+    "从侧栏隐藏",
+    "取消订阅",
+  ]);
+  expect(chTopLevel).not.toContain("上移");
+  expect(chTopLevel).not.toContain("下移");
+  expect(chTopLevel).not.toContain("批量管理订阅…");
+  expect(chTopLevel).not.toContain("移至「AI 与技术」");
+
+  expect(chLabels).toContain("移至分组 > AI 与技术");
+  expect(chLabels).toContain("移至分组 > 新建分组并移入…");
+  expect(chLabels).toContain("更多 > 重命名…");
+  expect(chLabels).toContain("更多 > 在浏览器打开主页");
+  expect(chLabels).toContain("更多 > 复制源链接");
+
+  // 2. 通过二级子菜单移至分组后，展开分组可见该频道
+  await app.chooseMenuItem("移至分组 > AI 与技术");
+  await app.wait(150);
+  await app.press("id:sidebar-folder-toggle-0");
+  await app.waitFor("text:少数派");
+
+  // 3. 右键分组：顶层收敛为 5 项
+  await app.rightClick("id:sidebar-folder-0");
+  await app.wait(120);
+  const folderMenu = app.menu();
+  expect(folderMenu).not.toBeNull();
+  const folderTopLevel = [...new Set((folderMenu ?? []).map((e) => e.label.split(" > ")[0]))];
+  expect(folderTopLevel).toEqual([
+    "全部标为已读",
+    "折叠分组",
+    "重命名…",
+    "从侧栏隐藏",
+    "删除分组（保留订阅）",
+  ]);
+  expect(folderTopLevel).not.toContain("上移分组");
+  expect(folderTopLevel).not.toContain("下移分组");
+  expect(folderTopLevel).not.toContain("管理分组…");
+  await app.closeMenu();
 });

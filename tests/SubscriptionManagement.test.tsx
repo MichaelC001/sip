@@ -132,7 +132,7 @@ test("侧栏一键打开订阅整理台：平台与状态筛选、反选、批�
   // 1. 通过侧栏「···」菜单打开订阅整理台并切到动态筛选
   await app.press("id:sidebar-more-btn");
   await app.wait(120);
-  await app.chooseMenuItem("批量管理订阅…");
+  await app.chooseMenuItem("管理订阅与分组…");
   await app.waitFor("id:feed-groups-dialog");
   await app.waitFor("id:subscription-search");
   await app.waitFor("text:Dickie Bush");
@@ -255,7 +255,7 @@ test("改变搜索范围撤销旧退订确认，旧选项不会随清空搜索�
   await app.setViewport(1080, 680);
   await app.waitFor("id:sidebar-more-btn");
   await app.press("id:sidebar-more-btn");
-  await app.chooseMenuItem("批量管理订阅…");
+  await app.chooseMenuItem("管理订阅与分组…");
   await app.waitFor("id:sub-filter-social");
   await app.press("id:sub-filter-social");
   await app.press("id:sub-select-all");
@@ -276,7 +276,7 @@ test("批量移组部分失败仅保留失败项，重试时不重复已完成�
   await app.setViewport(1180, 820);
   await app.waitFor("id:sidebar-more-btn");
   await app.press("id:sidebar-more-btn");
-  await app.chooseMenuItem("批量管理订阅…");
+  await app.chooseMenuItem("管理订阅与分组…");
   await app.waitFor("id:sub-select-all");
   await app.press("id:sub-select-all");
   await app.press("id:sub-batch-move");
@@ -329,7 +329,7 @@ test("混合退订只恢复成功项，失败订阅保持勾选，音视频提�
   await app.setViewport(1180, 820);
   await app.waitFor("id:sidebar-more-btn");
   await app.press("id:sidebar-more-btn");
-  await app.chooseMenuItem("批量管理订阅…");
+  await app.chooseMenuItem("管理订阅与分组…");
   const rss = "id:sub-check-rss:rss-simon";
   const featured = "id:sub-check-qiaomu:importai";
   await app.waitFor(rss);

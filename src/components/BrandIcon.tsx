@@ -179,8 +179,16 @@ function brandFromProviderId(providerId: string): BrandId | null {
   if (!p) return null;
   if (p === "cli-claude" || p === "claude-code" || p === "claudecode") return "claudecode";
   if (p === "cli-codex" || p === "codex") return "codex";
+  if (p === "cli-antigravity" || p === "antigravity" || p === "agy") return "gemini";
   if (p === "cli-gemini" || p === "gemini-cli" || p === "geminicli") return "geminicli";
+  if (p === "cli-qwen" || p === "qwen-code") return "qwen";
+  if (p === "cli-kimi" || p === "kimi-code") return "kimi";
   if (p === "cli-opencode" || p === "opencode") return "opencode";
+  if (p === "cli-grok" || p === "grok") return "xai";
+  if (p === "cli-dsh" || p === "dsh") return "deepseek";
+  if (p === "cli-mimo" || p === "mimo-code") return "mimo";
+  if (p === "cli-omp" || p === "omp") return "pi";
+  if (p === "cli-codebuddy" || p === "codebuddy") return "hunyuan";
   if (p === "cli-pi" || p === "pi") return "pi";
   if (p === "cli-cursor" || p === "cursor") return "cursor";
   if (p === "cli-copilot" || p === "copilot") return "copilot";

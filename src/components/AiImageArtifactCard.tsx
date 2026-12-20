@@ -6,7 +6,8 @@
  */
 import { Clipboard, Image, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
-import { notify } from "../store/appStore";
+import { notify, openAiProviderSettings } from "../store/appStore";
+import { classifyAiError } from "../utils/aiErrorAction";
 import {
   getImageStylePreset,
   IMAGE_ASPECT_RATIOS,
@@ -272,32 +273,84 @@ export function ImageGenErrorCard(props: {
   message: () => string;
   onRetry: () => void;
   onDismiss: () => void;
+  onOpenSettings?: (providerId?: string, subTab?: "engines" | "scenarios") => void;
 }) {
+  const guidance = () => classifyAiError(props.message());
+  const openSettings = () => {
+    const g = guidance();
+    if (!g) return;
+    if (props.onOpenSettings) props.onOpenSettings(g.providerId, g.subTab);
+    else openAiProviderSettings(g.providerId, g.subTab);
+  };
   return (
     <View class="rounded-xl border border-red-300/60 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/35 px-3 py-2.5 gap-2 my-1">
-      <View class="flex-row items-center justify-between gap-2">
-        <Text class="flex-1 min-w-0 text-[11.5px] leading-[17px] text-red-700 dark:text-red-300">
-          {props.message()}
-        </Text>
-        <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
-          <View
-            role="button"
-            style={{ cursor: "pointer" }}
-            onPress={() => props.onRetry()}
-            class="px-2.5 py-1 rounded-md bg-primary hover:opacity-90 active:opacity-75"
-          >
-            <Text class="text-[11px] font-medium text-primary-foreground">重试</Text>
+      <If
+        when={Boolean(guidance())}
+        else={
+          <View class="flex-row items-center justify-between gap-2">
+            <Text class="flex-1 min-w-0 text-[11.5px] leading-[17px] text-red-700 dark:text-red-300">
+              {props.message()}
+            </Text>
+            <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
+              <View
+                testID="image-gen-error-retry"
+                role="button"
+                style={{ cursor: "pointer" }}
+                onPress={() => props.onRetry()}
+                class="px-2.5 py-1 rounded-md bg-primary hover:opacity-90 active:opacity-75"
+              >
+                <Text class="text-[11px] font-medium text-primary-foreground">重试</Text>
+              </View>
+              <View
+                testID="image-gen-error-dismiss"
+                role="button"
+                style={{ cursor: "pointer" }}
+                onPress={() => props.onDismiss()}
+                class="px-2 py-1 rounded-md bg-secondary/80 hover:bg-secondary active:opacity-75"
+              >
+                <Text class="text-[11px] text-foreground">关闭</Text>
+              </View>
+            </View>
           </View>
-          <View
-            role="button"
-            style={{ cursor: "pointer" }}
-            onPress={() => props.onDismiss()}
-            class="px-2 py-1 rounded-md bg-secondary/80 hover:bg-secondary active:opacity-75"
-          >
-            <Text class="text-[11px] text-foreground">关闭</Text>
+        }
+      >
+        <View class="gap-2">
+          <Text class="text-[11.5px] leading-[17px] text-red-700 dark:text-red-300">
+            {props.message()}
+          </Text>
+          <View class="flex-row items-center justify-end gap-1.5">
+            <View
+              testID="image-gen-error-primary"
+              role="button"
+              style={{ cursor: "pointer" }}
+              onPress={openSettings}
+              class="px-2.5 py-1 rounded-md bg-primary hover:opacity-90 active:opacity-75"
+            >
+              <Text class="text-[11px] font-medium text-primary-foreground">
+                {guidance()?.label ?? "去配置模型"}
+              </Text>
+            </View>
+            <View
+              testID="image-gen-error-retry"
+              role="button"
+              style={{ cursor: "pointer" }}
+              onPress={() => props.onRetry()}
+              class="px-2 py-1 rounded-md bg-secondary/80 hover:bg-secondary active:opacity-75"
+            >
+              <Text class="text-[11px] text-foreground">重试</Text>
+            </View>
+            <View
+              testID="image-gen-error-dismiss"
+              role="button"
+              style={{ cursor: "pointer" }}
+              onPress={() => props.onDismiss()}
+              class="px-2 py-1 rounded-md hover:bg-secondary/70 active:opacity-75"
+            >
+              <Text class="text-[11px] text-muted-foreground">关闭</Text>
+            </View>
           </View>
         </View>
-      </View>
+      </If>
     </View>
   );
 }
