@@ -22,6 +22,19 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 `scripts/prepare.sh` 只在缺少快照时写入示例数据。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
 
+## 本机 CLI Agent
+
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 文本客户端](https://github.com/botiverse/oar-rs/tree/a853b5f83270b763f30afeb1486ecb6c381bdd70/src/runtimes/text)。首次构建需要 Cargo 能访问 GitHub。更新提交时同步检查 `subcast-core`、`sip-native` 和 `sip-cli` 的 Cargo.lock。Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与并发队列。OAR 管理子进程、协议和流式回复，不需要额外运行 OAR 服务。各厂商 CLI 仍有各自的运行环境要求。
+
+在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、取消、异常退出和预热连接复用。
+
+```sh
+cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --lib agents::
+cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
+```
+
+协议层拒绝宿主工具请求，不能限制可执行文件自身的行为。只选择可信程序。Claude Code 在一次预热进程的生命周期内保留上下文，Codex 和 ACP 每次请求分别创建临时线程和独立会话。
+
 ## 可选：重建离线资源 / Optional asset rebuild
 
 常规构建无需 Node.js。更新离线脚本时，在独立的空父目录下准备 Sip 和下列依赖。以下命令从 Sip 根目录执行，假定已完成 `nsh check`。使用 Node.js 24、npm 和本机 Chrome。Joka 的本地目录名沿用 `joka-mobile`。
