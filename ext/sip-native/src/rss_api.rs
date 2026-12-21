@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [INPUT]: 分块读取 RSS 与 Atom，限制解压后体积。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: 精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
- * [POS]: 获取订阅和预览。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
+ * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::rss_db::{default_qiaomu_subscribed, PersonalFeed, QiaomuSource, RssArticle, FEATURED_WECHAT_IDS};
@@ -621,6 +621,24 @@ pub async fn fetch_qiaomu_article_detail(state: &SipState, article_id: &str) -> 
     }
 }
 
+fn clean_feed_noise(xml: &str) -> Option<String> {
+    let mut end = xml.len();
+    for tag in ["</rss>", "</feed>", "</rdf:RDF>"] {
+        if let Some((before, tail)) = xml.rsplit_once(tag) {
+            let suffix = tail.trim_start();
+            if suffix.starts_with("<script>") || suffix.starts_with("<script ") {
+                end = before.len() + tag.len();
+                break;
+            }
+        }
+    }
+    let invalid = |c: char| c < ' ' && !matches!(c, '\n' | '\r' | '\t');
+    if end == xml.len() && !xml.contains(invalid) {
+        return None;
+    }
+    Some(xml[..end].replace(invalid, ""))
+}
+
 /// Parses RSS 2.0, Atom 1.0, or RSS 1.0/RDF XML into feed metadata and normalized articles.
 pub fn parse_feed_xml(
     feed_id: &str,
@@ -628,17 +646,25 @@ pub fn parse_feed_xml(
     fallback_title: &str,
     xml_text: &str,
 ) -> Result<(String, Option<String>, Vec<RssArticle>)> {
-    // Strip UTF-8 BOM, leading whitespace, and DOCTYPE/entity declarations for XML safety
-    let trimmed_xml = xml_text.trim_start_matches('\u{feff}').trim_start();
-    let cleaned = if trimmed_xml.contains("<!DOCTYPE") || trimmed_xml.contains("<!ENTITY") {
+    let trimmed = xml_text.trim_start_matches('\u{feff}').trim_start();
+    let xml = if trimmed.contains("<!DOCTYPE") {
         let re = Regex::new(r"(?is)<!DOCTYPE[^>]*>").unwrap();
-        re.replace_all(trimmed_xml, "").into_owned()
+        re.replace_all(trimmed, "")
     } else {
-        trimmed_xml.to_string()
+        std::borrow::Cow::Borrowed(trimmed)
     };
-
-    let doc = roxmltree::Document::parse(&cleaned)
-        .map_err(|e| anyhow!("RSS/Atom XML 解析失败：{e}"))?;
+    // 正常订阅直接借用原文。部分站点混入 NUL，或在完整订阅结束后追加网页脚本。
+    // 保留正文内的 CDATA，不解释外部实体，不补齐截断的文章。
+    let retry;
+    let (cleaned, doc) = match roxmltree::Document::parse(&xml) {
+        Ok(doc) => (xml.as_ref(), doc),
+        Err(e) => {
+            let fail = || anyhow!("RSS/Atom XML 解析失败：{e}");
+            retry = clean_feed_noise(&xml).ok_or_else(fail)?;
+            let doc = roxmltree::Document::parse(&retry).map_err(|_| fail())?;
+            (retry.as_str(), doc)
+        }
+    };
     let root = doc.root_element();
     let root_name = root.tag_name().name().to_lowercase();
 
@@ -925,8 +951,19 @@ fn discover_feed_url_from_html(base_url: &str, html: &str) -> Option<String> {
     None
 }
 
+// 长文全文源超过 5 MiB。按解压后的实际字节逐块设限，兼容未提供 Content-Length 的源。
+const FEED_BYTE_LIMIT: usize = 10 * 1024 * 1024;
+
+fn append_feed_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
+    if bytes.len().saturating_add(chunk.len()) > FEED_BYTE_LIMIT {
+        return Err(anyhow!("订阅源内容超过 10 MB 限制"));
+    }
+    bytes.extend_from_slice(chunk);
+    Ok(())
+}
+
 pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<String> {
-    let resp = state
+    let mut resp = state
         .http()
         .get(url)
         .header(
@@ -936,11 +973,12 @@ pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<Strin
         .send()
         .await?
         .error_for_status()?;
-    let bytes = resp.bytes().await?;
-    if bytes.len() > 5 * 1024 * 1024 {
-        return Err(anyhow!("订阅源内容超过 5 MB 限制"));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        append_feed_chunk(&mut bytes, &chunk)?;
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 pub async fn preview_rss_feed(
@@ -1248,6 +1286,32 @@ pub fn export_opml_from_db(state: &SipState) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_recovers_known_xml_noise_without_rewriting_article_html() -> Result<()> {
+        let feed = "<rss><channel><title>测试</title><item><title>文章</title><link>https://example.org/post</link><description><![CDATA[<p>one&nbsp;two</p>]]></description></item></channel></rss>";
+        let parse = |xml: &str| parse_feed_xml("blog", "https://example.org/feed", "", xml);
+        let expected = parse(feed)?.2.remove(0);
+        let dirty = format!("{}<script>ignored()</script>", feed.replace("文章", "文\0章"));
+        let actual = parse(&dirty)?.2.remove(0);
+        assert_eq!(actual.title, "文章");
+        assert_eq!(actual.id, expected.id);
+        assert_eq!(actual.content_html, expected.content_html);
+        assert!(parse(&feed.replace("</item>", "")).is_err());
+        assert!(parse(&format!("{feed}<rss/>")).is_err());
+        assert!(parse(&feed.replace("文章", "&external;")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn feed_counts_actual_bytes_and_refuses_to_store_an_oversize_chunk() -> Result<()> {
+        let mut body = vec![b'x'; FEED_BYTE_LIMIT - 2];
+        append_feed_chunk(&mut body, b"ok")?;
+        assert!(append_feed_chunk(&mut body, b"!").is_err());
+        assert_eq!(body.len(), FEED_BYTE_LIMIT);
+        assert!(body.ends_with(b"ok"));
+        Ok(())
+    }
 
     #[test]
     fn rss_merges_image_only_content_encoded_with_description() {
