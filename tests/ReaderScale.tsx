@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [OUTPUT]: 可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,7 @@ import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
 import { activeChannel, sipSettings } from "../src/store/appStore";
 import { cliUpdateRuns, cliUpdatesMap, cliUpdateToastSession } from "../src/store/agentUpdates";
-import type { PersonalFeed, RssArticle, UnifiedSettings } from "../src/types";
+import type { BookItem, BookAppearance, WebDavStatus, WeReadStatus, PersonalFeed, RssArticle, UnifiedSettings } from "../src/types";
 
 const titles = [
   "在城市边缘，寻找一片安静的水面",
@@ -46,6 +46,21 @@ let settings = {
 activeChannel.set({ mode: "all", label: "全部订阅" });
 sipApi.bootstrap = async () => {
   const count = Number(await Storage.getItem("audit.size")) || 1000;
+  if (await Storage.getItem("audit.books")) {
+    const shelf = Array.from({ length: 240 }, (_, i) => ({
+      id: "b" + i, title: "城市札记 " + i, author: i % 2 ? "林波" : "程石", fileName: i + ".epub",
+      format: "epub", progressFraction: i % 2 ? 0.23 : 0, status: i % 2 ? "reading" : "unread",
+      readingSeconds: 0, fileSize: 125000, highlightCount: 0, syncStatus: "local",
+    } as BookItem));
+    sipApi.listBooks = async () => ({ books: shelf, bookServer: { baseUrl: "", engineUrl: "about:blank", token: "" } });
+    sipApi.getBookDetail = async id => ({
+      book: shelf.find(b => b.id === id)!, bookUrl: "", engineUrl: "about:blank", coverUrl: "",
+      bookmarks: [], chats: [], draft: "", prompts: [], appearance: {} as BookAppearance,
+    });
+    sipApi.getWeReadStatus = async () => ({ configured: false, books: [] } as unknown as WeReadStatus);
+    sipApi.getWebDavStatus = async () => ({ configured: false, config: {} } as WebDavStatus);
+    sipApi.saveBookProgress = async () => ({ ok: true });
+  }
   const update = await Storage.getItem("audit.update");
   if (update) {
     cliUpdatesMap.set({

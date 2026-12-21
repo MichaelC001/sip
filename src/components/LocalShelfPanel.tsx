@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 本地书籍、查询词、状态和格式筛选，以及父组件的发现、导入与右键菜单。
+ * [INPUT]: shelfSession 保存首行和检索。ShelfGrid 响应按键选择。本地书籍、查询词、状态和格式筛选，以及父组件的发现、导入与右键菜单。
  * [OUTPUT]: LocalShelfPanel 渲染续读、虚拟网格或列表和本地书摘。
  * [POS]: BookshelfView 的本地分页。切到云端后由父组件保留筛选和选书状态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -22,6 +22,9 @@ import { SIP_LAYOUT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
 import { SipEmptyState } from "./SipEmptyState";
 import { ShelfCover, ShelfGrid, shelfProgress } from "./ShelfGrid";
+import { t } from "../utils/i18n";
+import { SipTooltip } from "./SipTooltip";
+import { clearPosition, createBookFilter, exposeShelfResults, shelves, shelfViewport } from "./shelfSession";
 import { ShelfNotes } from "./ShelfNotes";
 
 const formats = [
@@ -71,14 +74,16 @@ export function LocalShelfPanel(p: {
       finished: "已读",
       highlighted: "有划线",
     };
+    clearPosition(shelves.local);
     activeChannel.set({ mode: "books", filter: f, label: labels[f] ?? "电子书架" });
   }
 
+  const matching = createBookFilter(books, p.query, b => `${b.title} ${b.author} ${b.fileName ?? ""} ${b.format}`);
   const filteredBooks = computed(() => {
     const sf = activeFilter();
     const ff = p.formatFilter();
-    const q = p.query().trim().toLowerCase();
-    return books().filter((b) => {
+    if (sf === "all" && ff === "all") return matching();
+    return matching().filter((b) => {
       if (sf === "reading" && b.status !== "reading") return false;
       if (sf === "unread" && b.status !== "unread") return false;
       if (sf === "finished" && b.status !== "finished") return false;
@@ -87,15 +92,13 @@ export function LocalShelfPanel(p: {
       if (ff === "pdf" && b.format !== "pdf") return false;
       if (ff === "kindle" && !["mobi", "azw", "azw3", "fb2", "fbz", "cbz"].includes(b.format)) return false;
       if (ff === "text" && !["md", "txt", "html"].includes(b.format)) return false;
-      if (q) {
-        const hay = `${b.title} ${b.author} ${b.fileName} ${b.format}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       return true;
     });
   });
 
-  const heroBooks = computed(() => readingBooks().slice(0, 2));
+  exposeShelfResults(filteredBooks, b => void openBookReader(b.id));
+  const viewport = shelfViewport(shelves.local, filteredBooks, b => b.id, () => ({ columns: 1, height: 80 }));
+  const heroBooks = computed(() => readingBooks().slice(0, p.width() < 680 ? 1 : 2));
 
   const selected = computed(() => books().find((b) => b.id === p.selectedId()));
 
@@ -111,12 +114,13 @@ export function LocalShelfPanel(p: {
             !selected()
           }
         >
-          <View class="flex-row items-center gap-5 mx-6 pt-4 pb-4 border-b border-border">
-            <Text class="text-[12px] font-medium text-[#716D67] dark:text-[#BEB9B0]">继续阅读</Text>
+          <View class="flex-row items-center gap-4 mx-6 pt-3 pb-3 border-b border-border">
+            <Text class="text-[13px] font-semibold text-foreground">{t("bookshelf.resume")}</Text>
             <Each of={heroBooks()}>
               {(b) => (
-                <View class="flex-1 min-w-0 flex-row items-center gap-3">
+                <View class="flex-1 min-w-0 flex-row items-center gap-2 rounded-lg px-2 py-1 hover:bg-muted/60" style={{ maxWidth: 385 }}>
                   <View
+                    testID={`shelf-resume-${b().id}`} accessibilityLabel={b().title}
                     onPress={() => void openBookReader(b().id)}
                     onContextMenu={(e) => p.openBookContextMenu(b(), e.pagePosition)}
                     role="button"
@@ -128,9 +132,13 @@ export function LocalShelfPanel(p: {
                       <Text class="line-clamp-1 text-[14px] font-semibold text-[#211F1D] dark:text-[#F4F2EE]">
                         {b().title}
                       </Text>
-                      <Text class="line-clamp-1 text-[11.5px] text-[#827D76] dark:text-[#AEA89F]">
+                      <Text class="line-clamp-1 text-[12px] text-muted-foreground">
                         {shelfProgress(b())} · {b().currentChapter || formatReadingTime(b().readingSeconds)}
                       </Text>
+                      <View class="h-[3px] bg-muted rounded-full mt-0.5" style={{ maxWidth: 225 }}>
+                        <View class="h-[3px] bg-sip-dot rounded-full"
+                          style={{ width: `${Math.max(0, Math.min(100, b().progressFraction * 100))}%` }} />
+                      </View>
                     </View>
                   </View>
                   <SipButton label="书摘" size="xs" variant="ghost" onPress={() => p.selectedId.set(b().id)} />
@@ -144,17 +152,19 @@ export function LocalShelfPanel(p: {
           <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
             {(
               [
-                ["all", "全部"],
-                ["reading", "在读"],
-                ["unread", "未读"],
-                ["finished", "已读"],
-                ["highlighted", "有划线"],
+                ["all", t("stream.all")],
+                ["reading", t("bookshelf.reading")],
+                ["unread", t("bookshelf.unread")],
+                ["finished", t("bookshelf.finished")],
+                ["highlighted", t("bookshelf.highlighted")],
               ] as const
             ).map(([key, label]) => (
               <View
-                onPress={() => setStatusFilter(key)}
+                testID={`shelf-status-${key}`}
+                  accessibilityState={{ selected: activeFilter() === key }}
+                  onPress={() => setStatusFilter(key)}
                 role="button"
-                style={{ cursor: "pointer", height: 24 }}
+                style={{ cursor: "pointer", height: 28 }}
                 class={
                   activeFilter() === key
                     ? "justify-center rounded-md bg-background px-2.5 shadow-xs"
@@ -164,8 +174,8 @@ export function LocalShelfPanel(p: {
                 <Text
                   class={
                     activeFilter() === key
-                      ? "text-[11.5px] font-medium text-foreground"
-                      : "text-[11.5px] font-medium text-muted-foreground"
+                      ? "text-[12.5px] font-medium text-foreground"
+                      : "text-[12.5px] font-medium text-muted-foreground"
                   }
                 >
                   {label}
@@ -196,7 +206,7 @@ export function LocalShelfPanel(p: {
                   formats.map(([key, label]) => ({
                     label,
                     checked: p.formatFilter() === key,
-                    onSelect: () => p.formatFilter.set(key),
+                    onSelect: () => { clearPosition(shelves.local); p.formatFilter.set(key); },
                   })),
                   e.pagePosition,
                 )
@@ -209,6 +219,8 @@ export function LocalShelfPanel(p: {
             </View>
             <View
               testID="shelf-list-toggle"
+              accessibilityLabel={t(p.viewMode() === "grid" ? "bookshelf.listView" : "bookshelf.gridView")}
+              tooltip={<SipTooltip label={() => t(p.viewMode() === "grid" ? "bookshelf.listView" : "bookshelf.gridView")} />}
               onPress={() => p.viewMode.update((m) => (m === "grid" ? "list" : "grid"))}
               role="button"
               style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
@@ -260,7 +272,7 @@ export function LocalShelfPanel(p: {
               hint="换个关键词或清除格式筛选"
             >
               <SipButton
-                label="清除筛选"
+                testID="shelf-reset" label={t("bookshelf.reset")}
                 variant="secondary"
                 onPress={() => {
                   p.onClearQuery?.();
@@ -273,7 +285,7 @@ export function LocalShelfPanel(p: {
         </If>
 
         <If when={p.viewMode() === "grid" && filteredBooks().length > 0}>
-          <ShelfGrid
+          <ShelfGrid source="local"
             books={filteredBooks()}
             selected={p.selectedId()}
             onMenu={p.openBookContextMenu}
@@ -286,19 +298,24 @@ export function LocalShelfPanel(p: {
             class="flex-1"
             smoothWheel
             testID="local-list"
+            ref={viewport.attach}
+            onLayout={e => viewport.resized(e.bounds.size.height)}
+            onScroll={e => viewport.scrolled(e.offset.y)}
             each={filteredBooks()}
             keyExtractor={(b) => b.id}
             estimatedItemSize={80}
             contentStyle={{ paddingHorizontal: 24 }}
           >
-            {(b) => (
-              <View
-                class="flex-row items-center gap-2 border-b border-border py-3 hover:bg-black/[0.02] dark:hover:bg-white/[0.04]"
+            {(b, index) => (
+              <View testID={`local-row-${b().id}`} style={{ height: 80 }}
+                class={`flex-row items-center gap-2 border-b border-border px-1 ${shelves.local.cursor() === index() || (shelves.local.cursor() < 0 && p.selectedId() === b().id) ? "bg-sip-dot/10" : "hover:bg-muted/50"}`}
                 onContextMenu={(e) => p.openBookContextMenu(b(), e.pagePosition)}
               >
                 <View
                   class="flex-1 min-w-0 flex-row items-center gap-3"
-                  role="button"
+                  role="button" accessibilityLabel={b().title}
+                  testID={`local-open-${b().id}`}
+                  accessibilityState={{ selected: shelves.local.cursor() === index() }}
                   style={{ cursor: "pointer" }}
                   onPress={() => void openBookReader(b().id)}
                 >
@@ -312,13 +329,13 @@ export function LocalShelfPanel(p: {
                       {b().syncStatus === "cloud_only" ? " · 云端" : b().linkedOnly ? " · 链接引用" : ""}
                     </Text>
                   </View>
-                  <Text class="text-[11px] text-[#827D76]">{shelfProgress(b())}</Text>
+                  <Text class="text-[12px] text-muted-foreground">{shelfProgress(b())}</Text>
                 </View>
                 <SipButton
                   size="xs"
                   variant="ghost"
                   label={() => b().highlightCount + " 划线"}
-                  onPress={() => p.selectedId.set(b().id)}
+                  onPress={() => { shelves.local.cursor.set(-1); p.selectedId.set(b().id); }}
                 />
                 <View
                   role="button"

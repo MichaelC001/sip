@@ -1,0 +1,142 @@
+/**
+ * [INPUT]: 两个书架提供完整书目、筛选后的行和打开动作。NSH List 提供偏移。
+ * [OUTPUT]: 各书源分别记住搜索、书摘与首行。筛选只在首次输入后生成检索文本。
+ * [POS]: 同一窗口中的书架往返。只记录标识与位置，不持有虚拟列表或书籍详情。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { cleanup, computed, effect, signal, type ListRef } from "nsh";
+
+export type ShelfSource = "local" | "weread";
+export interface ShelfFinder { focus: () => void; cancel: () => boolean }
+export const shelfSource = signal<ShelfSource>("local");
+export const localFormat = signal<"all" | "epub" | "pdf" | "kindle" | "text">("all");
+export const localView = signal<"grid" | "list">("grid");
+export const cloudFilter = signal<"annotated" | "all" | "reading" | "finished">("annotated");
+export const cloudPopular = signal(false);
+
+function createShelf() {
+  return {
+    query: signal(""),
+    notes: signal(""),
+    cursor: signal(-1),
+    first: "",
+    offset: 0,
+  };
+}
+
+export const shelves = { local: createShelf(), weread: createShelf() };
+type Shelf = ReturnType<typeof createShelf>;
+
+export function clearPosition(shelf: Shelf) {
+  shelf.first = "";
+  shelf.offset = 0;
+  shelf.cursor.set(-1);
+}
+
+export function updateQuery(shelf: Shelf, text: string) {
+  if (text === shelf.query()) return;
+  clearPosition(shelf);
+  shelf.query.set(text);
+}
+
+// 有查询时才构造索引。翻页、切换视图和续读不扫描每一本书的标题。
+export function createBookFilter<T extends object>(
+  source: () => T[], query: () => string, describe: (book: T) => string,
+) {
+  const cache = new WeakMap<T, string>();
+  return computed(() => {
+    const q = query().trim().toLowerCase();
+    if (!q) return source();
+    const tokens = q.split(/\s+/);
+    return source().filter(book => {
+      let text = cache.get(book);
+      if (text === undefined) {
+        text = describe(book).toLowerCase();
+        cache.set(book, text);
+      }
+      for (const token of tokens) if (!text.includes(token)) return false;
+      return true;
+    });
+  });
+}
+
+interface Results {
+  length: () => number;
+  open: (index: number) => void;
+}
+export const shelfResults = signal<Results | null>(null);
+
+export function exposeShelfResults<T>(items: () => T[], open: (book: T) => void) {
+  const control: Results = {
+    length: () => items().length,
+    open: index => {
+      const item = items()[index];
+      if (item) open(item);
+    },
+  };
+  shelfResults.set(control);
+  cleanup(() => { if (shelfResults() === control) shelfResults.set(null); });
+}
+
+// 首行按书籍标识恢复。网格换列、切换列表或重排后不能沿用旧像素值。
+export function shelfViewport<T>(
+  shelf: Shelf, items: () => readonly T[], key: (item: T) => string,
+  layout: () => { columns: number; height: number },
+) {
+  let host: ListRef | null = null;
+  let frame: number | undefined;
+  let y = 0;
+  let height = 0;
+  let moving = false;
+
+  function store(position: number) {
+    y = Math.max(0, position);
+    const { columns, height: row } = layout();
+    const index = Math.floor(y / row) * columns;
+    const item = items()[index];
+    if (!item) return;
+    shelf.first = key(item);
+    shelf.offset = (y % row) / row;
+  }
+
+  function align() {
+    if (!host) return;
+    const list = items();
+    const index = shelf.cursor();
+    const { columns, height: row } = layout();
+    if (index >= 0 && list[index]) {
+      const top = Math.floor(index / columns) * row;
+      const end = top + row + 4;
+      if (top < y || end > y + height) y = top < y ? top : Math.max(0, end - height);
+    } else {
+      const first = shelf.first ? list.findIndex(book => key(book) === shelf.first) : -1;
+      y = first >= 0 ? (Math.floor(first / columns) + shelf.offset) * row : 0;
+    }
+    host.scrollTo({ y, animated: false });
+    moving = false;
+  }
+
+  function schedule() {
+    if (!host) return;
+    moving = true;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      align();
+    });
+  }
+
+  effect(() => {
+    const index = shelf.cursor();
+    const size = layout();
+    const list = items();
+    if (list.length && size.columns && (index < 0 || index < list.length)) schedule();
+  });
+  cleanup(() => { if (frame !== undefined) cancelAnimationFrame(frame); });
+
+  return {
+    attach: (ref: ListRef | null) => { host = ref; if (ref) schedule(); },
+    resized: (size: number) => { if (height !== size) { height = size; schedule(); } },
+    scrolled: (position: number) => { if (!moving && host) store(position); },
+  };
+}

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: WeReadSettings、微信读书书架快照、查询词、书架与笔记读取服务。
+ * [INPUT]: shelfSession 保留检索和书摘。WeReadSettings、微信读书书架快照、查询词、书架与笔记读取服务。
  * [OUTPUT]: WeReadShelfPanel 提供筛选、书籍详情与可拖动的书摘栏。
  * [POS]: BookshelfView 的云端分页。ShelfGrid 复用书格，ShelfNotes 读取笔记。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,6 +10,8 @@ import { setBookMode, syncShelf, syncingWeRead as syncing } from "./WeReadSettin
 import { openBookReader, weReadBooks, weReadStatus } from "../store/bookStore";
 import type { WeReadBook } from "../types";
 import { Ico, RefreshCw, Settings } from "./Icons";
+import { cloudFilter as subFilter, cloudPopular as popular, clearPosition, createBookFilter, exposeShelfResults, shelves, updateQuery } from "./shelfSession";
+import { t } from "../utils/i18n";
 import { SipButton } from "./SipButton";
 import { SipEmptyState } from "./SipEmptyState";
 import { ShelfGrid, shelfId } from "./ShelfGrid";
@@ -19,11 +21,9 @@ import { WeReadDetails, openWeRead } from "./WeReadDetails";
 export function WeReadShelfPanel(props: { query: () => string; settings: () => void }) {
   const width = signal(1100);
   const detail = signal<WeReadBook | null>(null);
-  const subFilter = signal<"annotated" | "all" | "reading" | "finished">("annotated");
 
-  const selectedId = signal("");
+  const selectedId = shelves.weread.notes;
   const selectedBook = computed(() => weReadBooks().find((b) => b.bookId === selectedId()));
-  const popular = signal(false);
   function openNotesDrawer(book: WeReadBook, tab?: "mine" | "popular") {
     if (tab) popular.set(tab === "popular");
     selectedId.set(book.bookId);
@@ -38,20 +38,19 @@ export function WeReadShelfPanel(props: { query: () => string; settings: () => v
     return subFilter();
   });
 
+  const matching = createBookFilter(weReadBooks, props.query, b => `${b.title} ${b.author} ${b.category ?? ""}`);
   const filteredBooks = computed(() => {
     const f = effectiveSubFilter();
-    const q = props.query().trim().toLowerCase();
-    return weReadBooks().filter((b) => {
+    if (f === "all") return matching();
+    return matching().filter((b) => {
       if (f === "annotated" && b.noteCount + b.reviewCount <= 0) return false;
       if (f === "reading" && (b.finishReading || b.readingProgress >= 100 || b.readingProgress <= 0)) return false;
       if (f === "finished" && !b.finishReading && b.readingProgress < 100) return false;
-      if (q) {
-        const hay = `${b.title} ${b.author} ${b.category}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
       return true;
     });
   });
+
+  exposeShelfResults(filteredBooks, book => detail.set(book));
 
   function openWeReadContextMenu(bk: WeReadBook, pos: { x: number; y: number }) {
     const items: MenuItem[] = [{ label: "书籍详情", onSelect: () => detail.set(bk) }];
@@ -104,9 +103,10 @@ export function WeReadShelfPanel(props: { query: () => string; settings: () => v
             >
               {(tab) => (
                 <View
-                  onPress={() => subFilter.set(tab().id)}
+                  testID={`shelf-cloud-${tab().id}`} accessibilityState={{ selected: effectiveSubFilter() === tab().id }}
+                  onPress={() => { clearPosition(shelves.weread); subFilter.set(tab().id); }}
                   role="button"
-                  style={{ cursor: "pointer", height: 24 }}
+                  style={{ cursor: "pointer", height: 28 }}
                   class={
                     effectiveSubFilter() === tab().id
                       ? "justify-center rounded-md bg-background px-2.5 shadow-xs"
@@ -116,8 +116,8 @@ export function WeReadShelfPanel(props: { query: () => string; settings: () => v
                   <Text
                     class={
                       effectiveSubFilter() === tab().id
-                        ? "text-[11.5px] font-medium text-foreground"
-                        : "text-[11.5px] font-medium text-muted-foreground"
+                        ? "text-[12.5px] font-medium text-foreground"
+                        : "text-[12.5px] font-medium text-muted-foreground"
                     }
                   >
                     {tab().label}
@@ -171,19 +171,19 @@ export function WeReadShelfPanel(props: { query: () => string; settings: () => v
                     onPress={() => void syncShelf()}
                   />
                 </If>
-                <If when={weReadBooks().length > 0 && effectiveSubFilter() !== "all"}>
+                <If when={weReadBooks().length > 0 && (effectiveSubFilter() !== "all" || !!props.query().trim())}>
                   <SipButton
-                    label="查看全部书架"
+                    testID="shelf-cloud-reset" label={props.query().trim() ? t("bookshelf.reset") : "查看全部书架"}
                     variant="secondary"
                     size="sm"
-                    onPress={() => subFilter.set("all")}
+                    onPress={() => { updateQuery(shelves.weread, ""); clearPosition(shelves.weread); subFilter.set("all"); }}
                   />
                 </If>
               </View>
             </SipEmptyState>
           }
         >
-          <ShelfGrid
+          <ShelfGrid source="weread"
             books={filteredBooks()}
             selected={selectedBook() ? shelfId(selectedBook()!) : ""}
             onMenu={openWeReadContextMenu}

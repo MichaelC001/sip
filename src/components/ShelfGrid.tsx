@@ -1,5 +1,5 @@
 /**
- * [INPUT]: NSH List、本地封面服务、微信读书封面和两种书籍记录。
+ * [INPUT]: shelfSession 定位首行与键盘光标。ShelfJacket 提供缺图版画。NSH List、本地封面服务、微信读书封面和两种书籍记录。
  * [OUTPUT]: ShelfGrid 按可用宽度复用书格。ShelfCover 统一封面与缺图版式。
  * [POS]: 两个书架共用的显示层。调用方负责筛选、打开书籍和书摘。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,6 +8,9 @@ import { computed, Image, List, signal, Text, View } from "nsh";
 import { bookCoverSrc, weReadStitchedLocalIds } from "../store/bookStore";
 import type { BookItem, WeReadBook } from "../types";
 import { Cloud, Ico } from "./Icons";
+import { ShelfJacket } from "./ShelfJacket";
+import { t } from "../utils/i18n";
+import { shelves, shelfViewport, type ShelfSource } from "./shelfSession";
 import { shelfLayout } from "./shelfLayout";
 
 export type ShelfBook = BookItem | WeReadBook;
@@ -20,48 +23,22 @@ export function shelfProgress(b: ShelfBook) {
   return percent > 0 ? `${percent}%` : "未读";
 }
 
-const palettes = [
-  ["#F4EDE1", "#805633"],
-  ["#E4EDE7", "#395E50"],
-  ["#E6ECF3", "#37536C"],
-  ["#F6E7E0", "#873E30"],
-  ["#ECE9E3", "#5C5045"],
-] as const;
-
 export function ShelfCover(p: { book: ShelfBook; width: number }) {
   const failed = signal("");
   const source = computed(() => {
     const b = p.book;
     return "bookId" in b ? (/^https?:/.test(b.cover) ? b.cover : null) : bookCoverSrc(b);
   });
-  const palette = computed(() => {
-    let hash = 0;
-    for (const c of shelfId(p.book)) hash = (hash * 31 + c.charCodeAt(0)) | 0;
-    return palettes[Math.abs(hash) % palettes.length];
-  });
   const height = () => Math.round(p.width * 1.4);
   return (
     <View
-      class="rounded overflow-hidden items-center justify-center relative"
-      style={{ width: p.width, height: height(), backgroundColor: palette()[0], flexShrink: 0 }}
+      class="rounded overflow-hidden items-center justify-center relative bg-muted"
+      style={{ width: p.width, height: height(), flexShrink: 0 }}
     >
       <If
         when={source() && failed() !== source()}
         else={
-          <View class="w-full h-full justify-center" style={{ paddingHorizontal: p.width > 80 ? 12 : 4 }}>
-            <View class="h-[2px] w-4 mb-2" style={{ backgroundColor: palette()[1] }} />
-            <Text
-              class="line-clamp-3 font-semibold"
-              style={{ fontSize: p.width > 80 ? 15 : 9, lineHeight: p.width > 80 ? 21 : 12, color: palette()[1] }}
-            >
-              {p.book.title}
-            </Text>
-            <If when={p.width > 80}>
-              <Text class="mt-2 text-[11px] line-clamp-1" style={{ color: palette()[1] }}>
-                {p.book.author}
-              </Text>
-            </If>
-          </View>
+          <ShelfJacket id={shelfId(p.book)} width={p.width} title={p.book.title} author={p.book.author} />
         }
       >
         <Image
@@ -87,6 +64,7 @@ export function ShelfCover(p: { book: ShelfBook; width: number }) {
 }
 
 export function ShelfGrid<T extends ShelfBook>(p: {
+  source: ShelfSource;
   onCover?: (book: T) => void;
   books: T[];
   selected?: string;
@@ -96,6 +74,8 @@ export function ShelfGrid<T extends ShelfBook>(p: {
 }) {
   const width = signal(0);
   const layout = computed(() => shelfLayout(width(), p.books.length));
+  const shelf = shelves[p.source];
+  const viewport = shelfViewport(shelf, () => p.books, shelfId, layout);
   return (
     <View
       class="flex-1 min-w-0"
@@ -108,13 +88,16 @@ export function ShelfGrid<T extends ShelfBook>(p: {
           class="flex-1"
           smoothWheel
           testID="shelf-grid"
+          ref={viewport.attach}
+          onLayout={e => viewport.resized(e.bounds.size.height)}
+          onScroll={e => viewport.scrolled(e.offset.y)}
           each={p.books}
           keyExtractor={shelfId}
           numColumns={layout().columns}
           estimatedItemSize={layout().height}
           contentStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 20 }}
         >
-          {(book) => {
+          {(book, index) => {
             const count = () => {
               const b = book();
               return "bookId" in b ? b.noteCount + b.reviewCount : b.highlightCount;
@@ -129,7 +112,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                   ? "微信读书"
                   : b.format.toUpperCase();
             };
-            const selected = () => p.selected === shelfId(book());
+            const selected = () => shelf.cursor() >= 0 ? shelf.cursor() === index() : p.selected === shelfId(book());
             return (
               <View class="items-center" style={{ height: layout().height }}>
                 <View
@@ -139,6 +122,8 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                   <View
                     testID={`shelf-open-${shelfId(book())}`}
                     role="button"
+                    accessibilityLabel={book().title}
+                    accessibilityState={{ selected: selected() }}
                     onPress={() => (p.onCover ?? p.onOpen)(book())}
                     style={{ cursor: "pointer" }}
                     class="active:opacity-80"
@@ -150,7 +135,9 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                           : "rounded-lg border-2 border-transparent p-0.5 hover:border-[#DAD6CF] dark:hover:border-[#4A4845]"
                       }
                     >
-                      <ShelfCover book={book()} width={layout().cover} />
+                      <View class="rounded shadow-sm">
+                        <ShelfCover book={book()} width={layout().cover} />
+                      </View>
                     </View>
                   </View>
                   <View
@@ -160,26 +147,28 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                     style={{ cursor: "pointer" }}
                     class="px-1 pt-1.5 gap-0.5"
                   >
-                    <Text class="line-clamp-2 text-[13px] leading-[18px] font-semibold text-[#211F1D] dark:text-[#F4F2EE]">
+                    <Text class="line-clamp-2 text-[13.5px] leading-[18px] font-semibold text-foreground">
                       {book().title}
                     </Text>
-                    <Text class="line-clamp-1 text-[11.5px] leading-[16px] text-[#77736D] dark:text-[#AAA69E]">
+                    <Text class="line-clamp-1 text-[12px] leading-[16px] text-muted-foreground">
                       {book().author || "未知作者"}
                     </Text>
                   </View>
                   <View
                     role="button"
                     testID={`shelf-notes-${shelfId(book())}`}
-                    onPress={() => p.onNotes(book())}
-                    class="flex-row items-center justify-between px-1 py-1 rounded hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                    accessibilityLabel={t("bookshelf.openNotes", { title: book().title })}
+                    accessibilityState={{ selected: p.selected === shelfId(book()) }}
+                    onPress={() => { shelf.cursor.set(-1); p.onNotes(book()); }}
+                    class="h-7 flex-row items-center justify-between gap-1 px-1 rounded hover:bg-accent"
                     style={{ cursor: "pointer" }}
                   >
-                    <Text class="text-[11px] text-[#827D75] dark:text-[#ABA79E]">{shelfProgress(book())}</Text>
+                    <Text class="text-[11.5px] text-muted-foreground line-clamp-1 shrink">{shelfProgress(book())}</Text>
                     <Text
                       class={
                         selected()
-                          ? "text-[11px] text-sip-accent"
-                          : "text-[11px] text-[#68655F] dark:text-[#B6B1A9]"
+                          ? "text-[11.5px] font-medium text-sip-accent line-clamp-1"
+                          : "text-[11.5px] text-muted-foreground line-clamp-1"
                       }
                     >
                       {count() > 0 ? `${count()} ${"bookId" in book() ? "笔记" : "划线"}` : tag() || "书摘"}

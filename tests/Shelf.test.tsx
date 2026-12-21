@@ -1,6 +1,6 @@
 /**
- * [INPUT]: Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
- * [OUTPUT]: 验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
+ * [INPUT]: ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
+ * [OUTPUT]: 验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -245,4 +245,83 @@ test("发现好书换词后只接受当前请求，空结果、断网和清空�
     await app.clear(field);
     expect(app.shows("id:book-search-retry")).toBe(false);
   }
+});
+
+test("双书架独立查找，键盘选择后可清空并切换视图", async () => {
+  using app = await open("./Shelf.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.setViewport(980, 640);
+  await app.waitFor("id:shelf-open-local0");
+  await app.press("id:bookshelf-search-btn");
+  const input = "id:shelf-search-input";
+  await app.type(input, "本地藏书 1530 epub");
+  await app.waitFor("id:shelf-open-local1530");
+  expect(app.shows("id:shelf-open-local0")).toBe(false);
+  await app.keyboard.press("down");
+  expect(app.accessibility("id:shelf-open-local1530")?.selected).toBe(true);
+  await app.press("id:bookshelf-tab-weread");
+  expect(app.value(input)).toBe("");
+  await app.type(input, "文学 918");
+  await app.waitFor("id:shelf-open-weread:wr918");
+  await app.press("id:bookshelf-tab-local");
+  expect(app.value(input)).toBe("本地藏书 1530 epub");
+  await app.press("id:shelf-list-toggle");
+  await app.waitFor("id:local-row-local1530");
+  await app.press("id:shelf-search-clear");
+  expect(app.value(input)).toBe("");
+  await app.keyboard.press("x");
+  expect(app.value(input)).toBe("x");
+  await app.waitFor("id:shelf-reset");
+  await app.press("id:shelf-reset");
+  await app.waitFor("id:local-row-local0");
+});
+
+test("网格切换为列表并返回时仍能看到原先的书", async () => {
+  using app = await open("./Shelf.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.setViewport(1150, 800);
+  await app.waitFor("id:shelf-open-local0");
+  await app.wait(140);
+  await app.scroll("id:shelf-grid", 2780);
+  await app.wait(360);
+  const anchor = Array.from({ length: 160 }, (_, i) => "local" + i).find(id => {
+    const pos = app.layout("id:shelf-open-" + id);
+    return pos && !pos.clipped && pos.y > 0;
+  });
+  expect(!!anchor && anchor !== "local0").toBe(true);
+  await app.press("id:shelf-list-toggle");
+  await app.wait(300);
+  expect(app.shows("id:local-row-" + anchor)).toBe(true);
+  await app.press("id:shelf-list-toggle");
+  await app.wait(300);
+  expect(app.shows("id:shelf-open-" + anchor)).toBe(true);
+  expect(app.shows("id:shelf-open-local0")).toBe(false);
+});
+
+test("书架查找、搜索进入阅读器、原路返回和分层退出", async () => {
+  using app = await open("./ReaderScale.tsx", {
+    platform: "macos", locale: "zh-CN", storage: { "audit.books": "1", "audit.size": "12" },
+  });
+  await app.setViewport(1100, 740);
+  await app.waitFor("id:sidebar-bookshelf-btn");
+  await app.press("id:sidebar-bookshelf-btn");
+  await app.waitFor("id:shelf-status-reading");
+  await app.press("id:shelf-status-reading");
+  await app.keyboard.press("mod+f");
+  const input = "id:shelf-search-input";
+  await app.waitFor(input);
+  await app.type(input, "林波 217");
+  await app.waitFor("id:shelf-open-b217");
+  await app.submit(input);
+  await app.waitFor("id:book-return-shelf");
+  await app.press("id:book-return-shelf");
+  await app.waitFor("id:shelf-open-b217");
+  expect(app.value(input)).toBe("林波 217");
+  expect(app.accessibility("id:shelf-status-reading")?.selected).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.value(input)).toBe("");
+  await app.keyboard.press("q");
+  expect(app.value(input)).toBe("q");
+  await app.keyboard.press("escape");
+  await app.keyboard.press("escape");
+  expect(app.shows(input)).toBe(false);
+  expect(app.accessibility("id:shelf-status-reading")?.selected).toBe(true);
 });

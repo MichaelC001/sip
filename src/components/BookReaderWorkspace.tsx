@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [INPUT]: backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
  * [OUTPUT]: 流式电子书按章和百分比显示进度。固定版式使用原始页码。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
 import { BookSelectionPopover, type BookPopoverMode } from "./BookSelectionPopover";
@@ -37,6 +38,7 @@ import {
   INSPECTOR_MIN_WIDTH,
   inspectorWidth,
   notify,
+  takeBrowseStep,
   pendingChatFocus,
   readerReturnStack,
   returnToPreviousArticle,
@@ -1182,9 +1184,12 @@ export function BookReaderWorkspace() {
             {/* Left: Back + Sidebar + Short Title */}
             <View class="flex-row items-center gap-2 min-w-0">
               <View
+                testID="book-return-shelf"
                 onPress={() => {
                   stopTtsPlayback();
-                  openBookshelf("all");
+                  const origin = backTarget()?.mode === "books" ? takeBrowseStep("back") : undefined;
+                  if (origin?.channel.mode === "books") openBookshelf(origin.channel.filter, origin);
+                  else openBookshelf("all");
                 }}
                 role="button"
                 style={{ cursor: "pointer" }}
