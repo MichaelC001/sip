@@ -28,7 +28,7 @@ utils/shadowing.ts: 跟读模式词级比对（`compareShadowWords`）、通过�
 utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`isLabEnabled`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关）。
 utils/desktopPlatform.ts: 统一 NSH 与 Node 系统名。独立于账户、书架和主题状态。
 utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
-utils/exportPdfHtml.ts: 生成无脚本 A4 HTML。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
+utils/exportPdfHtml.ts: 生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
 utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。

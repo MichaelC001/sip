@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, open, test from "nsh/test" and absorbed SubCast utilities (subtitleText, subtitlePieces, subtitleColors, shadowing, exportPdfHtml)
- * [OUTPUT]: verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML, Windows paths, rewritten article selection, and SubtitleStyleEditor UI interaction
+ * [OUTPUT]: 按所选字幕内容验证标题、缺译和句数。verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML, Windows paths, rewritten article selection, and SubtitleStyleEditor UI interaction
  * [POS]: Regression suite covering all SubCast v0.3.24–v0.3.28 + YouTube extraction upgrades absorbed into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -151,6 +151,33 @@ test("exportPdfHtml: 生成无脚本、无左竖线且含 Sip 排版样式的 A4
   expect(artHtml).not.toContain("<script>");
   expect(artHtml).not.toContain("onclick=");
   expect(artHtml).toContain("安全内容");
+});
+
+test("字幕 PDF 不错标双语，译文模式只计算实际输出的行", () => {
+  const detail = {
+    episode: { title: "对白" },
+    transcript: { segments: [
+      { start: 1, end: 2, text: "First" },
+      { start: 3, end: 4, text: "Second" },
+      { start: 5, end: 6, text: " " },
+    ] },
+    zh: ["第一句", "  ", null, "不属于当前轨道"],
+  } as unknown as EpisodeDetail;
+  const orig = buildTranscriptPdfHtml(detail,"orig");
+  expect(orig).toContain("原文字幕");
+  expect(orig).toContain("2 句");
+  expect(orig).not.toContain("第一句");
+  const both = buildTranscriptPdfHtml(detail,"both");
+  expect(both).toContain("双语字幕");
+  expect(both).toContain("1 句有对照");
+  expect(both).toContain("Second");
+  const zh = buildTranscriptPdfHtml(detail,"zh");
+  expect(zh).toContain("译文字幕");
+  expect(zh).toContain("1 句");
+  expect(zh).toContain("第一句");
+  expect(zh).not.toContain("Second");
+  expect(zh).not.toContain("不属于当前轨道");
+  expect(buildTranscriptPdfHtml({ ...detail, zh: [] },"both")).toContain("原文字幕");
 });
 
 test("A4 PDF 按所选正文导出，Windows 与 macOS 只显示文件名", () => {

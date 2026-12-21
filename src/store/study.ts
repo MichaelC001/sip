@@ -1,6 +1,6 @@
 /**
  * [INPUT]: EpisodeDetail 的字幕、翻译、时间校准和节目简介。
- * [OUTPUT]: 提供播放器时间、搜索、章节、漏译与四种文本导出。
+ * [OUTPUT]: 提供播放器时间、章节、搜索和漏译。统一字幕导出模式与可用句数。
  * [POS]: 两种字幕布局和播放器共享同一套时间规则。原始时间用于保存。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -82,11 +82,32 @@ function clock(sec:number,separator:string){
   const ms=Math.round(sec*1000),two=(i:number)=>String(Math.floor(i)).padStart(2,"0");
   return two(ms/3600000)+":"+two(ms/60000%60)+":"+two(ms/1000%60)+separator+String(ms%1000).padStart(3,"0");
 }
+// 只统计当前字幕轨上有内容的行。空译文和轨尾残留的译文不计入导出。
+export function subtitleCoverage(detail: EpisodeDetail) {
+  let orig = 0, zh = 0, both = 0, paired = 0;
+  detail.transcript?.segments.forEach((seg, i) => {
+    const source = seg.text.trim();
+    const translated = detail.zh?.[i]?.trim();
+    if (source) orig++;
+    if (translated) zh++;
+    if (source || translated) both++;
+    if (source && translated) paired++;
+  });
+  return { orig, zh, both, paired };
+}
+
+export function subtitleExportSummary(counts: ReturnType<typeof subtitleCoverage>, mode: Display) {
+  const actual = mode === "both" && !counts.paired ? (!counts.zh ? "orig" : !counts.orig ? "zh" : "both") : mode;
+  const label = { orig: "原文字幕", zh: "译文字幕", both: "双语字幕" }[actual];
+  const count = counts[actual];
+  return { label, count, paired: counts.paired, partial: actual === "both" && counts.paired < count };
+}
+
 export function serialize(d:EpisodeDetail,format:OutputFormat,display:Display){
   const timed=format==="srt"||format==="vtt", sep=format==="srt"?",":".";
   const output:string[]=[];
   timedLines(d).forEach((s,i)=>{
-    const pair=[display!=="zh"?s.text:"",display!=="orig"?d.zh?.[i]:""].filter(Boolean);
+    const pair=[display!=="zh"?s.text.trim():"",display!=="orig"?d.zh?.[i]?.trim():""].filter(Boolean);
     if(!pair.length||!Number.isFinite(s.start+s.end)||(timed&&s.end<=s.start))return;
     let body=pair.map(x=>x!.replace(/\s+/g," ").trim()).join(format==="md"?"  \n":"\n");
     if(!body.trim())return;

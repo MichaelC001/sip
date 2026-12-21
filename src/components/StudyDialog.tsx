@@ -1,5 +1,5 @@
 /**
- * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。study 的时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
+ * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。study 的翻译覆盖、时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
  * [OUTPUT]: StudyDialog 提供章节、校准、字幕来源、校订、导出和播放队列。
  * [POS]: MediaWorkspace 只挂载一个对话框。每次写入都核对单集和版本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,8 +10,8 @@ import {SipButton as Button} from "./SipButton";
 import {SipDialog} from "./SipDialog";
 import {activeEpisodeDetail,applyEpisodeStudyDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
 import {sipApi} from "../api/client";
-import {pane,editLine,playhead,playbackTime,upNext,enqueue,sleepUntil,stamps,missing,serialize,type Chapter,type OutputFormat,type Display} from "../store/study";
-import { exportPdfWithActivity } from "../store/activity";
+import {pane,editLine,playhead,playbackTime,upNext,enqueue,sleepUntil,stamps,missing,serialize,subtitleCoverage,subtitleExportSummary,type Chapter,type OutputFormat,type Display} from "../store/study";
+import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
 import { pdfSavedMessage, buildTranscriptPdfHtml } from "../utils/exportPdfHtml";
 import type {EpisodeDetail} from "../types";
 import {formatClock} from "../utils/format";
@@ -23,7 +23,17 @@ type Track={auto:boolean;language:string};
 export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(sec:number)=>void;play:(id:string)=>void}){
   const d=p.detail, id=()=>d().episode.id;
   const busy=signal(""),status=signal(""),error=signal(false);
-  const format=signal<OutputFormat|"pdf">("srt"), language=signal<Display>(d().zh?.some(Boolean)?"both":"orig");
+  const format=signal<OutputFormat|"pdf">("srt");
+  const coverage=computed(()=>subtitleCoverage(d()));
+  const preferred=signal<Display>("both");
+  const language=computed<Display>(()=>{
+    const {orig,zh,paired}=coverage();
+    if(!zh)return "orig";
+    if(!orig)return "zh";
+    return preferred()==="both"&&!paired?"orig":preferred();
+  });
+  const summary=computed(()=>subtitleExportSummary(coverage(),language()));
+  const pdfTitle=()=>`${d().episode.title} - ${summary().label}`;
   const lines=()=>d().transcript?.segments??[];
   const index=()=>editLine()??Math.max(0,p.index());
   const current=()=>lines()[index()];
@@ -43,6 +53,18 @@ export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(s
   const source=()=>({youtube:"官方字幕","youtube-auto":"自动字幕",shared:"共享字幕",native:"本机识别",official:"官方字幕"} as Record<string,string>)[d().transcript?.source??""]??"当前字幕";
   const hasLines=()=>!!lines().length;
   const disabled=()=>!!busy();
+  const canExport=()=>!disabled() && (format()==="pdf"
+    ? summary().count>0 && !isExportingPdf(`media:${id()}`, pdfTitle())
+    : !!files());
+  const exportHint=()=>{
+    const info=summary();
+    if(!info.count)return "没有可导出的字幕。";
+    if(!coverage().zh)return "当前只有原文。翻译后可导出双语或译文。";
+    if(!coverage().paired)return "原文和译文尚未对齐，可分别导出。";
+    if(info.partial)return `${info.count} 句中有 ${info.paired} 句可对照，其余保留单行。`;
+    if(language()==="zh" && info.count<coverage().both)return `只导出有译文的 ${info.count} 句，跳过未译行。`;
+    return "";
+  };
   let alive=true;
   cleanup(()=>{alive=false;});
   function close(){pane.set(null);}
@@ -165,18 +187,24 @@ export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(s
           </View>
         </If>
         <If when={pane()==="导出"&&hasLines()}>
-          <View class={row}><Each of={["srt","vtt","txt","md","pdf"] as const}>{fmt=><Button label={fmt().toUpperCase()} variant={()=>fmt()===format()?"primary":"secondary"} onPress={()=>format.set(fmt())}/>}</Each></View>
+          <View class={row}><Each of={["srt","vtt","txt","md","pdf"] as const}>{fmt=><Button testID={"study-format-"+fmt()} disabled={disabled} label={fmt().toUpperCase()} variant={()=>fmt()===format()?"primary":"secondary"} onPress={()=>format.set(fmt())}/>}</Each></View>
           <View class={row}><Each of={["orig","both","zh"] as const}>{mode=>
-            <Button label={({orig:"原文",both:"双语",zh:"译文"})[mode()]} variant={()=>mode()===language()?"primary":"secondary"} onPress={()=>language.set(mode())}/>}</Each></View>
-          <Text class={hint}>{format()==="pdf"?"导出排版精致的 A4 双语字幕 PDF 文档，保存到「下载」文件夹。":(files().slice(0,230)||"没有可导出的译文")}</Text>
+            <Button testID={"study-language-"+mode()} label={({orig:"原文",both:"双语",zh:"译文"})[mode()]}
+              variant={()=>mode()===language()?"primary":"secondary"}
+              disabled={()=>disabled() || (mode()==="both"?!coverage().paired:!coverage()[mode()])}
+              onPress={()=>preferred.set(mode())}/>}</Each></View>
+          <If when={!!exportHint()}><Text class={hint}>{exportHint()}</Text></If>
+          <Text class={hint}>{format()==="pdf"
+            ? `A4 PDF · ${summary().label} · ${summary().count} 句，保存到「下载」。`
+            : files().slice(0,230)||"没有可导出的字幕"}</Text>
           <View class={row}>
             <If when={format()!=="pdf"}>
               <Button label="复制全文" disabled={()=>!files()} onPress={()=>run("复制",async()=>{await Clipboard.write({text:files()});message("已复制");})}/>
             </If>
-            <Button label={format()==="pdf"?"导出 A4 PDF":"保存到下载文件夹"} testID="study-export" variant="primary" disabled={()=>(format()!=="pdf"&&!files())||disabled()} onPress={()=>run("导出",async()=>{
+            <Button label={format()==="pdf"?"导出 A4 PDF":"保存到下载文件夹"} testID="study-export" variant="primary" disabled={()=>!canExport()} onPress={()=>run("导出",async()=>{
               if(format()==="pdf"){
                 const html=buildTranscriptPdfHtml(d(),language());
-                const result=await exportPdfWithActivity(`${d().episode.title} - 字幕`, html, `media:${id()}`);
+                const result=await exportPdfWithActivity(pdfTitle(), html, `media:${id()}`);
                 message("已导出 PDF 到 "+result.path);
                 notifyFileSaved(pdfSavedMessage(result.path), result.path);
               }else{

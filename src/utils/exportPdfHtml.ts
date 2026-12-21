@@ -1,11 +1,11 @@
 /**
- * [INPUT]: depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines from ../store/study
+ * [INPUT]: depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines, subtitleCoverage, subtitleExportSummary from ../store/study
  * [OUTPUT]: exports pdfSavedMessage, pdfErrorMessage, PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
  * [POS]: Script-free editorial A4 PDF HTML builder for Sip articles, deep-reads, guides, transcripts, and Q&A exports
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { ChatTurn, EpisodeDetail, RssArticle } from "../types";
-import { timedLines, type Display } from "../store/study";
+import { timedLines, subtitleCoverage, subtitleExportSummary, type Display } from "../store/study";
 
 export type PdfFont = "kai" | "serif" | "sans";
 
@@ -513,6 +513,7 @@ export function buildTranscriptPdfHtml(
 ): string {
   const ep = detail.episode;
   const segs = timedLines(detail);
+  const info = subtitleExportSummary(subtitleCoverage(detail), display);
   const items = segs
     .map((seg, i) => {
       const orig = display !== "zh" ? seg.text.trim() : "";
@@ -529,7 +530,7 @@ export function buildTranscriptPdfHtml(
     .join("\n");
   return buildPdfHtml({
     title: ep.title,
-    meta: [ep.showTitle || "", "双语字幕", `${segs.length} 句`].filter(Boolean),
+    meta: [ep.showTitle || "", info.label, `${info.count} 句`, info.partial ? `${info.paired} 句有对照` : ""].filter(Boolean),
     sourceUrl: ep.link || undefined,
     bodyHtml: items || "<p>暂无字幕内容。</p>",
     font,

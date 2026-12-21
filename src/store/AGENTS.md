@@ -16,7 +16,7 @@ transcription.ts: 从模型清单和服务状态生成转写参数。Cohere 使�
 
 playback.ts: 转发查找字幕动作。 有序字幕二分定位。乱序时顺序查找。接收 SipShell 的快捷键。区分单双击，跟踪系统窗口模式和全屏控制条。
 
-study.ts: 换算字幕时间，识别漏译，核对引用（受 `showCiteStamps` 控制，`T` 快捷键切换），解析章节，输出双语字幕。持有搜索、跟读（`shadowMode` / `shadowTriggerSignal`）与队列状态。
+study.ts: 对齐 PDF 和文本导出的字幕模式与句数。换算字幕时间，识别漏译，核对引用（受 `showCiteStamps` 控制，`T` 快捷键切换），解析章节，输出双语字幕。持有搜索、跟读（`shadowMode` / `shadowTriggerSignal`）与队列状态。
 listening.ts: 接收原生播放进度，调度跟读（句末触发 `shadowTriggerSignal`）、循环、定时停止与续播。查词打开词卡时自动暂停，关闭后延时 300ms 防抖恢复（连续点查下一词不闪播），仅恢复因查词暂停的当前节目。
 xBookmarks.ts: 仅最新状态请求更新 X 书签计数。维护 X 书签状态、文件夹筛选、忽略列表与删除确认弹窗，驱动删除与恢复流程。
 activity.ts: 按来源和标题隔离 A4 导出状态。保留任务、来源和保存位置。PDF 文件不归入 AI 图片。旧记录按本机文件管理器显示位置。任务行与浮窗按下载开始时间排列。两处同步显示阶段与百分比。统一「生成产出」与「后台任务」状态源，聚合后端异步任务（含转写/翻译停止回调）、前端追踪任务与 SQLite 持久化历史（含磁盘富化 `previewUrl`/`fileSizeBytes`/`durationSec`/`aspectRatio`/`hasKit`/`fileExists`），导出 `isDeliverableActivity`、`cleanDeliverableTitle`、`formatActivityMessage`、`dismissActivityEntry`、`clearTaskActivities` 与智能 Tab 路由 `openActivityCenter`。

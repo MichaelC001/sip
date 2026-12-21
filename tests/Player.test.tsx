@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。Player.tsx 的视频窗口及转写模型清单。
- * [OUTPUT]: 验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
+ * [OUTPUT]: 验证无译文时仅开放原文导出。验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
  * [POS]: 覆盖原生播放器入口，不访问视频站点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -173,6 +173,9 @@ test("字幕工具可以查找、循环、跟读、校订和导出",async()=>{
   await app.press("text:15 分钟");
   await app.press("id:study-导出");
   await app.waitFor("id:study-export");
+  await app.press("id:study-format-pdf");
+  await app.waitFor("text:当前只有原文。翻译后可导出双语或译文。");
+  await app.waitFor("text:A4 PDF · 原文字幕 · 2 句，保存到「下载」。");
   await app.press("id:study-close");
   await app.waitFor("id:sub-find");
 });
