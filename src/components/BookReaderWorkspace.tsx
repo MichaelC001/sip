@@ -1,6 +1,6 @@
 /**
- * [INPUT]: backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
- * [OUTPUT]: 流式电子书按章和百分比显示进度。固定版式使用原始页码。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
+ * [INPUT]: ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [OUTPUT]: bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
 import { BookSelectionPopover, type BookPopoverMode } from "./BookSelectionPopover";
 import { TtsTransportBar } from "./TtsTransportBar";
+import { createReadingPulse, ReadingProgressText } from "./ReadingProgress";
 import { bookPassage, wordSource } from "../store/selection";
 import { englishTerm } from "./WordCard";
 import { sipTts } from "../utils/ttsController";
@@ -148,6 +149,18 @@ function truncateTitle(title: string, max = 20): string {
   return chars.length > max ? `${chars.slice(0, max).join("")}…` : title;
 }
 
+// 先保留页码或百分比。剩余宽度按全角字估算，给分隔符和省略号留空。
+export function bookPositionLabel(
+  position: { page?: number; total: number; chapter: string; fraction: number },
+  width: number
+): string {
+  const { page, total, chapter, fraction } = position;
+  if (page !== undefined) return total > 0 ? `${page} / ${total}` : "";
+  const percent = `${(Math.min(1, Math.max(0, fraction)) * 100).toFixed(1)}%`;
+  const chars = Math.min(24, Math.floor((width - 80) / 12));
+  return chapter && chars >= 4 ? `${truncateTitle(chapter, chars)} · ${percent}` : percent;
+}
+
 function formatTimer(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
@@ -233,6 +246,10 @@ export function BookReaderWorkspace() {
 
   // ── Core Reader State ──────────────────────────────────────────────────────
   const hudVisible = signal(true);
+  const readingPulse = createReadingPulse();
+  const loadedBookId = signal("");
+  const positionWidth = signal(0);
+  const compactFooter = signal(false);
   const focusMode = signal(false);
   const inspectorTab = signal<"ai" | "toc" | "notes" | "cards">("ai");
 
@@ -258,6 +275,7 @@ export function BookReaderWorkspace() {
   const currentFraction = signal(0);
   const currentChapter = signal("");
   const returnPoint = signal<{ cfi?: string; page?: number; label: string } | null>(null);
+  const returnLabel = () => `返回原阅读点（${returnPoint()?.label ?? ""}）`;
   const sessionSeconds = signal(0);
   const timerPopoverOpenAnchor = popupAnchor();
   const timerPopoverOpen = signal(false);
@@ -307,6 +325,20 @@ export function BookReaderWorkspace() {
 
   const detail = computed(() => activeBookDetail());
   const book = computed(() => detail()?.book ?? null);
+
+  // 画布加载前沿用书架记录，避免闪现 0% 或前一本书的位置。
+  const positionLabel = computed(() => {
+    const b = book();
+    if (!b) return "";
+    const live = loadedBookId() === b.id;
+    const fixed = live ? fixedPages() : b.format === "pdf";
+    return bookPositionLabel({
+      page: fixed ? (live ? currentPage() : b.lastPage || 1) : undefined,
+      total: live ? totalPages() : b.totalPages || 0,
+      chapter: live ? currentChapter() : b.currentChapter || "",
+      fraction: live ? currentFraction() : b.progressFraction || 0,
+    }, positionWidth());
+  });
 
   function postToCanvas(payload: Record<string, unknown>) {
     if (!webViewRef || !webViewReady) return;
@@ -428,6 +460,8 @@ export function BookReaderWorkspace() {
       clearTimeout(progressTimer);
       progressTimer = null;
     }
+    readingPulse.reset();
+    loadedBookId.set("");
     openedBookId = d.book.id;
     activeSessionMeta = {
       id: d.book.id,
@@ -659,6 +693,7 @@ export function BookReaderWorkspace() {
       fixedPages.set(Boolean(msg.isPdf || msg.isFixedLayout));
       const pc = Number(msg.pageCount || 0);
       if (fixedPages() && pc > 0) totalPages.set(pc);
+      loadedBookId.set(openedBookId);
       const b = book();
       const meta = (msg.metadata || {}) as { title?: string; author?: string; language?: string };
       if (b) {
@@ -686,6 +721,13 @@ export function BookReaderWorkspace() {
       const pg = Number(msg.page || 1);
       const tp = Number(msg.totalPages || 0);
       const ch = String(msg.chapterTitle || "");
+      const reason = String(msg.reason || "");
+      // 首次定位、重排和朗读跟随仍保存位置，不唤出滚动提示。
+      const moved = pg !== currentPage() || frac !== currentFraction() || cfi !== currentCfi();
+      if (moved && loadedBookId() === book()?.id && hudVisible() &&
+          reason !== "init" && reason !== "resize" && reason !== "tts-follow") {
+        readingPulse.show();
+      }
       currentCfi.set(cfi);
       currentFraction.set(frac);
       currentPage.set(pg);
@@ -693,7 +735,6 @@ export function BookReaderWorkspace() {
       if (ch) currentChapter.set(ch);
 
       // If TTS is playing and user manually browsed elsewhere, decouple viewport follow
-      const reason = String(msg.reason || "");
       if (ttsOpen() && sipTts.isOwner(BOOK_TTS_OWNER) && sipTts.state() === "playing" && reason !== "tts-follow") {
         const activeItem = sipTts.items()[sipTts.index()];
         if (activeItem && activeItem.page !== pg) {
@@ -1980,7 +2021,8 @@ export function BookReaderWorkspace() {
         {/* Bottom Quiet Navigation Bar */}
         <If when={hudVisible()}>
           <View
-            class="flex-row items-center justify-between px-5 border-t"
+            onLayout={e => compactFooter.set(e.bounds.size.width < 390)}
+            class={`flex-row items-center justify-between border-t ${compactFooter() ? "px-2" : "px-5"}`}
             style={{
               height: 44,
               backgroundColor: activeTheme().dark ? "rgba(24,26,27,0.96)" : "rgba(255,255,255,0.94)",
@@ -1988,6 +2030,7 @@ export function BookReaderWorkspace() {
             }}
           >
             <View
+              testID="book-previous-page"
               onPress={() => postToCanvas({ type: "navigate", action: "prev" })}
               role="button"
               accessibilityLabel="上一页"
@@ -1996,30 +2039,33 @@ export function BookReaderWorkspace() {
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
               <Ico icon={ChevronLeft} size={14} class={hudMutedClass()} />
-              <Text class="text-[12px]" style={{ color: hudMuted() }}>上一页</Text>
+              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>上一页</Text></If>
             </View>
 
-            <View class="flex-row items-center gap-3">
+            <View class="flex-1 min-w-0 flex-row items-center justify-center gap-3 overflow-hidden">
               <If when={Boolean(returnPoint())}>
                 <View
                   onPress={returnToOrigin}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  accessibilityLabel={returnLabel()}
+                  tooltip={<SipTooltip label={returnLabel} placement="top" />}
+                  style={{ cursor: "pointer", maxWidth: "50%" }}
                   class="rounded-md bg-[#E96F1A]/10 px-2 py-0.5 hover:bg-[#E96F1A]/20 active:opacity-75"
                 >
-                  <Text class="text-[11.5px] font-medium text-sip-accent">
-                    ↩ 返回原阅读点（{returnPoint()?.label}）
+                  <Text class="text-[11.5px] font-medium text-sip-accent line-clamp-1">
+                    {compactFooter() ? "↩" : `↩ ${returnLabel()}`}
                   </Text>
                 </View>
               </If>
-              <Text class="text-[12px]" style={{ color: hudMuted() }}>
-                {currentChapter() ? `${currentChapter().slice(0, 24)} · ` : ""}
-                {fixedPages() && totalPages() > 0 ? `第 ${currentPage()} / ${totalPages()} 页 · ` : ""}
-                {(currentFraction() * 100).toFixed(1)}%
-              </Text>
+              <View class="flex-1 min-w-0 h-6 items-center justify-center overflow-hidden"
+                onLayout={e => positionWidth.set(Math.floor(e.bounds.size.width))}>
+                <ReadingProgressText visible={readingPulse.visible() && !!positionLabel()}
+                  label={positionLabel()} color={hudMuted()} testID="book-reading-progress" />
+              </View>
             </View>
 
             <View
+              testID="book-next-page"
               onPress={() => postToCanvas({ type: "navigate", action: "next" })}
               role="button"
               accessibilityLabel="下一页"
@@ -2027,7 +2073,7 @@ export function BookReaderWorkspace() {
               style={{ cursor: "pointer" }}
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
-              <Text class="text-[12px]" style={{ color: hudMuted() }}>下一页</Text>
+              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>下一页</Text></If>
               <Ico icon={ChevronRight} size={14} class={hudMutedClass()} />
             </View>
           </View>

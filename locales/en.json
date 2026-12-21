@@ -746,6 +746,25 @@
     "addVocab": "Add to Vocab",
     "pickWordSave": "Save Word"
   },
+  "readingProgress": {
+    "title": "Reading progress",
+    "search": "Show in the footer, show on scroll, or hide",
+    "footer": "Page footer",
+    "scroll": "On scroll",
+    "hidden": "Hidden",
+    "footerHint": "Keep progress centered below the text. Short articles show no indicator.",
+    "scrollHint": "Progress appears on the right as you scroll, or in the bottom bar as you turn book pages. It fades after 1.5 seconds.",
+    "hiddenHint": "Hide the indicator. Sip still remembers your place.",
+    "scope": "Applies to articles, deep reads, guides, and ebooks.",
+    "preview": "Preview scroll",
+    "sampleTicket": "A ticket slipped out of an old book as I was tidying my shelves. The date had faded, but I could still read the pencil marks on the back. “Look right after the tunnel.”",
+    "sampleTrain": "I remembered that slow train heading north. The man next to me had borrowed my pencil to write those words. When he got off, I tucked the ticket into my book and took his window seat.",
+    "sampleSea": "We came out of the tunnel into a flood of light. White sails dotted the water beyond the blur of pines. I’d meant to finish the book that day. I spent the rest of the trip watching the sea.",
+    "sampleWindow": "A faint crease in the paper led me back to the page where I’d stopped. Outside my window, a row of white shirts on a clothesline billowed like sails.",
+    "back": "Go back",
+    "restore": "Return to your previous reading position",
+    "saveError": "Couldn’t save your reading progress display preference"
+  },
   "reader": {
     "readLength": "%{n} min read",
     "loadedToEnd": "End of list",

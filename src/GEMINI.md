@@ -53,6 +53,7 @@ store/appStore.ts: 读取并保存伴读布局。默认显示随听字幕。取�
 store/bookStore.ts: SHELF_NOTES_KEY 供书摘读写和字体移除共用。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。书架与侧栏透传拖放地址。无地址文件与选择器共用字节入口。增加 `trackBookProgressSave` 退出/切书进度落盘串行门禁、WebDAV 状态、手动/防抖自动同步、按需下载与释放缓存。importLocalBookFolder 供书架和设置批量导入本地文件并按书名匹配划线。Dedicated ebook domain store managing local Bookshelf items, 12 reading themes, BookReader state, Picker & Finder drag-and-drop (`importDroppedBooks`) & custom-font importers, `sip://book/` deep-link navigation, Calibre/Kindle modals, and 20 custom AI prompts.
 components/: 原生界面、空状态与动效。文件职责见 [组件地图](components/AGENTS.md)。
 
+store/readingProgress.ts: 保存全局进度显示偏好。阅读位置由各阅读器保存。
 store/walkTranslation.ts: 提供查词原文。切换原文、译文或对照。按需补齐标题和摘要。
 
 store/firstTouch.ts: 初见细品零配置体验状态与动作（全新用户离线零网络内置张小珺《商业访谈录》完整精读/导读/章节时间锚点/示范问答，一键直达精读、Lex Fridman 双语字幕与 48 款金句海报工坊，并持久化体验进度与目标伴读 Tab 切换信号）。

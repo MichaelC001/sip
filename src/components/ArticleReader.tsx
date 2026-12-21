@@ -1,11 +1,13 @@
 /**
- * [INPUT]: 导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 只在正文、解析方式或基准网址变化时重建文档。长文显示可返回顶部的阅读进度。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [INPUT]: ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
 import { desktopFiles } from "../utils/desktopFiles";
+import { createReadingPosition, ReadingProgress } from "./ReadingProgress";
+import { readingProgressMode } from "../store/readingProgress";
 import { ArticleHeading, ArticleEnd } from "./ArticleFlow";
 import { noteReadingPosition } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
@@ -516,25 +518,35 @@ export function ArticleReader(props: {
   const audioBuffering = signal(false);
   const audioTime = signal(0);
   const audioDur = signal(0);
-  const readProgress = signal(0);
+  const progress = createReadingPosition(y => {
+    clearScrollRestoreTimer();
+    currentArticleScrollY = y;
+    articleScrollRef?.scrollTo({ y, animated:false });
+  });
+  const surface = () => companionPrefs().articlePaper === "paper"
+    ? "bg-[#FBF8F1] dark:bg-[#141311]"
+    : companionPrefs().articlePaper === "mist" ? "bg-muted" : "bg-background";
   const scrollToTop = () => {
     clearScrollRestoreTimer();
     articleScrollRef?.scrollTo({ y: 0, animated: false });
   };
   let viewportHeight = 0;
   let articleBox: Bounds | null = null;
+  const laidOutHeight = (box: Bounds) => box.size.height + 2 * box.origin.y;
   function recordScroll(y: number, maxY: number) {
     currentArticleScrollY = y;
     noteReadingPosition(activeArticle()?.id ?? null, y);
     lastArticleScrollMaxY = Math.max(0, maxY);
-    const ratio = maxY > 0 ? Math.min(1, Math.max(0, y / maxY)) : 0;
-    readProgress.set(Math.round(ratio * 100));
+    progress.record(y, lastArticleScrollMaxY);
   }
 
   function layoutArticle(id: string, next: Bounds) {
     if (id !== activeArticle()?.id || next.size.height <= 0) return;
     const prev = articleBox;
     articleBox = next;
+    const contentHeight = laidOutHeight(next);
+    progress.measure(contentHeight);
+    if (viewportHeight > 0) progress.record(currentArticleScrollY, contentHeight - viewportHeight, false);
     if (!prev || prev.size.width === next.size.width || !articleScrollRef || !viewportHeight ||
         currentArticleScrollY <= 0 || articleLoading() || pendingArticleScrollRestore()?.articleId === id) return;
     // 以视口上方的正文为参照。忽略图片载入等只改变高度的事件。
@@ -542,7 +554,7 @@ export function ArticleReader(props: {
     const ratio = (currentArticleScrollY - prev.origin.y + anchor) / prev.size.height;
     const atEnd = lastArticleScrollMaxY > 0 && currentArticleScrollY >= lastArticleScrollMaxY - 1;
     // Scroll 上下留白对称。重新排版后，已读到末尾的文章仍贴在底部。
-    const maxY = Math.max(0, next.size.height + next.origin.y * 2 - viewportHeight);
+    const maxY = Math.max(0, contentHeight - viewportHeight);
     const target = next.origin.y + ratio * next.size.height - anchor;
     const y = atEnd ? maxY : Math.max(0, Math.min(maxY, target));
     recordScroll(y, maxY);
@@ -626,6 +638,7 @@ export function ArticleReader(props: {
     }
     lastResetArticleId = nextId;
     articleBox = null;
+    progress.reset();
     const pendingScroll = nextId ? pendingArticleScrollRestore() : null;
     if (pendingScroll && pendingScroll.articleId === nextId) {
       if (!articleLoading()) {
@@ -1129,6 +1142,7 @@ export function ArticleReader(props: {
     if (v !== lastScrollVersion) {
       lastScrollVersion = v;
       articleBox = null;
+      progress.reset();
       const curId = activeArticle()?.id;
       const pending = pendingArticleScrollRestore();
       if (pending && curId && pending.articleId === curId) {
@@ -2075,15 +2089,14 @@ export function ArticleReader(props: {
           <If when={!separateModes() && hasModes()}><ReadingModes /></If>
         </View>
 
-        <If when={readProgress() > 0 && readerWidth() >= (props.focused ? 810 : 670) &&
+        <If when={!progress.atTop() && readerWidth() >= (props.focused ? 810 : 670) &&
             !isFromWalk() && !readerReturnStack().length && (!hasModes() || separateModes())}>
-          <View testID="article-progress-top" role="button" onPress={scrollToTop}
-            accessibilityLabel={t("reader.progressTitle", { n: readProgress() })}
+          <View testID="article-title-top" role="button" onPress={scrollToTop}
+            accessibilityLabel={t("reader.top")}
             tooltip={<SipTooltip label={() => t("reader.top")} />}
             style={{ height: 28, cursor: "pointer" }}
             class="flex-row items-center justify-center gap-2 rounded-md px-2 flex-1 min-w-0 hover:bg-accent active:opacity-75">
             <Text class="text-[12px] text-muted-foreground line-clamp-1">{displayTitle()}</Text>
-            <Text class="text-[11.5px] font-medium tabular-nums text-sip-accent" style={{ flexShrink: 0 }}>{readProgress()}%</Text>
             <Ico icon={ChevronUp} size={12} class="text-muted-foreground" />
           </View>
         </If>
@@ -2691,20 +2704,6 @@ export function ArticleReader(props: {
         }}
       </If>
 
-      {/* Delicate 1.5px Reading Progress Hairline */}
-      <If when={Boolean(activeArticle())}>
-        <View class="w-full bg-muted" style={{ height: 1.5 }}>
-          <View
-            testID="article-progress"
-            class="h-full"
-            style={{
-              width: `${readProgress()}%`,
-              backgroundColor: SIP_ACCENT.mark,
-            }}
-          />
-        </View>
-      </If>
-
       {/* Quiet dismissible first-touch showcase bar on the default curated stream */}
       <If when={activeChannel().mode === "qiaomu" && !previewSession() && !props.hideSidebarToggle}>
         <FirstTouchQuickBar />
@@ -2718,25 +2717,32 @@ export function ArticleReader(props: {
         />
       </If>
 
-      {/* Main Article Scroll Canvas */}
+      <View class="flex-1 relative overflow-hidden" onLayout={e => progress.height.set(e.bounds.size.height)}>
       <Scroll
         testID="article-scroll"
-        onLayout={e => { viewportHeight = e.bounds.size.height; }}
+        onLayout={e => {
+          viewportHeight = e.bounds.size.height;
+          if (articleBox && viewportHeight > 0) {
+            const content = laidOutHeight(articleBox);
+            progress.measure(content);
+            progress.record(currentArticleScrollY, content - viewportHeight, false);
+          }
+        }}
         ref={(r) => { articleScrollRef = r; }}
         smoothWheel
         scrollEventThrottle={48}
-        class={
-          companionPrefs().articlePaper === "paper"
-            ? "flex-1 bg-[#FBF8F1] dark:bg-[#141311]"
-            : companionPrefs().articlePaper === "mist"
-              ? "flex-1 bg-muted"
-              : "flex-1 bg-background"
-        }
+        class={"flex-1 " + surface()}
         contentClass={
-          narrow() ? "px-6 py-7 items-center"
-            : readerWidth() < 640 ? "px-8 py-8 items-center" : "px-12 py-10 items-center"
+          narrow() ? (readingProgressMode() === "scroll" ? "pl-3 pr-11 py-7 items-center" : "px-6 py-7 items-center")
+            : readerWidth() < 640 ? (readingProgressMode() === "scroll" ? "pl-4 pr-12 py-8 items-center" : "px-8 py-8 items-center")
+            : "px-12 py-10 items-center"
         }
-        onScroll={e => recordScroll(e.offset.y, e.contentSize.height - e.size.height)}
+        onScroll={e => {
+          // 节流的滚动回调可能晚于新布局。避免用旧尺寸覆盖重排结果。
+          const content = articleBox ? laidOutHeight(articleBox) : e.contentSize.height;
+          progress.measure(content);
+          recordScroll(e.offset.y, content - (viewportHeight || e.size.height));
+        }}
         onScrollEnd={e => recordScroll(e.offset.y, lastArticleScrollMaxY)}
       >
           <If
@@ -3778,6 +3784,9 @@ export function ArticleReader(props: {
             )}
           </If>
         </Scroll>
+        <ReadingProgress id="article-progress" enabled={!!activeArticle() && !articleLoading()}
+          state={progress} surface={surface()} />
+      </View>
 
         <If when={selectedText().length > 0 && Boolean(activeArticle())}>
           <Overlay anchor={selectionAnchor()} placement="top" align="center" offset={8} margin={12}

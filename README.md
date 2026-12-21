@@ -185,6 +185,8 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 ### 阅读与搜索快捷键
 
+在「设置 → 阅读、双语与输出 → 阅读进度显示」切换书页式页脚、滚动时显示或隐藏。点「演示滚动」可预览效果。文章、精读和导读中点百分比可回到顶部，再点一次返回原处。
+
 输入文字时，单键操作会让位给编辑框。Windows 和 Linux 上用 `Ctrl` 代替 `⌘`。
 
 | 想做的事 | 操作 |
@@ -313,6 +315,8 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
 - **Native Craft, Cloud Sync & Local MCP.** Five light/dark editorial themes, 4 UI languages (Simplified/Traditional Chinese, English, Japanese), cross-modal learning stats with a 24-hour clock, 7-domain sync over either local cloud-drive folders (iCloud / OneDrive / Nutstore) or WebDAV, and an embedded local MCP server (`127.0.0.1:41937/mcp`) with separated read/write Bearer tokens.
+
+Under **Settings → Reading, Bilingual & Export → Reading progress**, choose **Page footer**, **On scroll**, or **Hidden**. Select **Preview scroll** to try it. In articles, deep reads, and guides, click the percentage to jump to the top and click again to return.
 
 **Episode reading.** Use the two-way arrow to swap the player and reading pane. Focus mode centers the text and keeps playback controls below it. Press `Esc` to hide the video preview, then leave focus mode. Use the arrow next to the tabs to choose up to two of Deep Read, Cards and Guide. Transcript and Q&A stay available.
 

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SettingsReadingPanel 注册伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
  * [OUTPUT]: 搜索伴读标签直达显示设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
- * [POS]: 设置占据主内容区。Esc 先清空搜索。离开后恢复原浏览位置。
+ * [POS]: 设置占据主内容区。搜索阅读进度直达排版下的试读区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
@@ -123,6 +123,13 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "双语对照与划词翻译",
     desc: "外文默认模式、译文样式与划词翻译",
     keywords: "bilingual translate lookup google ai 双语 翻译 译文 划词 英文 字幕顺序",
+  },
+  {
+    section: "reading",
+    target: "reading-progress",
+    get title() { return t("readingProgress.title"); },
+    get desc() { return t("readingProgress.search"); },
+    keywords: "reading progress page footer scroll hidden hide percentage 阅读进度 书页式页脚 滚动时显示 隐藏 百分比 閱讀進度 頁尾 捲動 隱藏 読書の進捗 ページ下部 スクロール 非表示",
   },
   {
     section: "reading",

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
  * [OUTPUT]: 按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。保留草稿、选文、朗读与导出。
- * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 维持重排进度。伴读栏不持有播放器。
+ * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { DeepReader, readSentences, resumeLine } from "./DeepReader";
@@ -363,8 +363,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     pdfPanelClosed = true;
     if (pdfTimer !== undefined) clearTimeout(pdfTimer);
   });
-  const deepProgress = signal(0);
-  const guideProgress = signal(0);
   const positions: ReadingPositions = {};
   const reading=signal<{id:string;lines:string[]}|null>(null);
 
@@ -437,8 +435,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   effect(() => {
     void props.detail().episode.id;
     resetNextChat.set(false);
-    deepProgress.set(0);
-    guideProgress.set(0);
   });
 
   function AiStageProgressCard(pProps: {
@@ -1268,15 +1264,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       <If when={shownTab() === "deep"}>
         <If when={reading()}>{session=><DeepReader id={session().id} lines={session().lines} close={()=>reading.set(null)}/>}</If>
         <If when={!reading()}>
-        <View class="flex-1 flex-col overflow-hidden">
-          <If when={Boolean(liveDeepStreamText() || props.detail().deepArticle)}>
-            <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${deepProgress()}%` }} />
-            </View>
-          </If>
         <MediaReadingScroll id="deep" positions={positions} episode={props.detail().episode.id}
-          paper={companionPrefs().readPaper === "paper"} progress={value => deepProgress.set(value)}>
-          <If
+          paper={companionPrefs().readPaper === "paper"}
+          ready={Boolean(props.detail().deepArticle) && !liveDeepStreamText()}>
+        <If
             when={liveDeepStreamText() || props.detail().deepArticle}
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
@@ -1484,7 +1475,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             }}
           </If>
         </MediaReadingScroll>
-        </View>
         </If>
       </If>
 
@@ -1495,15 +1485,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
       {/* Tab 3: AI Guide */}
       <If when={shownTab() === "guide"}>
-        <View class="flex-1 flex-col overflow-hidden">
-          <If when={Boolean(liveGuideStreamText() || props.detail().guide)}>
-            <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${guideProgress()}%` }} />
-            </View>
-          </If>
         <MediaReadingScroll id="guide" positions={positions} episode={props.detail().episode.id}
-          paper={companionPrefs().readPaper === "paper"} progress={value => guideProgress.set(value)}>
-          <If
+          paper={companionPrefs().readPaper === "paper"}
+          ready={Boolean(props.detail().guide) && !liveGuideStreamText()}>
+        <If
             when={liveGuideStreamText() || props.detail().guide}
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
@@ -1656,7 +1641,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             }}
           </If>
         </MediaReadingScroll>
-        </View>
       </If>
 
       {/* Tab 4: AI Q&A (SubCast-style clean intro + real-time streaming answers) */}
