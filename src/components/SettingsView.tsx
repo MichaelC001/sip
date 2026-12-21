@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
- * [OUTPUT]: SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [INPUT]: SettingsReadingPanel 注册伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
+ * [OUTPUT]: 搜索伴读标签直达显示设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
  * [POS]: 设置占据主内容区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,6 +109,13 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "正文与字幕排版",
     desc: "中英文字体、字号、字幕与视频布局",
     keywords: "font size typography subtitle layout english 字体 英文字体 字号 偏移 排版 字幕 布局 霞鹜 本机字体 系统字体",
+  },
+  {
+    section: "reading",
+    target: "media-tabs",
+    title: "音视频伴读标签",
+    desc: "选择精读、卡片和导读的显示方式",
+    keywords: "media tabs reading guide cards deep 音视频标签 伴读标签 精读 导读 卡片 问答 显示 隐藏",
   },
   {
     section: "reading",

@@ -47,6 +47,7 @@ urlencoding = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent"] }
 read-fonts = "0.41"
 lopdf = { version = "0.48", default-features = false }
 unicode-normalization = "0.1"

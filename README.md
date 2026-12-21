@@ -52,7 +52,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 | 板块 | 核心能力 |
 | --- | --- |
 | **今日细品与探索发现** | 每日 3+10 杂志简报（3 篇必精读 + 10 条事件聚类速览 + 旧知回温）、往期合订本、播客化自然口播早报与常驻迷你播控条；书店式探索发现内置 201 个精选栏目、375+ 免费公众号、2,010 个博客与通讯源、184 档播客和视频节目、15,362 本 Hacker Books 与主题订阅包。 |
-| **全模态订阅与剪藏** | RSS / Atom / OPML、14+ 社交连接器（X 含书签与长文 / 微博 / 即刻 / 知乎 / Bluesky / Reddit / GitHub / Substack / Mastodon / V2EX / Threads / B 站 / YouTube）、Hacker News 双核精读、Obsidian 本地 Markdown 仓库、三层网页正文抽取与 Jot 风格 `⌥⇧S` 全局静默剪藏。 |
+| **全模态订阅与剪藏** | RSS / Atom / OPML、14+ 社交连接器（X 含书签与长文 / 微博 / 即刻 / 知乎 / Bluesky / Reddit / GitHub / Substack / Mastodon / V2EX / Threads / B 站 / YouTube）、Hacker News 双核精读、Obsidian 本地 Markdown 仓库、三层网页正文抽取与 Jot 风格 `⌥⌘O` 全局静默剪藏。 |
 | **播客与视频精听** | Apple Podcasts / YouTube / B 站 / TED / 本地音视频直拖转写；本机离线（Qwen3-ASR / Cohere，可暂停续转）+ 云端转写 + 社区共享字幕；画面内可点词双语字幕、行内跟读教练条（Shadowing 声纹逐词评分）、五栏伴读与原生 A4 PDF 导出。 |
 | **电子书与 PDF 精读** | 支持 EPUB / PDF / MOBI / AZW3 / CBZ / TXT / MD；内置 6 本公版书离线可读；PDF「原文 · 对照 · 重排 · 译文」四视图、对象级深色配色（保留原色图片）、无损批注 PDF 增量导出与本地版面模型；EPUB 整章内联双语、声文同步、微信读书、Calibre 与 Kindle / KOReader 无线双向同步。 |
 | **双语阅读与英语精进** | 6 引擎免费翻译（智能切换 / Edge / Google / Google2 / Yandex / DeepL）+ 语境 AI 翻译；8 级难词高亮、长难句语法剖析、词光（Word Atlas）512px 插画词典与英美真人发音、FSRS 闪卡 + 拼写练习 + AnkiConnect。 |
@@ -94,7 +94,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 - **书店式探索发现**：内置 **201 个乔木精选栏目**、**375+ BestBlogs 免费公众号目录**、**2,010 个博客与通讯源**、**184 档播客和视频节目**、**TED 最新演讲**、**15,362 本 Hacker Books 书目**（离线目录 + 封面详情按需缓存）、**Project Gutenberg** 与 **主题一键订阅包**。
 - **14+ 社交连接器与双视图**：支持 X（Cookie 直连 + 官方 API v2、X Article 长文、书签同步与外链归档）、微博、即刻、知乎、Bluesky、Reddit、GitHub、Substack、Mastodon、V2EX、Threads 等；提供三栏精读与纸感卡片流双视图切换，以及防盗链图片/Range 视频代理。
 - **Hacker News 双核精读**：默认自动抽取原文正文，平级切换「讨论速读」（要点/分歧/观点与本机 AI 总结）和「评论区」（进入双语/中文模式自动批量翻译评论）。
-- **三层网页正文抽取 & 全局剪藏**：站点特化提取（微信/GitHub/Substack/arXiv）+ 纯 Rust `dom_smoothie` + macOS 离屏 WKWebView 内嵌 Defuddle 兜底；文章外链右键一键抓取为图文 Markdown（配图本地化）；在任意应用复制链接或段落后按全局快捷键（默认 `⌥⇧S`，可自定义），后台静默剪藏不打断手头工作。
+- **三层网页正文抽取 & 全局剪藏**：站点特化提取（微信/GitHub/Substack/arXiv）+ 纯 Rust `dom_smoothie` + macOS 离屏 WKWebView 内嵌 Defuddle 兜底；文章外链右键一键抓取为图文 Markdown（配图本地化）；在任意应用复制链接或段落后按全局快捷键（默认 `⌥⌘O`，可自定义），Sip 在后台时，桌面右上角会显示剪藏进度和结果。Mac 接多块屏幕时，提示显示在按键时鼠标所在的屏幕上。
 - **Obsidian 本地文件夹 & 订阅整理台**：支持订阅多个 Obsidian 仓库或 Markdown 目录（默认只读、按需写回），并在跨模态订阅整理台中按 24h 新增/高频未读/异常沉寂批量筛查、移组、静默与撤销退订。
 
 <p align="center">
@@ -190,6 +190,9 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 | 想做的事 | 操作 |
 | --- | --- |
 | 专心读一篇长文 | 按 `F` 收起导航和文章列表，按 `Esc` 退出。播放页的 `F` 切换全屏。 |
+| 把精读或问答移到中间 | 点伴读栏顶部的双向箭头，与播放器交换位置。下次打开会保留顺序。 |
+| 专心读一集节目 | 点伴读栏顶部的专注按钮。底部可以播放、拖动进度、调速和展开视频。按 `Esc` 先收起画面，再退出专注。 |
+| 选择伴读标签 | 点标签旁的下拉箭头，或到「设置 → 阅读、双语与输出 → 音视频伴读标签」。字幕和问答固定，精读、卡片、导读最多选两项。上下布局的字幕在播放器下方。 |
 | 连续翻篇 | 按 `J` 读下一篇，按 `K` 返回上一篇。专注时也能用。 |
 | 调出导航或笔记 | 按 `[` 切换左栏，按 `H` 打开笔记。`]` 切换伴读栏或字幕栏。 |
 | 查找当前列表或字幕 | 按 `⌘F`。在文章列表按回车可立即查找。 |
@@ -305,11 +308,13 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 - **Daily Briefing & Speculative Prefetch.** Wake up to a 3+10 magazine briefing with past issues, a podcast-style spoken audio briefing with a persistent mini-player, real-time pictorial playback, optional video briefing export, and 800ms background prefetch so pressing `J` opens the next article and its bilingual preview instantaneously.
 - **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and work across five companion tabs (Transcript / Deep Read / Cards / Guide / Q&A) with native A4 PDF export.
-- **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 2,010 blogs and newsletters, 184 podcasts and video channels, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⇧S`).
+- **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 2,010 blogs and newsletters, 184 podcasts and video channels, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⌘O`).
 - **Ebooks & Academic PDFs.** Read EPUB, PDF, MOBI, AZW3, CBZ, TXT, and Markdown offline. PDFs offer four views (Original / Side-by-Side / Reflow / Translated), object-level dark mode preserving RGB images, hover citation previews, lossless annotated PDF export, and an optional 67MB local layout model. EPUBs add chapter-level inline bilingual reading, anchored lookup popovers, Read-Along audio sync, WeRead highlights, Calibre import, and bidirectional Kindle / KOReader sync.
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
 - **Native Craft, Cloud Sync & Local MCP.** Five light/dark editorial themes, 4 UI languages (Simplified/Traditional Chinese, English, Japanese), cross-modal learning stats with a 24-hour clock, 7-domain sync over either local cloud-drive folders (iCloud / OneDrive / Nutstore) or WebDAV, and an embedded local MCP server (`127.0.0.1:41937/mcp`) with separated read/write Bearer tokens.
+
+**Episode reading.** Use the two-way arrow to swap the player and reading pane. Focus mode centers the text and keeps playback controls below it. Press `Esc` to hide the video preview, then leave focus mode. Use the arrow next to the tabs to choose up to two of Deep Read, Cards and Guide. Transcript and Q&A stay available.
 
 **Reading and search shortcuts.** Press `F` to focus on an article, `J` or `K` to move between articles, and `Esc` to restore the columns. Press `[` for navigation and `]` for notes or subtitles. Use `⌘F` to search the current list or transcript. Use `Ctrl` in place of `⌘` on Windows and Linux.
 
