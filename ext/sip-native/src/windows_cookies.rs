@@ -1,6 +1,6 @@
 /**
  * [INPUT]: windows (Win32 windowing/COM), webview2-com (WebView2 COM + CoreWebView2EnvironmentOptions + CookieManager), subcast_core::net::effective_proxy, wk_cookies::format_chromium_proxy_arg, serde_json
- * [OUTPUT]: read_cookies_json, clear_domains, open_native_login_window, close_native_login_window, is_native_login_window_open, native_login_last_error, and native_login_current_url
+ * [OUTPUT]: windows_reader 复用 Sip 登录目录和代理参数。read_cookies_json, clear_domains, open_native_login_window, close_native_login_window, is_native_login_window_open, native_login_last_error, and native_login_current_url
  * [POS]: Native Windows WebView2 bridge on a dedicated STA thread providing popup-capable Google/Apple OAuth login windows, automatic Sip proxy injection, and HttpOnly cookie capture/clearing matching macos_cookies.m
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -123,7 +123,7 @@ fn set_current_url(url: Option<String>) {
     }
 }
 
-fn user_data_dir() -> PathBuf {
+pub(crate) fn user_data_dir() -> PathBuf {
     std::env::var_os("SIP_DATA_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -329,7 +329,7 @@ fn send_cmd(cmd: WinCmd) -> bool {
     true
 }
 
-fn current_proxy_arg() -> Option<String> {
+pub(crate) fn current_proxy_arg() -> Option<String> {
     let proxy = subcast_core::net::effective_proxy();
     crate::wk_cookies::format_chromium_proxy_arg(&proxy)
 }

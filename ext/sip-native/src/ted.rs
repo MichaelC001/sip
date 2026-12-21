@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
+ * [INPUT]: 在 macOS 和 Windows 使用 Sip 的 TED 登录会话。depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
  * [OUTPUT]: exports TED native engine (URL/slug/topic parsing, real GraphQL viewer auth check, __NEXT_DATA__ talk/topic/search/My List fetch, HLS/MP4 proxied stream resolver, official EN+ZH-CN aligned subtitle fetch, and local audio downloader for ASR/shadowing)
  * [POS]: Native TED.com media & discovery backend in ext/sip-native, bridging TED Talks into Sip's MediaWorkspace (SubCast DB) with official bilingual transcripts and Google-capable WebKit login
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -1478,7 +1478,7 @@ pub async fn search(state: &SipState, query: &str, limit: usize) -> Result<Value
 }
 
 pub async fn list_my_list(state: &SipState) -> Result<Value> {
-    if !cfg!(target_os = "macos") {
+    if !crate::wk_cookies::supports_native_cookie_capture() {
         return Err(anyhow!("当前平台暂不支持同步 TED My List（公开搜索、浏览与精听均可正常使用）"));
     }
     let status = auth_status(false).await?;
@@ -1486,8 +1486,7 @@ pub async fn list_my_list(state: &SipState) -> Result<Value> {
         return Err(anyhow!("请先登录 TED 账号后再导入我的片单"));
     }
 
-    // Use offscreen WKWebView sharing defaultDataStore so SPA hydration & auth cookies work seamlessly.
-    // Note: macOS SipWkPageFetcher strictly expects a JSON-encoded string with `ready` / `blocked` flags.
+    // 登录页返回 blocked，动态片单就绪后返回 ready。
     let js_extract = r#"(() => {
         try {
             const href = String(location.href || '');
@@ -1557,7 +1556,7 @@ pub async fn list_my_list(state: &SipState) -> Result<Value> {
     .ok_or_else(|| anyhow!("读取 TED 个人学习中心页面失败，请稍后重试"))?;
 
     let final_url = fetched["url"].as_str().unwrap_or("");
-    if final_url.contains("auth.ted.com") {
+    if fetched["blocked"] == true || final_url.contains("auth.ted.com") {
         *AUTH_CACHE.lock() = None;
         return Err(anyhow!("TED 登录态已失效，请重新登录"));
     }

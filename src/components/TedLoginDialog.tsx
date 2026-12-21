@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (cleanup, effect, signal, Text, View), sipApi, appStore (notify), Icons, SipButton, SipSpinner, SipDialog
- * [OUTPUT]: exports TedLoginDialog (native popup-capable OAuth WKWebView sign-in modal supporting Google/Apple/Email), openTedLogin, closeTedLogin, tedAuth, and refreshTedAuthStatus
+ * [OUTPUT]: exports TedLoginDialog (native popup-capable OAuth WKWebView/WebView2 sign-in modal supporting Google/Apple/Email), openTedLogin, closeTedLogin, tedAuth, and refreshTedAuthStatus
  * [POS]: Shared TED.com authentication dialog mounted in SipShell and invoked by VideoPlatformHub, SocialVideoTab, PreviewDrawer, and MediaWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -102,7 +102,7 @@ export function TedLoginDialog() {
         return true;
       }
     } catch {
-      // Non-macOS or native window unavailable.
+      // 平台不支持或原生登录窗口不可用。
     }
     nativeWindowActive.set(false);
     unsupported.set(true);
@@ -232,7 +232,7 @@ export function TedLoginDialog() {
               </Text>
               <Text class="text-[12px] text-muted-foreground leading-[18px]">
                 {unsupported()
-                  ? "Windows 端暂不支持读取原生 WebKit Cookie，但你可以直接搜索、浏览 TED 演讲，或粘贴 ted.com/talks/... 链接享受官方双语字幕精听。"
+                  ? "当前系统无法打开 TED 登录窗口。你仍可搜索公开演讲，或粘贴 ted.com/talks/ 链接，使用双语字幕精听。"
                   : "请在弹出的独立登录窗口中点击「Continue with Google」或使用邮箱登录。若你此前在 Sip 中登录过 YouTube，将共享本机 Google 会话，授权更快捷；退出 TED 时不会清除 Google / YouTube 登录态。"}
               </Text>
             </View>

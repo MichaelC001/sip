@@ -1006,7 +1006,7 @@ fn looks_like_weak_or_js_shell(art: &ExtractedArticle) -> bool {
     char_count < 600 && shell_signals.iter().any(|sig| lower.contains(sig))
 }
 
-/// Layer 2: macOS offscreen WKWebView + embedded Obsidian Web Clipper Defuddle engine.
+/// 动态正文经 WKWebView 或 WebView2 加载，再调用内置 Defuddle。
 async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
     let target = url.to_string();
     let val = tokio::task::spawn_blocking(move || {
@@ -1023,7 +1023,7 @@ async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
     })
     .await
     .map_err(|e| anyhow!("离屏渲染线程异常：{e}"))?
-    .ok_or_else(|| anyhow!("离屏 WKWebView 未返回内容"))?;
+    .ok_or_else(|| anyhow!("未能加载动态正文"))?;
 
     if !val.get("ready").and_then(|v| v.as_bool()).unwrap_or(false) {
         let err = val
@@ -1368,7 +1368,7 @@ async fn extract_youtube_video_article(url: &str, video_id: &str) -> Result<Extr
 }
 
 /// Full 3-layer extraction pipeline:
-/// Google Docs `/mobilebasic` | YouTube captions | HTTP fetch -> X short-link expansion -> Layer 0/1 -> Layer 2 (WKWebView + Defuddle) -> polite Wayback fallback.
+/// Google Docs `/mobilebasic` | YouTube captions | HTTP fetch -> X short-link expansion -> Layer 0/1 -> Layer 2 (WebView + Defuddle) -> polite Wayback fallback.
 pub async fn fetch_and_extract_article(
     state: &SipState,
     url: &str,
@@ -1413,7 +1413,7 @@ async fn fetch_and_extract_article_inner(
         return Ok(art);
     }
 
-    // Dedicated YouTube caption extraction path (never fall back to WKWebView / Wayback)
+    // Dedicated YouTube caption extraction path (never fall back to WebView / Wayback)
     if let Some(video_id) = subcast_core::feeds::youtube_video_id(trimmed) {
         return extract_youtube_video_article(trimmed, &video_id).await;
     }
@@ -1490,7 +1490,7 @@ async fn fetch_and_extract_article_inner(
         Ok(art) if art.engine == "direct-image" => Ok(art),
         Ok(art) if !allow_wkwebview_fallback || !looks_like_weak_or_js_shell(&art) => Ok(art),
         Ok(weak_art) => {
-            // Try Layer 2 WKWebView + Defuddle and keep whichever extracted more meaningful text
+            // Try Layer 2 WebView + Defuddle and keep whichever extracted more meaningful text
             if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
                 if wk_art.text_content.chars().count() > weak_art.text_content.chars().count() {
                     return Ok(wk_art);

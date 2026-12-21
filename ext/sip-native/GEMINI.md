@@ -17,7 +17,7 @@ src/ai_memory.rs: 引导式 AI 阅读记忆生成器（`/ai/memory-generate`）�
 src/bilibili.rs: 播放和指定画质下载共用地址解析。原生 B 站视听引擎（WBI 签名与纯 Rust MD5、WebKit `SESSDATA` 登录态校验、我的关注列表分页导入、UP 主与单视频 WBI 搜索、UP 主投稿 Feed 订阅/刷新、单视频导入、本地代理 MP4 播放流、B 站官方/AI 字幕拉取与 DASH 音频下载供 ASR 转写）。
 src/local_media.rs: 本地音视频受管资产引擎（APFS clone/原子复制托管与仅引用模式、SHA-256 快速内容指纹去重、后台 ffmpeg 时长与缩略图探测、`hlsproxy::local_file` Range 回环播放、原生系统多选文件选择器、重新定位与 Finder 定位、托管磁盘统计）。
 src/generic_media.rs: 通用 yt-dlp 长尾站点视听策略（SSRF/参数注入防护、`--ignore-config --no-playlist` 安全探测、按站点隔离的 0600 临时 Cookie jar、三层自动流路由：Progressive MP4/音频直通 → HLS 动态安全白名单代理 → 720p 限流缓存下载，及 ASR 音频提取）。
-src/ted.rs: 原生 TED 视听与双语字幕引擎（`ted.com/talks` 最新演讲订阅与登录后一次性自动同步、`ted.com/talks/<slug>` 与 `/topics` 解析、明文 GraphQL `viewer` 真实登录态复核、独立原生 OAuth 窗口配合 Google/Apple/邮箱登录、主题浏览与关键词搜索、离屏 WKWebView 我的片单 JSON.stringify 只读导入、HLS/MP4 代理播放流、官方英中双语时间轴对齐直取与本地音频提取）。
+src/ted.rs: Windows 以 WebView2 同步片单。原生 TED 视听与双语字幕引擎（`ted.com/talks` 最新演讲订阅与登录后一次性自动同步、`ted.com/talks/<slug>` 与 `/topics` 解析、明文 GraphQL `viewer` 真实登录态复核、独立原生 OAuth 窗口配合 Google/Apple/邮箱登录、主题浏览与关键词搜索、离屏 WKWebView 我的片单 JSON.stringify 只读导入、HLS/MP4 代理播放流、官方英中双语时间轴对齐直取与本地音频提取）。
 src/youtube.rs: 原生 YouTube 账号与搜索扩展（复用 WebKit Cookie 会话与离屏兜底实现「我的 YouTube 订阅频道」一键导入，以及频道/单条视频双模式搜索直达 MediaWorkspace）。
 src/system_fonts.rs: 使用 `cosmic_text::fontdb` 扫描本机已安装字体，解析中/英家族名、按用户自装与 CJK 支持度分级缓存，并提供受白名单约束的本地路径查询供 WKWebView 安全加载。
 src/http_client.rs: 5 秒 TTL 动态系统代理感知 HTTP 客户端中心（对接 `subcast_core::net::effective_proxy`，`socks5`→`socks5h` 远端 DNS、`NoProxy` 与失效缓存刷新），供 RSS、社交、WebDAV、书籍刮削与卡片绘制共用。
@@ -66,6 +66,8 @@ src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰�
 src/desktop_release.rs: 核对 GitHub 最近正式版的 Windows 文件名、地址、上传状态和大小。
 src/desktop_files.rs: 下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。
 src/pdf_export.rs: 串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本共用下载文件命名规则。
+src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。
+src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
 src/windows_pdf.rs: 用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
 src/router.rs: 回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
@@ -80,7 +82,7 @@ src/rss_db.rs: 按收藏时间和行号续页。正式订阅接管同编号预�
 src/obsidian_db.rs: 保存本地文件夹、划线和笔记。重命名只更新数据库。取消订阅保留笔记。
 src/obsidian_source.rs: 读取剪藏的封面和视频。摘要去除图片标记。读取 Obsidian 目录建议，提供 macOS (`osascript`) 与 Windows (`rfd` 独立 STA 线程 `IFileOpenDialog`) 原生文件夹选择器及跨平台路径归一化（去除 Windows `\\?\` 逐字前缀）。确认后索引 Markdown 与划线。监听文件变化，按偏好写回。
 src/query_dsl.rs: 仅在时长筛选中估算阅读时间。解析文章搜索、划线筛选和导出条件。
-src/readability.rs: 剪藏 Markdown 头部可写入封面和视频路径。统一三层网页正文提取引擎（Layer 0 微信/GitHub/Substack/arXiv 站点特化提取器 → Layer 1 纯 Rust HTML5 DOM `dom_smoothie` 评分与懒图/相对链接归一化 → Layer 2 macOS 离屏 `WKWebView` 注入离线打包 `Defuddle` 兜底），供 RSS/HN 原文正文、社交链接剪藏与 X 书签外链归档共用。
+src/readability.rs: 动态正文支持 WKWebView 和 WebView2。剪藏 Markdown 头部可写入封面和视频路径。统一三层网页正文提取引擎（Layer 0 微信/GitHub/Substack/arXiv 站点特化提取器 → Layer 1 纯 Rust HTML5 DOM `dom_smoothie` 评分与懒图/相对链接归一化 → Layer 2 macOS 离屏 `WKWebView` 注入离线打包 `Defuddle` 兜底），供 RSS/HN 原文正文、社交链接剪藏与 X 书签外链归档共用。
 src/web_clipper.rs: 提取 X 帖子和封面。视频写入剪藏附件，单个上限 80 MiB。本地优先网页剪藏器（`/clip/url-to-folder`、`/clip/folder/{get,set}`），抓取外部链接为 Obsidian Web Clipper 格式图文 Markdown（含 YAML frontmatter 与本地化下载图片至 `assets/<slug>/`），自动挂载为本地文件夹源并即时索引。
 assets/sip-defuddle.js.gz: Gzip 预压缩的离线 Obsidian Web Clipper `Defuddle` 浏览器引擎（由 `book-engine/build-defuddle.mjs` 生成）。
 src/weread_sync.rs: 同步书架、进度和笔记。唯一书名匹配到本地书。按章节获取热门划线。
@@ -148,7 +150,7 @@ src/hn.rs: Hacker News 双轨引擎核心模型、主题元数据、升温榜/�
 src/hn_discussion.rs: Hacker News 讨论与前 24 条评论双轨拉取、SQLite `hn_discussions` 持久化缓存、本机 AI 中文讨论速读生成、批量评论中文翻译、单帖剪藏及 AI 伴读上下文格式化。
 src/x_client.rs: X Cookie 直连 GraphQL 引擎（UserByScreenName、UserTweets、Bookmarks、DeleteBookmark、TweetResultByRestId）、统一 X Article 长文 DraftJS 富文本/内嵌配图提取与 `/rss/article` 按需水合（`extract_x_article`、`needs_x_article_hydration`、`hydrate_x_article`）及单帖结构化剪藏（FxTwitter → 官方 Syndication → GraphQL 三级提取 MP4 视频流/多图/引用/外链卡片），适配 2026 `/core/` 用户资料与 `/avatar/image_url` 头像路径、`video_info/variants` MP4 视频流提取、`t.co` 外链与 Link Card 展开，内置动态 queryId 自愈、四道防风控护栏（缺失头像或过期代理缓存自动跳过冷却）及 `social_filter` 敏感推文/账号元数据过滤。
 src/wk_cookies.rs: 仅 macOS 暴露废纸篓桥。封装跨平台原生 WebView 会话（macOS WKWebView + Windows WebView2 `CookieManager` 读取清理、代理参数注入 `format_chromium_proxy_arg`、离屏 `fetch_page_via_wkwebview` 提取、`supports_native_cookie_capture` 能力标记、公众号 URL token 解析与原生登录窗口 `native_login_last_error`/`native_login_current_url`），自动提取 X / 微博 / 即刻 / 知乎 / 小红书 / Reddit / 微信公众号后台 / YouTube / B 站 / TED 登录态。
-src/windows_cookies.rs: Windows 原生独立 WebView2 登录窗与 Cookie 桥接（专用 STA 线程、`ICoreWebView2EnvironmentOptions` 自动注入 Sip 生效代理、`ICoreWebView2CookieManager` 读取/清理 `HttpOnly` Cookie、原生允许 Google/Apple `NewWindowRequested` 子弹窗与中文加载失败诊断页）。
+src/windows_cookies.rs: 向 windows_reader 提供登录目录和代理参数。Windows 原生独立 WebView2 登录窗与 Cookie 桥接（专用 STA 线程、`ICoreWebView2EnvironmentOptions` 自动注入 Sip 生效代理、`ICoreWebView2CookieManager` 读取/清理 `HttpOnly` Cookie、原生允许 Google/Apple `NewWindowRequested` 子弹窗与中文加载失败诊断页）。
 src/word_atlas.rs: 词光（Word Atlas）富媒体词典增强层，通过 `https://words.qiaomu.ai` 懒加载并持久化缓存轻量索引、批量缩略图元信息查询（`/vocab/atlas/batch`）、词条分块、512px WebP 插画、英美/例句 MP3 音频及交互音效（`/vocab/atlas/sfx`），结合本地 SQLite 词典做词形还原匹配。
 src/macos_cookies.m: macOS Objective-C WebKit 桥接，主队列安全读取/清理 `WKWebsiteDataStore.defaultDataStore` Cookie 与存储，提供按目标站点动态设置 `Referer` 的 `sip_wk_fetch_page_json` 离屏 SPA 页面提取，以及带完整 `WKUIDelegate` 子弹窗与 `WKNavigationDelegate` 加载失败中文诊断页支持的原生 OAuth 登录窗口（`sip_open_native_login_window`/`sip_close_native_login_window`/`sip_native_login_last_error`，支持 X 与 Reddit Google/Apple 登录弹窗）。
 src/stats.rs: 收藏合计只含有原文的文章与仍在库的单集。聚合播客视频、电子书、微信读书、文章、动态、金句与生词数据。记录跨模态学习心跳并生成 AI 学习画像。
