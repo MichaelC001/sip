@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, book_webdav::load_config, mcp_server::get_mcp_info, capabilities::all_capabilities, subcast_core::{net::effective_proxy, settings}, assets/assets-manifest.json
- * [OUTPUT]: exports SipErrorCode, DiagnosticCheck, DiagnosticsReport, verify_embedded_asset_manifest, run_diagnostics, format_diagnostics_markdown
+ * [OUTPUT]: MCP 明细只汇总本次进程的匿名计数。exports SipErrorCode, DiagnosticCheck, DiagnosticsReport, verify_embedded_asset_manifest, run_diagnostics, format_diagnostics_markdown
  * [POS]: Structured error taxonomy and zero-leak local doctor diagnostics for Sip (DB, bundled assets manifest, MCP server, sync, AI readiness, and network proxy)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -187,7 +187,7 @@ pub fn run_diagnostics(state: &SipState) -> DiagnosticsReport {
             status: "ok".into(),
             code: None,
             summary: format!("运行中（127.0.0.1:{} · {} 项能力 · 读写令牌隔离）", info.port, cap_count),
-            detail: "支持只读与读写双令牌，配置文件权限 0600。".into(),
+            detail: info.activity_summary(),
         },
         _ => DiagnosticCheck {
             id: "mcp".into(),

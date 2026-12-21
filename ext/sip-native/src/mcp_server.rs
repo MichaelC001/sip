@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_http 用 Hyper 读取每条消息。SipState 提供本机数据。capabilities 声明工具与权限。book_db 提供摘要。
- * [OUTPUT]: self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
+ * [OUTPUT]: activity_summary 返回本次启动的外部请求计数。self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
  * [POS]: Local AI Agent brain gateway and Clipper/CLI ingestion HTTP server turning Sip's SQLite library into a zero-latency hub
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -32,6 +32,13 @@ pub struct McpServerInfo {
     pub token: String,
     pub read_only_token: String,
     pub running: bool,
+    activity: Arc<transport::Activity>,
+}
+
+impl McpServerInfo {
+    pub(crate) fn activity_summary(&self) -> String {
+        self.activity.summary()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -106,7 +113,9 @@ pub fn start_mcp_server(state: Arc<SipState>) {
     }
     let tokens = load_or_create_mcp_tokens(&state.data_dir);
     let legacy_token = state.book_server.token.clone();
+    let activity = Arc::new(transport::Activity::default());
     let endpoint = Arc::new(transport::Endpoint {
+        activity: Arc::clone(&activity),
         state: Arc::clone(&state),
         tokens: tokens.clone(),
         legacy_token,
@@ -137,6 +146,7 @@ pub fn start_mcp_server(state: Arc<SipState>) {
             token: tokens.write_token.clone(),
             read_only_token: tokens.read_token.clone(),
             running: true,
+            activity,
         };
         let _ = MCP_INFO.set(info);
 

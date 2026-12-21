@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_server 提供本机监听器、鉴权规则和 JSON-RPC 分派。Hyper 负责 HTTP/1 消息边界。
- * [OUTPUT]: probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
+ * [OUTPUT]: Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
  * [POS]: MCP、剪藏和书签共享本机 HTTP 服务。解析与读写鉴权按请求执行。连接结束时先关闭发送端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,14 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -74,7 +81,42 @@ async fn read_body(body: Incoming) -> Result<Bytes, StatusCode> {
     }
 }
 
+const PROBE_AGENT: &str = "Sip-MCP-Self-Test/1";
+
+// 只在本次监听期间累计。计数器不接收客户端地址、令牌、请求正文或错误文本。
+#[derive(Default, Debug)]
+pub(super) struct Activity {
+    posts: AtomicUsize,
+    unauthorized: AtomicUsize,
+    incomplete: AtomicUsize,
+    invalid_json: AtomicUsize,
+    initialize: AtomicUsize,
+    tools_list: AtomicUsize,
+}
+
+impl Activity {
+    pub(super) fn summary(&self) -> String {
+        format!(
+            "本次启动收到外部请求 {} 次，初始化 {} 次，工具查询 {} 次。鉴权失败 {} 次，正文读取失败 {} 次，JSON 解析失败 {} 次。",
+            self.posts.load(Relaxed),
+            self.initialize.load(Relaxed),
+            self.tools_list.load(Relaxed),
+            self.unauthorized.load(Relaxed),
+            self.incomplete.load(Relaxed),
+            self.invalid_json.load(Relaxed),
+        )
+    }
+}
+
+fn field<'a>(headers: &'a hyper::HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
 pub(super) struct Endpoint {
+    pub(super) activity: Arc<Activity>,
     pub(super) state: Arc<SipState>,
     pub(super) tokens: PersistedMcpTokens,
     pub(super) legacy_token: String,
@@ -106,32 +148,20 @@ impl Endpoint {
 
     async fn respond(&self, request: Request<Incoming>) -> Reply {
         let (parts, body) = request.into_parts();
-        let field = |name: &str| {
-            parts
-                .headers
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("")
-        };
-        let origin = field("origin");
+        // 自检走相同的鉴权和分派路径，排除在外部调用计数之外。
+        let activity = (parts.method == hyper::Method::POST
+            && parts.uri.path() == "/mcp"
+            && field(&parts.headers, "user-agent") != PROBE_AGENT)
+            .then_some(self.activity.as_ref());
+        if let Some(stats) = activity {
+            stats.posts.fetch_add(1, Relaxed);
+        }
         let mut reply = match read_body(body).await {
-            Ok(bytes) => {
-                let target = parts
-                    .uri
-                    .path_and_query()
-                    .map(|q| q.as_str())
-                    .unwrap_or("/");
-                self.route(
-                    parts.method.as_str(),
-                    target,
-                    origin,
-                    field("authorization"),
-                    field("x-qiaomu-clipper"),
-                    &bytes,
-                )
-                .await
-            }
+            Ok(bytes) => self.route(&parts, &bytes, activity).await,
             Err(status) => {
+                if let Some(stats) = activity {
+                    stats.incomplete.fetch_add(1, Relaxed);
+                }
                 let mut reply = empty(status);
                 reply.headers_mut().insert(
                     header::CONNECTION,
@@ -140,20 +170,31 @@ impl Endpoint {
                 reply
             }
         };
-        cors(&mut reply, origin);
+        if reply.status() == StatusCode::UNAUTHORIZED
+            && let Some(stats) = activity
+        {
+            stats.unauthorized.fetch_add(1, Relaxed);
+        }
+        cors(&mut reply, field(&parts.headers, "origin"));
         reply
     }
 
     async fn route(
         &self,
-        method: &str,
-        target: &str,
-        origin: &str,
-        authorization: &str,
-        clipper_header: &str,
+        parts: &hyper::http::request::Parts,
         body: &[u8],
+        activity: Option<&Activity>,
     ) -> Reply {
-        let path = target.split('?').next().unwrap_or("/");
+        let method = parts.method.as_str();
+        let target = parts
+            .uri
+            .path_and_query()
+            .map(|q| q.as_str())
+            .unwrap_or("/");
+        let path = parts.uri.path();
+        let origin = field(&parts.headers, "origin");
+        let authorization = field(&parts.headers, "authorization");
+        let clipper_header = field(&parts.headers, "x-qiaomu-clipper");
         if method == "OPTIONS" {
             let mut reply = empty(StatusCode::NO_CONTENT);
             reply.headers_mut().insert(
@@ -206,7 +247,7 @@ impl Endpoint {
         let allow_write = scope == McpAuthScope::ReadWrite;
         if path == "/mcp" {
             if method == "POST" {
-                return rpc(&self.state, body, allow_write).await;
+                return rpc(&self.state, body, allow_write, activity).await;
             }
             let mut reply = empty(StatusCode::METHOD_NOT_ALLOWED);
             reply.headers_mut().insert(
@@ -232,10 +273,18 @@ pub(super) fn requires_write(path: &str) -> bool {
     path.starts_with("/api/x-bookmarks/") || path.starts_with("/api/clip/")
 }
 
-async fn rpc(state: &Arc<SipState>, body: &[u8], allow_write: bool) -> Reply {
+async fn rpc(
+    state: &Arc<SipState>,
+    body: &[u8],
+    allow_write: bool,
+    activity: Option<&Activity>,
+) -> Reply {
     let request = match serde_json::from_slice::<Value>(body) {
         Ok(request) => request,
         Err(e) => {
+            if let Some(stats) = activity {
+                stats.invalid_json.fetch_add(1, Relaxed);
+            }
             return json_reply(
                 StatusCode::OK,
                 json!({
@@ -244,10 +293,19 @@ async fn rpc(state: &Arc<SipState>, body: &[u8], allow_write: bool) -> Reply {
             );
         }
     };
-    if request
-        .get("method")
-        .and_then(Value::as_str)
-        .is_some_and(|m| m.starts_with("notifications/"))
+    let method = request.get("method").and_then(Value::as_str);
+    if let Some(stats) = activity {
+        match method {
+            Some("initialize") => {
+                stats.initialize.fetch_add(1, Relaxed);
+            }
+            Some("tools/list") => {
+                stats.tools_list.fetch_add(1, Relaxed);
+            }
+            _ => {}
+        }
+    }
+    if method.is_some_and(|m| m.starts_with("notifications/"))
         && request.get("id").is_none_or(Value::is_null)
     {
         return empty(StatusCode::ACCEPTED);
@@ -438,6 +496,7 @@ async fn clipper(
 pub(super) async fn probe(port: u16, token: &str) -> anyhow::Result<usize> {
     let client = reqwest::Client::builder()
         .no_proxy()
+        .user_agent(PROBE_AGENT)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
         .build()?;
@@ -495,7 +554,9 @@ mod tests {
     fn mcp_keeps_http_connections_but_not_the_previous_requests_permissions() -> anyhow::Result<()>
     {
         let state = SipState::global()?;
+        let activity = Arc::new(Activity::default());
         let endpoint = Arc::new(Endpoint {
+            activity: Arc::clone(&activity),
             state: state.clone(),
             tokens: PersistedMcpTokens {
                 write_token: "write".into(),
@@ -516,7 +577,15 @@ mod tests {
             });
             let result = timeout(Duration::from_secs(15), run_checks(port, &accepted)).await;
             listener_task.abort();
-            result?
+            result??;
+            assert_eq!(activity.posts.load(Relaxed), 7);
+            assert_eq!(activity.initialize.load(Relaxed), 1);
+            assert_eq!(activity.tools_list.load(Relaxed), 1);
+            assert_eq!(activity.unauthorized.load(Relaxed), 1);
+            assert_eq!(activity.incomplete.load(Relaxed), 1);
+            assert_eq!(activity.invalid_json.load(Relaxed), 1);
+            assert!(!activity.summary().contains("DEMO_PRIVATE"));
+            Ok(())
         })
     }
 
@@ -566,6 +635,24 @@ mod tests {
             .send()
             .await?;
         assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let invalid = client
+            .post(format!("{base}/mcp"))
+            .bearer_auth("read")
+            .body("DEMO_PRIVATE")
+            .send()
+            .await?
+            .json::<Value>()
+            .await?;
+        assert_eq!(invalid["error"]["code"], -32700);
+        for method in ["initialize", "tools/list"] {
+            let response = client
+                .post(format!("{base}/mcp"))
+                .bearer_auth("read")
+                .json(&json!({"id":4,"jsonrpc":"2.0","method":method}))
+                .send()
+                .await?;
+            assert_eq!(response.status(), StatusCode::OK);
+        }
         assert_eq!(
             request().bearer_auth("read").send().await?.status(),
             StatusCode::OK

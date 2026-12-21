@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SettingsJump 接收设置卡片位置。sipApi 的本地 MCP 状态、实际握手和分块工具查询与 Sip Doctor 诊断接口，NSH 语言和剪贴板。
- * [OUTPUT]: SettingsBrainMcpSection 提供读写双令牌安装指引、可展开的 MCP 能力提问示例与 Sip Doctor 脱敏诊断自检卡片。
+ * [OUTPUT]: SettingsBrainMcpSection 提供读写双令牌安装指引、可展开的 MCP 能力提问示例与 Sip Doctor 脱敏诊断卡片。分开显示自检和外部请求计数。
  * [POS]: 按工具 ID 匹配界面文案，并承载只读/读写令牌隔离与本地健康自检。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -133,8 +133,8 @@ export function SettingsBrainMcpSection(){
       <View class="flex-row items-center gap-2">
         <SipButton testID="mcp-more" size="xs" variant="ghost" label={()=>advanced()?"收起高级设置":"高级设置"} onPress={()=>advanced.update(v=>!v)}/>
         <If when={advanced()}><SipButton label="测试 MCP" loading={testing} size="xs" onPress={test}/></If>
-        <If when={!!status()}><Text class={hint}>{status()}</Text></If>
       </View>
+      <If when={!!status()}><Text class={hint}>{status()}</Text></If>
       <If when={advanced()&&!!info()?.running}>
         <Text class={hint}>服务地址　{info()?.endpointUrl}</Text>
         <Text class={hint}>配置文件　{info()?.configFile}</Text>
@@ -182,6 +182,9 @@ export function SettingsBrainMcpSection(){
                   {chk().label}{chk().code ? ` (${chk().code})` : ""}
                 </Text>
                 <Text class={hint}>{chk().summary}</Text>
+                <If when={chk().id==="mcp" && chk().status==="ok" && !!chk().detail}>
+                  <Text class={hint}>{chk().detail}</Text>
+                </If>
               </View>
               <Text class={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
                 chk().status==="ok"
