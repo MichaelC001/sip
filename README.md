@@ -53,7 +53,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 | --- | --- |
 | **今日细品与探索发现** | 每日 3+10 杂志简报（3 篇必精读 + 10 条事件聚类速览 + 旧知回温）、往期合订本、播客化自然口播早报与常驻迷你播控条；书店式探索发现内置 201 个精选栏目、375+ 免费公众号、2,010 个博客与通讯源、184 档播客和视频节目、15,362 本 Hacker Books 与主题订阅包。 |
 | **全模态订阅与剪藏** | RSS / Atom / OPML、14+ 社交连接器（X 含书签与长文 / 微博 / 即刻 / 知乎 / Bluesky / Reddit / GitHub / Substack / Mastodon / V2EX / Threads / B 站 / YouTube）、Hacker News 双核精读、Obsidian 本地 Markdown 仓库、三层网页正文抽取与 Jot 风格 `⌥⌘O` 全局静默剪藏。 |
-| **播客与视频精听** | Apple Podcasts / YouTube / B 站 / TED / 本地音视频直拖转写；本机离线（Qwen3-ASR / Cohere，可暂停续转）+ 云端转写 + 社区共享字幕；画面内可点词双语字幕、行内跟读教练条（Shadowing 声纹逐词评分）、五栏伴读与原生 A4 PDF 导出。 |
+| **播客与视频精听** | Apple Podcasts / YouTube / B 站 / TED / 本地音视频直拖转写；本机离线（Qwen3-ASR / Cohere，可暂停续转）+ 云端转写 + 社区共享字幕；画面内可点词双语字幕、行内跟读教练条（Shadowing 声纹逐词评分）、自选伴读标签与原生 A4 PDF 导出。 |
 | **电子书与 PDF 精读** | 支持 EPUB / PDF / MOBI / AZW3 / CBZ / TXT / MD；内置 6 本公版书离线可读；PDF「原文 · 对照 · 重排 · 译文」四视图、对象级深色配色（保留原色图片）、无损批注 PDF 增量导出与本地版面模型；EPUB 整章内联双语、声文同步、微信读书、Calibre 与 Kindle / KOReader 无线双向同步。 |
 | **双语阅读与英语精进** | 6 引擎免费翻译（智能切换 / Edge / Google / Google2 / Yandex / DeepL）+ 语境 AI 翻译；8 级难词高亮、长难句语法剖析、词光（Word Atlas）512px 插画词典与英美真人发音、FSRS 闪卡 + 拼写练习 + AnkiConnect。 |
 | **AI 创作、云同步与 MCP** | `[S1]` 原文溯源伴读、思维导图 / SVG / HTML / 信息图交互 Artifact、对话生图、5 种比例小红书风知识卡片、纯客户端 1080p AI 讲解视频；9 大 AI 场景独立路由（支持复用本机 Claude / Codex / Kimi / Qwen / Antigravity CLI Agent）；48 款 Joka 金句海报；云盘文件夹与 WebDAV 互通 7 大数据域云同步；内嵌本机 MCP Server。 |
@@ -66,6 +66,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 每天打开 Sip，不用在数百个红点里焦虑。「今日细品」会结合你的本机阅读画像与信息流排序引擎，编排 **3 篇必精读 + 10 条事件聚类速览** 与旧知回温，并支持翻阅往期合订本。
 
+- 本期和往期会优先显示已有的中文。仍缺中文的标题和摘要会在后台补译。网络恢复后，点「补译中文」即可重试，已读状态和选文顺序不变。
 - **听早报 · 播客化口播**：一键把当天简报合成为自然口播串讲稿；全局常驻迷你播控条支持切页不断播、声文同步高亮卡片、实时画报模式与一键下载完整早报音频。
 - **视频早报制片**：可把当日早报进一步生成带配音、封面与章节导览的短视频早报。
 - **零等待静默预热**：在阅读某篇文章停留 800ms 后，后台自动预取列表下 2 篇全文与首屏双语译文，按 `J` 切篇秒开、双语秒出。
@@ -81,7 +82,8 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 - **多平台与本地视听**：原生接入 Apple Podcasts、YouTube（官方无边框播放器 + 三级流容灾）、B 站（扫码登录、关注导入、官方/AI 字幕与原声转写）、TED（官方英中双语字幕直取与片单导入），以及直接拖入本地音视频文件托管转写。
 - **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon 按需启用 Cohere 离线转写（可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
 - **画面内字幕与跟读教练**：视频画面内叠加可点词双语字幕（3 套场景预设、中/英 6 色独立配色），点词查词自动冻结当前句并暂停播放；内置行内跟读教练条（Shadowing），结合本地或云端 ASR 实时声纹与逐词评分。
-- **五栏精读伴读**：右侧统一提供「字幕 / 精读 / 卡片 / 导读 / 问答」五栏，支持 `T` 键显隐时间戳、进入沉浸精读视图、句级 TTS 朗读跟随以及原生 A4 PDF 导出。
+- **听播客时跟读**　左右分栏时，有时间轴的音频会在播放器下方显示当前句。点当前句重听，点「下一句」跳转。空间不足时优先保留当前句。用倍速旁的字幕按钮可单独开关。
+- **伴读标签**　字幕和问答固定。精读、卡片和导读最多再选两项。按 `T` 切换时间戳，也可以进入专注模式或按句朗读。
 
 <p align="center">
   <img src="docs/images/media-studio.webp" width="100%" alt="Lex Fridman Podcast 视频精听工作台：画面内叠加双语字幕，右侧同步高亮带时间戳的双语逐字稿">
@@ -209,7 +211,9 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 ### 在 Windows 和 macOS 导出 A4 PDF
 
-打开文章，选择右上角「更多操作 → 导出为 A4 PDF」。文件保存在系统下载文件夹。同名文件会自动编号。精读和字幕也可以导出为 A4 PDF。
+打开文章，选择右上角「更多操作 → 导出为 A4 PDF」。文件保存在系统下载文件夹。同名文件会自动编号。音视频的精读、导读、问答和字幕也能导出 A4 PDF。
+
+导出前在排版面板选好字体。精读和导读共用阅读字体，问答使用问答字体。文章和字幕分别使用各自的中文字体，并沿用英文偏好。代码块保留等宽字体。修改字体后重新导出即可。
 
 Windows 使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。如果提示无法启动渲染器，请安装或更新运行时，再重新打开 Sip。
 
@@ -303,14 +307,14 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Install.** On macOS 14+, run `brew install --cask joeseesun/tap/sip`. For [Windows x64](https://sip.qiaomu.ai/en/download/#windows) and [Ubuntu 24.04 x64 preview](https://sip.qiaomu.ai/en/download/#linux), verify SHA-256 and extract the archive. Run `Sip.exe` or `./Sip`. Download updates manually on these platforms. Since v0.4.7, Windows users can check for a new ZIP in Settings. Quit Sip and extract the entire archive to a new folder before launching the updated executable.
 
-**Export an article on Windows or macOS.** Open the article menu and choose Export as A4 PDF. Check the system Downloads folder for your file. Duplicate titles are numbered. On Windows, PDF export and explainer videos use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
+**Export an A4 PDF on Windows or macOS.** Choose **Export as A4 PDF** from the article menu or export a Deep Read, Guide, Q&A, or transcript. Deep Read and Guide share a font. Q&A uses its own font. Articles and transcripts use their respective fonts and your English font preference. Code stays monospaced. Sip numbers duplicate titles in Downloads. On Windows, PDF export and explainer videos use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 **Clip from Chrome.** Open Sip 0.4.1 or later and pair [Qiaomu Clipper](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 1.20.0 or later in extension settings. Enable X bookmark sync to save new bookmarks locally. If the store lists an earlier version, wait for the update.
 
 **[Jump to the visual tour](#tour)**
 
 - **Daily Briefing & Speculative Prefetch.** Wake up to a 3+10 magazine briefing with past issues, a podcast-style spoken audio briefing with a persistent mini-player, real-time pictorial playback, optional video briefing export, and 800ms background prefetch so pressing `J` opens the next article and its bilingual preview instantaneously.
-- **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and work across five companion tabs (Transcript / Deep Read / Cards / Guide / Q&A) with native A4 PDF export.
+- **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and choose companion tabs for reading and Q&A.
 - **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 2,010 blogs and newsletters, 184 podcasts and video channels, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⌘O`).
 - **Ebooks & Academic PDFs.** Read EPUB, PDF, MOBI, AZW3, CBZ, TXT, and Markdown offline. PDFs offer four views (Original / Side-by-Side / Reflow / Translated), object-level dark mode preserving RGB images, hover citation previews, lossless annotated PDF export, and an optional 67MB local layout model. EPUBs add chapter-level inline bilingual reading, anchored lookup popovers, Read-Along audio sync, WeRead highlights, Calibre import, and bidirectional Kindle / KOReader sync.
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
@@ -320,6 +324,10 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 Under **Settings → Reading, Bilingual & Export → Reading progress**, choose **Page footer**, **On scroll**, or **Hidden**. Select **Preview scroll** to try it. In articles, deep reads, and guides, click the percentage to jump to the top and click again to return.
 
 **Article sidebar.** In **Settings → Reading, Bilingual & Export → Article sidebar tabs**, toggle Cards and Notes independently. Press `H` to see hidden notes temporarily.
+
+**Daily Briefing.** Current and past issues show available Chinese text first. Sip translates missing titles and summaries in the background. After a connection error, choose **Translate remaining items into Chinese** to retry without changing the reading order.
+
+**Audio captions.** In the side-by-side layout, timed captions appear below the player. Click the current line to replay it or the next line to jump ahead. Narrow windows prioritize the current line. Toggle captions next to playback speed.
 
 **Episode reading.** Use the two-way arrow to swap the player and reading pane. Focus mode centers the text and keeps playback controls below it. Press `Esc` to hide the video preview, then leave focus mode. Use the arrow next to the tabs to show any combination of Deep Read, Cards and Guide. Transcript and Q&A stay available.
 
