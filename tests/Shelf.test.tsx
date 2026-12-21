@@ -1,11 +1,21 @@
 /**
- * [INPUT]: ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
- * [OUTPUT]: 验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
+ * [INPUT]: BookReaderWorkspace 提供页脚排版。ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
+ * [OUTPUT]: 验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { open, test, expect } from "nsh/test";
 import { notesWidth, shelfLayout } from "../src/components/shelfLayout";
+import { bookPositionLabel } from "../src/components/BookReaderWorkspace";
+
+test("PDF 只显示一次原书页码，流式书先保留百分比再显示章名", () => {
+  const flow = { chapter: "第二章 雨后的第一班列车", fraction: 0.428, total: 350 };
+  expect(bookPositionLabel(flow, 380)).toBe("第二章 雨后的第一班列车 · 42.8%");
+  expect(bookPositionLabel(flow, 152)).toBe("第二章 雨后… · 42.8%");
+  expect(bookPositionLabel(flow, 94)).toBe("42.8%");
+  expect(bookPositionLabel({ ...flow, page: 12, chapter: "第 12 页" }, 380)).toBe("12 / 350");
+  expect(bookPositionLabel({ ...flow, page: 1, total: 0 }, 380)).toBe("");
+});
 
 test("书架按宽度排版，小窗口保留可操作的书格", () => {
   for (let w = 340; w <= 2000; w += 10) {
@@ -312,6 +322,8 @@ test("书架查找、搜索进入阅读器、原路返回和分层退出", async
   await app.waitFor("id:shelf-open-b217");
   await app.submit(input);
   await app.waitFor("id:book-return-shelf");
+  await app.waitFor("id:book-reading-progress");
+  expect(app.shows("text:23.0%")).toBe(true);
   await app.press("id:book-return-shelf");
   await app.waitFor("id:shelf-open-b217");
   expect(app.value(input)).toBe("林波 217");
@@ -325,6 +337,27 @@ test("书架查找、搜索进入阅读器、原路返回和分层退出", async
   expect(app.shows(input)).toBe(false);
   expect(app.accessibility("id:shelf-status-reading")?.selected).toBe(true);
 });
+
+for (const mode of ["hidden", "scroll"]) {
+  test(`电子书 ${mode} 模式打开时隐藏进度，保留翻页和返回书架`, async () => {
+    using app = await open("./ReaderScale.tsx", {
+      platform: "macos", locale: "zh-CN", width: 1100, height: 740,
+      storage: { "audit.books": "1", "audit.size": "12", "sip.reading.progress": mode },
+    });
+    await app.waitFor("id:sidebar-bookshelf-btn");
+    await app.press("id:sidebar-bookshelf-btn");
+    await app.waitFor("id:shelf-open-b1");
+    await app.press("id:shelf-open-b1");
+    await app.waitFor("id:book-return-shelf");
+    await app.waitFor("text:城市札记 1");
+    expect(app.shows("id:book-reading-progress")).toBe(false);
+    expect(app.shows("text:23.0%")).toBe(false);
+    expect(app.shows("id:book-previous-page")).toBe(true);
+    expect(app.shows("id:book-next-page")).toBe(true);
+    await app.press("id:book-return-shelf");
+    await app.waitFor("id:shelf-open-b1");
+  });
+}
 
 test("Windows 书架透传文件地址，部分失败仍定位首本，侧栏单本直接读", async () => {
   using app = await open("./ReaderScale.tsx", {

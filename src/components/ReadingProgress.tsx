@@ -1,0 +1,130 @@
+/**
+ * [INPUT]: readingProgressMode 决定位置。阅读器提供正文尺寸、偏移和滚动方法。
+ * [OUTPUT]: createReadingPosition 记录可滚动范围和回顶前的位置。ReadingProgress 展示可返回的页脚或右侧数字。
+ * [POS]: 文章、精读与导读共用。电子书与设置预览复用显示计时和文本淡出。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { cleanup, effect, linkedSignal, reduceMotion, signal, Text, untracked, View } from "nsh";
+import { readingProgressMode } from "../store/readingProgress";
+import { t } from "../utils/i18n";
+import { ChevronDown, Ico } from "./Icons";
+import { SipTooltip } from "./SipTooltip";
+
+const holdMs = 1500;
+const fadeMs = 160;
+const footerHeight = 28;
+
+export function createReadingPulse() {
+  const moving = linkedSignal(() => readingProgressMode() === "footer");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function reset() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    moving.set(false);
+  }
+  function show() {
+    if (untracked(readingProgressMode) !== "scroll") return;
+    if (timer !== undefined) clearTimeout(timer);
+    moving.set(true);
+    timer = setTimeout(reset, holdMs);
+  }
+  cleanup(() => { if (timer !== undefined) clearTimeout(timer); });
+  const visible = () => readingProgressMode() === "footer" ||
+    (readingProgressMode() === "scroll" && moving());
+  return { visible, show, reset };
+}
+
+export function ReadingProgressText(p: { visible: boolean; label: string; color?: string; testID?: string }) {
+  const mounted = signal(p.visible);
+  effect(() => {
+    if (p.visible || reduceMotion() || readingProgressMode() !== "scroll") {
+      mounted.set(p.visible);
+      return;
+    }
+    if (!untracked(mounted)) return;
+    const timer = setTimeout(() => mounted.set(false), fadeMs);
+    cleanup(() => clearTimeout(timer));
+  });
+  return <If when={mounted()}>
+    <Text testID={p.testID} class="text-[12px] tabular-nums line-clamp-1 text-muted-foreground"
+      style={{ color:p.color, opacity:p.visible ? 1 : 0, transitionProperty:reduceMotion() ? "none" : "opacity",
+        transitionDuration:p.visible ? 0 : fadeMs }}>{p.label}</Text>
+  </If>;
+}
+
+export function createReadingPosition(scrollTo: (y: number) => void) {
+  const pulse = createReadingPulse();
+  const percent = signal(0);
+  const atTop = signal(true);
+  const canReturn = signal(false);
+  const height = signal(0);
+  const content = signal(0);
+  const overflow = () => height() > 0 && content() > height() + 1;
+  let previous = 0, y = 0, limit = 0;
+
+  // 始终比较原始栏高。页脚占用的高度不计入短文判断。
+  function measure(points: number) {
+    content.set(points);
+  }
+  function record(offset: number, max: number, scrolling = true) {
+    limit = Math.max(0, max);
+    const next = Math.min(limit, Math.max(0, offset));
+    if (scrolling && next !== y && limit > 0) pulse.show();
+    y = next;
+    atTop.set(y < 1);
+    if (y >= 1) canReturn.set(false);
+    const pct = !limit || y < 1 ? 0 : y >= limit - 1 ? 100 : Math.min(99, Math.max(1, Math.round(y / limit * 100)));
+    percent.set(pct);
+  }
+  function jump() {
+    if (!limit) return;
+    if (canReturn()) {
+      canReturn.set(false);
+      scrollTo(Math.min(limit, previous));
+    } else if (y >= 1) {
+      previous = y;
+      canReturn.set(true);
+      scrollTo(0);
+    }
+  }
+  function reset() {
+    previous = 0;
+    content.set(0);
+    canReturn.set(false);
+    pulse.reset();
+    record(0, 0, false);
+  }
+  return { height, measure, record, reset, jump, percent, atTop, canReturn, overflow, visible:pulse.visible };
+}
+
+export function ReadingProgress(p: {
+  state: ReturnType<typeof createReadingPosition>;
+  id: string;
+  surface: string;
+  enabled: boolean;
+}) {
+  const s = p.state;
+  const edge = () => readingProgressMode() === "scroll";
+  const visible = () => s.visible() || s.canReturn();
+  const interactive = () => visible() && (!s.atTop() || s.canReturn());
+  const hint = () => s.canReturn() ? t("readingProgress.restore") : t("reader.top");
+  const label = () => s.canReturn() ? t("readingProgress.back") : s.percent()+"%";
+  return <If when={p.enabled && s.overflow() && readingProgressMode() !== "hidden"}>
+    <View class={edge() ? "absolute items-center justify-center" : "items-center justify-center "+p.surface}
+      style={edge() ? {
+        pointerEvents:interactive() ? "box-none" : "none", height:footerHeight, width:40, right:7,
+        top:Math.round(Math.max(0,s.height()-footerHeight)*s.percent()/100),
+      } : {height:footerHeight, flexShrink:0, pointerEvents:interactive() ? "box-none" : "none"}}>
+      <View testID={interactive() ? p.id+(s.canReturn() ? "-return" : "-top") : undefined}
+        role={interactive() ? "button" : undefined} onPress={s.jump}
+        accessibilityLabel={interactive() ? (s.canReturn() ? hint() : t("reader.progressTitle",{n:s.percent()})) : undefined}
+        tooltip={<SipTooltip label={hint} placement="top" />}
+        class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+        style={{cursor:"pointer",minWidth:edge()?38:56,height:24}}>
+        <If when={edge() && s.canReturn() && visible()} else={
+          <ReadingProgressText visible={visible()} label={label()} testID={p.id+"-label"}/>
+        }><Ico icon={ChevronDown} size={14} class="text-muted-foreground"/></If>
+      </View>
+    </View>
+  </If>;
+}

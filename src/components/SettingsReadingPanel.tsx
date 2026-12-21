@@ -1,7 +1,7 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
  * [OUTPUT]: exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
- * [POS]: Mounted as Settings › 阅读、双语与输出 inside SettingsView
+ * [POS]: 设置 › 阅读、双语与输出。ReadingProgressSettings 在排版示样下提供全局进度选择和独立试读区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { desktopFiles } from "../utils/desktopFiles";
@@ -58,6 +58,7 @@ import {
   SlidersHorizontal,
 } from "./Icons";
 import { SelectionSettings } from "./SelectionTools";
+import { ReadingProgressSettings } from "./ReadingProgressSettings";
 import { SipButton } from "./SipButton";
 import { ENGLISH_LEVEL_OPTIONS } from "../utils/difficultWords";
 import { SubtitleStyleEditor } from "./SubtitleStyleEditor";
@@ -342,6 +343,8 @@ export function SettingsReadingSection() {
             </Text>
           </View>
         </View>
+
+        <ReadingProgressSettings />
 
         {/* Ebook Top-Bar Reading Timer Toggle */}
         <View class="pt-3 border-t border-border gap-1">

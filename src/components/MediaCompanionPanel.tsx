@@ -1,9 +1,10 @@
 /**
- * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
+ * [INPUT]: MediaReadingScroll 提供精读和导读的续读与进度。activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
  * [OUTPUT]: 提供可测量的字幕栏边界。精读正文与朗读模式互切，Markdown 正文图片支持点击灯箱放大。exports MediaCompanionPanel SubCast-style right panel (.ep-right) with clean underline tabs (字幕/导读/问答), Aa popover, and collapse toggle
  * [POS]: Resizable right companion column of MediaWorkspace paired with MediaWorkspace's left player stage via Splitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { MediaReadingScroll, type ReadingPositions } from "./MediaReadingScroll";
 import { DeepReader, readSentences, resumeLine } from "./DeepReader";
 import { Popup, popupAnchor } from "./Popup";
 import { colorScheme,Overlay,type Bounds } from "nsh";
@@ -362,10 +363,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     pdfPanelClosed = true;
     if (pdfTimer !== undefined) clearTimeout(pdfTimer);
   });
-  const deepProgress = signal(0);
-  const guideProgress = signal(0);
-  let lastDeepMaxY = 0;
-  let lastGuideMaxY = 0;
+  const positions: ReadingPositions = {};
   const reading=signal<{id:string;lines:string[]}|null>(null);
 
   async function runExportPdf(kind: PdfKind, html: string) {
@@ -433,10 +431,6 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   effect(() => {
     void props.detail().episode.id;
     resetNextChat.set(false);
-    deepProgress.set(0);
-    guideProgress.set(0);
-    lastDeepMaxY = 0;
-    lastGuideMaxY = 0;
   });
 
   function AiStageProgressCard(pProps: {
@@ -1382,35 +1376,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       <If when={shownTab() === "deep"}>
         <If when={reading()}>{session=><DeepReader id={session().id} lines={session().lines} close={()=>reading.set(null)}/>}</If>
         <If when={!reading()}>
-        <View class="flex-1 flex-col overflow-hidden">
-          <If when={Boolean(liveDeepStreamText() || props.detail().deepArticle)}>
-            <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${deepProgress()}%` }} />
-            </View>
-          </If>
-        <Scroll
-          smoothWheel
-          scrollEventThrottle={48}
-          class={
-            companionPrefs().readPaper === "paper"
-              ? "flex-1 bg-[#FBF8F1] dark:bg-[#161513]"
-              : "flex-1"
-          }
-          contentClass="px-7 py-6 pb-16 items-center"
-          onScroll={(e) => {
-            const maxY = Math.max(1, e.contentSize.height - e.size.height);
-            lastDeepMaxY = maxY;
-            deepProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
-          }}
-          onScrollEnd={(e) => {
-            if (lastDeepMaxY > 0) {
-              deepProgress.set(
-                Math.round(Math.min(1, Math.max(0, e.offset.y / lastDeepMaxY)) * 100)
-              );
-            }
-          }}
-        >
-          <If
+        <MediaReadingScroll id="deep" positions={positions} episode={props.detail().episode.id}
+          paper={companionPrefs().readPaper === "paper"}
+          ready={Boolean(props.detail().deepArticle) && !liveDeepStreamText()}>
+        <If
             when={liveDeepStreamText() || props.detail().deepArticle}
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
@@ -1617,8 +1586,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               );
             }}
           </If>
-        </Scroll>
-        </View>
+        </MediaReadingScroll>
         </If>
       </If>
 
@@ -1629,35 +1597,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
       {/* Tab 3: AI Guide */}
       <If when={shownTab() === "guide"}>
-        <View class="flex-1 flex-col overflow-hidden">
-          <If when={Boolean(liveGuideStreamText() || props.detail().guide)}>
-            <View class="h-[2px] w-full bg-border/50">
-              <View class="h-full bg-sip-dot" style={{ width: `${guideProgress()}%` }} />
-            </View>
-          </If>
-        <Scroll
-          smoothWheel
-          scrollEventThrottle={48}
-          class={
-            companionPrefs().readPaper === "paper"
-              ? "flex-1 bg-[#FBF8F1] dark:bg-[#161513]"
-              : "flex-1"
-          }
-          contentClass="px-7 py-6 pb-16 items-center"
-          onScroll={(e) => {
-            const maxY = Math.max(1, e.contentSize.height - e.size.height);
-            lastGuideMaxY = maxY;
-            guideProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
-          }}
-          onScrollEnd={(e) => {
-            if (lastGuideMaxY > 0) {
-              guideProgress.set(
-                Math.round(Math.min(1, Math.max(0, e.offset.y / lastGuideMaxY)) * 100)
-              );
-            }
-          }}
-        >
-          <If
+        <MediaReadingScroll id="guide" positions={positions} episode={props.detail().episode.id}
+          paper={companionPrefs().readPaper === "paper"}
+          ready={Boolean(props.detail().guide) && !liveGuideStreamText()}>
+        <If
             when={liveGuideStreamText() || props.detail().guide}
             else={
               <View class="w-full items-center justify-center py-12 px-4 gap-4">
@@ -1809,8 +1752,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               );
             }}
           </If>
-        </Scroll>
-        </View>
+        </MediaReadingScroll>
       </If>
 
       {/* Tab 4: AI Q&A (SubCast-style clean intro + real-time streaming answers) */}

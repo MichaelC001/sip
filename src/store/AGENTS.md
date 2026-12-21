@@ -10,6 +10,7 @@ appStore.ts: 取消置顶失败时只回滚本次列表。forgetImportedFontSett
 bookStore.ts: SHELF_NOTES_KEY 供书摘读写和字体移除共用。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。拖放保留原始地址，在原生端解码。无路径附件和选择器共用导入流程。书架和阅读器共用 selectChannel。提供 `trackBookProgressSave` 串行门禁确保阅读器退出/切书时的异步进度落盘严格先于书架重读与 WebDAV 同步；支持自定义字体导入后即时原生注册与移除（`deleteCustomFont`）。返回原书时用金句位置初始化阅读器。复用原生书籍缓存。详情与书摘共用同一份全书热门榜。分章请求独立。管理本地书架与微信读书状态。按关联书 ID 合并展示两处笔记。
 walk.ts: 短暂复用书摘。原生层管理过期时间。与词卡共用生词本。按类型抽取。书摘先选书再选句，避开上本书。保留最近 40 条并以游标支持回看与还原下一条。
 
+readingProgress.ts: 读取本机进度显示偏好。依次写入，失败时恢复最近一次已保存的值。
 walkTranslation.ts: 提供查词原文、显示语言和摘要翻译请求。保护本地笔记。
 
 transcription.ts: 从模型清单和服务状态生成转写参数。Cohere 使用 Sip 独立偏好。

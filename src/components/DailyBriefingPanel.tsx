@@ -1,6 +1,6 @@
 /**
  * [INPUT]: briefingSession 提供当期简报、读写状态与返回位置。音视频状态来自各自的 store。
- * [OUTPUT]: DailyBriefingPanel 显示期次、播报和阅读进度。过期请求由会话丢弃。
+ * [OUTPUT]: DailyBriefingPanel 显示期次、播报与分组已读篇数。过期请求由会话丢弃。
  * [POS]: ForYouView 首屏。精读交给 BriefingSpread，速览交给 BriefingQuickSection。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -173,12 +173,6 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
   const totalMinutes = computed(() => {
     const deepMins = deepReads().reduce((sum, d) => sum + (d.minutes || 6), 0);
     return deepMins + (briefs().length > 0 ? 3 : 0);
-  });
-
-  const progressRatio = computed(() => {
-    const total = deepReads().length + briefs().length;
-    if (total === 0) return 0;
-    return Math.min(1, (deepDoneCount() + briefDoneCount()) / total);
   });
 
   const allCompleted = computed(() => {
@@ -526,15 +520,7 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
                 </If>
               </View>
             </If>
-            <View class="gap-[3px]">
-              <View style={{ height: 2 }} class="w-full bg-foreground/15 overflow-hidden">
-                <View
-                  style={{ height: 2, width: `${Math.round(progressRatio() * 100)}%` }}
-                  class="bg-sip-dot"
-                />
-              </View>
-              <View style={{ height: 1 }} class="w-full bg-border" />
-            </View>
+            <View style={{ height: 1 }} class="w-full bg-border" />
           </View>
 
           <View class="gap-3">

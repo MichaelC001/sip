@@ -1,10 +1,10 @@
 /**
- * [INPUT]: SipShell 与合成的节目、字幕、精读文章。
+ * [INPUT]: Storage 可预置长篇精读与导读。SipShell 与合成的节目、字幕、精读文章。
  * [OUTPUT]: 校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
  * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { mount } from "nsh";
+import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
@@ -103,7 +103,9 @@ sipApi.restoreTranscript=async(id,token)=>{
 };
 sipApi.getEpisodeDetail=async()=>({episode,study:{revision:"base",offset,chapters:[{start:14,title:"日出"}]},chat:[],isFavorite:false,previousTranscript:previous?"current":"old",
   transcript:{episodeId:"v1",source:"native",language:"zh",segments:[{text:edited?edited:previous?"上一版的鸟鸣。":"树梢上的鸟儿醒了。",start:0,end:12},{text:"太阳升起来了。",start:14,end:22}]},
-  deepArticle:"# 山间的清晨\n走进山谷，最先传来的声音是溪水轻轻拍打石头。空气里有松针和泥土的味道。\n太阳升起，林子里的光线渐渐明亮起来。"
+  guide:await Storage.getItem("progress.long") ? "## 林间观察\n\n听清风声以后再听鸟鸣，记录远近的变化。\n\n".repeat(72) : null,
+  deepArticle:"# 山间的清晨\n走进山谷，最先传来的声音是溪水轻轻拍打石头。空气里有松针和泥土的味道。\n太阳升起，林子里的光线渐渐明亮起来。"+
+    (await Storage.getItem("progress.long") ? "\n\n沿着山路再往前走，我们能听见远处的鸟鸣和溪水声。".repeat(85) : "")
 }) as unknown as EpisodeDetail;
 sipApi.synthesizeBookTts=async()=>new Promise(()=>{});
 sipApi.resolveVideoStream=async()=>new Promise(()=>{});
