@@ -142,28 +142,54 @@ mod tests {
         }
     }
 
-    #[test]
-    fn windows_desktop_reads_dynamic_content_in_isolated_profile() {
-        use std::{
-            io::{Read, Write},
-            net::TcpListener,
+    #[tokio::test]
+    async fn windows_desktop_reads_dynamic_content_in_isolated_profile() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+            net::{TcpListener, TcpStream},
         };
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/article", server.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let (mut stream, _) = server.accept().unwrap();
-            let mut bytes = [0; 2048];
-            let _ = stream.read(&mut bytes);
-            let doc = "<!DOCTYPE html><meta charset=utf-8><body><script>setTimeout(()=>document.title='测试片单',450)</script>";
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc}",doc.len()).unwrap();
+        // WebView2 会预连接。空连接、重试和图标请求都不能耗掉正文的响应。
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = server.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = server.accept().await {
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(&mut stream).lines();
+                    let Ok(Some(line)) = lines.next_line().await else {
+                        return;
+                    };
+                    while let Ok(Some(header)) = lines.next_line().await {
+                        if header.is_empty() {
+                            break;
+                        }
+                    }
+                    let response = if line.starts_with("GET /article ") {
+                        let doc = "<!DOCTYPE html><meta charset=utf-8><body><script>setTimeout(()=>document.title='测试片单',450)</script>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{doc}",
+                            doc.len()
+                        )
+                    } else {
+                        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
+                    };
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
         });
-        let json = fetch(
-            &url,
-            "window.readSip=()=>document.title",
-            "JSON.stringify({ready:readSip()==='测试片单',title:readSip()})",
-            20_000,
-        )
+        drop(TcpStream::connect(addr).await.unwrap());
+        let _idle = TcpStream::connect(addr).await.unwrap();
+        let json = tokio::task::spawn_blocking(move || {
+            fetch(
+                &format!("http://{addr}/article"),
+                "window.readSip=()=>document.title",
+                "JSON.stringify({ready:readSip()==='测试片单',title:readSip()})",
+                20_000,
+            )
+        })
+        .await
         .unwrap();
+        server_task.abort();
+        let json = json.expect("预连接关闭后仍能读取动态正文");
         let item: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(item["ready"], true);
         assert_eq!(item["title"], "测试片单");

@@ -38,6 +38,8 @@ Sip 保留用户选择的路径、代理设置、并发限制和中文提示。O
 
 OAR 根据程序的实际路径和版本选择更新来源和升级方式。Sip 使用自己的网络设置请求版本，缓存一小时。用户确认升级后，只有 `Upgrade::Invoke` 里的参数会交给选定程序。包管理器命令和桌面升级链接仅供显示。升级结束后重新读取版本。
 
+在 Windows 上用 Node.js 验证含中文和空格的 npm 工具路径。执行 `cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test windows_agent -- --ignored`。测试在临时目录运行，不登录账号。
+
 在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、排队取消、异常退出、预热连接复用和 Codex 生图隔离。
 
 ```sh

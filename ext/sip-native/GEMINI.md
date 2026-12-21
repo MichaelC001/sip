@@ -68,7 +68,7 @@ src/desktop_release.rs: 核对 GitHub 最近正式版的 Windows 文件名、地
 src/desktop_process.rs: 在 Windows 关闭后台工具的控制台弹窗。保留同步和异步管道。
 src/desktop_files.rs: 按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。
 src/pdf_export.rs: 串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
-src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。
+src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
 src/windows_pdf.rs: 用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
