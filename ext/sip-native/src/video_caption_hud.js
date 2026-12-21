@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 自由舞台提供双语时间窗、整句、标点、起音和字幕安全区。WebKit 提供实际行框。
- * [OUTPUT]: updateHud 绘制双语字幕和进度。整句超限时按共有停顿和起音试排。双行译文避开词组内部断行。
+ * [OUTPUT]: updateHud 绘制双语字幕和进度。按起音整组高亮主字幕里的口播数量。整句超限时按共有停顿和起音试排。双行译文避开词组内部断行。
  * [POS]: video_stage_runtime.rs 嵌入离线舞台。缓存时间窗。断行只在换句或字体加载后检查，不改切点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,7 +14,22 @@ document.fonts?.addEventListener('loadingdone', () => {
   captionLayouts = new WeakMap();
 });
 
-function tokenizeSubtitle(text) {
+// 沿用导演的口播数词写法。只圈出比例、小数和带单位的量，保留普通词的自然分词。
+const writtenQuantity = /\d{4}年(?:\d{1,2}月(?:\d{1,2}日)?)?|\d+(?:[.,:]\d+)*(?:[%％℃]|公里|微米|毫米|千米|千克)?/u;
+const writtenChunks = new RegExp(`(${writtenQuantity.source})`, 'gu');
+const spokenQuantityChunks = (() => {
+  const digits = '[零〇一二两三四五六七八九十百千万亿兆]';
+  const decimal = '点[零〇一二三四五六七八九]+';
+  // “几十年”不能只亮“十年”。“十分重要”里的“分”也不是时间单位。
+  const count = `(?:[几数][十百千万亿兆]+|[零〇一二两三四五六七八九十]${digits}*)`;
+  const time = '个?小时|个?月|世纪|年代?|日|分钟|毫秒|秒钟?|分(?=$|[，。！？、零〇一二三四五六七八九十])';
+  const unit = `(?:${time}|公里|[千厘毫微纳]?米|千克|公斤|摄氏度|华氏度|美元|元|个?百分点|[倍个项袋所座])`;
+  const ratio = `${digits}+分之负?${digits}+(?:${decimal})?`;
+  const amount = `负?(?:(?:${ratio}|${count}${decimal})${unit}?|${count}${unit})`;
+  return new RegExp(`(${writtenQuantity.source}|${amount})`, 'gu');
+})();
+
+function tokenizeSubtitle(text, marks) {
   const words = [];
   let offset = 0, prefix = '';
   function add(word) {
@@ -28,8 +43,9 @@ function tokenizeSubtitle(text) {
     prefix = '';
     offset += n;
   }
-  // 日期和带单位的数字整组换行。标点与空格不占用独立的高亮时段。
-  const chunks = text.split(/(\d{4}年(?:\d{1,2}月(?:\d{1,2}日)?)?|\d+(?:[.,:]\d+)*(?:[%％℃]|公里|微米|毫米|千米|千克)?)/gu);
+  // 无实测起音时按词数估时，合并会让后面的词提前亮起。保留原分词。
+  const measured = marks?.length && marks.length === letterCount(text) && marks.every(Number.isFinite);
+  const chunks = text.split(measured ? spokenQuantityChunks : writtenChunks);
   chunks.forEach((chunk, i) => {
     if (!chunk) return;
     if (i % 2) add(chunk);
@@ -51,10 +67,12 @@ function renderKineticPrimary(el, part, end, ratio) {
   if (previousPrimary !== part) {
     previousPrimary = part;
     needsMeasure = true;
-    tokens = tokenizeSubtitle(part.text);
+    tokens = tokenizeSubtitle(part.text, part.marks);
     el.textContent = '';
     for (const token of tokens) {
       const span = document.createElement('span');
+      // 长数字在窄屏上可以折行，仍用同一个高亮时段。汉字按两格计。
+      token.keep = token.text.length + (token.text.match(/\p{Script=Han}/gu)?.length ?? 0) < 18;
       span.textContent = token.text;
       el.appendChild(span);
     }
@@ -67,10 +85,10 @@ function renderKineticPrimary(el, part, end, ratio) {
       if (part.marks[tokens[i].offset] <= ratio + 1e-8) active = i;
     }
   }
-  tokens.forEach(({text}, i) => {
+  tokens.forEach(({keep}, i) => {
     const span = el.childNodes[i];
     const state = i === active ? 'now' : i < active ? 'past' : 'next';
-    const name = 'sip-sw' + (text.length < 18 ? ' sip-unit' : '') + ' sip-sw-' + state;
+    const name = 'sip-sw' + (keep ? ' sip-unit' : '') + ' sip-sw-' + state;
     if (span.className !== name) span.className = name;
   });
 }

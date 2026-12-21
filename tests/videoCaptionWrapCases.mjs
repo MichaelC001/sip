@@ -1,6 +1,6 @@
 /**
  * [INPUT]: videoStageFixture 加载生产字幕脚本。模拟可变字宽、自然行框和字体加载。
- * [OUTPUT]: 验证译文断点、超宽回退、字体重载后的整句试排、反向定位和测量次数。
+ * [OUTPUT]: 验证主字幕口播数量的分词与起音、译文断点、超宽回退、字体重载后的整句试排、反向定位和测量次数。
  * [POS]: 不依赖具体字体和文章。触发条件与浏览器最终排版分开核验。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -88,7 +88,7 @@ function screen(text = sentence) {
     getComputedStyle:() => ({lineHeight:'20px'}),
     maxHeight:120, SHOW_SUBS:true, TOTAL:6, CUES:[cue],
   })
-  return Object.assign(state, {seek, secondary, cue, active:() =>
+  return Object.assign(state, {seek, secondary, cue, primary:get('sip-sub-primary'), active:() =>
     get('sip-sub-primary').childNodes.find(n => n.className.endsWith('-now'))?.textContent})
 }
 
@@ -138,5 +138,70 @@ test('跳过手工换行和无空格文字。测量报错、行数变化、溢�
     v.seek(0)
     assert.equal(v.secondary.childElementCount, 0)
     assert.equal(v.secondary.textContent, sentence)
+  }
+})
+
+// ---- 主字幕里的口播数量 ----
+test('同一百分比从首字起音整体点亮，后词仍按原字位起音，反向定位可复现', () => {
+  const v = screen()
+  const text = '涨幅百分之一百一十六后回落'
+  v.cue.parts = [{at:0, text, marks:[.01,.06,.1,.15,.2,.27,.31,.36,.39,.44,.68,.74,.81]}]
+  for (const t of [.1,.44,.679,.1]) {
+    v.seek(t*6)
+    assert.equal(v.active(), '百分之一百一十六')
+  }
+  v.seek(.68*6)
+  assert.match(v.active(), /^后/)
+  v.seek(.099*6)
+  assert.doesNotMatch(v.active(), /百/)
+  assert.equal(v.reads, 1)
+})
+
+test('同一镜里独立高亮小数、金额、时间和量词，保留中英文、空格及原始字位', () => {
+  for (const intl of [Intl, {}]) {
+    const tokenize = runInNewContext(source + '\ntokenizeSubtitle', { document:{}, Intl:intl })
+    for (const [text, groups] of [
+      ['到二〇三一年八月还有三十一个月', ['二〇三一年','八月','三十一个月']],
+      ['每小时走十点五公里要二十八个小时', ['十点五公里','二十八个小时']],
+      ['几十年间有数千个样本，误差不到三分之一秒', ['几十年','数千个','三分之一秒']],
+      ['降至负零点二摄氏度，再降两个百分点', ['负零点二摄氏度，','两个百分点']],
+      ['用时十一小时二十二分三十七秒', ['十一小时','二十二分','三十七秒']],
+      ['预算一万两千美元约为原来的百分之十四点二', ['一万两千美元','百分之十四点二']],
+      ['共两百五十六个请求相似度达到零点九九九', ['两百五十六个','零点九九九']],
+      ['𠮷的 A1 增长千分之七，比 12.8% 低', ['千分之七，','12.8% ']],
+    ]) {
+      const count = s => s.match(/[\p{L}\p{N}]/gu)?.length ?? 0
+      const tokens = tokenize(text, Array.from({length:count(text)}, (_, i) => i/count(text)))
+      let copy = ''
+      for (const token of tokens) {
+        assert.equal(token.offset, count(copy))
+        copy += token.text
+      }
+      assert.equal(copy, text)
+      for (const word of groups) assert.ok(tokens.some(t => t.text === word), word)
+    }
+  }
+})
+
+test('无完整起音沿用估时分词。中文常用词、日期和阿拉伯数字保持原切法', () => {
+  const tokenize = runInNewContext(source + '\ntokenizeSubtitle', {document:{}, Intl:{}})
+  const words = (text, marks) => Array.from(tokenize(text, marks), t=>t.text)
+  const s = '增长百分之三十'
+  assert.deepEqual(words(s), ['增长','百分','之三','十'])
+  assert.deepEqual(words(s,[.1,.2]), words(s))
+  for (const text of ['万一只有一半，十分重要','一心一意也要一直坚持','2029年5月4日走完8.3公里']) {
+    assert.deepEqual(words(text, Array.from(text.match(/[\p{L}\p{N}]/gu),(_,i)=>i/50)), words(text))
+  }
+})
+
+test('窄屏长数字允许折行，跨行仍整组点亮。短比例和原有阿拉伯日期不拆行', () => {
+  const v = screen()
+  for (const [text,unit] of [['百分之一百一十六',true],['2029年12月31日',true],['一千二百三十四万五千六百七十八美元',false]]) {
+    v.cue.parts = [{at:0, text, marks:Array.from(text,(_,i)=>i/text.length)}]
+    for (const t of [0,2,4,0]) {
+      v.seek(t)
+      assert.equal(v.active(),text)
+      assert.equal(v.primary.firstChild.className.includes('sip-unit'),unit)
+    }
   }
 })
