@@ -32,7 +32,7 @@ DESIGN.md - 空状态插画、书架布局、随机漫步、排版与动效约�
 nsh.json - NSH app identity (Sip · 细品 / ai.qiaomu.sip), desktop window config, GitHub Releases dual-track OTA updater config (`joeseesun/sip`), and nshm dependencies
 tsconfig.json - 继承 .nsh/tsconfig.json。排除 Cargo 产物与 CMake 依赖文件。
 App.tsx - 挂载主窗口与 SipShell。macOS 关窗时隐藏窗口，Dock 重开时聚焦原窗口。
-App.test.tsx - 验证 macOS 关窗与重开、全部音视频、启动直达阅读、字标、手动指南和弹层操作。Headless NSH UI verification tests
+App.test.tsx - 验证播客下方字幕与视频开关隔离。验证 macOS 关窗与重开、全部音视频、启动直达阅读、字标、手动指南和弹层操作。Headless NSH UI verification tests
 </config>
 
 <delivery>

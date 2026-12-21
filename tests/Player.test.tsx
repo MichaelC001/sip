@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。Player.tsx 的视频窗口及转写模型清单。
- * [OUTPUT]: 验证无译文时仅开放原文导出。验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
+ * [OUTPUT]: 验证视频独立使用画面叠加开关。验证无译文时仅开放原文导出。验证万行双语轨换源、滚动、搜索、引用、校订和导出。验证恢复和切回字幕。验证引擎重选、暂停、继续、停止、全屏往返、独立倍速、精读跳句与模型选择。
  * [POS]: 覆盖原生播放器入口，不访问视频站点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -36,6 +36,20 @@ test("本机选择不影响云端，缺少密钥时回到已安装模型",()=>{
   s.asrPresets[0].hasKey=false;
   expect(recognition(s).unavailable).toBe(true);
   expect(recognition(s).engine).toBe("local");
+});
+test("视频 · 仅展示画面叠加字幕设置，不加载音频下方字幕",async()=>{
+  using app=await open("./Player.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.setViewport(1380,860);
+  await app.waitFor("id:video-surface");
+  expect(app.shows("id:audio-subtitles")).toBe(false);
+  expect(app.shows("id:audio-subtitle-toggle")).toBe(false);
+  await app.press("label:伴读排版设置");
+  await app.waitFor("id:settings-player-subtitles");
+  expect(app.shows("text:画面叠加双语字幕")).toBe(true);
+  expect(app.shows("text:播放器下方字幕")).toBe(false);
+  expect(app.accessibility("id:settings-player-subtitles")?.selected).toBe(true);
+  await app.press("id:settings-player-subtitles");
+  expect(app.accessibility("id:settings-player-subtitles")?.selected).toBe(false);
 });
 test("视频双击与 F 全屏，精读逐句跳转，语速和节目倍速分开",async()=>{
   using app=await open("./Player.tsx",{platform:"macos",locale:"zh-CN"});
