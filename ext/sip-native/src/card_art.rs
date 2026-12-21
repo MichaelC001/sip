@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 默认内置霞鹜文楷与按需缓存字体、cosmic_text、tiny_skia 和 image。
- * [OUTPUT]: 提供 Joka 主题、字体匹配、热加载缓存字体、排版度量、绘图和 PNG 编码。
+ * [OUTPUT]: caption_metrics 核实字幕字族并返回行数和行宽。提供 Joka 主题、字体匹配、热加载缓存字体、排版度量、绘图和 PNG 编码。
  * [POS]: 多页卡片和单张海报共用画布。启动仅载入文楷，其余字体下载后即时热加载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -709,6 +709,20 @@ fn layout(
     buffer.shape_until_scroll(fonts, false);
 
     buffer
+}
+
+// 先匹配真实字族。下载预览和烧录都拒绝无提示地替换字体。
+pub(crate) fn caption_metrics(text: &str, family: &str, width: f32, size: f32, height: f32) -> Option<(usize, f32)> {
+    let mut guard = CARD_FONTS.lock();
+    if !has_family(guard.fonts.db(), family) {
+        return None;
+    }
+    let buffer = layout(&mut guard.fonts, text, family, width, size, height,
+        Rgba(255, 255, 255, 255), false, Align::Center);
+    let metrics = buffer.layout_runs().fold((0, 0.0_f32), |(count, widest), run| {
+        (count + 1, widest.max(run.line_w))
+    });
+    Some(metrics)
 }
 
 pub(crate) fn lines(text: &str, family: &str, width: f32, size: f32) -> usize {

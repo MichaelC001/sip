@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
+ * [INPUT]: downloadProgress 统一传输阶段与进度。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
  * [OUTPUT]: exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
  * [POS]: Unified background task and "生成产出" deliverable store aggregating live Rust backend tasks, frontend async jobs, and SQLite-persisted cross-restart task/artifact history with disk-enriched preview/duration/size metadata, smart tab routing, single-item dismiss, and scoped task clearing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, signal } from "nsh";
+import { formatDownloadStageLabel } from "../utils/downloadProgress";
 import { sipApi } from "../api/client";
 import type { ActivityHistoryRecord } from "../types";
 import {
@@ -513,13 +514,17 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
     }
     const id = `backend:${t.id}`;
     seenIds.add(id);
+    const download = status === "running" && t.kind === "media-download"
+      ? formatDownloadStageLabel(t) : null;
     backend.push({
       id,
       kind: t.kind,
-      title: backendTaskTitle(t.kind),
-      message: t.error || t.message || (status === "running" ? "处理中…" : "已完成"),
+      title: download?.title || backendTaskTitle(t.kind),
+      message: t.error || download?.detail || t.message || (status === "running" ? "处理中…" : "已完成"),
       status,
-      progress: typeof t.progress === "number" ? t.progress : undefined,
+      progress: download
+        ? (download.determinate ? t.progress : undefined)
+        : typeof t.progress === "number" ? t.progress : undefined,
       updatedAt: t.updatedAt || Date.now(),
       source: "backend",
       targetKey,

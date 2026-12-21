@@ -1,257 +1,201 @@
 /**
- * [INPUT]: depends on nsh (computed, createMotion, effect, signal, Text, View), sipApi from ../api/client, activeTasks/notify/refreshActiveTasksNow/toastMessage from ../store/appStore, openActivityCenter from ../store/activity, TaskStatus from ../types, Icons (Download, Ico, X), SipSpinner, and SipTooltip
- * [OUTPUT]: exports formatDownloadStageLabel and MediaDownloadDock (zero-clutter bottom-right floating progress dock strictly mounted while media-download tasks are active, supporting determinate percent bars, animated indeterminate track for connecting/streaming/HLS remuxing, one-click cancel, and auto-avoidance of Toast/Walk/MagicClip)
- * [POS]: Global floating download progress bar mounted in SipShell so background video/audio downloads stay visible even when the sidebar is collapsed
+ * [INPUT]: appStore 推送后台任务。downloadProgress 生成阶段、速率和真实比例。sipApi 请求取消。
+ * [OUTPUT]: MediaDownloadDock 提供实时进度、收起、查看全部与取消。保留旧的格式化入口。
+ * [POS]: SipShell 右下角。与任务中心共用状态。下载或编码未计量时仅显示阶段。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, createMotion, effect, signal, Text, View } from "nsh";
+import { computed, createMotion, effect, reduceMotion, signal, Text, untracked, View } from "nsh";
 import { sipApi } from "../api/client";
 import { openActivityCenter } from "../store/activity";
-import {
-  activeTasks,
-  notify,
-  refreshActiveTasksNow,
-  toastMessage,
-} from "../store/appStore";
-import type { TaskStatus } from "../types";
-import { Download, Ico, X } from "./Icons";
+import { activeTasks, notify, refreshActiveTasksNow, toastMessage } from "../store/appStore";
+import { downloadPercent, formatDownloadStageLabel, orderedDownloads } from "../utils/downloadProgress";
+import { t } from "../utils/i18n";
+import { ChevronUp, Download, Ico, Minus, X } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
-export interface DownloadLabelParts {
-  title: string;
-  detail: string;
-  determinate: boolean;
-  pct: number;
-}
+export { formatDownloadStageLabel, type DownloadLabelParts } from "../utils/downloadProgress";
 
-/** Splits a backend `media-download` TaskStatus into crisp primary/secondary labels and determinate flag. */
-export function formatDownloadStageLabel(task: Pick<TaskStatus, "stage" | "progress" | "message">): DownloadLabelParts {
-  const msg = (task.message || "").trim();
-  const hasDeterminate =
-    task.stage === "downloading" &&
-    typeof task.progress === "number" &&
-    task.progress > 0.01;
-  const pct = hasDeterminate ? Math.max(1, Math.min(99, Math.round(task.progress * 100))) : 0;
-
-  if (msg.includes(" · ")) {
-    const idx = msg.indexOf(" · ");
-    return {
-      title: msg.slice(0, idx).trim() || "媒体下载",
-      detail: msg.slice(idx + 3).trim(),
-      determinate: hasDeterminate,
-      pct,
-    };
-  }
-
-  let detail = "下载中…";
-  if (task.stage === "connecting" || task.stage === "starting") detail = "正在连接…";
-  else if (task.stage === "streaming") detail = "流式下载中…";
-  else if (task.stage === "remuxing") detail = "正在封装 MP4…";
-  else if (hasDeterminate) detail = `${pct}%`;
-
-  const stripped = msg
-    .replace(/^正在连接「(.+)」…$/, "$1")
-    .replace(/^正在封装 MP4「(.+)」…$/, "$1")
-    .replace(/^正在准备下载「(.+)」…$/, "$1");
-
-  return {
-    title: stripped || "媒体下载",
-    detail,
-    determinate: hasDeterminate,
-    pct,
-  };
+function DockAction(props: {
+  id: string;
+  icon: string;
+  label: () => string;
+  press: () => void;
+  disabled?: () => boolean;
+}) {
+  return (
+    <View
+      testID={props.id}
+      role="button"
+      accessibilityLabel={props.label()}
+      accessibilityState={{ disabled: Boolean(props.disabled?.()) }}
+      tooltip={<SipTooltip label={props.label} placement="top" />}
+      onPress={() => { if (!props.disabled?.()) props.press(); }}
+      class="rounded-md items-center justify-center hover:bg-accent active:opacity-75"
+      style={{ width: 25, height: 25, flexShrink: 0, cursor: props.disabled?.() ? "default" : "pointer" }}
+    >
+      <Ico icon={props.icon} size={14} class="text-muted-foreground" />
+    </View>
+  );
 }
 
 export function MediaDownloadDock(props: {
   walking: () => boolean;
   magicClipVisible?: () => boolean;
 }) {
-  const cancellingIds = signal<Record<string, boolean>>({});
-  const shimmerPos = signal(0);
-
-  const downloads = computed(() =>
-    activeTasks().filter((t) => !t.done && t.kind === "media-download")
-  );
+  const cancelling = signal<Record<string, boolean>>({});
+  const downloads = computed(() => orderedDownloads(activeTasks()));
   const visible = computed(() => downloads().slice(0, 3));
-  const extraCount = computed(() => Math.max(0, downloads().length - visible().length));
-
-  const hasIndeterminate = computed(() =>
-    visible().some((t) => !formatDownloadStageLabel(t).determinate)
-  );
-
-  // Run lightweight sliding shimmer strictly while at least one visible download is indeterminate.
-  effect(() => {
-    if (!hasIndeterminate()) return;
-    let dir = 1;
-    const timer = setInterval(() => {
-      shimmerPos.update((cur) => {
-        const next = cur + dir * 6;
-        if (next >= 65) {
-          dir = -1;
-          return 65;
-        }
-        if (next <= 0) {
-          dir = 1;
-          return 0;
-        }
-        return next;
-      });
-    }, 60);
-    return () => clearInterval(timer);
+  const multiple = () => downloads().length > 1;
+  const count = () => t("media.dlCount", { count: downloads().length });
+  const first = computed(() => {
+    const task = downloads()[0];
+    return task ? formatDownloadStageLabel(task) : null;
   });
-
-  const bottomOffset = () => {
-    let base = props.walking() ? 98 : 20;
-    if (toastMessage()) base += 54;
-    if (props.magicClipVisible?.()) base += 60;
-    return base;
+  const compactLabel = () => {
+    if (multiple()) return count();
+    const item = first();
+    return item ? downloadPercent(item) || item.detail : "";
   };
 
-  async function handleCancel(taskId: string) {
-    if (cancellingIds()[taskId]) return;
-    cancellingIds.update((m) => ({ ...m, [taskId]: true }));
+  effect(() => {
+    const rows = downloads();
+    const pending = untracked(cancelling);
+    const stale = Object.keys(pending).filter(id => !rows.some(t => t.id === id));
+    if (stale.length > 0) {
+      const next = { ...pending };
+      for (const id of stale) delete next[id];
+      cancelling.set(next);
+    }
+  });
+
+  const bottom = () =>
+    (props.walking() ? 98 : 20) + (toastMessage() ? 54 : 0) + (props.magicClipVisible?.() ? 60 : 0);
+
+  async function cancel(taskId: string) {
+    if (cancelling()[taskId]) return;
+    cancelling.update(m => ({ ...m, [taskId]: true }));
     try {
-      await sipApi.cancelMediaDownload(taskId);
+      const result = await sipApi.cancelMediaDownload(taskId);
+      if (!result.cancelled) cancelling.update(m => ({ ...m, [taskId]: false }));
       await refreshActiveTasksNow();
-    } catch (e) {
-      notify(`取消下载失败：${String(e)}`, "error");
-    } finally {
-      cancellingIds.update((m) => {
-        const next = { ...m };
-        delete next[taskId];
-        return next;
-      });
+    } catch {
+      cancelling.update(m => ({ ...m, [taskId]: false }));
+      notify(t("media.dlCancelError"), "error");
     }
   }
 
   return (
     <If when={downloads().length > 0}>
-      {(() => {
-        const motion = createMotion({ enter: "fadeInUp", duration: 200 });
+      {() => {
+        const compact = signal(false);
+        const minimize = () => (
+          <DockAction id="download-collapse" icon={Minus}
+            label={() => t("media.dlMinimize")} press={() => compact.set(true)} />
+        );
+        const motion = createMotion({ enter: "fadeInUp", duration: reduceMotion() ? 0 : 145 });
         return (
           <View
             testID="media-download-dock"
-            class="rounded-2xl border border-border bg-popover px-3.5 py-2.5 gap-2 shadow-xl"
-            style={[
-              motion.style,
-              {
-                position: "absolute",
-                right: 20,
-                bottom: bottomOffset(),
-                width: 312,
-              },
-            ]}
+            class="rounded-2xl border border-border bg-popover shadow-lg"
+            style={[motion.style, {
+              position: "absolute", right: 18, bottom: bottom(),
+              width: compact() ? "auto" : 346, maxWidth: "92%",
+            }]}
           >
-            <If when={downloads().length > 1}>
-              <View class="flex-row items-center justify-between pb-1 border-b border-border/60">
-                <Text class="text-[11px] font-medium text-muted-foreground">
-                  {`正在下载 ${downloads().length} 个文件`}
-                </Text>
-                <View
-                  role="button"
-                  onPress={() => openActivityCenter("tasks")}
-                  style={{ cursor: "pointer" }}
-                  class="rounded px-1.5 py-0.5 hover:bg-accent active:opacity-75"
-                >
-                  <Text class="text-[11px] text-sip-accent">查看全部</Text>
-                </View>
+            <If when={!compact()} else={
+              <View role="button" testID="download-expand"
+                accessibilityLabel={t("media.dlExpand") + " " + compactLabel()}
+                onPress={() => compact.set(false)}
+                class="rounded-2xl flex-row items-center px-3 gap-2 hover:bg-accent"
+                style={{ maxWidth: 242, height: 34, cursor: "pointer" }}>
+                <Ico icon={Download} size={14} class="text-sip-accent" />
+                <Text class="text-[12px] font-medium text-foreground line-clamp-1 shrink"
+                  style={{ fontVariant: ["tabular-nums"] }}>{compactLabel()}</Text>
+                <Ico icon={ChevronUp} size={13} class="text-muted-foreground" />
               </View>
-            </If>
-
-            <Each of={visible()}>
-              {(task) => {
-                const parts = () => formatDownloadStageLabel(task());
-                const isCancelling = () => Boolean(cancellingIds()[task().id]);
-                return (
-                  <View class="gap-1.5">
-                    <View class="flex-row items-center gap-2">
-                      <View
-                        style={{ width: 16, height: 16, flexShrink: 0 }}
-                        class="items-center justify-center"
-                      >
-                        <If
-                          when={parts().determinate}
-                          else={<SipSpinner size={12} />}
-                        >
-                          <Ico icon={Download} size={13} class="text-sip-accent" />
+            }>
+              <View class="pl-3.5 pr-2.5 pt-2 pb-3 gap-2">
+                <If when={multiple()}>
+                  <View class="flex-row items-center gap-1 border-b border-border/60 pb-1">
+                    <Text class="text-[12px] font-medium text-foreground flex-1">{count()}</Text>
+                    <View role="button" onPress={() => openActivityCenter("tasks")} style={{ cursor: "pointer" }}
+                      class="rounded px-1.5 py-1 hover:bg-accent">
+                      <Text class="text-[11.5px] text-sip-accent">{t("media.dlDetails")}</Text>
+                    </View>
+                    {minimize()}
+                  </View>
+                </If>
+                <Each of={visible()} key={row => row.id}>
+                  {(task) => {
+                    const parts = computed(() => formatDownloadStageLabel(task()));
+                    const stopping = () => Boolean(cancelling()[task().id]);
+                    const showBar = () => !stopping() && parts().determinate;
+                    const detail = () => stopping() ? t("media.dlCancelling") : parts().detail;
+                    return (
+                      <View class="gap-0.5">
+                        <View class="flex-row items-center">
+                          <View
+                            role="button"
+                            testID={"download-details-" + task().id}
+                            accessibilityLabel={parts().title + " · " + t("media.dlDetails")}
+                            tooltip={<SipTooltip label={() => parts().title} placement="top" />}
+                            onPress={() => openActivityCenter("tasks")}
+                            style={{ cursor: "pointer", height: 26 }}
+                            class="flex-1 min-w-0 flex-row items-center gap-2 pr-2"
+                          >
+                            <View class="items-center justify-center" style={{ width: 16, flexShrink: 0 }}>
+                              <If when={showBar() || reduceMotion()} else={<SipSpinner size={13} />}>
+                                <Ico icon={Download} size={14} class="text-sip-accent" />
+                              </If>
+                            </View>
+                            <Text class="flex-1 min-w-0 line-clamp-1 text-[12.5px] font-medium text-foreground">
+                              {parts().title}
+                            </Text>
+                          </View>
+                          <If when={showBar()}>
+                            <Text testID={"download-pct-" + task().id}
+                              class="text-[12px] font-semibold text-sip-accent pr-1"
+                              style={{ flexShrink: 0, fontVariant: ["tabular-nums"] }}>
+                              {downloadPercent(parts())}
+                            </Text>
+                          </If>
+                          <If when={!multiple()}>{minimize()}</If>
+                          <DockAction id={"download-cancel-" + task().id} icon={X}
+                            label={() => stopping() ? t("media.dlCancelling") : t("media.dlCancel")}
+                            disabled={stopping} press={() => void cancel(task().id)} />
+                        </View>
+                        <Text testID={"download-detail-" + task().id}
+                          class="text-[11.5px] text-muted-foreground leading-[17px] line-clamp-1 pl-6 pr-1"
+                          style={{ fontVariant: ["tabular-nums"] }}>{detail()}</Text>
+                        <If when={showBar()}>
+                          <View role="progressbar" accessibilityLabel={parts().title + " · " + detail()}
+                            accessibilityValue={{ min: 0, max: 100, now: task().progress * 100 }}
+                            class="rounded-full bg-border overflow-hidden mt-1.5 mr-1"
+                            style={{ height: 4 }}>
+                            <View testID={"download-track-" + task().id}
+                              class="h-full w-full rounded-full bg-sip-dot"
+                              style={{
+                                clipPath: `inset(0 ${(1 - task().progress) * 100}% 0 0 round 2px)`,
+                                transitionProperty: reduceMotion() ? "none" : "clip-path",
+                                transitionDuration: 240,
+                              }} />
+                          </View>
                         </If>
                       </View>
-                      <View class="flex-1 min-w-0">
-                        <Text class="line-clamp-1 text-[12px] font-medium text-foreground">
-                          {parts().title}
-                        </Text>
-                      </View>
-                      <If when={parts().determinate}>
-                        <Text
-                          class="text-[11px] font-mono text-sip-accent"
-                          style={{ flexShrink: 0, fontVariant: ["tabular-nums"] }}
-                        >
-                          {`${parts().pct}%`}
-                        </Text>
-                      </If>
-                      <View
-                        role="button"
-                        accessibilityLabel="取消下载"
-                        tooltip={<SipTooltip label={isCancelling() ? "正在取消…" : "取消下载"} placement="top" />}
-                        onPress={() => void handleCancel(task().id)}
-                        style={{
-                          width: 22,
-                          height: 22,
-                          flexShrink: 0,
-                          cursor: isCancelling() ? "default" : "pointer",
-                        }}
-                        class={
-                          isCancelling()
-                            ? "rounded-md items-center justify-center opacity-45"
-                            : "rounded-md items-center justify-center hover:bg-accent active:opacity-75"
-                        }
-                      >
-                        <Ico icon={X} size={12.5} class="text-muted-foreground" />
-                      </View>
-                    </View>
-
-                    <Text class="line-clamp-1 text-[11px] text-muted-foreground pl-6">
-                      {isCancelling() ? "正在取消并清理临时文件…" : parts().detail}
-                    </Text>
-
-                    <View
-                      class="w-full rounded-full bg-border overflow-hidden relative"
-                      style={{ height: 3 }}
-                    >
-                      <If
-                        when={parts().determinate}
-                        else={
-                          <View
-                            class="h-full rounded-full bg-sip-dot/75"
-                            style={{
-                              position: "absolute",
-                              top: 0,
-                              width: "35%",
-                              left: `${shimmerPos()}%`,
-                            }}
-                          />
-                        }
-                      >
-                        <View
-                          class="h-full rounded-full bg-sip-dot"
-                          style={{ width: `${Math.max(3, parts().pct)}%` }}
-                        />
-                      </If>
-                    </View>
-                  </View>
-                );
-              }}
-            </Each>
-
-            <If when={extraCount() > 0}>
-              <Text class="text-[10.5px] text-muted-foreground text-right">
-                {`另有 ${extraCount()} 个下载在后台排队`}
-              </Text>
+                    );
+                  }}
+                </Each>
+                <If when={downloads().length > visible().length}>
+                  <Text class="text-[11px] text-muted-foreground text-right pr-1">
+                    {t("media.dlOther", { count: downloads().length - visible().length })}
+                  </Text>
+                </If>
+              </View>
             </If>
           </View>
         );
-      })()}
+      }}
     </If>
   );
 }

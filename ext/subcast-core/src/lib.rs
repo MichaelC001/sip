@@ -1,3 +1,7 @@
+//! [INPUT]: 引入媒体下载、离线缓存、转写与学习模块。
+//! [OUTPUT]: 向宿主公开媒体核心与 video_download 的逐轨进度。
+//! [POS]: subcast-core 的库入口。宿主共享同一份媒体实现。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 pub mod agents;
 pub mod agent_updates;
 pub mod ai;
@@ -40,6 +44,7 @@ pub mod sync;
 pub mod transcript;
 pub mod translate;
 pub mod vad;
+pub mod video_download;
 pub mod videoclip;
 pub mod vocab;
 pub mod wordalign;

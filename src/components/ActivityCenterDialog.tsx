@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Each, effect, Image, Scroll, signal, Text, View), sipApi, activity store (activityCenterOpen, activityCenterTab, activityHistoryLoading, clearTaskActivities, cleanDeliverableTitle, closeActivityCenter, dismissActivityEntry, formatActivityMessage, isDeliverableActivity, mergedActivities, openActivityOutputs, rescanActivityHistory), notify from appStore, SipDialog, SipButton, SipEmptyState, SipArt (SipSpinner), SipTooltip, Icons, formatDuration/formatRelativeTime, tokens (SIP_ACCENT)
- * [OUTPUT]: exports ActivityCenterDialog dual-tab「生成产出 / 后台任务」center with deliverable thumbnails, one-click MP4/image save to Downloads, kit/Finder reveal, cleaned error messages, single-item error dismiss, and Trash2 icon + custom SipDialog confirmation for clearing background task logs without touching deliverables
+ * [OUTPUT]: 媒体下载仅在可计量时显示阶段进度。exports ActivityCenterDialog dual-tab「生成产出 / 后台任务」center with deliverable thumbnails, one-click MP4/image save to Downloads, kit/Finder reveal, cleaned error messages, single-item error dismiss, and Trash2 icon + custom SipDialog confirmation for clearing background task logs without touching deliverables
  * [POS]: Global outputs & background task center mounted in SipShell and opened from Sidebar footer or Cmd+K
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -273,7 +273,7 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
   const hasReveal = () => Boolean(item().onReveal && !isRunning() && !isError());
   const pct = () =>
     typeof item().progress === "number"
-      ? Math.max(0, Math.min(100, Math.round(item().progress! * 100)))
+      ? Math.max(0, Math.min(100, item().kind === "media-download" ? Math.floor(item().progress! * 100 + 1e-8) : Math.round(item().progress! * 100)))
       : null;
   const timeHint = () => {
     if (isRunning()) return "";
@@ -316,7 +316,7 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
                 : "text-muted-foreground"
           }`}
         >
-          {pct() !== null && isRunning() ? `${pct()}%` : statusLabel(item().status)}
+          {pct() !== null && isRunning() ? (pct() === 0 && item().kind === "media-download" ? "<1%" : `${pct()}%`) : statusLabel(item().status)}
         </Text>
         <If when={isError()}>
           <View
@@ -339,7 +339,7 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
         <View class="h-1 rounded-full bg-border overflow-hidden mt-0.5">
           <View
             class="h-full rounded-full bg-sip-dot"
-            style={{ width: `${Math.max(4, pct() ?? 4)}%` }}
+            style={{ width: `${item().kind === "media-download" ? (item().progress ?? 0) * 100 : Math.max(4, pct() ?? 4)}%` }}
           />
         </View>
       </If>

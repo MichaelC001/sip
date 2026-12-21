@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, transcript}, and serde_json
- * [OUTPUT]: exports Bilibili native engine (WBI signing, auth/nav status, followings import, uploader/video search, uploader show & single video fetch, proxied MP4 video stream, audio download for ASR, and official/AI subtitle fetch)
+ * [OUTPUT]: resolve_download_stream 按下载上限请求画质。exports Bilibili native engine (WBI signing, auth/nav status, followings import, uploader/video search, uploader show & single video fetch, proxied MP4 video stream, audio download for ASR, and official/AI subtitle fetch)
  * [POS]: Native Bilibili media & discovery backend in ext/sip-native, bridging Bilibili into Sip's MediaWorkspace (SubCast DB) with zero RSSHub dependency
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1259,6 +1259,19 @@ async fn probe_bili_media_url(url: &str) -> bool {
 }
 
 pub async fn resolve_video_stream(state: &SipState, video_id: &str) -> Result<Value> {
+    resolve_stream(state, video_id, None).await
+}
+
+pub async fn resolve_download_stream(state: &SipState, video_id: &str, height: u32) -> Result<Value> {
+    resolve_stream(state, video_id, Some(height)).await
+}
+
+async fn resolve_stream(state: &SipState, video_id: &str, limit: Option<u32>) -> Result<Value> {
+    let quality = match limit {
+        Some(0..=480) => 32,
+        Some(481..=720) => 64,
+        _ => 80,
+    };
     let bvid = strip_bili_video_id(video_id)
         .ok_or_else(|| anyhow!("无效的 B 站视频 ID：{video_id}"))?;
     let (cid, duration) = fetch_video_cid_and_duration(bvid).await?;
@@ -1271,7 +1284,7 @@ pub async fn resolve_video_stream(state: &SipState, video_id: &str) -> Result<Va
         vec![
             ("bvid", bvid.to_string()),
             ("cid", cid.to_string()),
-            ("qn", "80".into()),
+            ("qn", quality.to_string()),
             ("fnval", "1".into()),
             ("platform", "html5".into()),
             ("high_quality", "1".into()),
@@ -1279,12 +1292,15 @@ pub async fn resolve_video_stream(state: &SipState, video_id: &str) -> Result<Va
         vec![
             ("bvid", bvid.to_string()),
             ("cid", cid.to_string()),
-            ("qn", "64".into()),
+            ("qn", quality.min(64).to_string()),
             ("fnval", "1".into()),
         ],
     ] {
         if let Ok(resp) = bili_wbi_get("https://api.bilibili.com/x/player/wbi/playurl", &params).await {
             if resp["code"].as_i64() == Some(0) {
+                if limit.is_some() && resp["data"]["quality"].as_i64().is_some_and(|qn| qn > quality) {
+                    continue;
+                }
                 let raw_candidates = collect_durl_urls(&resp["data"]["durl"][0]);
                 let ordered = build_ordered_cdn_candidates(&raw_candidates);
                 if first_fallback.is_none() {

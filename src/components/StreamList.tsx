@@ -1,5 +1,5 @@
 /**
- * [INPUT]: visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
+ * [INPUT]: downloadEpisodeMedia 统一视频导出入口。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
  * [OUTPUT]: 文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏并将链接平台筛选条与动态/书签芯片样式统一，音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -2439,6 +2439,11 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         // Group 2: Link / File Location
                         const locGroup: MenuItem[] = [];
                         if (isLocal) {
+                          if (item.videoId) locGroup.push({
+                            label: t("media.saveLocal"),
+                            symbol: "square.and.arrow.down",
+                            onSelect: () => void downloadEpisodeMedia(item),
+                          });
                           locGroup.push(
                             {
                               label: mac ? "在访达中显示文件" : "在文件管理器中显示",
@@ -2454,7 +2459,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         } else {
                           if (item.videoId || item.audioUrl) {
                             locGroup.push({
-                              label: item.videoId ? "下载视频" : "下载音频",
+                              label: item.videoId ? t("media.saveMenu") : "下载音频",
                               symbol: "arrow.down.circle",
                               onSelect: () => void downloadEpisodeMedia(item),
                             });

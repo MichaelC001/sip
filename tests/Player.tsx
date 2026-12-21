@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SipShell 与合成的节目、字幕、精读文章。
- * [OUTPUT]: 模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
- * [POS]: 仅供 Player.test.tsx 验证手势与朗读切换。
+ * [OUTPUT]: 延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
+ * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { mount } from "nsh";
@@ -9,7 +9,7 @@ import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
 import { activeChannel, sipSettings } from "../src/store/appStore";
-import type { EpisodeDetail, UnifiedSettings } from "../src/types";
+import type { EpisodeDetail, TaskStatus, UnifiedSettings } from "../src/types";
 
 activeChannel.set({mode:"media",label:"全部音视频"});
 let settings={sip:{...sipSettings(),autoFetchSubtitles:false,autoTranslateSubtitles:false,autoTranslateTitles:false},
@@ -21,7 +21,33 @@ sipApi.bootstrap=async()=>({qiaomuSources:[],personalFeeds:[],shows:[],settings}
 sipApi.saveSettings=async patch=>settings={...settings,...patch};
 sipApi.setEpisodeProgress=async()=>({ok:true});
 let stage="";
-sipApi.tasks=async()=>({tasks:!stage?[]:[{id:"transcribe:v1",kind:"transcribe",stage,progress:0.39,
+let download: TaskStatus | null = null;
+sipApi.videoDownloadOptions=async()=>({qualityCaps:[480,720,1080,2160],hasSubtitles:true,hasTranslation:true});
+let cachedSans=false;
+sipApi.downloadCaptionPreview=async (font,_label,fetch)=>{
+  if(font==="sans" && !cachedSans){
+    if(!fetch){
+      await new Promise<void>(resolve=>setTimeout(resolve,160));
+      return {needsDownload:true};
+    }
+    cachedSans=true;
+  }
+  return {
+    family:font,dataUrl:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  };
+};
+sipApi.exportEpisodeMedia=async(id,choices)=>{
+  const title=[choices?.videoMaxHeight??"auto",choices?.subtitleMode,choices?.subtitleContent,choices?.subtitleFont].filter(Boolean).join(" · ");
+  download={id:"media-dl:"+id,kind:"media-download",stage:"soundtrack",done:false,message:title,
+    progress:0.42,updatedAt:Date.now(),download:{title,startedAt:Date.now(),receivedBytes:42*1024*1024,totalBytes:100*1024*1024,speedBps:3*1024*1024}};
+  return {taskId:download.id,started:true};
+};
+sipApi.cancelMediaDownload=async(id)=>{
+  if (download?.id!==id) return {ok:true,cancelled:false};
+  download={...download,stage:"stopped",done:true,message:"已取消下载",updatedAt:Date.now()};
+  return {ok:true,cancelled:true};
+};
+sipApi.tasks=async()=>({tasks:download?[download]:!stage?[]:[{id:"transcribe:v1",kind:"transcribe",stage,progress:0.39,
   message:stage==="paused"?"已暂停":stage,done:false,updatedAt:Date.now()}]});
 sipApi.startTranscribe=async o=>{
   if(!o.skipShared || o.language!=="zh")throw Error("重转参数不完整");

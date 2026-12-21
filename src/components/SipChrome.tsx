@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh (Text, View, type ViewStyle), Icons (Ico), SipTooltip, and SIP_LAYOUT from ../utils/tokens
- * [OUTPUT]: 动态的按钮提示同步为辅助功能名称。exports SipPageHeader, SipSegmentedControl, and SipIconButton shared chrome primitives
+ * [OUTPUT]: 分段控件支持等宽选择。动态的按钮提示同步为辅助功能名称。exports SipPageHeader, SipSegmentedControl, and SipIconButton shared chrome primitives
  * [POS]: Single source of truth for cross-page top bar geometry (TOP_BAR_H: 48), anti-jitter segmented controls, and uniform icon buttons across all Sip views
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -71,6 +71,7 @@ export interface SipSegmentedControlProps<T extends string = string> {
   value: () => T;
   onChange: (id: T) => void;
   size?: "xs" | "sm";
+  fill?: boolean;
   class?: string;
   testID?: string;
 }
@@ -81,8 +82,8 @@ export function SipSegmentedControl<T extends string = string>(
   const resolved = () =>
     typeof props.options === "function" ? props.options() : props.options;
   const isXs = (props.size ?? "sm") === "xs";
-  const itemHeight = isXs ? 22 : 24;
-  const itemPad = isXs ? "px-2" : "px-2.5";
+  const itemHeight = isXs ? 22 : props.fill ? 30 : 24;
+  const itemPad = props.fill ? "flex-1 min-w-0 px-1" : isXs ? "px-2" : "px-2.5";
   const textClass = isXs ? "text-[11px]" : "text-[12px]";
 
   return (
@@ -98,6 +99,7 @@ export function SipSegmentedControl<T extends string = string>(
             <View
               testID={opt().testID}
               role="tab"
+              accessibilityLabel={opt().label}
               accessibilityState={{ selected: active() }}
               onPress={() => props.onChange(opt().id)}
               class={`flex-row items-center justify-center gap-1 rounded-md ${itemPad} ${
@@ -105,7 +107,7 @@ export function SipSegmentedControl<T extends string = string>(
                   ? "bg-background shadow-xs"
                   : "hover:bg-background/50 active:opacity-75"
               }`}
-              style={{ height: itemHeight, cursor: "pointer", flexShrink: 0 }}
+              style={{ height: itemHeight, cursor: "pointer", flexShrink: props.fill ? 1 : 0 }}
             >
               <If when={Boolean(opt().icon)}>
                 <Ico

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on state::SipState, book_server::allowed_proxy_referer, http_client::{client, stream_client}, social::resolve_jike_video_for_post, bilibili/ted/generic_media/media helpers, subcast_core::{db, offline, videoclip::find_ffmpeg}, dirs::download_dir, base64, reqwest, tokio
- * [OUTPUT]: exports copy_image (fetches/decodes anti-hotlink or local images to base64 data URLs <= 32 MiB), download_asset (sync image save to ~/Downloads), start_asset_download (tracked async video/audio/HLS download with cancel & byte progress), start_episode_download (offline fast-path + background podcast/Bilibili/TED/generic/YouTube export), cancel_download, and format_bytes
+ * [INPUT]: 由 transfer 保存文件，export 选择片源，progress 写入进度。depends on state::SipState, book_server::allowed_proxy_referer, http_client::{client, stream_client}, social::resolve_jike_video_for_post, bilibili/ted/generic_media/media helpers, subcast_core::{db, offline, videoclip::find_ffmpeg}, dirs::download_dir, base64, reqwest, tokio
+ * [OUTPUT]: caption_preview 提供烧录字体预览。exports copy_image (fetches/decodes anti-hotlink or local images to base64 data URLs <= 32 MiB), download_asset (sync image save to ~/Downloads), start_asset_download (tracked async video/audio/HLS download with cancel & byte progress), video_download_options, start_episode_download (原文件与带字幕的后台导出), cancel_download, and format_bytes
  * [POS]: Unified media copy & download backend behind /media/asset/copy-image, /media/asset/download, /media/episode/export-file, and /media/download/cancel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,16 +14,27 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
+#[path = "download_progress.rs"]
+mod progress;
+#[path = "media_transfer.rs"]
+mod transfer;
+#[path = "media_export.rs"]
+mod export;
+#[path = "download_font.rs"]
+mod font;
+pub use font::preview as caption_preview;
+#[path = "download_captions.rs"]
+mod captions;
+pub use progress::DownloadDetails;
+pub use export::{start_episode_download, video_download_options};
+use progress::Report;
+use transfer::{copy_local_file_to_downloads, stream_http_to_downloads};
 
 const MAC_SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
 const MAX_COPY_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DOWNLOAD_STEM_CHARS: usize = 60;
-const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 const ERR_CANCELLED: &str = "__SIP_DOWNLOAD_CANCELLED__";
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -36,6 +47,14 @@ fn register_download_cancel(task_id: &str) -> Arc<AtomicBool> {
         .lock()
         .insert(task_id.to_string(), Arc::clone(&flag));
     flag
+}
+
+fn try_register_cancel(task_id: &str) -> Option<Arc<AtomicBool>> {
+    let mut registry = DOWNLOAD_CANCELS.lock();
+    if registry.contains_key(task_id) { return None; }
+    let flag = Arc::new(AtomicBool::new(false));
+    registry.insert(task_id.to_owned(), flag.clone());
+    Some(flag)
 }
 
 fn remove_download_cancel(task_id: &str) {
@@ -81,42 +100,6 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-fn report_stream_progress(
-    state: &SipState,
-    task_id: &str,
-    stem: &str,
-    progress: Option<f64>,
-    got: u64,
-    total: Option<u64>,
-) {
-    match (progress, total) {
-        (Some(p), Some(t)) => {
-            state.update_task_with_artifact(
-                task_id,
-                "media-download",
-                "downloading",
-                p.clamp(0.02, 0.99),
-                format!("{stem} · {} / {}", format_bytes(got), format_bytes(t)),
-                false,
-                None,
-                None,
-            );
-        }
-        _ => {
-            state.update_task_with_artifact(
-                task_id,
-                "media-download",
-                "streaming",
-                0.0,
-                format!("{stem} · 已接收 {}", format_bytes(got)),
-                false,
-                None,
-                None,
-            );
-        }
-    }
-}
-
 fn temp_tag() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -127,7 +110,10 @@ fn temp_tag() -> String {
 }
 
 fn downloads_dir(state: &SipState) -> PathBuf {
-    dirs::download_dir().unwrap_or_else(|| state.data_dir.join("downloads"))
+    #[cfg(test)]
+    { state.data_dir.join("downloads") }
+    #[cfg(not(test))]
+    { dirs::download_dir().unwrap_or_else(|| state.data_dir.join("downloads")) }
 }
 
 /// Unwraps a local loopback `/img-proxy` or `/media-proxy` URL back to its original public URL.
@@ -559,322 +545,6 @@ pub async fn copy_image(state: &SipState, payload: &Value) -> Result<Value> {
     }))
 }
 
-fn remux_hls_to_mp4(
-    ffmpeg: &Path,
-    input_url: &str,
-    tmp_path: &Path,
-    user_agent: Option<&str>,
-    referer: Option<&str>,
-    cancel: &AtomicBool,
-    mut on_bytes: impl FnMut(u64),
-) -> Result<()> {
-    let run = |transcode_audio: bool, on_b: &mut dyn FnMut(u64)| -> Result<Option<String>> {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(tmp_path);
-            return Err(anyhow!(ERR_CANCELLED));
-        }
-        let mut cmd = Command::new(ffmpeg);
-        cmd.arg("-y").arg("-loglevel").arg("error");
-        if let Some(ua) = user_agent {
-            cmd.arg("-user_agent").arg(ua);
-        }
-        if let Some(rf) = referer {
-            cmd.arg("-headers").arg(format!("Referer: {rf}\r\n"));
-        }
-        cmd.arg("-i").arg(input_url);
-        if transcode_audio {
-            cmd.args(["-c:v", "copy", "-c:a", "aac"]);
-        } else {
-            cmd.args(["-c", "copy"]);
-        }
-        cmd.args(["-movflags", "+faststart"])
-            .arg(tmp_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().context("无法启动 ffmpeg 封装流媒体")?;
-        let mut last_bytes = 0u64;
-        let mut last_poll = Instant::now();
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_file(tmp_path);
-                return Err(anyhow!(ERR_CANCELLED));
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    if status.success() && tmp_path.is_file() {
-                        return Ok(None);
-                    }
-                    let mut buf = Vec::new();
-                    if let Some(mut se) = child.stderr.take() {
-                        let _ = std::io::Read::read_to_end(&mut se, &mut buf);
-                    }
-                    let stderr = String::from_utf8_lossy(&buf);
-                    let hint = stderr.lines().last().unwrap_or("未知错误").trim().to_string();
-                    return Ok(Some(hint));
-                }
-                Ok(None) => {
-                    if last_poll.elapsed() >= Duration::from_millis(150) {
-                        last_poll = Instant::now();
-                        if let Ok(meta) = std::fs::metadata(tmp_path) {
-                            let len = meta.len();
-                            if len.saturating_sub(last_bytes) >= PROGRESS_STEP_BYTES {
-                                last_bytes = len;
-                                on_b(len);
-                            }
-                        }
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = std::fs::remove_file(tmp_path);
-                    return Err(anyhow!("ffmpeg 运行异常：{e}"));
-                }
-            }
-        }
-    };
-
-    if run(false, &mut on_bytes)?.is_none() {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(tmp_path);
-    match run(true, &mut on_bytes)? {
-        None => Ok(()),
-        Some(hint) => Err(anyhow!("流媒体封装失败：{hint}")),
-    }
-}
-
-async fn download_hls_asset(
-    state: &SipState,
-    real_url: &str,
-    dest_dir: &Path,
-    stem: &str,
-    custom_referer: Option<&str>,
-    cancel: Arc<AtomicBool>,
-    task_id: Option<&str>,
-) -> Result<(PathBuf, u64)> {
-    let ffmpeg = subcast_core::videoclip::find_ffmpeg(&state.data_dir)
-        .ok_or_else(|| anyhow!("当前视频为流媒体格式，需要本机或内置 ffmpeg 才能封装为 MP4"))?;
-    let use_proxy = allowed_proxy_referer(real_url).is_some() && state.book_server.port > 0;
-    let input_url = if use_proxy {
-        state.book_server.proxy_media_url(real_url, "playlist.m3u8")
-    } else {
-        real_url.to_string()
-    };
-    let ua = if use_proxy { None } else { Some(MAC_SAFARI_UA.to_string()) };
-    let rf = if use_proxy {
-        None
-    } else {
-        custom_referer
-            .map(str::trim)
-            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-            .map(str::to_string)
-    };
-    let tmp_path = dest_dir.join(format!(".sip-hls-{}.mp4", temp_tag()));
-    let tmp_clone = tmp_path.clone();
-
-    if let Some(tid) = task_id {
-        state.update_task_with_artifact(
-            tid,
-            "media-download",
-            "remuxing",
-            0.0,
-            format!("正在封装 MP4「{stem}」…"),
-            false,
-            None,
-            None,
-        );
-    }
-
-    let (btx, mut brx) = tokio::sync::mpsc::unbounded_channel::<u64>();
-    let mut handle = tokio::task::spawn_blocking(move || {
-        remux_hls_to_mp4(
-            &ffmpeg,
-            &input_url,
-            &tmp_clone,
-            ua.as_deref(),
-            rf.as_deref(),
-            &cancel,
-            move |len| {
-                let _ = btx.send(len);
-            },
-        )
-    });
-
-    let res = loop {
-        tokio::select! {
-            r = &mut handle => break r.context("流媒体封装任务中断")?,
-            Some(written) = brx.recv() => {
-                if let Some(tid) = task_id {
-                    state.update_task_with_artifact(
-                        tid,
-                        "media-download",
-                        "remuxing",
-                        0.0,
-                        format!("正在封装 MP4「{stem}」· {}", format_bytes(written)),
-                        false,
-                        None,
-                        None,
-                    );
-                }
-            }
-        }
-    };
-    if let Err(err) = res {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(err);
-    }
-    let bytes = tokio::fs::metadata(&tmp_path).await?.len();
-    let final_path = unique_download_path(dest_dir, stem, "mp4");
-    tokio::fs::rename(&tmp_path, &final_path)
-        .await
-        .context("保存 MP4 文件失败")?;
-    Ok((final_path, bytes))
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn stream_http_to_downloads(
-    state: &SipState,
-    url: &str,
-    kind: &str,
-    dest_dir: &Path,
-    stem: &str,
-    custom_referer: Option<&str>,
-    cancel: Arc<AtomicBool>,
-    task_id: Option<&str>,
-    mut on_progress: impl FnMut(Option<f64>, u64, Option<u64>),
-) -> Result<(PathBuf, u64)> {
-    if cancel.load(Ordering::Relaxed) {
-        return Err(anyhow!(ERR_CANCELLED));
-    }
-    let real_url = unwrap_local_proxy_url(url);
-    if !is_allowed_fetch_url(&real_url, state.book_server.port) {
-        return Err(anyhow!("不支持的下载地址"));
-    }
-
-    if kind == "video" && looks_like_hls(&real_url, None) {
-        return download_hls_asset(state, &real_url, dest_dir, stem, custom_referer, cancel, task_id).await;
-    }
-
-    let http = crate::http_client::stream_client();
-    let mut req = http
-        .get(&real_url)
-        .header("User-Agent", MAC_SAFARI_UA)
-        .header("Accept", "*/*")
-        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
-    if let Some(ref referer) = resolve_referer(&real_url, custom_referer) {
-        req = req.header("Referer", referer.as_str());
-        if let Some(origin) = origin_from_referer(referer) {
-            req = req.header("Origin", origin);
-        }
-    }
-
-    let mut resp = req.send().await.context("请求下载失败")?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(anyhow!(ERR_CANCELLED));
-    }
-    if !resp.status().is_success() {
-        return Err(anyhow!("下载失败（HTTP {}）", resp.status().as_u16()));
-    }
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    if kind == "video" && looks_like_hls(&real_url, content_type.as_deref()) {
-        drop(resp);
-        return download_hls_asset(state, &real_url, dest_dir, stem, custom_referer, cancel, task_id).await;
-    }
-
-    let total = resp.content_length();
-    let mut first_chunk: Option<Vec<u8>> = None;
-    while let Some(chunk) = resp.chunk().await.context("读取下载数据失败")? {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(anyhow!(ERR_CANCELLED));
-        }
-        if !chunk.is_empty() {
-            first_chunk = Some(chunk.to_vec());
-            break;
-        }
-    }
-    let Some(first) = first_chunk else {
-        return Err(anyhow!("下载内容为空"));
-    };
-
-    let (_, ext) = detect_media_mime_and_ext(&first, content_type.as_deref(), &real_url, kind);
-    let tmp_path = dest_dir.join(format!(".sip-dl-{}.part", temp_tag()));
-    let mut file = tokio::fs::File::create(&tmp_path)
-        .await
-        .context("创建临时下载文件失败")?;
-    if let Err(e) = file.write_all(&first).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(anyhow!("写入文件失败：{e}"));
-    }
-    let mut got = first.len() as u64;
-    let pct0 = total.map(|t| (got as f64 / t.max(1) as f64).clamp(0.0, 0.99));
-    on_progress(pct0, got, total);
-
-    let mut last_reported = got;
-    while let Some(chunk) = resp.chunk().await.context("下载中断")? {
-        if cancel.load(Ordering::Relaxed) {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(anyhow!(ERR_CANCELLED));
-        }
-        if let Err(e) = file.write_all(&chunk).await {
-            drop(file);
-            let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(anyhow!("写入文件失败：{e}"));
-        }
-        got += chunk.len() as u64;
-        let done_all = total.is_some_and(|t| got >= t);
-        if got.saturating_sub(last_reported) >= PROGRESS_STEP_BYTES || done_all {
-            last_reported = got;
-            let pct = total.map(|t| (got as f64 / t.max(1) as f64).clamp(0.0, 0.99));
-            on_progress(pct, got, total);
-        }
-    }
-    if cancel.load(Ordering::Relaxed) {
-        drop(file);
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(anyhow!(ERR_CANCELLED));
-    }
-    file.flush().await?;
-    drop(file);
-
-    let final_path = unique_download_path(dest_dir, stem, ext);
-    if let Err(e) = tokio::fs::rename(&tmp_path, &final_path).await {
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        return Err(anyhow!("保存文件失败：{e}"));
-    }
-    Ok((final_path, got))
-}
-
-fn copy_local_file_to_downloads(src: &Path, dest_dir: &Path, stem: &str, kind: &str) -> Result<(PathBuf, u64)> {
-    let ext = src
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| match kind {
-            "video" => "mp4".to_string(),
-            "audio" => "mp3".to_string(),
-            _ => "jpg".to_string(),
-        });
-    let tmp_path = dest_dir.join(format!(".sip-dl-{}.part", temp_tag()));
-    let bytes = std::fs::copy(src, &tmp_path)
-        .with_context(|| format!("复制文件失败：{}", src.display()))?;
-    let final_path = unique_download_path(dest_dir, stem, &ext);
-    if let Err(e) = std::fs::rename(&tmp_path, &final_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(anyhow!("保存文件失败：{e}"));
-    }
-    Ok((final_path, bytes))
-}
-
 /// Downloads an image asset synchronously into `~/Downloads`.
 pub async fn download_asset(state: &SipState, payload: &Value) -> Result<Value> {
     let raw = payload
@@ -953,11 +623,6 @@ async fn execute_asset_download(
             custom_referer,
             cancel,
             task_id,
-            |p, got, total| {
-                if let Some(tid) = task_id {
-                    report_stream_progress(state, tid, stem, p, got, total);
-                }
-            },
         )
         .await
     } else if raw.starts_with("data:") {
@@ -966,10 +631,10 @@ async fn execute_asset_download(
             return Err(anyhow!("文件内容为空"));
         }
         let (_, ext) = detect_media_mime_and_ext(&data, Some(&ct), "", kind);
-        let tmp_path = dest_dir.join(format!(".sip-dl-{}.part", temp_tag()));
+        let tmp_path = tempfile::TempPath::try_from_path(dest_dir.join(format!(".sip-dl-{}.part", temp_tag())))?;
         tokio::fs::write(&tmp_path, &data).await?;
-        let final_path = unique_download_path(dest_dir, stem, ext);
-        tokio::fs::rename(&tmp_path, &final_path).await?;
+        if cancel.load(Ordering::Relaxed) { return Err(anyhow!(ERR_CANCELLED)); }
+        let final_path = transfer::publish(tmp_path, dest_dir, stem, ext)?;
         Ok((final_path, data.len() as u64))
     } else if let Some(local_path) = file_url_to_path(raw) {
         copy_local_file_to_downloads(&local_path, dest_dir, stem, kind)
@@ -983,11 +648,6 @@ async fn execute_asset_download(
             custom_referer,
             cancel,
             task_id,
-            |p, got, total| {
-                if let Some(tid) = task_id {
-                    report_stream_progress(state, tid, stem, p, got, total);
-                }
-            },
         )
         .await
     }
@@ -1025,16 +685,7 @@ pub fn start_asset_download(state: &Arc<SipState>, payload: &Value) -> Result<Va
     let task_id = format!("media-dl:asset:{}", temp_tag());
     let cancel = register_download_cancel(&task_id);
 
-    state.update_task_with_artifact(
-        &task_id,
-        "media-download",
-        "connecting",
-        0.0,
-        format!("正在连接「{stem}」…"),
-        false,
-        None,
-        None,
-    );
+    Report {state, task_id:&task_id, stem:&stem}.stage("connecting");
 
     let st = Arc::clone(state);
     let tid = task_id.clone();
@@ -1110,357 +761,6 @@ fn finalize_download_task(state: &SipState, task_id: &str, res: Result<(PathBuf,
     }
 }
 
-/// Exports a MediaWorkspace episode (audio or video) to `~/Downloads`.
-/// Returns immediately with `{ done: true, path, fileName }` if cached offline,
-/// or spawns a tracked background task reporting progress to `TaskStatus` and `activity_history`.
-pub fn start_episode_download(state: &Arc<SipState>, payload: &Value) -> Result<Value> {
-    let raw_id = payload
-        .get("episodeId")
-        .or_else(|| payload.get("id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!("缺少单集 ID"))?;
-    let ep_id = crate::media::resolve_episode_id(state, raw_id)?;
-    let ep = {
-        let conn = state.subcast.db.lock();
-        subcast_core::db::get_episode_resolved(&conn, &ep_id)?
-    }
-    .ok_or_else(|| anyhow!("未找到该单集"))?;
-
-    let is_video = ep.video_id.as_deref().is_some_and(|v| !v.trim().is_empty());
-    let stem = sanitize_download_stem(Some(&ep.title), if is_video { "sip-video" } else { "sip-audio" });
-    let dest_dir = downloads_dir(state);
-    std::fs::create_dir_all(&dest_dir)
-        .with_context(|| format!("无法创建下载目录：{}", dest_dir.display()))?;
-
-    // Fast path: already cached offline in SubCast store.
-    if let Some(saved) = subcast_core::offline::find(&state.subcast.data, &ep.id) {
-        let (final_path, _bytes) = copy_local_file_to_downloads(
-            Path::new(&saved.path),
-            &dest_dir,
-            &stem,
-            if is_video { "video" } else { "audio" },
-        )?;
-        let file_name = final_path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        return Ok(json!({
-            "done": true,
-            "path": final_path.to_string_lossy().to_string(),
-            "fileName": file_name,
-        }));
-    }
-
-    let task_id = format!("media-dl:{}", ep.id);
-    {
-        let tasks = state.tasks.lock();
-        if tasks.get(&task_id).is_some_and(|t| !t.done) {
-            return Ok(json!({
-                "taskId": task_id,
-                "alreadyRunning": true,
-            }));
-        }
-    }
-
-    let cancel = register_download_cancel(&task_id);
-    state.update_task_with_artifact(
-        &task_id,
-        "media-download",
-        "connecting",
-        0.0,
-        format!("正在连接「{stem}」…"),
-        false,
-        None,
-        None,
-    );
-
-    let st = Arc::clone(state);
-    let tid = task_id.clone();
-    state.rt.spawn(async move {
-        let res = run_episode_download_job(&st, &ep, &dest_dir, &stem, &tid, cancel).await;
-        remove_download_cancel(&tid);
-        finalize_download_task(&st, &tid, res);
-    });
-
-    Ok(json!({
-        "taskId": task_id,
-        "started": true,
-    }))
-}
-
-async fn run_episode_download_job(
-    state: &SipState,
-    ep: &subcast_core::model::Episode,
-    dest_dir: &Path,
-    stem: &str,
-    task_id: &str,
-    cancel: Arc<AtomicBool>,
-) -> Result<(PathBuf, u64)> {
-    // 1. Podcast / direct audio episode
-    if ep.video_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
-        let audio_url = ep
-            .audio_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow!("该单集没有可下载的音频地址"))?;
-        return stream_http_to_downloads(
-            state,
-            audio_url,
-            "audio",
-            dest_dir,
-            stem,
-            ep.link.as_deref(),
-            cancel,
-            Some(task_id),
-            |p, got, total| report_stream_progress(state, task_id, stem, p, got, total),
-        )
-        .await;
-    }
-
-    let vid = ep.video_id.as_deref().unwrap_or("").trim();
-
-    // 2. Bilibili video
-    if crate::bilibili::strip_bili_video_id(vid).is_some() {
-        let resolved = crate::bilibili::resolve_video_stream(state, vid).await?;
-        let url = resolved
-            .get("url")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| anyhow!("未能解析该 B 站视频播放流"))?;
-        return stream_http_to_downloads(
-            state,
-            url,
-            "video",
-            dest_dir,
-            stem,
-            Some("https://www.bilibili.com/"),
-            cancel,
-            Some(task_id),
-            |p, got, total| report_stream_progress(state, task_id, stem, p, got, total),
-        )
-        .await;
-    }
-
-    // 3. TED video
-    if crate::ted::strip_ted_video_id(vid).is_some() {
-        let resolved = crate::ted::resolve_video_stream(state, vid, Some("mp4")).await?;
-        let url = resolved
-            .get("url")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| anyhow!("未能解析该 TED 视频地址"))?;
-        return stream_http_to_downloads(
-            state,
-            url,
-            "video",
-            dest_dir,
-            stem,
-            Some("https://www.ted.com/"),
-            cancel,
-            Some(task_id),
-            |p, got, total| report_stream_progress(state, task_id, stem, p, got, total),
-        )
-        .await;
-    }
-
-    // 4. Generic yt-dlp web video
-    if let Some(gen_ep_id) = crate::generic_media::strip_generic_video_id(vid) {
-        let cached = state
-            .subcast
-            .data
-            .join("generic-cache")
-            .join(format!("{gen_ep_id}.mp4"));
-        if cached.is_file() {
-            return copy_local_file_to_downloads(&cached, dest_dir, stem, "video");
-        }
-        let resolved = crate::generic_media::resolve_generic_stream(state, vid, false).await?;
-        let url = resolved
-            .get("url")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| anyhow!("未能解析该视频下载地址"))?;
-        if let Some(local_path) = file_url_to_path(url) {
-            return copy_local_file_to_downloads(&local_path, dest_dir, stem, "video");
-        }
-        return stream_http_to_downloads(
-            state,
-            url,
-            "video",
-            dest_dir,
-            stem,
-            ep.link.as_deref(),
-            cancel,
-            Some(task_id),
-            |p, got, total| report_stream_progress(state, task_id, stem, p, got, total),
-        )
-        .await;
-    }
-
-    // 5. YouTube video (reuses SubCast yt-dlp + ffmpeg offline cache pipeline)
-    let cancel_check = Arc::clone(&cancel);
-    let saved = subcast_core::offline::download(&state.subcast.data, ep, cancel, |prog| {
-        if let Some(p) = prog {
-            state.update_task_with_artifact(
-                task_id,
-                "media-download",
-                "downloading",
-                p.clamp(0.02, 0.99),
-                format!("{stem} · {}%", (p.clamp(0.0, 1.0) * 100.0).round() as i32),
-                false,
-                None,
-                None,
-            );
-        }
-    })
-    .await;
-    match saved {
-        Ok(s) => {
-            if cancel_check.load(Ordering::Relaxed) {
-                return Err(anyhow!(ERR_CANCELLED));
-            }
-            copy_local_file_to_downloads(Path::new(&s.path), dest_dir, stem, "video")
-        }
-        Err(err) => {
-            if cancel_check.load(Ordering::Relaxed) {
-                Err(anyhow!(ERR_CANCELLED))
-            } else {
-                Err(err)
-            }
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unwraps_local_proxy_urls_only() {
-        let proxied_img = "http://127.0.0.1:41234/img-proxy?token=abc&url=https%3A%2F%2Fpbs.twimg.com%2Fmedia%2F1.jpg";
-        assert_eq!(
-            unwrap_local_proxy_url(proxied_img),
-            "https://pbs.twimg.com/media/1.jpg"
-        );
-        let proxied_media = "http://localhost:41234/media-proxy/stream.mp4?token=xyz&url=https%3A%2F%2Ff.video.weibocdn.com%2Fo0%2Fa.mp4";
-        assert_eq!(
-            unwrap_local_proxy_url(proxied_media),
-            "https://f.video.weibocdn.com/o0/a.mp4"
-        );
-        let public = "https://example.com/pic.png?w=100";
-        assert_eq!(unwrap_local_proxy_url(public), public);
-        let other_local = "http://127.0.0.1:9999/secret?url=https%3A%2F%2Fexample.com%2Fa.png";
-        assert_eq!(unwrap_local_proxy_url(other_local), other_local);
-    }
-
-    #[test]
-    fn allowlist_blocks_ssrf_and_allows_book_server_port() {
-        assert!(is_allowed_fetch_url("https://pbs.twimg.com/media/a.jpg", 45678));
-        assert!(is_allowed_fetch_url("http://127.0.0.1:45678/covers/1.jpg", 45678));
-        assert!(is_allowed_fetch_url("http://localhost:45678/ai-image/x.png", 45678));
-        assert!(!is_allowed_fetch_url("http://127.0.0.1:9999/admin", 45678));
-        assert!(!is_allowed_fetch_url("http://localhost:8080/internal", 45678));
-        assert!(!is_allowed_fetch_url("http://[::1]:45678/x", 45678));
-        assert!(!is_allowed_fetch_url("http://169.254.169.254/latest/meta-data", 45678));
-        assert!(!is_allowed_fetch_url("http://0.0.0.0:80/foo", 45678));
-        assert!(!is_allowed_fetch_url("file:///etc/passwd", 45678));
-    }
-
-    #[test]
-    fn detects_mime_and_ext_from_magic_ct_url_and_kind() {
-        assert_eq!(
-            detect_media_mime_and_ext(b"\x89PNG\r\n\x1a\nxxxx", None, "", "image"),
-            ("image/png", "png")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(&[0xFF, 0xD8, 0xFF, 0xE0], None, "", "image"),
-            ("image/jpeg", "jpg")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"GIF89a1234", None, "", "image"),
-            ("image/gif", "gif")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"RIFF1234WEBP", None, "", "image"),
-            ("image/webp", "webp")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"\x00\x00\x00\x20ftypisom\x00\x00", None, "", "video"),
-            ("video/mp4", "mp4")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"\x00\x00\x00\x20ftypM4A \x00\x00", None, "", "audio"),
-            ("audio/mp4", "m4a")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"ID3\x04\x00\x00", None, "", "audio"),
-            ("audio/mpeg", "mp3")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(&[0x1A, 0x45, 0xDF, 0xA3, 0x01], None, "", "video"),
-            ("video/webm", "webm")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"unknown", Some("image/webp; charset=utf-8"), "", "image"),
-            ("image/webp", "webp")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"unknown", None, "https://cdn.example.com/a/b.png?v=1", "image"),
-            ("image/png", "png")
-        );
-        assert_eq!(
-            detect_media_mime_and_ext(b"unknown", None, "https://cdn.example.com/stream", "audio"),
-            ("audio/mpeg", "mp3")
-        );
-    }
-
-    #[test]
-    fn sanitizes_filename_stems_and_deduplicates_paths() {
-        assert_eq!(
-            sanitize_download_stem(Some("  AI/Agent: 未来已来?*  "), "fallback"),
-            "AI Agent 未来已来"
-        );
-        let long_zh = "这是一段非常非常长的中文标题".repeat(6);
-        let stem = sanitize_download_stem(Some(&long_zh), "fallback");
-        assert!(stem.chars().count() <= MAX_DOWNLOAD_STEM_CHARS);
-        assert_eq!(sanitize_download_stem(Some("...///..."), "sip-image"), "sip-image");
-
-        let tmp = tempfile::tempdir().unwrap();
-        let p1 = unique_download_path(tmp.path(), "demo", "png");
-        assert_eq!(p1.file_name().unwrap(), "demo.png");
-        std::fs::write(&p1, b"1").unwrap();
-        let p2 = unique_download_path(tmp.path(), "demo", "png");
-        assert_eq!(p2.file_name().unwrap(), "demo (2).png");
-        std::fs::write(&p2, b"2").unwrap();
-        let p3 = unique_download_path(tmp.path(), "demo", "png");
-        assert_eq!(p3.file_name().unwrap(), "demo (3).png");
-    }
-
-    #[test]
-    fn parses_data_url_image_bytes() {
-        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00";
-        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
-        let (mime, bytes) = parse_data_url(&format!("data:image/png;base64,{b64}")).unwrap();
-        assert_eq!(mime, "image/png");
-        assert_eq!(bytes, png);
-    }
-
-    #[test]
-    fn formats_bytes_and_cancels_registered_download() {
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(4096), "4 KB");
-        assert_eq!(format_bytes(12_800_000), "12.2 MB");
-        assert_eq!(format_bytes(1_342_177_280), "1.25 GB");
-
-        let flag = register_download_cancel("media-dl:test-cancel-1");
-        assert!(!flag.load(Ordering::Relaxed));
-        let res = cancel_download(&json!({ "taskId": "media-dl:test-cancel-1" })).unwrap();
-        assert_eq!(res["cancelled"], true);
-        assert!(flag.load(Ordering::Relaxed));
-        remove_download_cancel("media-dl:test-cancel-1");
-        let missing = cancel_download(&json!({ "taskId": "media-dl:test-cancel-1" })).unwrap();
-        assert_eq!(missing["cancelled"], false);
-    }
-}
+#[path = "media_save_tests.rs"]
+mod tests;

@@ -1,19 +1,22 @@
 /**
- * [INPUT]: depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
+ * [INPUT]: videoDownload 统一视频选择。sipSettings 决定双语上下顺序。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
  * [OUTPUT]: exports resolveCleanPublicMediaUrl, copyImageToClipboard, downloadMediaAsset, downloadEpisodeMedia, buildImageContextMenu, showImageContextMenu, buildVideoContextMenu, showVideoContextMenu, buildEpisodeMediaContextMenu, and showEpisodeMediaContextMenu
  * [POS]: Single zero-clutter native context-menu & media action hub powering images, inline social videos/GIFs, lightbox media, and MediaWorkspace audio/video players with SF Symbols and 120ms deduplication
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, openUrl } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
+import { requestVideoDownload } from "../store/videoDownload";
+import { t } from "./i18n";
 import { sipApi } from "../api/client";
 import {
   notify,
+  sipSettings,
   notifyFileSaved,
   pushOptimisticDownloadTask,
   refreshActiveTasksNow,
 } from "../store/appStore";
-import type { LocalMediaMeta, MediaEpisode } from "../types";
+import type { LocalMediaMeta, MediaEpisode, VideoDownloadChoices } from "../types";
 import { isMacPlatform, unwrapSocialProxyUrl } from "./socialMeta";
 
 let lastPopupAt = 0;
@@ -73,7 +76,7 @@ function resolveWatchUrl(vid: string, startSec = 0): string {
   if (vid.startsWith("ted:")) {
     return `https://www.ted.com/talks/${vid.slice(4)}`;
   }
-  if (vid.startsWith("generic:") || vid.startsWith("local:")) {
+  if (vid.startsWith("generic:") || vid.startsWith("ytdlp:") || vid.startsWith("local:")) {
     return "";
   }
   return `https://www.youtube.com/watch?v=${vid}${startSec >= 5 ? `&t=${Math.floor(startSec)}s` : ""}`;
@@ -81,7 +84,7 @@ function resolveWatchUrl(vid: string, startSec = 0): string {
 
 export function canTimestampWatchUrl(vid?: string | null): boolean {
   if (!vid) return false;
-  return !vid.startsWith("ted:") && !vid.startsWith("generic:") && !vid.startsWith("local:");
+  return !vid.startsWith("ted:") && !vid.startsWith("generic:") && !vid.startsWith("ytdlp:") && !vid.startsWith("local:");
 }
 
 export async function copyImageToClipboard(
@@ -102,16 +105,28 @@ export async function copyImageToClipboard(
   }
 }
 
-export async function downloadMediaAsset(opts: {
+interface AssetRequest {
   url: string;
   kind: "image" | "video" | "audio";
   isGif?: boolean;
   title?: string;
   referer?: string;
   originUrl?: string | null;
-}): Promise<void> {
-  const target = (opts.url ?? "").trim();
-  if (!target) return;
+}
+
+export async function downloadMediaAsset(opts: AssetRequest): Promise<void> {
+  if (!opts.url?.trim()) return;
+  if (opts.kind === "video" && !opts.isGif) {
+    return requestVideoDownload({
+      title: opts.title?.trim() || t("media.saveVideoName"),
+      start: () => void saveAsset(opts),
+    });
+  }
+  return saveAsset(opts);
+}
+
+async function saveAsset(opts: AssetRequest) {
+  const target = opts.url.trim();
   const label = opts.kind === "image"
     ? "图片"
     : opts.kind === "audio"
@@ -141,10 +156,22 @@ export async function downloadMediaAsset(opts: {
 }
 
 export async function downloadEpisodeMedia(
-  ep: Pick<MediaEpisode, "id" | "title" | "videoId" | "audioUrl">
+  ep: Pick<MediaEpisode, "id" | "title" | "videoId" | "audioUrl" | "origin">
 ): Promise<void> {
+  if (ep.videoId?.trim()) {
+    return requestVideoDownload({
+      title: ep.title,
+      episodeId: ep.id,
+      local: ep.origin === "local" || ep.videoId.trim().startsWith("local:"),
+      start: choices => void startEpisode(ep, { ...choices, originalFirst: sipSettings().subtitleOrder === "orig-first" }),
+    });
+  }
+  return startEpisode(ep);
+}
+
+async function startEpisode(ep: Pick<MediaEpisode, "id" | "title">, choices?: VideoDownloadChoices) {
   try {
-    const res = await sipApi.exportEpisodeMedia(ep.id);
+    const res = await sipApi.exportEpisodeMedia(ep.id, choices);
     if (res.done && res.path) {
       notifyFileSaved(`已保存：${res.fileName || ep.title}`, res.path);
       return;
@@ -273,7 +300,7 @@ export function buildVideoContextMenu(opts: VideoContextMenuOptions): MenuItem[]
 
   const group1: MenuItem[] = [
     {
-      label: opts.isGif ? "下载 GIF" : "下载视频",
+      label: opts.isGif ? "下载 GIF" : t("media.saveMenu"),
       symbol: "arrow.down.circle",
       onSelect: () => {
         if (opts.onDownload) opts.onDownload();
@@ -369,6 +396,13 @@ export function buildEpisodeMediaContextMenu(
       opts.localMeta?.sourcePath ||
       (ep.guid.startsWith("local:") ? ep.guid.slice("local:".length).trim() : "");
     const items: MenuItem[] = [];
+    if (ep.videoId && !opts.localMeta?.missing) {
+      items.push({
+        label: t("media.saveLocal"),
+        symbol: "square.and.arrow.down",
+        onSelect: () => opts.onDownload ? opts.onDownload() : void downloadEpisodeMedia(ep),
+      });
+    }
     if (opts.onRevealLocal) {
       items.push({
         label: mac ? "在访达中显示文件" : "在文件管理器中显示",
@@ -400,7 +434,7 @@ export function buildEpisodeMediaContextMenu(
 
     const group1: MenuItem[] = [
       {
-        label: "下载视频",
+        label: t("media.saveMenu"),
         symbol: "arrow.down.circle",
         onSelect: () => {
           if (opts.onDownload) opts.onDownload();

@@ -1,7 +1,7 @@
 //! [INPUT]: depends on crate::model::{Segment, WordTiming}, crate::net, crate::vad, crate::wordalign, and local whisper/CrispASR binaries
 //! [OUTPUT]: provides local ASR model catalog, download/install helpers, audio decoding, whisper worker, and CrispASR streaming transcription
-//! [POS]: local speech-recognition engine inside subcast-core; called by ops.rs and shadow.rs
-//! [PROTOCOL]: Update this header on change, then check GEMINI.md
+//! [POS]: 本地语音引擎。为 video_download 提供下载器环境，保留旧接口。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //!
 //! Local transcription with whisper.cpp. The recogniser runs in a child process (this same executable started
 //! with `--asr-worker`) so a crash in native code never takes the app down. Audio stays on this computer and is
@@ -1303,72 +1303,8 @@ async fn youtube_audio_with(
     Err(anyhow!("没有找到下载的音频"))
 }
 
-/// Downloads a video to keep (H.264 with the original AAC sound, one mp4) so a saved video episode plays
-/// from disk. Without FFmpeg to join the two streams, format 18 (360p, already one file) is the fallback.
-/// `progress` gets 0–1 from yt-dlp's own percentages (picture first, then sound).
-pub async fn youtube_video(ytdlp: &Path, ffmpeg: Option<&Path>, video_id: &str, dir: &Path, cancel: Arc<AtomicBool>, progress: impl Fn(f64) + Send + Sync + Clone + 'static) -> Result<PathBuf> {
-    youtube_video_max(ytdlp, ffmpeg, video_id, 720, dir, cancel, progress).await
-}
-
-/// Downloads a video capped at `max_h` vertical pixels (clamped 360–2160) so offline cache honors user quality.
-pub async fn youtube_video_max(ytdlp: &Path, ffmpeg: Option<&Path>, video_id: &str, max_h: u32, dir: &Path, cancel: Arc<AtomicBool>, progress: impl Fn(f64) + Send + Sync + Clone + 'static) -> Result<PathBuf> {
-    let max_h = max_h.clamp(360, 2160);
-    with_bot_fallback(|extra| {
-        let (c, p) = (cancel.clone(), progress.clone());
-        async move { youtube_video_with(ytdlp, ffmpeg, video_id, max_h, dir, c, &extra, p).await }
-    }).await
-}
-
-async fn youtube_video_with(ytdlp: &Path, ffmpeg: Option<&Path>, video_id: &str, max_h: u32, dir: &Path, cancel: Arc<AtomicBool>, extra: &[String], progress: impl Fn(f64)) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(dir).await?;
-    let template = dir.join(format!("{video_id}.%(ext)s"));
-    warm_ytdlp(ytdlp).await;
-    let mut cmd = ytdlp_command(ytdlp);
-    match ffmpeg {
-        // yt-dlp's format sort puts the original-language audio first, so an AI dub isn't what gets saved.
-        Some(ff) => {
-            let fmt = format!(
-                "bestvideo[height<={max_h}][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<={max_h}][vcodec^=avc1]+bestaudio/best[height<={max_h}][ext=mp4]/18/best"
-            );
-            cmd.args(["-f", &fmt, "--merge-output-format", "mp4", "--postprocessor-args", "ffmpeg:-movflags +faststart", "--ffmpeg-location"]).arg(ff);
-        }
-        None => { cmd.args(["-f", "18/best[ext=mp4]/best"]); }
-    }
-    cmd.args(["--no-playlist", "--no-part", "--newline"]).args(extra).arg("-o").arg(&template);
-    cmd.arg(format!("https://www.youtube.com/watch?v={video_id}")).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn().context("无法启动 yt-dlp")?;
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<f64>();
-    let reader = tokio::spawn(async move {
-        if let Some(s) = stdout {
-            read_ytdlp_progress_from(s, tx, None).await;
-        }
-    });
-    let tail = spawn_ytdlp_stderr_tail(stderr);
-    // Picture then sound, each 0–100%: the picture is most of the bytes.
-    let (mut part, mut last) = (0usize, 0.0f64);
-    loop {
-        while let Ok(v) = rx.try_recv() {
-            if v + 0.2 < last { part += 1; }
-            last = v;
-            progress(if part == 0 { v * 0.9 } else { 0.9 + v * 0.1 }.min(0.99));
-        }
-        if cancel.load(Ordering::Relaxed) { let _ = child.kill().await; return Err(anyhow!("已取消")); }
-        if let Some(status) = child.try_wait()? {
-            let _ = reader.await;
-            let last = tail.await.unwrap_or_default();
-            if !status.success() { return Err(anyhow!("下载 YouTube 视频失败：{}", last.chars().take(200).collect::<String>())); }
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    }
-    let mut entries = tokio::fs::read_dir(dir).await?;
-    while let Some(e) = entries.next_entry().await? {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with(video_id) && name.ends_with(".mp4") { return Ok(e.path()); }
-    }
-    Err(anyhow!("没有找到下载的视频"))
-}
+// 视频导出和离线缓存共用同一下载器。
+pub use crate::video_download::{youtube_video, youtube_video_max};
 
 async fn resolve_stream_with_pot(ytdlp: &Path, video_id: &str) -> Result<ResolvedStreams> {
     if let Some(data_dir) = infer_data_dir(ytdlp) {

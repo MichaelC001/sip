@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on expect, test from "nsh/test", MenuItem from "nsh/desktop", and helpers from "../src/utils/mediaContextMenu"
- * [OUTPUT]: verifies resolveCleanPublicMediaUrl proxy unwrapping/filtering, buildImageContextMenu, buildVideoContextMenu, and buildEpisodeMediaContextMenu across local files, YouTube/Bilibili timestamped links, and podcast audio
+ * [INPUT]: 中文菜单断言先固定 zh-CN。depends on expect, test from "nsh/test", MenuItem from "nsh/desktop", and helpers from "../src/utils/mediaContextMenu"
+ * [OUTPUT]: 验证单一视频下载项和本地导出入口。verifies resolveCleanPublicMediaUrl proxy unwrapping/filtering, buildImageContextMenu, buildVideoContextMenu, and buildEpisodeMediaContextMenu across local files, YouTube/Bilibili timestamped links, and podcast audio
  * [POS]: Unit test suite for zero-clutter native media right-click context menus
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,10 @@ import {
   buildVideoContextMenu,
   resolveCleanPublicMediaUrl,
 } from "../src/utils/mediaContextMenu";
+
+import { applySipUiLanguage } from "../src/utils/i18n";
+
+applySipUiLanguage("zh-CN");
 
 function labels(items: MenuItem[]): string[] {
   return items.map((item) => ("type" in item && item.type === "separator" ? "---" : "label" in item ? item.label ?? "" : ""));
@@ -103,7 +107,7 @@ test("buildVideoContextMenu labels GIFs and falls back to origin link for jike-v
     originUrl: "https://web.okjike.com/originalPost/1",
   });
   expect(labels(jike)).toEqual([
-    "下载视频",
+    "下载视频…",
     "---",
     "复制原帖链接",
     "在浏览器打开",
@@ -130,7 +134,7 @@ test("buildEpisodeMediaContextMenu adapts for local, YouTube, Bilibili, and podc
     isMac: true,
     onRevealLocal: () => {},
   });
-  expect(labels(local)).toEqual(["在访达中显示文件", "复制文件路径"]);
+  expect(labels(local)).toEqual(["导出视频…", "在访达中显示文件", "复制文件路径"]);
 
   let ytTimed = "";
   const yt = buildEpisodeMediaContextMenu({
@@ -149,7 +153,7 @@ test("buildEpisodeMediaContextMenu adapts for local, YouTube, Bilibili, and podc
     },
   });
   expect(labels(yt)).toEqual([
-    "下载视频",
+    "下载视频…",
     "---",
     "复制当前时间点链接",
     "复制视频链接",

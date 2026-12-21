@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 为 Sip 的单集数据库注册上一版快照。depends on subcast_core::ctx::{CoreCtx, ProgressEvent}, rss_db::{RssArticle, RssDb}, tokio::runtime::Runtime
+ * [INPUT]: 从 media_save 读取下载详情。为 Sip 的单集数据库注册上一版快照。depends on subcast_core::ctx::{CoreCtx, ProgressEvent}, rss_db::{RssArticle, RssDb}, tokio::runtime::Runtime
  * [OUTPUT]: 每个 SipState 独立保存媒体标题快照。exports SipState singleton (with bounded preview article cache, unified resolver, and `#[cfg(test)]` temp-dir data isolation), TaskStatus progress tracker, live stream text/status hub, and CLI concurrency/abort registries
  * [POS]: Process-wide native runtime container shared by all SipEngine RPC routes in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -32,6 +32,8 @@ pub struct TaskStatus {
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<crate::media_save::DownloadDetails>,
 }
 
 #[derive(Clone, Debug)]
@@ -481,6 +483,7 @@ impl SipState {
             done,
             error,
             updated_at: now,
+            download: None,
             artifact_path,
         };
         {
@@ -497,6 +500,15 @@ impl SipState {
         // Prune completed tasks older than 30 seconds
         map.retain(|_, t| !t.done || now - t.updated_at < 30_000);
         let mut items: Vec<TaskStatus> = map.values().cloned().collect();
+        for task in &mut items {
+            if !task.done && task.download.is_some() && now - task.updated_at >= 6500
+                && matches!(task.stage.as_str(), "video" | "soundtrack" | "audio" | "downloading") {
+                task.stage = "waiting".into();
+                if let Some(details) = task.download.as_mut() {
+                    details.speed_bps = None;
+                }
+            }
+        }
         items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         items
     }
@@ -738,6 +750,7 @@ impl ProgressSink for TaskSink {
                             done: is_done,
                             error: None,
                             updated_at: now,
+                            download: None,
                             artifact_path: None,
                         },
                     );
@@ -794,6 +807,7 @@ impl ProgressSink for TaskSink {
                             done: is_done,
                             error: None,
                             updated_at: now,
+                            download: None,
                             artifact_path: None,
                         },
                     );
@@ -834,6 +848,7 @@ impl ProgressSink for TaskSink {
                             done: false,
                             error: None,
                             updated_at: now,
+                            download: None,
                             artifact_path: None,
                         },
                     );
@@ -860,6 +875,7 @@ impl ProgressSink for TaskSink {
                 done,
                 error: None,
                 updated_at: now,
+                download: None,
                 artifact_path: None,
             },
         );
