@@ -1,11 +1,16 @@
 /**
  * [INPUT]: video_studio.rs 提供镜头、双语时间窗和媒体。macos_video_layers.h 负责镜内图层。
  * [OUTPUT]: sip_studio_clip 保护竖图边界。用 AVAssetWriter 编码镜头，单独绘制封面。
- * [POS]: 原生合成入口。先分配标题与媒体区域，再由 CoreText 把双语字幕写入像素缓冲。
+ * [POS]: 原生合成入口。先分配标题与媒体区域，再由 CoreText 把双语字幕写入像素缓冲。跨线程共享 CoreGraphics 绘制锁防止并发光栅化串色/截断，平滑 punch 运镜。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #import "macos_video_canvas.h"
 #import "macos_video_figure.h"
+#include <pthread.h>
+
+static pthread_mutex_t g_sip_cg_raster_lock = PTHREAD_MUTEX_INITIALIZER;
+void sip_cg_raster_lock(void) { pthread_mutex_lock(&g_sip_cg_raster_lock); }
+void sip_cg_raster_unlock(void) { pthread_mutex_unlock(&g_sip_cg_raster_lock); }
 
 @interface SipStudioPlate:NSObject {
     NSDictionary *spec,*scene,*design;
@@ -25,6 +30,7 @@
     double sampleTime,mediaStart;
 }
 -(instancetype)initWith:(NSDictionary *)data;
+-(void)prepareFrame:(int)frame cover:(BOOL)cover;
 -(void)frame:(Canvas)c index:(int)frame cover:(BOOL)cover;
 @end
 
@@ -231,46 +237,51 @@ static NSString *resolveRegisteredFace(NSArray<NSString *> *keys, NSArray<NSStri
     }
 }
 -(void)makePaper{
-    Canvas c=bitmap(NULL,width,height,0);if(!c)return;
-    // 微颗粒与电影光学光晕合并一次。每帧只拷贝底片。
-    uint32_t seed=381+idx;
-    for(int y=0;y<height;y++){
-        uint32_t *row=(uint32_t*)((uint8_t*)CGBitmapContextGetData(c)+y*CGBitmapContextGetBytesPerRow(c));
-        double dy=(double)y/height;
-        for(int x=0;x<width;x++){
-            double dx=(double)x/width;
-            double rad=hypot((dx-.5)*1.12,(dy-.46)*1.08);
-            double d=(glow||film35||anamorphic||imax)?fmax(0,1-hypot((dx-.64)*.95,(dy-.62)*1.32)):0;
-            Ink tint=mix(bg,second,d*d*(dark?(imax?.12:.20):.08));
-            if(glow||film35)tint=mix(tint,accent,clamp(.68-dx)*dy*(film35?.11:.16));
-            if(film35||anamorphic||imax){
-                double vig=pow(clamp((rad-.34)/.72),1.7)*(imax?.26:.20);
-                tint=mix(tint,0x050608,vig);
+    sip_cg_raster_lock();
+    @try {
+        Canvas c=bitmap(NULL,width,height,0);if(!c)return;
+        // 微颗粒与电影光学光晕合并一次。每帧只拷贝底片。
+        uint32_t seed=381+idx;
+        for(int y=0;y<height;y++){
+            uint32_t *row=(uint32_t*)((uint8_t*)CGBitmapContextGetData(c)+y*CGBitmapContextGetBytesPerRow(c));
+            double dy=(double)y/height;
+            for(int x=0;x<width;x++){
+                double dx=(double)x/width;
+                double rad=hypot((dx-.5)*1.12,(dy-.46)*1.08);
+                double d=(glow||film35||anamorphic||imax)?fmax(0,1-hypot((dx-.64)*.95,(dy-.62)*1.32)):0;
+                Ink tint=mix(bg,second,d*d*(dark?(imax?.12:.20):.08));
+                if(glow||film35)tint=mix(tint,accent,clamp(.68-dx)*dy*(film35?.11:.16));
+                if(film35||anamorphic||imax){
+                    double vig=pow(clamp((rad-.34)/.72),1.7)*(imax?.26:.20);
+                    tint=mix(tint,0x050608,vig);
+                }
+                int grainAmp=flat?0:imax?3:film35?11:(variety||viral)?4:8;
+                int noise=grainAmp>0?(int)(rnd(&seed)*grainAmp)-(grainAmp/2):0;
+                row[x]=0xff000000|MIN(255,MAX(0,(int)(tint>>16)+noise))<<16|
+                    MIN(255,MAX(0,(int)((tint>>8)&255)+noise))<<8|MIN(255,MAX(0,(int)(tint&255)+noise));
             }
-            int grainAmp=flat?0:imax?3:film35?11:(variety||viral)?4:8;
-            int noise=grainAmp>0?(int)(rnd(&seed)*grainAmp)-(grainAmp/2):0;
-            row[x]=0xff000000|MIN(255,MAX(0,(int)(tint>>16)+noise))<<16|
-                MIN(255,MAX(0,(int)((tint>>8)&255)+noise))<<8|MIN(255,MAX(0,(int)(tint&255)+noise));
         }
+        if(glow&&customArt){
+            light(c,accent,.15,width*.43,height*.48,0,0,width*.62);
+            light(c,second,.08,width*.66,height*.53,0,0,width*.43);
+        }
+        if(film35){
+            // Soft warm halation bloom on upper key-light zone
+            light(c,0xFFB469,.11,width*.52,height*.28,0,0,width*.56);
+        }
+        if(anamorphic){
+            // Subtle horizontal 2x anamorphic streak flare
+            CGContextSaveGState(c);
+            CGContextTranslateCTM(c,width*.50,height*.30);
+            CGContextScaleCTM(c,1.0,0.085);
+            light(c,second,.24,0,0,0,0,width*.52);
+            light(c,accent,.14,0,0,0,0,width*.28);
+            CGContextRestoreGState(c);
+        }
+        paper=CGBitmapContextCreateImage(c);CGContextRelease(c);
+    } @finally {
+        sip_cg_raster_unlock();
     }
-    if(glow&&customArt){
-        light(c,accent,.15,width*.43,height*.48,0,0,width*.62);
-        light(c,second,.08,width*.66,height*.53,0,0,width*.43);
-    }
-    if(film35){
-        // Soft warm halation bloom on upper key-light zone
-        light(c,0xFFB469,.11,width*.52,height*.28,0,0,width*.56);
-    }
-    if(anamorphic){
-        // Subtle horizontal 2x anamorphic streak flare
-        CGContextSaveGState(c);
-        CGContextTranslateCTM(c,width*.50,height*.30);
-        CGContextScaleCTM(c,1.0,0.085);
-        light(c,second,.24,0,0,0,0,width*.52);
-        light(c,accent,.14,0,0,0,0,width*.28);
-        CGContextRestoreGState(c);
-    }
-    paper=CGBitmapContextCreateImage(c);CGContextRelease(c);
 }
 static void softShadow(Canvas c, double offsetY, double blur, double alpha) {
     CGColorRef sh = CGColorCreateSRGB(0, 0, 0, alpha);
@@ -439,11 +450,19 @@ static void clearShadow(Canvas c) {
     }
     return face;
 }
--(void)frame:(Canvas)c index:(int)frame cover:(BOOL)cover{
+-(void)prepareFrame:(int)frame cover:(BOOL)cover{
     p=frame/(double)MAX(1,frames-1);seconds=frame/(double)fps;
     coverFrame=cover;[self advanceMovie];
+}
+-(void)frame:(Canvas)c index:(int)frame cover:(BOOL)cover{
+    [self prepareFrame:frame cover:cover];
+    if(paper){
+        CGContextSaveGState(c);
+        CGContextSetInterpolationQuality(c,kCGInterpolationNone);
+        CGContextDrawImage(c,B(0,0,width,height),paper);
+        CGContextRestoreGState(c);
+    }
     CGContextScaleCTM(c,width/w,height/h);
-    if(paper)CGContextDrawImage(c,B(0,0,w,h),paper);
     CGContextTranslateCTM(c,0,h);CGContextScaleCTM(c,1,-1);
     BOOL opening=idx==0||[shot isEqual:@"opener"]||[shot isEqual:@"finale"];
     BOOL quiet=[layoutName isEqual:@"quiet"]||(design[@"titleSize"]&&num(design[@"titleSize"])==0);
@@ -480,7 +499,7 @@ static void clearShadow(Canvas c) {
         if(!cover&&titleSize<64)titleSize=64;
     }
     double titleW=isLandscape?w*.36:w-2*margin;
-    double zoom=[camera isEqual:@"still"]?1:[camera isEqual:@"pull"]?1.08-.08*p:[camera isEqual:@"crashZoom"]?1+.28*(1-pow(1-clamp(p/.30),3.2)):[camera isEqual:@"dollyZoom"]?.95+.10*p:[camera isEqual:@"punch"]?(p>=.46?1.16:1.0):1+.05*p;
+    double zoom=[camera isEqual:@"still"]?1:[camera isEqual:@"pull"]?1.08-.08*p:[camera isEqual:@"crashZoom"]?1+.28*(1-pow(1-clamp(p/.30),3.2)):[camera isEqual:@"dollyZoom"]?.95+.10*p:[camera isEqual:@"punch"]?(1.0+0.14*(p>=.46?ease((p-.46)/.12):0)):1+.05*p;
     double artHeight=fmin(2700,fmax(500,canvasHeight));
     activeArtHeight=artHeight;
     BOOL full=customArt&&artHeight>900;
@@ -697,9 +716,21 @@ static NSString *writeClip(NSDictionary *data,FrameTick tick,const void *context
     if(!plate)return @"镜头素材无法解码，请换一张图片或视频";
     NSString *poster=data[@"poster"];
     if(poster.length){
-        Canvas c=bitmap(NULL,width,height,0);if(!c)return @"创建封面失败";
-        [plate frame:c index:frames/2 cover:YES];
-        CGImageRef img=CGBitmapContextCreateImage(c);CGContextRelease(c);
+        [plate prepareFrame:frames/2 cover:YES];
+        Canvas c=NULL;
+        CGImageRef img=NULL;
+        sip_cg_raster_lock();
+        @try {
+            c=bitmap(NULL,width,height,0);
+            if(c){
+                [plate frame:c index:frames/2 cover:YES];
+                img=CGBitmapContextCreateImage(c);
+                CGContextRelease(c);
+            }
+        } @finally {
+            sip_cg_raster_unlock();
+        }
+        if(!c||!img)return @"创建封面失败";
         NSURL *url=[NSURL fileURLWithPath:poster];
         CGImageDestinationRef dest=CGImageDestinationCreateWithURL((__bridge CFURLRef)url,CFSTR("public.jpeg"),1,NULL);
         if(!dest){CGImageRelease(img);return @"创建封面文件失败";}
@@ -738,8 +769,15 @@ static NSString *writeClip(NSDictionary *data,FrameTick tick,const void *context
            CVPixelBufferLockBaseAddress(pixel,0)!=kCVReturnSuccess){
             if(pixel)CVPixelBufferRelease(pixel);[writer cancelWriting];return @"获取帧缓冲失败";
         }
-        Canvas c=bitmap(CVPixelBufferGetBaseAddress(pixel),width,height,CVPixelBufferGetBytesPerRow(pixel));
-        if(c){[plate frame:c index:i cover:NO];CGContextRelease(c);}
+        [plate prepareFrame:i cover:NO];
+        Canvas c=NULL;
+        sip_cg_raster_lock();
+        @try {
+            c=bitmap(CVPixelBufferGetBaseAddress(pixel),width,height,CVPixelBufferGetBytesPerRow(pixel));
+            if(c){[plate frame:c index:i cover:NO];CGContextRelease(c);}
+        } @finally {
+            sip_cg_raster_unlock();
+        }
         CVPixelBufferUnlockBaseAddress(pixel,0);
         BOOL ok=c&&[sink appendPixelBuffer:pixel withPresentationTime:CMTimeMake(i,fps)];
         CVPixelBufferRelease(pixel);

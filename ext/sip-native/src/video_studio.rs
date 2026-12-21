@@ -451,6 +451,116 @@ fn render_sync(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paint_poster(spec: &Value, poster: &Path) -> Result<Vec<u8>> {
+        let mut s = spec.clone();
+        s["path"] = json!("");
+        s["media"] = json!("");
+        s["poster"] = json!(poster);
+        s["posterOnly"] = json!(true);
+        let input = CString::new(serde_json::to_string(&s)?)?;
+        let mut error = [0i8; 1024];
+        let cancel = AtomicBool::new(false);
+        let progress = Progress {
+            cancel: &cancel,
+            completed: AtomicUsize::new(0),
+            total: 1,
+            callback: Mutex::new(&|_| {}),
+        };
+        let ok = unsafe {
+            sip_studio_clip(
+                input.as_ptr(),
+                tick,
+                (&progress as *const Progress).cast(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        ensure!(
+            ok,
+            "sip_studio_clip failed: {}",
+            unsafe { std::ffi::CStr::from_ptr(error.as_ptr()) }.to_string_lossy()
+        );
+        Ok(fs::read(poster)?)
+    }
+
+    #[test]
+    fn parallel_studio_renders_are_deterministic() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let make_spec = |dark: bool, bg: &str, fg: &str, accent: &str, labels: [&str; 2]| {
+            json!({
+                "scene": {
+                    "id": if dark { "dark" } else { "light" },
+                    "shot": "compare",
+                    "headline": if dark { "内部限制不同" } else { "两种完全不同的乐趣" },
+                    "labels": labels,
+                    "values": [],
+                    "design": {
+                        "layout": "quiet",
+                        "camera": "still",
+                        "align": "center",
+                        "bg": bg,
+                        "fg": fg,
+                        "accent": accent,
+                        "second": if dark { "#334155" } else { "#E4EDEB" },
+                        "finish": "flat",
+                        "font": "sans"
+                    }
+                },
+                "index": if dark { 1 } else { 0 },
+                "count": 2,
+                "frames": 24,
+                "width": 1280,
+                "height": 720,
+                "fps": 24,
+                "pause": 0.0,
+                "title": "并发确定性回归测试",
+                "archetype": "",
+                "palette": if dark { "noir-cinema" } else { "warm-editorial" },
+                "colors": [bg, bg, fg, fg, accent, accent],
+                "captions": [{"text": "并发光栅化必须逐字节一致", "at": 0.0}],
+                "translations": [],
+                "keepWhole": false,
+                "caption": "",
+                "mediaStart": 0.0,
+                "issueTag": "测试期号",
+                "chapterLabel": "行业速览 01",
+                "sourceCredit": ""
+            })
+        };
+        let light = make_spec(false, "#F4F6FA", "#0F172A", "#0D9488", ["公众使用将受限", "内部不同等受限"]);
+        let dark = make_spec(true, "#111319", "#F5F2EB", "#E09F3E", ["旧路径会串色", "加锁后零抖动"]);
+        let ref_bytes = paint_poster(&light, &dir.path().join("ref.jpg"))?;
+        let ref_rgb = image::load_from_memory(&ref_bytes)?.to_rgb8();
+
+        let mismatches = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for t in 0..6usize {
+                let dir_path = dir.path();
+                let light = &light;
+                let dark = &dark;
+                let ref_bytes = &ref_bytes;
+                let ref_rgb = &ref_rgb;
+                let mismatches = &mismatches;
+                scope.spawn(move || {
+                    let out = dir_path.join(format!("t{t}.jpg"));
+                    let spec = if t % 2 == 0 { light } else { dark };
+                    for _ in 0..25 {
+                        let bytes = paint_poster(spec, &out).expect("render poster");
+                        if t % 2 == 0 && bytes != *ref_bytes {
+                            let rgb = image::load_from_memory(&bytes).expect("decode").to_rgb8();
+                            if rgb != *ref_rgb {
+                                mismatches.fetch_add(1, Relaxed);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(mismatches.load(Relaxed), 0, "并发 CoreGraphics 渲染出现像素差异");
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "需在 macOS 上显式传入 SIP_STUDIO_FFMPEG"]
     async fn keeps_portrait_edges_and_respects_deliberate_bleed() -> Result<()> {

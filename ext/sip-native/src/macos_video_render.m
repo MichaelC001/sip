@@ -1,7 +1,7 @@
 /**
  * [INPUT]: macOS AppKit (NSWindow, NSImage, NSBitmapImageRep), WebKit (WKWebView, WKSnapshotConfiguration, WKNavigationDelegate), CoreGraphics (sRGB + High interpolation), Foundation (NSProcessInfo App Nap guard)
  * [OUTPUT]: 等候换镜素材后回传 RGBA 和重采样标记。异常携带实际帧号。
- * [POS]: 主队列驱动 WebKit。后台顺序编码。按实际进帧检测停滞，逐帧限制恢复次数。
+ * [POS]: 主队列驱动 WebKit。后台顺序编码。按实际进帧检测停滞，逐帧限制恢复次数。复用共享 CoreGraphics 绘制锁避免多通道光栅化竞态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #import <AppKit/AppKit.h>
@@ -12,6 +12,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern void sip_cg_raster_lock(void);
+extern void sip_cg_raster_unlock(void);
 
 // 首次定位前等待字体和舞台。每次定位后只等待仍在解码的本地图片。
 static void sip_stage_eval(WKWebView *view, NSString *expression, BOOL frame, void (^done)(id, NSError *)) {
@@ -250,24 +253,31 @@ typedef int (*SipVideoFrameCallback)(
     CGImageRef cgImg = [image CGImageForProposedRect:&rect context:nil hints:nil];
     if (!cgImg) return NO;
 
-    CGContextRef ctx = self.bitmapCtx;
-    if (!ctx) {
-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        if (!cs) cs = CGColorSpaceCreateDeviceRGB();
-        if (!cs) return NO;
-        CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
-        ctx = CGBitmapContextCreate(dst, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, bitmapInfo);
-        CGColorSpaceRelease(cs);
-        if (!ctx) return NO;
-        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-        self.bitmapCtx = ctx;
-    }
+    BOOL ok = NO;
+    sip_cg_raster_lock();
+    @try {
+        CGContextRef ctx = self.bitmapCtx;
+        if (!ctx) {
+            CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+            if (!cs) return NO;
+            CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big;
+            ctx = CGBitmapContextCreate(dst, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs, bitmapInfo);
+            CGColorSpaceRelease(cs);
+            if (!ctx) return NO;
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+            self.bitmapCtx = ctx;
+        }
 
-    // Fill opaque dark background first to prevent uninitialized alpha artifacts.
-    CGContextSetRGBFillColor(ctx, 0.04, 0.04, 0.05, 1.0);
-    CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h));
-    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cgImg);
-    return YES;
+        // Fill opaque dark background first to prevent uninitialized alpha artifacts.
+        CGContextSetRGBFillColor(ctx, 0.04, 0.04, 0.05, 1.0);
+        CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h));
+        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cgImg);
+        ok = YES;
+    } @finally {
+        sip_cg_raster_unlock();
+    }
+    return ok;
 }
 
 - (void)savePosterImage:(NSImage *)image {

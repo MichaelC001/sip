@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 导演提供焦点与运镜方向。原生排版提供标题右边界。
  * [OUTPUT]: 给出 sRGB 绘制、对比度、媒体边界与渐变底色。
- * [POS]: macos_video_layers.h 复用取景和文字避让规则。
+ * [POS]: macos_video_layers.h 复用取景和文字避让规则。位图默认启用高质量插值与无量化子像素字体定位，降低慢推与微移闪烁。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #pragma once
@@ -174,7 +174,17 @@ static void light(Canvas c,Ink k,double alpha,double x,double y,double dx,double
     CGContextRestoreGState(c);
 }
 static Canvas bitmap(void *pixels, size_t w,size_t h, size_t stride){
-    return CGBitmapContextCreate(pixels,w,h,8,stride,rgb(),kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst);
+    Canvas c=CGBitmapContextCreate(pixels,w,h,8,stride,rgb(),kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst);
+    if(c){
+        CGContextSetInterpolationQuality(c,kCGInterpolationHigh);
+        CGContextSetAllowsAntialiasing(c,true);
+        CGContextSetShouldAntialias(c,true);
+        CGContextSetAllowsFontSubpixelPositioning(c,true);
+        CGContextSetShouldSubpixelPositionFonts(c,true);
+        CGContextSetAllowsFontSubpixelQuantization(c,false);
+        CGContextSetShouldSubpixelQuantizeFonts(c,false);
+    }
+    return c;
 }
 static double rnd(uint32_t *seed){
     *seed=1664525u*(*seed)+1013904223u;

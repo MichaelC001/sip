@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SipStudioPlate 提供分镜与字形缓存。macos_video_canvas.h 提供照片取景边界。
  * [OUTPUT]: Layers 依次绘制矢量图层、图表或本机照片和视频。
- * [POS]: macos_video_studio.m 在标题和字幕之前调用。插图给横屏标题留出独立栏。
+ * [POS]: macos_video_studio.m 在标题和字幕之前调用。插图给横屏标题留出独立栏。卡片描边前清除阴影，避免双层模糊阴影。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #pragma once
@@ -447,7 +447,9 @@ static Ink sampleLocalBackground(Canvas c, Box tb, Ink fallback) {
         CGContextSaveGState(c);
         CGContextSetAlpha(c,clamp(t));
         softShadow(c, focus?10:6, focus?22:14, dark?(focus?.32:.18):(focus?.12:.06));
-        roundRect(c,card,22,cardBg,dark?(focus?.92:.68):(focus?.98:.86),focus?accent:fg,focus?.55:.10,focus?2.2:1.2);
+        roundRect(c,card,22,cardBg,dark?(focus?.92:.68):(focus?.98:.86),0,0,0);
+        clearShadow(c);
+        roundRect(c,card,22,0,0,focus?accent:fg,focus?.55:.10,focus?2.2:1.2);
         CGContextRestoreGState(c);
         double tx=card.origin.x+32;
         if(dated){
@@ -479,7 +481,9 @@ static Ink sampleLocalBackground(Canvas c, Box tb, Ink fallback) {
             CGContextSaveGState(c);
             CGContextSetAlpha(c,clamp(t));
             softShadow(c, i?14:8, i?28:18, dark?(i?.36:.20):(i?.14:.07));
-            roundRect(c,card,28,i?rightBg:leftBg,i?.96:.90,i?accent:fg,i?.62:.12,i?2.5:1.4);
+            roundRect(c,card,28,i?rightBg:leftBg,i?.96:.90,0,0,0);
+            clearShadow(c);
+            roundRect(c,card,28,0,0,i?accent:fg,i?.62:.12,i?2.5:1.4);
             CGContextRestoreGState(c);
             NSString *tag=i?@"转变 / 真相":@"过去 / 误区";
             TXT(tag,B(x+38,startY+44,cardW-76,40),24,HEAVY,1,1,i?accent:muted,t*.92);
@@ -502,7 +506,9 @@ static Ink sampleLocalBackground(Canvas c, Box tb, Ink fallback) {
             CGContextSaveGState(c);
             CGContextSetAlpha(c,clamp(t));
             softShadow(c, i?12:8, i?24:16, dark?(i?.32:.18):(i?.13:.07));
-            roundRect(c,card,26,i?rightBg:leftBg,i?.96:.90,i?accent:fg,i?.60:.12,i?2.4:1.3);
+            roundRect(c,card,26,i?rightBg:leftBg,i?.96:.90,0,0,0);
+            clearShadow(c);
+            roundRect(c,card,26,0,0,i?accent:fg,i?.60:.12,i?2.4:1.3);
             CGContextRestoreGState(c);
             if(values.count>=2){
                 NSString *number=[NSString stringWithFormat:@"%@%@",values[i],str(scene[@"unit"])];
@@ -604,7 +610,9 @@ static Ink sampleLocalBackground(Canvas c, Box tb, Ink fallback) {
         // Soft rounded editorial quote card — ZERO left vertical bar!
         CGContextSaveGState(c);
         softShadow(c, 18, 40, dark ? 0.44 : 0.12);
-        roundRect(c,B(20,74,960,660),32,dark?0x222838:0xFFFFFF,dark?0.88:0.94,fg,dark?0.22:0.10,1.6);
+        roundRect(c,B(20,74,960,660),32,dark?0x222838:0xFFFFFF,dark?0.88:0.94,0,0,0);
+        clearShadow(c);
+        roundRect(c,B(20,74,960,660),32,0,0,fg,dark?0.22:0.10,1.6);
         CGContextRestoreGState(c);
         TXT(@"“",B(64,12,260,260),280,@"Baskerville-Bold",1,YES,accent,.88);
         [self styledText:q in:B(88,162,824,486) size:96 font:(latin?@"Baskerville-Italic":WENKAI) lines:6 left:YES color:fg alpha:1 strokeInk:0 strokeRatio:0 highlight:highlightPhrase hlInk:accent shadow:NO canvas:c];
