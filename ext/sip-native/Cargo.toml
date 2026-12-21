@@ -7,6 +7,9 @@ license = "AGPL-3.0-only"
 
 [workspace]
 
+[build-dependencies]
+serde_json = "1"
+
 [dependencies]
 nsh-core = "0.10.1"
 subcast-core = { path = "../subcast-core" }

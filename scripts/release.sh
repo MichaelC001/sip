@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: NSH、gh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
-# [OUTPUT]: builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
+# [OUTPUT]: SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。预备只保存通过验证的包。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -275,6 +275,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   cp "$ROOT_DIR/App.tsx" "$MANIFEST_ENTRY/App.tsx"
 fi
 # 与 Windows、Linux 共用版本写入逻辑。演练只写临时目录。
+export SIP_RELEASE_APP_VERSION="$NEW_VER"
 python3 -B scripts/desktop_release.py stamp "$NEW_VER" "$NEW_BUILD" "$MANIFEST_ENTRY/nsh.json"
 
 write_notes_arg() {

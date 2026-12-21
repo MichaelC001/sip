@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# [INPUT]: 隔离测试目录的 mcp-server.json。只允许访问本机 Sip。
+# [INPUT]: nsh.json 的目标版本和隔离测试目录的 mcp-server.json。只允许访问本机 Sip。
 # [OUTPUT]: 按发送方式与鉴权范围统计返回码、重置和无效响应。不打印令牌或正文。
 # [POS]: 安装包启动后的 MCP 传输回归。只初始化、列工具和发送通知，不调用写入工具。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -14,6 +14,7 @@ import urllib.parse
 
 METHODS = ("initialize", "notifications/initialized", "tools/list", "ping")
 ROUNDS = 10
+APP_VERSION = json.loads((pathlib.Path(__file__).resolve().parents[1] / "nsh.json").read_text(encoding="utf-8"))["version"]
 
 
 def message(method, request_id):
@@ -74,6 +75,8 @@ def check(status, raw, authorized, method, request_id):
     result = reply["result"]
     if method == "initialize" and not result.get("protocolVersion"):
         return "bad-init"
+    if method == "initialize" and result.get("serverInfo", {}).get("version") != APP_VERSION:
+        return "version-mismatch"
     if method == "tools/list" and not result.get("tools"):
         return "no-tools"
     return "200"
@@ -112,7 +115,7 @@ def main():
         tasks = [pool.submit(exercise, url.port, mode, role, auth)
                  for mode in ("close", "keep-alive", "split", "chunked") for role, auth in scopes]
         failures = sum(job.result() for job in tasks)
-    print(f"MCP POST: {len(tasks) * ROUNDS * len(METHODS)}, failures: {failures}", flush=True)
+    print(f"Expected version {APP_VERSION}. MCP POST: {len(tasks) * ROUNDS * len(METHODS)}, failures: {failures}", flush=True)
     return int(failures > 0)
 
 

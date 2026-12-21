@@ -1,5 +1,5 @@
 /**
- * [INPUT]: clap::Parser, sip_native::state::{set_headless_cli_mode, SipState}, subcast_core::{agents, asr}, cmd::Commands
+ * [INPUT]: sip_native::APP_VERSION 提供命令行版本。clap::Parser, sip_native::state::{set_headless_cli_mode, SipState}, subcast_core::{agents, asr}, cmd::Commands
  * [OUTPUT]: `sip-cli` executable handling --asr-worker, instant completions, headless SipState boot, Ctrl+C cancel, warm agent cleanup and semantic exit codes
  * [POS]: Binary crate root of ext/sip-cli
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -22,7 +22,7 @@ use std::sync::Arc;
 #[command(
     name = "sip",
     bin_name = "sip",
-    version,
+    version = sip_native::APP_VERSION,
     about = "Sip (细品) CLI — lightning-fast retrieval, acquisition, and grounded AI processing across podcasts, video, RSS, social, web, books & highlights",
     long_about = None
 )]

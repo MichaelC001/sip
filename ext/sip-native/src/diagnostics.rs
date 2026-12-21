@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, book_webdav::load_config, mcp_server::get_mcp_info, capabilities::all_capabilities, subcast_core::{net::effective_proxy, settings}, assets/assets-manifest.json
+ * [INPUT]: APP_VERSION 提供实际构建版本。depends on state::SipState, book_webdav::load_config, mcp_server::get_mcp_info, capabilities::all_capabilities, subcast_core::{net::effective_proxy, settings}, assets/assets-manifest.json
  * [OUTPUT]: MCP 明细只汇总本次进程的匿名计数。exports SipErrorCode, DiagnosticCheck, DiagnosticsReport, verify_embedded_asset_manifest, run_diagnostics, format_diagnostics_markdown
  * [POS]: Structured error taxonomy and zero-leak local doctor diagnostics for Sip (DB, bundled assets manifest, MCP server, sync, AI readiness, and network proxy)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -294,7 +294,7 @@ pub fn run_diagnostics(state: &SipState) -> DiagnosticsReport {
     let mut report = DiagnosticsReport {
         ok,
         generated_at: Utc::now().to_rfc3339(),
-        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_version: crate::APP_VERSION.to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         asset_count,

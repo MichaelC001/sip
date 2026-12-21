@@ -1,5 +1,5 @@
 /**
- * [INPUT]: sip_native::{capabilities, diagnostics, router, state::SipState}, content, resolver
+ * [INPUT]: sip_native::{APP_VERSION, capabilities, diagnostics, router, state::SipState}, content, resolver
  * [OUTPUT]: Off-runtime safe bridges (`run_capability_off_rt`, `run_rpc_off_rt`), `sip cap list/run`, `print_skill_doc`, deduplicated stdio `sip mcp` (40 official capabilities + `sip_fetch_content`), `sip rpc`, `sip doctor`
  * [POS]: Single-source-of-truth MCP ↔ CLI convergence layer for ext/sip-cli
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -102,7 +102,7 @@ pub fn run_doctor(state: &Arc<SipState>, _args: DoctorArgs, out: Out) -> Result<
         .unwrap_or(0);
     let cap_count = capabilities::all_capabilities().len();
     let payload = json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": sip_native::APP_VERSION,
         "dataDir": state.data_dir,
         "headless": sip_native::state::is_headless_cli_mode(),
         "aiReady": ai_ready,
@@ -112,7 +112,7 @@ pub fn run_doctor(state: &Arc<SipState>, _args: DoctorArgs, out: Out) -> Result<
         "diagnostics": report,
     });
     out.ok(&payload, || {
-        println!("Sip CLI v{}", env!("CARGO_PKG_VERSION"));
+        println!("Sip CLI v{}", sip_native::APP_VERSION);
         println!("  dataDir      : {}", state.data_dir.display());
         println!("  shows        : {shows_count}");
         println!("  capabilities : {cap_count}");
@@ -302,7 +302,7 @@ pub async fn run_mcp(state: &Arc<SipState>, args: McpArgs) -> Result<(), CliErro
                     "protocolVersion": "2025-03-26",
                     "serverInfo": {
                         "name": "sip-cli",
-                        "version": env!("CARGO_PKG_VERSION"),
+                        "version": sip_native::APP_VERSION,
                     },
                     "capabilities": { "tools": {} }
                 }

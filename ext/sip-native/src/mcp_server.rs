@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_http 用 Hyper 读取每条消息。SipState 提供本机数据。capabilities 声明工具与权限。book_db 提供摘要。
- * [OUTPUT]: activity_summary 返回本次启动的外部请求计数。self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
+ * [OUTPUT]: 初始化返回应用版本。activity_summary 返回本次启动的外部请求计数。self_test 通过实际本机端口复验 MCP。exports embedded local MCP (Model Context Protocol 2025-03-26 JSON-RPC 2.0 Streamable HTTP) server on 127.0.0.1:41937 backed by the unified capability registry, persistent read/write token separation, plus Bearer-authenticated local X Bookmarks sync (`/api/x-bookmarks/`) and Web Clipper ingestion (`/api/clip/`) endpoints for Qiaomu Clipper
  * [POS]: Local AI Agent brain gateway and Clipper/CLI ingestion HTTP server turning Sip's SQLite library into a zero-latency hub
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -200,7 +200,7 @@ pub fn handle_mcp_jsonrpc_with_scope(
                     "resources": { "subscribe": false, "listChanged": false },
                     "prompts": { "listChanged": false }
                 },
-                "serverInfo": { "name": "sip-mcp", "version": "0.4.0" },
+                "serverInfo": { "name": "sip-mcp", "version": crate::APP_VERSION },
                 "instructions": "Sip is an omnimodal personal knowledge hub (RSS, Social, Podcasts, YouTube, Bilibili, TED, HN, Obsidian, WeRead, Local Ebooks, Vocab). Fast workflows: (1) One-shot fetch: sip_fetch_content accepts 'Show:latest', 'Show:#506', ep:/art:/book: IDs, Reddit threads (+ top comments), HN discussions, YouTube/Bilibili/Social/Web URLs, and local files. (2) Cross-platform research: sip_research fans out in parallel across local, reddit, hn, youtube, github, bluesky, podcast, blogs, enriches top Reddit/HN threads, and returns a [S1]..[Sn] evidence pack (synthesize=false by default for zero extra LLM latency). (3) Multi-platform discovery: sip_discover_web supports platforms=[...], sort='latest|top|hot|relevance', subreddit filtering, plus 'radar', 'blogs', 'wechat_catalog', and 'packs'. (4) Publishing & pipelines: sip_export_epub compiles articles/episodes/URLs into EPUB 3 (+ Bookshelf/Kindle), sip_run_pipeline chains fetch->translate->summarize->cards->epub->obsidian->kindle in one call. (5) Resources & Prompts: read sip://briefing/today, sip://subscriptions, sip://stats/month, sip://highlights/recent, sip://vocab/due; use prompts research_topic, podcast_digest, compile_topic_epub, weekly_review."
             }
         }),

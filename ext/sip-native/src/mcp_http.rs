@@ -513,7 +513,9 @@ pub(super) async fn probe(port: u16, token: &str) -> anyhow::Result<usize> {
         "params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"Sip","version":"1"}}
     })).send().await?.error_for_status()?.json::<Value>().await?;
     anyhow::ensure!(
-        init["id"] == 1 && init["result"]["serverInfo"]["name"] == "sip-mcp",
+        init["id"] == 1
+            && init["result"]["serverInfo"]["name"] == "sip-mcp"
+            && init["result"]["serverInfo"]["version"] == crate::APP_VERSION,
         "MCP 初始化未返回本机服务信息"
     );
     let initialized = post()
