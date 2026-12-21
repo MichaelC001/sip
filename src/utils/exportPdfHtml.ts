@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines from ../store/study
- * [OUTPUT]: exports PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
+ * [OUTPUT]: exports pdfSavedMessage, pdfErrorMessage, PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
  * [POS]: Script-free editorial A4 PDF HTML builder for Sip articles, deep-reads, guides, transcripts, and Q&A exports
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,15 @@ import type { ChatTurn, EpisodeDetail, RssArticle } from "../types";
 import { timedLines, type Display } from "../store/study";
 
 export type PdfFont = "kai" | "serif" | "sans";
+
+export function pdfSavedMessage(path: string): string {
+  return `已导出 PDF：${path.split(/[\\/]/).pop() || path}`;
+}
+
+export function pdfErrorMessage(error: unknown): string {
+  const reason = String(error).replace(/^Error:\s*/i, "").trim();
+  return reason ? `导出 PDF 失败：${reason}` : "导出 PDF 失败，请重试";
+}
 
 const INLINE =
   /(\*\*[^*]+\*\*|\*(?!\s)[^*]+(?<!\s)\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\[E\d+(?:\s*@\s*\d{1,2}:\d{2}(?::\d{2})?)?\]|\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*[-–~至]\s*\d{1,2}:\d{2}(?::\d{2})?)?\](?:\s*[-–~至]\s*\[\d{1,2}:\d{2}(?::\d{2})?\])?)/g;
@@ -43,11 +52,11 @@ function formatClockBrief(sec: number): string {
 function fontStackFor(font: PdfFont): string {
   switch (font) {
     case "kai":
-      return '"LXGW WenKai", "Kaiti SC", "STKaiti", "Noto Serif SC", serif';
+      return '"LXGW WenKai", "Kaiti SC", "STKaiti", "Noto Serif SC", "KaiTi", "Microsoft YaHei", serif';
     case "serif":
-      return '"Noto Serif SC", "Source Han Serif SC", Georgia, serif';
+      return '"Noto Serif SC", "Source Han Serif SC", Georgia, "SimSun", "Microsoft YaHei", serif';
     default:
-      return '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif';
+      return '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif';
   }
 }
 
@@ -231,6 +240,7 @@ export function markdownToPrintHtml(
 /** Strips scripts, styles, iframes, and inline event handlers before embedding article HTML in print PDF. */
 export function sanitizeArticleHtmlForPrint(rawHtml: string): string {
   return rawHtml
+    .replace(/<(?:base|meta|link)\b[^>]*>/gi, "")
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
@@ -258,7 +268,7 @@ export function buildPdfHtml(opts: {
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src https: http: data:; style-src 'unsafe-inline'">
   <title>${escapeHtml(title)}</title>
   <style>
     @page { size: A4; margin: 15.5mm; }

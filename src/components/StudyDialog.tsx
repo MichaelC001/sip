@@ -1,5 +1,5 @@
 /**
- * [INPUT]: study 的时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
+ * [INPUT]: exportPdfHtml 生成 A4 排版和导出提示。study 的时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
  * [OUTPUT]: StudyDialog 提供章节、校准、字幕来源、校订、导出和播放队列。
  * [POS]: MediaWorkspace 只挂载一个对话框。每次写入都核对单集和版本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,7 +11,7 @@ import {SipDialog} from "./SipDialog";
 import {activeEpisodeDetail,applyEpisodeStudyDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
 import {sipApi} from "../api/client";
 import {pane,editLine,playhead,playbackTime,upNext,enqueue,sleepUntil,stamps,missing,serialize,type Chapter,type OutputFormat,type Display} from "../store/study";
-import { buildTranscriptPdfHtml } from "../utils/exportPdfHtml";
+import { pdfSavedMessage, buildTranscriptPdfHtml } from "../utils/exportPdfHtml";
 import type {EpisodeDetail} from "../types";
 import {formatClock} from "../utils/format";
 
@@ -177,7 +177,7 @@ export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(s
                 const html=buildTranscriptPdfHtml(d(),language());
                 const result=await sipApi.exportPdf(`${d().episode.title} - 字幕`,html);
                 message("已导出 PDF 到 "+result.path);
-                notifyFileSaved(`已导出 PDF：${result.path.split("/").pop() || result.path}`, result.path);
+                notifyFileSaved(pdfSavedMessage(result.path), result.path);
               }else{
                 const result=await sipApi.study<{path:string}>(id(),"export",{format:format(),text:files()});
                 message("已保存到 "+result.path);

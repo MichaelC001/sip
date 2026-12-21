@@ -1,14 +1,18 @@
 /**
- * [INPUT]: depends on macos_pdf.m FFI (sip_render_html_to_pdf, sip_free_cstr), tokio::sync::Mutex, dirs::download_dir
- * [OUTPUT]: exports export_pdf_to_downloads(title, html) saving paginated A4 PDF files into ~/Downloads
- * [POS]: Native A4 PDF export backend for ext/sip-native called by `/export/pdf` route
+ * [INPUT]: dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
+ * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use once_cell::sync::Lazy;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tokio::sync::Mutex;
+
+#[cfg(target_os = "windows")]
+#[path = "windows_pdf.rs"]
+mod windows_pdf;
 
 static PDF_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
@@ -35,11 +39,37 @@ fn sanitize_pdf_filename(raw: &str) -> String {
     let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let clipped: String = collapsed.chars().take(80).collect();
     let base = clipped.trim_matches(|c: char| c == '.' || c == ' ');
+    #[cfg(target_os = "windows")]
+    if windows_device_name(base) {
+        return format!("_{base}");
+    }
     if base.is_empty() {
         "Sip-Export".to_string()
     } else {
         base.to_string()
     }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_device_name(base: &str) -> bool {
+    let stem = base
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "AUX" | "CON" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 fn unique_download_path(dir: &Path, title: &str) -> PathBuf {
@@ -112,7 +142,12 @@ async fn render_html_to_path(title: String, html: String, dest_path: PathBuf) ->
     finalize_pdf_file(&temp_path, &dest_path)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+async fn render_html_to_path(_title: String, html: String, dest_path: PathBuf) -> Result<()> {
+    windows_pdf::render(html, dest_path).await
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 async fn render_html_to_path(_title: String, _html: String, _dest_path: PathBuf) -> Result<()> {
     Err(anyhow!("当前平台暂不支持原生 PDF 导出"))
 }
@@ -134,8 +169,12 @@ pub async fn export_pdf_to_downloads(payload: &Value) -> Result<Value> {
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
 
+    export_in(&downloads, title, html).await
+}
+
+async fn export_in(downloads: &Path, title: String, html: String) -> Result<Value> {
     let _guard = PDF_LOCK.lock().await;
-    let dest = unique_download_path(&downloads, &title);
+    let dest = unique_download_path(downloads, &title);
     render_html_to_path(title, html, dest.clone()).await?;
     Ok(json!({ "path": dest.to_string_lossy() }))
 }
@@ -184,6 +223,71 @@ mod tests {
         assert_eq!(sanitize_pdf_filename("  AI / 播客: 精读? "), "AI 播客 精读");
         assert_eq!(sanitize_pdf_filename("..."), "Sip-Export");
         assert_eq!(sanitize_pdf_filename(""), "Sip-Export");
+    }
+
+    #[test]
+    fn recognizes_windows_reserved_stems_even_with_extensions() {
+        for name in ["cOn", "LPT1.txt", "com²", "NUL .txt", "AUX"] {
+            assert!(windows_device_name(name));
+        }
+        for name in ["Content", "COM10", "LPT", "Computer", "AUX 文件"] {
+            assert!(!windows_device_name(name));
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    #[ignore = "需要 Windows WebView2 运行时，由 Windows 构建任务显式运行"]
+    async fn exports_long_a4_article_on_windows() -> Result<()> {
+        use std::fs;
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path().join("下载 Downloads");
+        fs::create_dir(&dir)?;
+        let first = dir.join("细品 AI 改写.pdf");
+        fs::write(&first, b"existing")?;
+        // 模拟含内嵌配图的长页面。超过 NavigateToString 容量后仍须导出末页。
+        let html = format!(
+            r#"<!doctype html><html><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+            <title>细品 · The Web Component</title>
+            <style>@page {{ size: A4; margin: 15.5mm; }} body {{ font: 11pt/1.7 "Microsoft YaHei", sans-serif }}
+            h2 {{ break-before: page }} h1 {{ color: #174685 }}</style></head>
+            <body><h1>The Web Component</h1><p>细品 · AI 改写</p>
+            <p>SQLite 数据库可以在网页里运行。</p><!-- {} -->
+            <h2>Page two</h2><p>第二页，中文与 English 正文。</p>
+            <h2>End of article</h2><p>最后一页 · Sip A4</p></body></html>"#,
+            "x".repeat(2_100_000)
+        );
+        let reply = export_in(&dir, "细品: AI 改写".into(), html).await?;
+        let path = dir.join("细品 AI 改写 (2).pdf");
+        assert_eq!(reply["path"], path.to_string_lossy().as_ref());
+        assert_eq!(fs::read(&first)?, b"existing");
+        let pdf = fs::read(&path)?;
+        assert!(pdf.starts_with(b"%PDF-") && pdf.windows(5).any(|w| w == b"%%EOF"));
+        let pages = regex::bytes::Regex::new(r"/Type\s*/Page\b")?
+            .find_iter(&pdf)
+            .count();
+        assert_eq!(pages, 3);
+        let boxes = regex::bytes::Regex::new(r"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]")?;
+        let mut count = 0;
+        for size in boxes.captures_iter(&pdf) {
+            let width = std::str::from_utf8(&size[1])?.parse::<f64>()?;
+            let height = std::str::from_utf8(&size[2])?.parse::<f64>()?;
+            assert!(
+                (width - 595.28).abs() < 2.0 && (height - 841.89).abs() < 2.0,
+                "{width} x {height}"
+            );
+            count += 1;
+        }
+        assert!(count > 0);
+        println!(
+            "Windows WebView2 A4: {pages} pages, {} bytes, UTF-8, duplicate preserved",
+            pdf.len()
+        );
+        if let Some(out) = std::env::var_os("SIP_PDF_TEST_OUTPUT") {
+            fs::copy(path, out)?;
+        }
+        Ok(())
     }
 
     #[test]

@@ -1,12 +1,12 @@
 /**
  * [INPUT]: depends on expect, open, test from "nsh/test" and absorbed SubCast utilities (subtitleText, subtitlePieces, subtitleColors, shadowing, exportPdfHtml)
- * [OUTPUT]: verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML (zero left border), and SubtitleStyleEditor UI interaction
+ * [OUTPUT]: verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML, Windows paths, rewritten article selection, and SubtitleStyleEditor UI interaction
  * [POS]: Regression suite covering all SubCast v0.3.24–v0.3.28 + YouTube extraction upgrades absorbed into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 import type { EpisodeDetail, RssArticle } from "../src/types";
-import { buildArticlePdfHtml, buildChatPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml } from "../src/utils/exportPdfHtml";
+import { pdfErrorMessage, pdfSavedMessage, buildArticlePdfHtml, buildChatPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml } from "../src/utils/exportPdfHtml";
 import { compareShadowWords, computeSessionDisplay, computeShadowWaitMs, passesShadow, shadowWordStats } from "../src/utils/shadowing";
 import { isDarkHex, isSwatchColor, matchSubScenePreset, normalizeSubColor } from "../src/utils/subtitleColors";
 import { isLiveGap, isUpcomingOrLiveError, pieceAt, segmentProgress, wrapCjkLines } from "../src/utils/subtitlePieces";
@@ -151,6 +151,26 @@ test("exportPdfHtml: 生成无脚本、无左竖线且含 Sip 排版样式的 A4
   expect(artHtml).not.toContain("<script>");
   expect(artHtml).not.toContain("onclick=");
   expect(artHtml).toContain("安全内容");
+});
+
+test("A4 PDF 按所选正文导出，Windows 与 macOS 只显示文件名", () => {
+  const article = {
+    title: "The Web Component",
+    sourceName: "示例",
+    contentHtml: '<base href="https://example.org"><meta http-equiv="refresh" content="0"><p>Original body</p>',
+  } as RssArticle;
+  const original = buildArticlePdfHtml(article);
+  const rewrite = buildArticlePdfHtml(article, { zhMarkdown: "## 可复用组件\n\n改写后的正文" });
+  expect(original).toContain("Original body");
+  expect(original).not.toContain("<base");
+  expect(original).not.toContain("refresh");
+  expect(rewrite).toContain("改写后的正文");
+  expect(rewrite).not.toContain("Original body");
+  expect(rewrite).toContain("size: A4");
+  expect(rewrite).toContain("Microsoft YaHei");
+  expect(pdfSavedMessage("C:\\Users\\A B\\Downloads\\细品 (2).pdf")).toBe("已导出 PDF：细品 (2).pdf");
+  expect(pdfSavedMessage("/Users/A/Downloads/细品.pdf")).toBe("已导出 PDF：细品.pdf");
+  expect(pdfErrorMessage(new Error("磁盘空间不足"))).toBe("导出 PDF 失败：磁盘空间不足");
 });
 
 test("Player 内实时视频字幕样式编辑器支持观影场景与配色切换", async () => {
