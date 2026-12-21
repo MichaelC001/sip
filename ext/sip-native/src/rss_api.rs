@@ -1,11 +1,12 @@
 /**
- * [INPUT]: rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。分块读取 RSS 与 Atom，限制解压后体积。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [INPUT]: rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅和刷新共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: 精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
  * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::rss_db::{default_qiaomu_subscribed, PersonalFeed, QiaomuSource, RssArticle, FEATURED_WECHAT_IDS};
 use crate::state::SipState;
+use crate::rss_xml::{FeedBuffer, ITEM_LIMIT};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -699,7 +700,7 @@ pub fn parse_feed_xml(
         for entry in root
             .children()
             .filter(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case("entry"))
-            .take(50)
+            .take(ITEM_LIMIT)
         {
             let title = child_text(entry, &["title"]).unwrap_or_else(|| "无标题".to_string());
             let link = entry
@@ -796,7 +797,7 @@ pub fn parse_feed_xml(
                 root.children()
                     .filter(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case("item")),
             )
-            .take(50)
+            .take(ITEM_LIMIT)
             .collect();
 
         for item in items {
@@ -926,17 +927,6 @@ fn discover_feed_url_from_html(base_url: &str, html: &str) -> Option<String> {
     None
 }
 
-// 长文全文源超过 5 MiB。按解压后的实际字节逐块设限，兼容未提供 Content-Length 的源。
-const FEED_BYTE_LIMIT: usize = 10 * 1024 * 1024;
-
-fn append_feed_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> Result<()> {
-    if bytes.len().saturating_add(chunk.len()) > FEED_BYTE_LIMIT {
-        return Err(anyhow!("订阅源内容超过 10 MB 限制"));
-    }
-    bytes.extend_from_slice(chunk);
-    Ok(())
-}
-
 pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<String> {
     let mut resp = state
         .http()
@@ -946,14 +936,32 @@ pub(crate) async fn fetch_feed_text(state: &SipState, url: &str) -> Result<Strin
             "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
         )
         .send()
-        .await?
-        .error_for_status()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
-        append_feed_chunk(&mut bytes, &chunk)?;
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    let mut feed = FeedBuffer::new();
+    while let Some(chunk) = resp.chunk().await.map_err(reqwest::Error::without_url)? {
+        if let Some(page) = feed.append(&chunk)? {
+            return Ok(page);
+        }
     }
-    Ok(String::from_utf8(bytes)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    Ok(feed.finish())
+}
+
+async fn fetch_subscription(state: &SipState, url: &str) -> Result<(String, String)> {
+    let body = fetch_feed_text(state, url).await?;
+    let head = body.trim_start_matches('\u{feff}').trim_start();
+    let is_webpage = ["<!doctype html", "<html"].iter().any(|tag| {
+        head.get(..tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag))
+    });
+    if !is_webpage {
+        return Ok((url.to_owned(), body));
+    }
+    let addr = discover_feed_url_from_html(url, &body)
+        .filter(|s| s != url && (s.starts_with("http://") || s.starts_with("https://")))
+        .ok_or_else(|| anyhow!("该网页没有提供 RSS 或 Atom 地址，请粘贴订阅链接"))?;
+    let feed = fetch_feed_text(state, &addr).await?;
+    Ok((addr, feed))
 }
 
 pub async fn preview_rss_feed(
@@ -965,20 +973,7 @@ pub async fn preview_rss_feed(
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err(anyhow!("请输入完整的 http(s):// RSS 订阅地址"));
     }
-    let mut feed_url = trimmed.to_string();
-    let mut body = fetch_feed_text(state, &feed_url).await?;
-    let looks_html = {
-        let head = body.trim_start_matches('\u{feff}').trim_start();
-        head.starts_with("<!DOCTYPE html")
-            || head.starts_with("<!doctype html")
-            || head.starts_with("<html")
-    };
-    if looks_html {
-        if let Some(discovered) = discover_feed_url_from_html(&feed_url, &body) {
-            feed_url = discovered;
-            body = fetch_feed_text(state, &feed_url).await?;
-        }
-    }
+    let (feed_url, body) = fetch_subscription(state, trimmed).await?;
     let feed_id = format!("preview:{}", sha256_short(&feed_url.to_lowercase()));
     let fallback = custom_title
         .map(str::trim)
@@ -1005,21 +1000,7 @@ pub async fn subscribe_personal_feed(
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err(anyhow!("请输入完整的 http(s):// 订阅地址"));
     }
-    let mut feed_url = trimmed.to_string();
-    let mut body = fetch_feed_text(state, &feed_url).await?;
-    // If user pasted a blog homepage instead of the XML URL, auto-discover the <link rel="alternate"> feed
-    let looks_html = {
-        let head = body.trim_start_matches('\u{feff}').trim_start();
-        head.starts_with("<!DOCTYPE html")
-            || head.starts_with("<!doctype html")
-            || head.starts_with("<html")
-    };
-    if looks_html {
-        if let Some(discovered) = discover_feed_url_from_html(&feed_url, &body) {
-            feed_url = discovered;
-            body = fetch_feed_text(state, &feed_url).await?;
-        }
-    }
+    let (feed_url, body) = fetch_subscription(state, trimmed).await?;
     let feed_id = format!("feed:{}", sha256_short(&feed_url.to_lowercase()));
     let fallback = custom_title
         .map(str::trim)
@@ -1067,27 +1048,20 @@ pub async fn refresh_personal_feed(state: &SipState, feed_id: &str) -> Result<(u
     if crate::wechat_mp::is_wechat_mp_feed_url(&feed.url) {
         return crate::wechat_mp::refresh_wechat_feed(state, &feed).await;
     }
-    match state.http().get(&feed.url).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let text = resp.text().await?;
-            let (_, _, articles) = parse_feed_xml(&feed.id, &feed.url, &feed.title, &text)?;
-            let count = articles.len();
-            let mut db = state.rss_db.lock();
-            let added = db.upsert_articles(&articles)?;
-            db.set_personal_feed_error(&feed.id, None)?;
-            Ok((count, added))
-        }
-        Ok(resp) => {
-            let msg = format!("HTTP {}", resp.status().as_u16());
-            let _ = state.rss_db.lock().set_personal_feed_error(&feed.id, Some(&msg));
-            Err(anyhow!("刷新失败：{msg}"))
-        }
+    let fetched = fetch_feed_text(state, &feed.url).await
+        .and_then(|text| parse_feed_xml(&feed.id, &feed.url, &feed.title, &text));
+    let articles = match fetched {
+        Ok((_, _, articles)) => articles,
         Err(e) => {
             let msg = e.to_string();
             let _ = state.rss_db.lock().set_personal_feed_error(&feed.id, Some(&msg));
-            Err(anyhow!("刷新失败：{msg}"))
+            return Err(anyhow!("刷新失败：{msg}"));
         }
-    }
+    };
+    let mut db = state.rss_db.lock();
+    let added = db.upsert_articles(&articles)?;
+    db.set_personal_feed_error(&feed.id, None)?;
+    Ok((articles.len(), added))
 }
 
 pub async fn refresh_all_personal_feeds(state: &SipState) -> Result<(usize, usize, usize)> {
@@ -1275,16 +1249,6 @@ mod tests {
         assert!(parse(&feed.replace("</item>", "")).is_err());
         assert!(parse(&format!("{feed}<rss/>")).is_err());
         assert!(parse(&feed.replace("文章", "&external;")).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn feed_counts_actual_bytes_and_refuses_to_store_an_oversize_chunk() -> Result<()> {
-        let mut body = vec![b'x'; FEED_BYTE_LIMIT - 2];
-        append_feed_chunk(&mut body, b"ok")?;
-        assert!(append_feed_chunk(&mut body, b"!").is_err());
-        assert_eq!(body.len(), FEED_BYTE_LIMIT);
-        assert!(body.ends_with(b"ok"));
         Ok(())
     }
 
