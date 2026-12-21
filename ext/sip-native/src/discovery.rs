@@ -1,8 +1,8 @@
 /**
  * [INPUT]: depends on assets/independent-blogs.json.gz, assets/bestblogs-wechat.json, assets/qiaomu-source-descriptions.json, subcast_core::picks, serde
- * [OUTPUT]: exports unified discovery search over Featured RSS, BestBlogs-backed WeChat RSS (including legacy t5t6→BestBlogs resolver), 1,332 Independent Blogs (Chinese + Global), Qiaomu curated source descriptions, and SubCast Video/Podcast Picks
- * [POS]: Discovery catalog module serving Sip's unified Subscribe & Discover dialog and legacy WeChat RSS migration
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [OUTPUT]: 统一检索精选源、公众号、独立博客和节目。返回当前页和匹配总数。
+ * [POS]: 桌面端按匹配偏移翻页。命令行与 MCP 复用首屏入口。保留旧公众号地址迁移。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -288,50 +288,84 @@ pub fn media_picks() -> Vec<DiscoveryItem> {
 }
 
 pub fn query_discovery(collection: &str, query: &str, limit: usize) -> (Vec<DiscoveryItem>, usize) {
+    query_discovery_page(collection, query, 0, limit)
+}
+
+pub fn query_discovery_page(
+    collection: &str,
+    query: &str,
+    offset: usize,
+    limit: usize,
+) -> (Vec<DiscoveryItem>, usize) {
     let q = query.trim().to_lowercase();
-    let pool: Vec<DiscoveryItem> = match collection {
-        "featured" => featured_rss(),
-        "wechat" => wechat_rss(),
-        "blogs" => INDEPENDENT_BLOGS.clone(),
-        "media" => media_picks(),
+    let owned;
+    let pool: &[DiscoveryItem] = match collection {
+        "blogs" => independent_blogs(),
         _ => {
-            let mut all = featured_rss();
-            all.extend(wechat_rss());
-            all.extend(media_picks());
-            if !q.is_empty() {
-                all.extend(INDEPENDENT_BLOGS.clone());
-            }
-            all
+            owned = match collection {
+                "featured" => featured_rss(),
+                "wechat" => wechat_rss(),
+                "media" => media_picks(),
+                _ => {
+                    let mut all = featured_rss();
+                    all.extend(wechat_rss());
+                    all.extend(media_picks());
+                    all
+                }
+            };
+            &owned
         }
     };
+    let page_size = limit.clamp(1, 2000);
+    if q.is_empty() {
+        let from = offset.min(pool.len());
+        let end = (from + page_size).min(pool.len());
+        return (pool[from..end].to_vec(), pool.len());
+    }
 
-    let filtered: Vec<DiscoveryItem> = if q.is_empty() {
-        pool
-    } else {
-        let terms: Vec<&str> = q.split_whitespace().collect();
-        pool.into_iter()
-            .filter(|item| {
-                let hay = format!(
-                    "{} {} {} {} {}",
-                    item.name,
-                    item.subtitle,
-                    item.description,
-                    item.tags.join(" "),
-                    item.url
-                )
-                .to_lowercase();
-                terms.iter().all(|t| hay.contains(t))
-            })
-            .collect()
+    // 只复制命中的一页。全站检索借用博客目录，避免每次输入都复制数千条记录。
+    let terms: Vec<_> = q.split_whitespace().collect();
+    let extra = match collection {
+        "blogs" | "wechat" | "media" | "featured" => &[][..],
+        _ => independent_blogs(),
     };
-    let total = filtered.len();
-    let items = filtered.into_iter().take(limit.clamp(1, 2000)).collect();
+    let mut items = Vec::new();
+    let mut total = 0;
+    for item in pool.iter().chain(extra) {
+        let hay = format!("{} {} {} {} {}", item.name, item.subtitle,
+            item.description, item.tags.join(" "), item.url).to_lowercase();
+        if terms.iter().all(|term| hay.contains(term)) {
+            if total >= offset && items.len() < page_size {
+                items.push(item.clone());
+            }
+            total += 1;
+        }
+    }
     (items, total)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blog_pages_cover_the_catalog_and_all_filtered_matches() {
+        for query in ["", "技术"] {
+            let (all, total) = query_discovery("blogs", query, 2_000);
+            assert!(total > 200);
+            let mut ids = Vec::new();
+            for offset in (0..total).step_by(80) {
+                let (page, count) = query_discovery_page("blogs", query, offset, 80);
+                assert_eq!(count, total);
+                assert_eq!(page.len(), (total - offset).min(80));
+                ids.extend(page.into_iter().map(|item| item.id));
+            }
+            assert_eq!(ids, all.into_iter().map(|it| it.id).collect::<Vec<_>>());
+            let (empty, count) = query_discovery_page("blogs", query, usize::MAX, 80);
+            assert!(empty.is_empty());
+            assert_eq!(count, total);
+        }
+    }
 
     #[test]
     fn wechat_rss_uses_bestblogs_and_no_legacy_t5t6() {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubscriptionManagement 提供目录故障、单条退订与试读的离线宿主。
- * [OUTPUT]: 验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
+ * [OUTPUT]: 核对博客筛选总数、翻页与重试。验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
  * [POS]: 探索发现的端到端回归。只修改测试宿主的内存清单。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -75,6 +75,25 @@ test("空目录可以直接进入搜索", async () => {
   await app.keyboard.press("escape");
   await app.press("id:discover-tab-blogs");
   await app.waitFor("id:blog-search-empty");
+});
+
+test("博客保留匹配总数，按偏移翻页，失败时重试同一页", async () => {
+  using app = await discover({ "test.directory": "blog-pages" });
+  await app.press("id:discover-tab-blogs");
+  const filter = "id:discover-blogs-filter-input";
+  const more = "id:discover-blogs-load-more";
+  await app.waitFor("text:加载更多博客（已显示 80 / 245）");
+  await app.type(filter, "技术");
+  await app.waitFor("text:匹配到 163 个独立博客");
+  await app.waitFor("text:加载更多博客（已显示 80 / 163）");
+  await app.press(more);
+  await app.waitFor("text:加载失败，重试（已显示 80 / 163）");
+  await app.press(more);
+  await app.waitFor("text:加载更多博客（已显示 160 / 163）");
+  await app.press(more);
+  await app.wait(240);
+  expect(app.shows(more)).toBe(false);
+  expect(app.shows("text:匹配到 163 个独立博客")).toBe(true);
 });
 
 test("组合筛选无结果时只需一次点击即可恢复全部订阅", async () => {

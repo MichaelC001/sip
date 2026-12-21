@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 模拟多页博客检索和第二页失败。按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -212,8 +212,24 @@ function countOnline(q?: string | null) {
 let searchAttempts = 0;
 let slowSearchInFlight = false;
 let refreshAttempts = 0;
-sipApi.queryDiscovery = async (_col, q) => {
+let blogPageRetry = false;
+sipApi.queryDiscovery = async (_col, q, limit = 60, offset = 0) => {
   countOnline(q);
+  if (_col === "blogs" && await Storage.getItem("test.directory") === "blog-pages") {
+    const total = q === "技术" ? 163 : q ? 0 : 245;
+    if (q === "技术" && offset === 80 && !blogPageRetry) {
+      blogPageRetry = true;
+      throw new Error("模拟第二页失败");
+    }
+    return {
+      total,
+      items: Array.from({ length: Math.min(limit, Math.max(0, total - offset)) }, (_, i) => ({
+        id: `blog-${offset + i}`, name: `${q || "目录"}博客${offset + i + 1}`, subtitle: "独立博客",
+        description: "测试订阅", collection: "blogs" as const, kind: "rss" as const,
+        url: `https://example.org/${offset + i}.xml`, tags: ["技术"], isVideo: false, hasDeep: false,
+      })),
+    };
+  }
   if (_col === "media" && !q && await Storage.getItem("test.directory") === "retry") {
     if (mediaOffline) {
       mediaOffline = false;

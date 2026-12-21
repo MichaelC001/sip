@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [OUTPUT]: 博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -230,7 +230,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const blogItems = signal<DiscoveryItem[]>([]);
   const blogTotal = signal(0);
   const blogQuery = signal("");
-  const blogLimit = signal(80);
+  const blogMatchTotal = signal(0);
   const blogLoading = signal(false);
   const socialFailed = signal(false);
   const readwiseFailed = signal(false);
@@ -266,18 +266,18 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   let runningKey = "";
   let blogSeq = 0;
 
-  async function loadBlogs(q: string, limit: number) {
+  async function loadBlogs(q: string, offset = 0) {
     if (blogTimer) clearTimeout(blogTimer);
     blogTimer = null;
     const seq = ++blogSeq;
     blogFailed.set(false);
     blogLoading.set(true);
     try {
-      const bRes = await sipApi.queryDiscovery("blogs", q.trim(), limit);
-      if (seq === blogSeq) {
-        blogItems.set(bRes.items);
-        if (!q.trim()) blogTotal.set(bRes.total);
-      }
+      const page = await sipApi.queryDiscovery("blogs", q.trim(), 80, offset);
+      if (seq !== blogSeq) return;
+      blogItems.set(offset ? [...blogItems(), ...page.items] : page.items);
+      blogMatchTotal.set(page.total);
+      if (!q.trim()) blogTotal.set(page.total);
     } catch {
       if (seq === blogSeq) blogFailed.set(true);
     } finally {
@@ -404,7 +404,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (tab==="media" || tab==="overview") media.ensure();
     if (tab==="overview") featured.ensure();
     if (tab==="wechat") wechat.ensure();
-    if ((tab==="blogs" || tab==="overview") && !blogSeq) void loadBlogs("",80);
+    if ((tab==="blogs" || tab==="overview") && !blogSeq) void loadBlogs("");
     if (!peopleRequested && (tab==="social" || tab==="overview")) {
       peopleRequested=true;
       loadPeople();
@@ -2211,8 +2211,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                 <View testID="discover-blogs-tab" class="flex-col gap-4">
                   <View class="flex-row flex-wrap items-center justify-between gap-2.5">
                     <Text class="text-[12.5px] text-muted-foreground">
-                      {blogLoading() ? "正在检索独立博客…" : blogFailed() ? "独立博客" : blogQuery().trim()
-                        ? `匹配到 ${blogItems().length} 个独立博客`
+                      {blogLoading() && !blogItems().length ? "正在检索独立博客…" : blogFailed() && !blogItems().length ? "独立博客" : blogQuery().trim()
+                        ? `匹配到 ${blogMatchTotal()} 个独立博客`
                         : `收录 ${blogTotal() || blogItems().length} 个独立博客，支持实时检索与一键试读`}
                     </Text>
                     <DiscoverFilterInput
@@ -2221,25 +2221,25 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       onChange={(v) => {
                         blogSeq++;
                         blogQuery.set(v);
-                        blogLimit.set(80);
+                        blogMatchTotal.set(0);
                         blogFailed.set(false);
                         blogLoading.set(true);
                         blogItems.set([]);
                         if (blogTimer) clearTimeout(blogTimer);
                         blogTimer = setTimeout(() => {
-                          void loadBlogs(v, 80);
+                          void loadBlogs(v);
                         }, 220);
                       }}
-                      onSubmit={() => void loadBlogs(blogQuery(), blogLimit())}
+                      onSubmit={() => void loadBlogs(blogQuery())}
                       placeholder="筛选独立博客名称、作者或话题…"
                       width={280}
                     />
                   </View>
 
-                  <DirectoryState id="blog-search" name={t("discover.tabBlogs")} loading={blogLoading()}
-                    failed={blogFailed()} empty={!blogItems().length} retry={()=>void loadBlogs(blogQuery(),blogLimit())}
+                  <DirectoryState id="blog-search" name={t("discover.tabBlogs")} loading={!blogItems().length && blogLoading()}
+                    failed={!blogItems().length && blogFailed()} empty={!blogItems().length} retry={()=>void loadBlogs(blogQuery())}
                     emptyTitle={t("discover.blogEmpty")} hint={t("discover.blogHint")} filtered={!!blogQuery().trim()}
-                    reset={()=>{blogQuery.set("");blogLimit.set(80);void loadBlogs("",80);}} search={focusSearch}/>
+                    reset={()=>{blogQuery.set("");void loadBlogs("");}} search={focusSearch}/>
                   <If when={blogItems().length>0}>
                     <List
                       viewport="parent"
@@ -2259,18 +2259,15 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                     </List>
                   </If>
 
-                  <If when={!blogLoading() && !blogFailed() && !blogQuery().trim() && blogItems().length < blogTotal()}>
+                  <If when={blogItems().length > 0 && blogItems().length < blogMatchTotal()}>
                     <View class="items-center pt-1">
                       <SipButton
+                        testID="discover-blogs-load-more"
                         size="sm"
                         variant="secondary"
                         loading={blogLoading}
-                        label={`加载更多博客（已显示 ${blogItems().length} / ${blogTotal()}）`}
-                        onPress={() => {
-                          const next = blogLimit() + 80;
-                          blogLimit.set(next);
-                          void loadBlogs("", next);
-                        }}
+                        label={() => `${blogFailed() ? "加载失败，重试" : "加载更多博客"}（已显示 ${blogItems().length} / ${blogMatchTotal()}）`}
+                        onPress={() => void loadBlogs(blogQuery(), blogItems().length)}
                       />
                     </View>
                   </If>
