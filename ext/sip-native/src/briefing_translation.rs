@@ -1,5 +1,5 @@
 //! [INPUT]: 简报的精读、速览和热点。本机文章、SubCast 译文缓存和免费翻译引擎。
-//! [OUTPUT]: 选中文标题与纯文本导读。按缺失原文去重，逐批补译。回传未译字段数。
+//! [OUTPUT]: 按期次与选文识别补译版本。选中文标题与纯文本导读。按缺失原文去重，逐批补译。回传未译字段数。
 //! [POS]: 新刊、旧刊与换篇共用。只补中文，不重排文章，不持有数据库锁等待网络。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -13,6 +13,31 @@ use serde_json::Value;
 use std::{collections::HashMap, time::Duration};
 use subcast_core::{db, translate};
 use tokio::task::JoinSet;
+
+// 换篇等待期间可沿用刚刚补齐的中文。换刊、重编分组和文章变化仍然令旧请求失效。
+pub(super) fn same_selection(old: &Edition, latest: &Edition) -> bool {
+    old.date == latest.date
+        && old.issue_number == latest.issue_number
+        && old.generated_by_ai == latest.generated_by_ai
+        && old
+            .deep_reads
+            .iter()
+            .map(|d| &d.id)
+            .eq(latest.deep_reads.iter().map(|d| &d.id))
+        && old
+            .briefs
+            .iter()
+            .map(|b| (&b.id, &b.group, &b.article_ids))
+            .eq(latest
+                .briefs
+                .iter()
+                .map(|b| (&b.id, &b.group, &b.article_ids)))
+        && old
+            .hot_news
+            .iter()
+            .map(|h| &h.id)
+            .eq(latest.hot_news.iter().map(|h| &h.id))
+}
 
 pub(super) fn display_title(a: &RssArticle) -> String {
     let options = [
@@ -320,6 +345,20 @@ mod tests {
                "sources":["Newsletter"],"mergedCount":2,"isRead":false,"publishedTs":1}],
             "hotNews":[{"id":"n","headline":"Hello world","sourceName":"Magazine","publishedTs":2}]
         })).unwrap()
+    }
+
+    #[test]
+    fn replacing_a_card_tolerates_translation_but_not_changed_stories() {
+        let old = sample();
+        let mut latest = old.clone();
+        latest.briefs[0].headline = "每周论文精选".into();
+        latest.deep_reads[0].title = "今日精读".into();
+        assert!(same_selection(&old, &latest));
+        latest.briefs[0].article_ids.push("extra".into());
+        assert!(!same_selection(&old, &latest));
+        latest.briefs[0].article_ids.pop();
+        latest.deep_reads[0].id = "other".into();
+        assert!(!same_selection(&old, &latest));
     }
 
     #[test]

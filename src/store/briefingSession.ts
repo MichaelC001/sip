@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sipApi 提供简报、换篇与进度写入。ForYouView 决定本次会话寿命。
- * [OUTPUT]: 精编失败时独立补译，保留原有中文。createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
+ * [OUTPUT]: 精编失败时独立补译。换篇后补译新文章。createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
  * [POS]: 简报面板和原位阅读器共用。切换期次后，旧请求不能覆盖新一期。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -29,6 +29,7 @@ export function createBriefingSession() {
   const expandedIds = signal<Record<string, boolean>>({});
   let seq = 0;
   let edited = false;
+  let recheckSelection = false;
   let offset = 0;
   let dismissed: string[] = [];
   let requestedDate: string | undefined;
@@ -145,7 +146,14 @@ export function createBriefingSession() {
     } catch {
       // 保留原文与补译入口，不打断阅读。
     } finally {
-      if (request === seq) translating.set(false);
+      if (request === seq) {
+        translating.set(false);
+        // 旧请求不包含刚换入的文章。换篇只追加一批，失败不循环重试。
+        if (recheckSelection) {
+          recheckSelection = false;
+          void translateMissing();
+        }
+      }
     }
   }
   async function load(force = false, targetDate?: string | null) {
@@ -155,6 +163,7 @@ export function createBriefingSession() {
     const date = requestedDate;
     upgrading.set(false);
     translating.set(false);
+    recheckSelection = false;
     error.set("");
     loading.set(true);
     try {
@@ -251,7 +260,10 @@ export function createBriefingSession() {
       const latest = issue()!;
       issue.set({...latest,headline:updated.headline,missingTranslations:updated.missingTranslations,
         deepReads:latest.deepReads.map(d=>d.id===item.id ? replacement : d)});
-      if (updated.missingTranslations) void translateMissing();
+      if (updated.missingTranslations) {
+        if (translating()) recheckSelection = true;
+        else void translateMissing();
+      }
       notify("已换一篇，以后会减少这类推荐");
     } catch (e) {
       if (request === seq) notify(`换篇失败：${String(e)}`, "error");

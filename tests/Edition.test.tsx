@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Edition 挂载含两期数据的 SipShell。使用 NSH 窗口坐标和无障碍状态。
- * [OUTPUT]: 验证精编失败仍补译、保留已读、翻期防串与登录引导。复现窄窗首屏、迟到精编、换篇切期、写入失败与目录返回位置。
+ * [OUTPUT]: 验证换篇续译、精编失败仍补译、保留已读、翻期防串与登录引导。复现窄窗首屏、迟到精编、换篇切期、写入失败与目录返回位置。
  * [POS]: 验证 UI 与简报会话的组合。SQLite 回归由 rss_briefing 覆盖。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -197,6 +197,17 @@ test("简报 · 旧精编缺句只补译，首批失败可原位再试",async()=
   await app.waitFor("text:本周论文精选");
   expect(app.shows("id:briefing-translate")).toBe(false);
   expect(app.shows("id:briefing-ai-settings")).toBe(false);
+});
+
+test("简报 · 补译未完成就换篇，只替换指定位置并自动补译新文章", async()=>{
+  using app=await launch({"issue.translation":"swap"});
+  await visit(app);
+  await app.waitFor("id:briefing-translate");
+  await app.press("id:briefing-replace-1");
+  await app.waitFor("text:Building a Bridge");
+  await app.waitFor("text:一座桥的诞生");
+  expect(app.shows("text:本周论文精选")).toBe(true);
+  expect(app.shows("id:briefing-translate")).toBe(false);
 });
 
 test("简报 · 正在补译时切到往期不会串入新译文",async()=>{

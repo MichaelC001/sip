@@ -1,6 +1,6 @@
 /**
  * [INPUT]: briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
- * [OUTPUT]: 首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。拒绝已过期的换篇。
+ * [OUTPUT]: 首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
  * [POS]: Backend engine for the "今日细品" (Daily Briefing) magazine experience inside ForYouView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -2419,7 +2419,7 @@ pub async fn replace_briefing_deep_item(
         .find(|(a, _)| !active_sources.contains(&a.source_name))
         .or_else(|| candidates.first());
 
-    if let Some((art, is_ext)) = picked {
+    let replacement = if let Some((art, is_ext)) = picked {
         let mut new_title = display_title(art);
         let title_orig = original_foreign_title(art);
         let mut new_tag = infer_tag(art);
@@ -2488,7 +2488,7 @@ pub async fn replace_briefing_deep_item(
             replacement_image = fetch_og_image(&http, &art.link).await;
         }
 
-        let replacement = BriefingDeepItem {
+        BriefingDeepItem {
             id: art.id.clone(),
             title: new_title.clone(),
             title_orig: title_orig.filter(|o| o != &new_title),
@@ -2507,17 +2507,26 @@ pub async fn replace_briefing_deep_item(
             is_read: art.is_read,
             is_external: *is_ext,
             published_ts: art.published_ts,
-        };
-
-        payload.deep_reads[slot] = replacement;
+        }
     } else {
         anyhow::bail!("暂时没有其他合适的精读，已保留原文");
-    }
+    };
 
-    state.rss_db.lock().replace_briefing_issue(
-        &cache_key, &cached_raw, &serde_json::to_string(&payload)?, &old.id, &old.source_id,
-        &format!("{} {}", old.title, old.tag),
-    )?;
+    {
+        let db = state.rss_db.lock();
+        let raw = db.get_kv(&cache_key)
+            .ok_or_else(|| anyhow::anyhow!("本期简报已更新，请重新打开"))?;
+        if raw != cached_raw {
+            let latest = serde_json::from_str(&raw)?;
+            anyhow::ensure!(translation::same_selection(&payload, &latest), "本期内容已更新，请重新打开简报");
+            payload = latest;
+        }
+        payload.deep_reads[slot] = replacement;
+        db.replace_briefing_issue(
+            &cache_key, &raw, &serde_json::to_string(&payload)?, &old.id, &old.source_id,
+            &format!("{} {}", old.title, old.tag),
+        )?;
+    }
     translation::fill(state, &mut payload, false).await;
     translation::response(state, payload)
 }
