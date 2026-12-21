@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影、同排标牌轨迹和图注配色时间窗。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原字号、阴影渐隐和数字间距。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影、同排标牌轨迹和图注配色时间窗与图例暗边。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。保留图例色相。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。
  * [POS]: 只在复测和命中规则的镜头观察投影及标牌。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,17 +109,33 @@
         }).join('');
       }
     }
-    // 同色描笔只补实字，渐隐时保留原透明度。用局部坐标抵消画布缩放。
-    if (rule.weight>0 && rule.weight<1 && slot.sx>0 && ctx.globalAlpha===1 && stroke &&
-        ctx.save && ctx.restore && ctx.setLineDash && strength>0) {
+    // 图例色与图形相互指代。只在笔画下压暗底色。画布的阴影半径不随坐标缩放。
+    const alpha=ctx.globalAlpha;
+    const rim=Number.isFinite(rule.rim) && rule.rim>0 && rule.rim<=Math.min(slot.width,slot.height)*.003 &&
+      ink===rule.from && alpha>0;
+    const weight=rule.weight>0 && rule.weight<1 && alpha===1 && strength>0;
+    if ((rim || weight) && slot.sx>0 && stroke && ctx.save && ctx.restore && ctx.setLineDash) {
       ctx.save();
       try {
-        ctx.strokeStyle=ink;
-        ctx.lineWidth=rule.weight/slot.sx;
         ctx.lineJoin='round';
         ctx.setLineDash([]);
-        ctx.globalAlpha=strength;
-        stroke.apply(ctx,args);
+        if (rim) {
+          // 渐隐只写进描色一次，避开 WebKit 绘制阴影时忽略画笔透明度的问题。
+          ctx.globalAlpha=1;
+          ctx.strokeStyle='rgba(5, 17, 29, '+(.5*alpha)+')';
+          ctx.lineWidth=rule.rim/slot.sx;
+          ctx.shadowOffsetX=ctx.shadowOffsetY=0;
+          ctx.shadowColor='rgba(1, 15, 24, .9)';
+          ctx.shadowBlur=rule.rim*2.15;
+          stroke.apply(ctx,args);
+          ctx.shadowColor='rgba(0, 0, 0, 0)';
+        }
+        if (weight) {
+          ctx.strokeStyle=ink;
+          ctx.lineWidth=rule.weight/slot.sx;
+          ctx.globalAlpha=strength;
+          stroke.apply(ctx,args);
+        }
       } finally { ctx.restore(); }
     }
     return ink;

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复核跨镜图注。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复核跨镜图注与成组彩色图例。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
  * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
  * [POS]: 顶角优先借用原片字色。图注共用剩余取色次数。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -101,7 +101,7 @@
     if (Array.isArray(list) && list.length > 1 && list.length + 1 >= times.length &&
         list.every((c, i) => c.startSec <= times[i] && times[i] < c.endSec)) cues = list;
   } catch {}
-  const corners = [], notes = [], maxSamples = 64;
+  const corners = [], notes = [], legends = [], maxSamples = 64;
   const entrances = [], anchors = [], collisions = [], mirrored = [], plates = [];
   let tracking = false, reflected = false;
   const safeTop = 1 - (safe || 0) / height;
@@ -711,6 +711,10 @@
             // 短镜不压缩读字时间。全是角标的镜头沿用原来的取色与留白检查。
             const marks = boxes.get(el) || [];
             findCollision(el,i,marks);
+            if (marks.length >= 2 && marks.length <= 24 && cues[i].endSec-cues[i].startSec >= 2) {
+              const rows = marks.filter(b => b.slot && b.alpha === 1 && !strokes.get(el)?.has(b.text));
+              if (rows.length >= 2) legends.push({canvas:el, shot:i, rows});
+            }
             if (subtitle && marks.length<=12 && marks.some(b =>
                 b.lowOrigin && b.y>el.height*.66 && b.x+b.w/2>subtitle.left*el.width/width &&
                 b.x-b.w/2<subtitle.right*el.width/width)) plates.push({shot:i,canvas:el});
@@ -753,8 +757,8 @@
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
     if (!fatal && (plates.length || mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
-    // 先保留原画配色、交接和动作。只用余下次数核对跨镜图注，每帧合读一次。
-    if (!fatal && contrast && corners.length >= 2 && samples + 3 <= maxSamples) {
+    // 先保留原画配色、交接和动作。只用余下次数核对图注与彩色图例，每帧合读一次。
+    if (!fatal && contrast && (corners.length >= 2 || legends.length) && samples + 3 <= maxSamples) {
       function frame(canvas, time, capture) {
         if (samples >= maxSamples) return;
         samples++;
@@ -770,7 +774,7 @@
         } finally { scan = undefined; window.__sipLastSeekError = ""; }
       }
       try {
-        inks.push(...contrast({corners, cues, inks, frame, light, ratio, remaining:maxSamples-samples}));
+        inks.push(...contrast({corners, legends, cues, inks, frame, light, ratio, remaining:maxSamples-samples}));
       } catch {} // 无法读取底色时保留已有规则。
     }
     if (inks.length) window.__sipVideoSeek.previewInks = inks;

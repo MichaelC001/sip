@@ -1,10 +1,10 @@
 /**
- * [INPUT]: video_stage_audit 提供已取色的顶角、同镜时间和填字前的采样入口。
- * [OUTPUT]: 跨镜图注在三次采样中位置不变且字色难辨时，返回图注用色和细字补墨规则。
+ * [INPUT]: video_stage_audit 提供已取色的顶角、成组图例、分镜时间窗和填字前的采样入口。
+ * [OUTPUT]: 跨镜图注在三次采样中位置不变且字色难辨时，返回图注用色和细字补墨规则。成组亮色图例只补暗边，保留原色。
  * [POS]: 仅预检调用。每帧合读一条底色样本。原片已有的角标取色和交接优先。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-({corners, cues, inks, frame, light, ratio, remaining}) => {
+({corners, legends = [], cues, inks, frame, light, ratio, remaining}) => {
   // 先看同一行字在别的镜头是否清楚。排除一直淡印的装饰。
   // 同镜至少两处同色图注同时难读，再复测这组字和邻近的短注。
   const weak = 2.65, clear = 4.2;
@@ -25,7 +25,37 @@
         inks.some(rule=>rule.shot===shot && rule.slot && rule.slot.y<=rule.slot.height*.3)) jobs.delete(shot);
   }
   // 一镜取三帧。底色明暗跨越字色时，再核对一次交接点。预算不足时不截断同一组图注。
-  if (!jobs.size || jobs.size*4 > Math.min(remaining,24)) return [];
+  if (jobs.size*4 > Math.min(remaining,24)) return [];
+
+  // 彩色图例靠色相区分对象。只认同列的彩色对照项，或紧贴说明行的彩色小标题。
+  const channels=hex=>hex.slice(1).match(/../g).map(x=>parseInt(x,16));
+  const vivid=rgb=>Math.max(...rgb)-Math.min(...rgb)>=80 && light(...rgb)>=.45;
+  function pairs({canvas, rows, shot}) {
+    const {width,height}=canvas, unit=Math.min(width,height);
+    const candidates=[];
+    for (const a of rows) {
+      const {align,font}=a.slot;
+      if (!/^(left|right|start)$/.test(align) ||
+          a.y-a.h/2<height*.12 || a.y+a.h/2>height*.73 || a.h>unit*.04 ||
+          a.w>width*.28 || (a.x>width*.36 && a.x<width*.64) ||
+          inks.some(c=>c.shot===shot && (c.text===a.text || c.plate || c.panel))) continue;
+      const rgb=channels(a.from);
+      if (!vivid(rgb)) continue;
+      const edge=b=>b.x+(align==='right'?1:-1)*b.w/2;
+      for (const b of rows) {
+        if (b.text===a.text || b.from===a.from || b.slot.align!==align ||
+            Math.abs(edge(a)-edge(b))>a.h || Math.abs(b.y-a.y)<(a.h+b.h)*.65) continue;
+        const other=channels(b.from);
+        const column=font===b.slot.font && Math.abs(edge(a)-edge(b))<=a.h*.25 &&
+          vivid(other) && rgb.some((v,i)=>Math.abs(v-other[i])>=80);
+        const heading=b.y>a.y && b.y-a.y<=a.h*3.25 && b.h>a.h*1.12;
+        if (column || heading) { candidates.push([a,b]); break; }
+      }
+    }
+    return candidates;
+  }
+  const groups=legends.map(g=>({canvas:g.canvas,shot:g.shot,pairs:pairs(g)})).filter(g=>g.pairs.length);
+  if (!jobs.size && !groups.length) return [];
 
   // 将同帧各行落笔前的底色缩到一条带上，读回次数不随行数增长。
   const cols=24, rows=8, maxLines=12, strip=document.createElement('canvas');
@@ -33,30 +63,35 @@
   strip.height=rows*maxLines;
   const paint=strip.getContext('2d',{willReadFrequently:true});
   paint.imageSmoothingEnabled=false;
-  function sample(canvas, t) {
+  function sample(canvas, t, targets, seen) {
+    if (remaining<=0) return [];
+    remaining--;
     const list=[];
     const {width,height}=canvas, unit=Math.min(width,height);
     paint.clearRect(0,0,strip.width,strip.height);
     const marks=frame(canvas,t,(ctx,args,m,b) => {
-      if (ctx.canvas !== canvas || list.length >= maxLines || m.b || m.c ||
+      if (ctx.canvas !== canvas || (targets && !targets.has(b.text))) return;
+      seen?.add(b.text);
+      if (list.length >= maxLines || m.b || m.c ||
           ctx.globalAlpha !== 1 || args.length !== 3 || b.text !== args[0] ||
           !Number.isFinite(args[1]) || !Number.isFinite(args[2]) ||
           b.text.length > 40 || !/[\p{L}\p{N}]/u.test(b.text) ||
           !/^(left|right|start)$/.test(ctx.textAlign) || ctx.direction === 'rtl' ||
           (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return;
       const l=b.x-b.w/2, top=b.y-b.h/2, from=ctx.fillStyle;
-      if (l<0 || top<0 || l+b.w>width || top+b.h>height*.30 ||
-          b.h<unit*.014 || b.h>unit*.048 || b.w>width*.38 ||
-          (l>width*.18 && l+b.w<width*.82) || !/^#[\da-f]{6}$/i.test(from)) return;
-      const rgb=from.slice(1).match(/../g).map(c=>parseInt(c,16));
-      if (Math.max(...rgb)-Math.min(...rgb)>76) return;
+      if (l<0 || top<0 || l+b.w>width || top+b.h>height || !/^#[\da-f]{6}$/i.test(from)) return;
+      if (!targets && (top+b.h>height*.30 || b.h<unit*.014 || b.h>unit*.048 || b.w>width*.38 ||
+          (l>width*.18 && l+b.w<width*.82))) return;
+      const rgb=channels(from);
+      if (!targets && Math.max(...rgb)-Math.min(...rgb)>76) return;
       const slot={width,height,x:args[1]*m.a+m.e,y:args[2]*m.d+m.f,sx:m.a,sy:m.d,
         font:ctx.font,align:ctx.textAlign,baseline:ctx.textBaseline};
       const key=JSON.stringify(slot);
       paint.drawImage(canvas,l,top,b.w,b.h,0,list.length*rows,cols,rows);
       list.push({box:b,key,slot,text:b.text,from,rgb,fg:light(...rgb),head:top+b.h<=height*.12});
     });
-    if (!marks || !list.length) return [];
+    if (!marks) return targets ? null : [];
+    if (!list.length) return [];
     const pixels=paint.getImageData(0,0,cols,list.length*rows).data;
     const result=[];
     for (const [i,a] of list.entries()) {
@@ -149,6 +184,51 @@
       // 只给反差余量小的细字补墨。输出空间增宽不足一像素，字宽与锚点不变。
       if ((choice.other || choice.score<5) && box.h<=34 && slot.sx===slot.sy &&
           !/\b(?:bold|[6-9]00)\b/.test(slot.font)) rule.weight=Math.min(.68,box.h*.04);
+      fixes.push(rule);
+    }
+  }
+  // 先看镜中底色。明确失去反差才补采。给入镜后才出现的文字保留三次核对。
+  remaining=Math.min(remaining,24);
+  if (groups.length>remaining) return fixes;
+  const pending=[];
+  const poor=a=>a && a.bg.filter(y=>ratio(y,a.fg)<weak).length>a.bg.length*.55;
+  for (const {canvas,shot,pairs} of groups) {
+    const {startSec,endSec}=cues[shot];
+    const words=new Set(pairs.flat().map(b=>b.text));
+    function take(phase,seen) {
+      try { return sample(canvas,startSec+(endSec-startSec)*phase,words,seen); }
+      catch { return null; }
+    }
+    const middle=take(.52);
+    if (!middle) continue;
+    const hit=row=>middle.find(a=>a.text===row.text && a.from===row.from);
+    const weakPairs=[];
+    for (const [label,peer] of pairs) {
+      const a=hit(label), b=hit(peer);
+      if (poor(a) && b && !fixes.some(c=>c.shot===shot && c.text===a.text)) weakPairs.push({a,b});
+    }
+    if (weakPairs.length) pending.push({shot,take,weakPairs});
+  }
+  // 同列图例跨镜延续。先为整批留足早、中后、晚三个补采点，避免中途耗尽而突然丢失暗边。
+  if (pending.length*3>remaining) return fixes;
+  for (const {shot,take,weakPairs} of pending) {
+    const seen=new Set(), late=take(.84), early=take(.20,seen);
+    if (!late || !early) continue;
+    let entering;
+    for (const {a,b} of weakPairs) {
+      const check=rows=>poor(rows.find(c=>same(c,a))) && rows.some(c=>same(c,b));
+      if (!check(late)) continue;
+      if (seen.has(a.text)) {
+        if (!check(early)) continue;
+      } else {
+        entering ??= take(.68) || [];
+        if (!check(entering)) continue;
+      }
+      const {slot,text,from,box}=a;
+      if (slot.sx!==slot.sy || slot.sx<=0) continue;
+      const rim=Math.min(box.h*.14,Math.min(slot.width,slot.height)*.003);
+      const rule={shot,slot,text,from,to:from,tint:true,rim};
+      if (!/\b(?:bold|[6-9]00)\b/.test(slot.font)) rule.weight=Math.min(.65,box.h*.026);
       fixes.push(rule);
     }
   }
