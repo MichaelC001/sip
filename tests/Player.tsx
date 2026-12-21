@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell 与合成的节目、字幕、精读文章。
- * [OUTPUT]: 延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
+ * [OUTPUT]: 校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
  * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,14 +22,27 @@ sipApi.saveSettings=async patch=>settings={...settings,...patch};
 sipApi.setEpisodeProgress=async()=>({ok:true});
 let stage="";
 let download: TaskStatus | null = null;
-sipApi.videoDownloadOptions=async()=>({qualityCaps:[480,720,1080,2160],hasSubtitles:true,hasTranslation:true});
+sipApi.videoDownloadOptions=async()=>({
+  qualityCaps:[480,720,1080,2160], hasSubtitles:true, hasTranslation:true, englishOriginal:true,
+  missingTranslations:1, captionSamples:[
+    {startSec:2.8, original:"How does this work?", translation:"这是怎么做到的？"},
+    {startSec:5.6, original:"Just a moment.", translation:null},
+    {startSec:9.4, original:"We follow the light.", translation:"我们追着光走。"},
+  ]
+});
 let cachedSans=false;
-sipApi.downloadCaptionPreview=async (font,_label,fetch)=>{
+let rendered: {originalFirst:boolean; bilingual:boolean; original:string} | null = null;
+sipApi.downloadCaptionPreview=async ({subtitleFont:font,text,translation,originalFirst,fetch})=>{
+  if(!["How does this work?", "Just a moment.", "We follow the light."].includes(text)) throw new Error("预览应读取原文");
+  const expected = text === "How does this work?" ? "这是怎么做到的？" : text === "We follow the light." ? "我们追着光走。" : null;
+  if (translation && translation !== expected) throw new Error("预览应带上同一句的译文");
+  rendered = { originalFirst, bilingual:Boolean(translation), original:text };
   if(font==="sans" && !cachedSans){
     if(!fetch){
       await new Promise<void>(resolve=>setTimeout(resolve,160));
       return {needsDownload:true};
     }
+    await new Promise<void>(resolve=>setTimeout(resolve,320));
     cachedSans=true;
   }
   return {
@@ -37,7 +50,13 @@ sipApi.downloadCaptionPreview=async (font,_label,fetch)=>{
   };
 };
 sipApi.exportEpisodeMedia=async(id,choices)=>{
-  const title=[choices?.videoMaxHeight??"auto",choices?.subtitleMode,choices?.subtitleContent,choices?.subtitleFont].filter(Boolean).join(" · ");
+  if (choices?.subtitleMode === "burn") {
+    const both = choices.subtitleContent === "bilingual";
+    if (!rendered || rendered.bilingual !== both || (both && rendered.originalFirst !== choices.originalFirst)) {
+      throw new Error("预览和导出顺序不一致");
+    }
+  }
+  const title=[choices?.videoMaxHeight??"auto",choices?.subtitleMode,choices?.subtitleContent,choices?.subtitleFont,choices?.originalFirst ? rendered?.original : null].filter(Boolean).join(" · ");
   download={id:"media-dl:"+id,kind:"media-download",stage:"soundtrack",done:false,message:title,
     progress:0.42,updatedAt:Date.now(),download:{title,startedAt:Date.now(),receivedBytes:42*1024*1024,totalBytes:100*1024*1024,speedBps:3*1024*1024}};
   return {taskId:download.id,started:true};

@@ -176,7 +176,7 @@ PlatformIcon.tsx: 从各平台官网抓取并本地打包的 14 个官方 favico
 BilingualArticleBody.tsx: 出版级逐行/逐段双语对照正文渲染组件，纯排/批注/微底及仅中文/仅原文模式合并输出单一原生可拖选 `<TextView>`（同时支持中文译文自由选中、跨段跨语种连续拖选与双语划线高亮），遮罩模式展开后亦使用可拖选 `<TextView>`。
 SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封面与时长角标，支持即刻 `/social/mediaMeta` 与微博 `/social/weibo-video` 按需解析与过期地址自动续签、行内 NSH `<Video controls>` 播放、零打扰原生右键下载/复制链接、右上角呼起 `MediaLightbox` 全屏放大，以及解码受限时自动无缝切换 Safari UA `WKWebView` 内嵌播放或浏览器打开。
 MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
-VideoDownloadDialog.tsx: 集中选择画质、字幕与烧录字体。回车确认，Tab 交还控件焦点。确认后将任务交给下载浮窗。
+VideoDownloadDialog.tsx: 集中选择画质、字幕与烧录字体。预览单集双语字幕。支持换句和调换行序。提示缺译条数。回车确认，Tab 交还控件焦点。确认后将任务交给下载浮窗。
 MediaDownloadDock.tsx: 按任务起始时间排列。阶段变化时保留行高。支持收起与取消。已知比例使用原生过渡。等待时撤销过期速度。
 SocialLoginDialog.tsx: 基于 SipDialog（640px 桌面视口）的跨平台社交登录弹窗：macOS 下 X 与 Reddit 使用支持 Google/Apple 弹窗的独立 `WKWebView` 窗口，Windows 下除即刻外全部使用自动注入 Sip 代理且支持 Google/Apple 弹窗与 `HttpOnly` Cookie 捕获的独立 `WebView2` 窗口；自动检测窗口关闭与网络受阻并保留一键「改用浏览器凭证」兜底。
 YouTubeLoginDialog.tsx: 基于 SipDialog 的 YouTube 可选登录弹窗（macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态与 Sip 代理；过滤重定向取消误报），供 `SettingsAboutPanel` 与 `MediaWorkspace` 机器人校验兜底一键调用。

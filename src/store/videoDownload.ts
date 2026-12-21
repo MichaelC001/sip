@@ -1,13 +1,12 @@
 /**
- * [INPUT]: sipApi 提供画质上限、本机字幕状态和烧录字样。Storage 只保存用户已确认的偏好。
- * [OUTPUT]: requestVideoDownload 区分本地导出和在线下载。confirmVideoDownload 仅提交当前来源可用的选项。
+ * [INPUT]: sipApi 提供真实时间轴样本。播放器传入当前时间、字幕模式和顺序。Storage 只保存用户已确认的偏好。
+ * [OUTPUT]: 切换内容、行序、样本或字体时刷新预览。确认时提交匹配的下载参数。
  * [POS]: 播放器、单集列表和视频预览共享一个临时选择。关闭或切换视频后忽略旧回应。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { signal, Storage } from "nsh";
+import { computed, signal, Storage } from "nsh";
 import { sipApi } from "../api/client";
 import type { SubtitleFont, VideoDownloadChoices, VideoDownloadFeatures } from "../types";
-import { t } from "../utils/i18n";
 
 const preferencesKey = "sip-video-download-v1";
 const originalOnly: VideoDownloadFeatures = {
@@ -19,6 +18,9 @@ export interface DownloadRequest {
   title: string;
   episodeId?: string;
   local?: boolean;
+  playbackSec?: number;
+  playerContent?: VideoDownloadChoices["subtitleContent"];
+  originalFirst?: boolean;
   start: (options: VideoDownloadChoices) => void;
 }
 
@@ -30,6 +32,20 @@ export const qualityLimit = signal<number | undefined>(undefined);
 export const subtitleMode = signal<VideoDownloadChoices["subtitleMode"]>("none");
 export const subtitleContent = signal<VideoDownloadChoices["subtitleContent"]>("original");
 export const subtitleFont = signal<SubtitleFont>("sans");
+export const originalFirst = signal(false);
+const sampleIndex = signal(0);
+const samples = computed(() => downloadFeatures()?.captionSamples ?? []);
+export const bilingual = () => subtitleContent() === "bilingual";
+const eligibleSamples = computed(() => samples().filter(s => !bilingual() || s.translation?.trim()));
+export const captionSample = computed(() => {
+  const selected = samples()[sampleIndex()];
+  return selected && eligibleSamples().includes(selected) ? selected : eligibleSamples()[0];
+});
+export const canCycleSample = () => eligibleSamples().length > 1;
+export const samplePosition = () => `${eligibleSamples().indexOf(captionSample()) + 1} / ${eligibleSamples().length}`;
+
+// 下载字体期间允许继续换句或换行序。等字库就绪后只画最新的一句。
+const fetching = new Map<SubtitleFont, ReturnType<typeof sipApi.downloadCaptionPreview>>();
 let previewEpoch = 0;
 let requestEpoch = 0;
 let saved: Partial<VideoDownloadChoices> | undefined;
@@ -43,11 +59,12 @@ export function supportedChoices(
   const mode = source.hasSubtitles && (choices.subtitleMode === "soft" || choices.subtitleMode === "burn")
     ? choices.subtitleMode : "none";
   const font = choices.subtitleFont;
+  const both = mode !== "none" && source.hasTranslation && choices.subtitleContent === "bilingual";
   return {
     ...(height && source.qualityCaps.includes(height) ? { videoMaxHeight: height } : {}),
     subtitleMode: mode,
-    subtitleContent: mode !== "none" && source.hasTranslation && choices.subtitleContent === "bilingual"
-      ? "bilingual" : "original",
+    subtitleContent: both ? "bilingual" : "original",
+    ...(both && choices.originalFirst !== undefined ? {originalFirst: choices.originalFirst} : {}),
     ...(mode === "burn" ? { subtitleFont: font === "serif" || font === "wenkai" ? font : "sans" } : {}),
   };
 }
@@ -66,6 +83,7 @@ export async function requestVideoDownload(request: DownloadRequest) {
   downloadFeatures.set(null);
   downloadOptionsFailed.set(false);
   subtitleMode.set("none");
+  sampleIndex.set(0);
   fontPreview.set(null);
   previewEpoch++;
   downloadRequest.set(request);
@@ -74,7 +92,7 @@ export async function requestVideoDownload(request: DownloadRequest) {
     return;
   }
   const [features, prefs] = await Promise.all([
-    sipApi.videoDownloadOptions(request.episodeId).catch(() => null),
+    sipApi.videoDownloadOptions(request.episodeId, request.playbackSec).catch(() => null),
     preferences(),
   ]);
   if (version !== requestEpoch) return;
@@ -83,7 +101,9 @@ export async function requestVideoDownload(request: DownloadRequest) {
   const options = supportedChoices(source ?? originalOnly, saved);
   qualityLimit.set(options.videoMaxHeight);
   subtitleFont.set(saved.subtitleFont === "wenkai" || saved.subtitleFont === "serif" ? saved.subtitleFont : "sans");
-  subtitleContent.set(source?.hasTranslation && saved.subtitleContent === "bilingual" ? "bilingual" : "original");
+  const content = request.playerContent ?? saved.subtitleContent;
+  originalFirst.set(request.originalFirst ?? false);
+  subtitleContent.set(source?.hasTranslation && content === "bilingual" ? "bilingual" : "original");
   downloadOptionsFailed.set(!source);
   downloadFeatures.set(source ?? originalOnly);
   selectSubtitleMode(options.subtitleMode);
@@ -98,12 +118,54 @@ export function selectSubtitleMode(mode: VideoDownloadChoices["subtitleMode"]) {
   }
 }
 
+function refreshPreview() {
+  if (subtitleMode() === "burn") void previewSubtitleFont(subtitleFont());
+}
+
+export function changeContent(value: VideoDownloadChoices["subtitleContent"]) {
+  if (value === subtitleContent()) return;
+  subtitleContent.set(value);
+  const selected = captionSample();
+  if (selected) sampleIndex.set(samples().indexOf(selected));
+  refreshPreview();
+}
+
+export function swapSubtitleOrder() {
+  originalFirst.set(!originalFirst());
+  refreshPreview();
+}
+
+export function cycleCaptionSample(step: -1 | 1) {
+  const list = eligibleSamples();
+  if (list.length <= 1) return;
+  const next = list[(list.indexOf(captionSample()) + step + list.length) % list.length];
+  sampleIndex.set(samples().indexOf(next));
+  refreshPreview();
+}
+
 export async function previewSubtitleFont(font: SubtitleFont, fetch = false) {
   const version = ++previewEpoch;
   subtitleFont.set(font);
   fontPreview.set({ state: "loading" });
   try {
-    const res = await sipApi.downloadCaptionPreview(font, t("media.saveFontPreview"), fetch);
+    const cue = captionSample();
+    if (!cue || (bilingual() && !cue.translation)) {
+      fontPreview.set({ state: "error" });
+      return;
+    }
+    const pending = fetching.get(font);
+    if (pending) {
+      await pending;
+      if (version !== previewEpoch) return;
+    }
+    const result = sipApi.downloadCaptionPreview({
+      subtitleFont: font, fetch, originalFirst: originalFirst(), text: cue.original,
+      ...(bilingual() && cue.translation ? { translation: cue.translation } : {}),
+    });
+    if (fetch) fetching.set(font, result);
+    const res = await result.finally(() => {
+      if (fetching.get(font) === result) fetching.delete(font);
+    });
     if (version !== previewEpoch) return;
     if (res?.dataUrl) fontPreview.set({ state: "ready", url: res.dataUrl });
     else fontPreview.set({ state: res?.needsDownload ? "missing" : "error" });
@@ -133,6 +195,7 @@ export function confirmVideoDownload() {
     subtitleMode: subtitleMode(),
     subtitleContent: subtitleContent(),
     subtitleFont: subtitleFont(),
+    originalFirst: originalFirst(),
   });
   if (request.episodeId && !downloadOptionsFailed()) {
     // 本集没有字幕或只有一种画质时保留其他来源的偏好。

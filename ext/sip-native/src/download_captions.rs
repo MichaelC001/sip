@@ -1,23 +1,23 @@
-//! [INPUT]: 读取本地转写、译文和时间校准。依赖 subexport、download_font 与 FFmpeg。
-//! [OUTPUT]: available、load 和 apply 检查字幕、锁定时间轴并生成带字幕的 MP4。按句数报告绘制进度。
+//! [INPUT]: 读取本地转写、译文和时间校准。download_pairs 匹配停顿。download_font 与 FFmpeg 输出视频。
+//! [OUTPUT]: examples 沿用 load 的断句与校时。apply 生成带字幕的 MP4 并按句数报告进度。
 //! [POS]: 供 media_export 调用。仅操作本次下载的临时文件，不触发翻译或转写。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
-use super::{progress::Report, transfer::cancelled, ERR_CANCELLED};
+use super::{ERR_CANCELLED, progress::Report, transfer::cancelled};
 use crate::state::SipState;
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use subcast_core::{
     align::TimeMap,
     db,
     model::Transcript,
-    subexport::{self, Cue, ExportMeta, SubContent, SubFormat},
+    subexport::{self, Cue, ExportMeta, SubFormat},
     videoclip::{self, VideoMeta},
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -55,33 +55,67 @@ fn lines(state: &SipState, id: &str) -> Result<(Option<Transcript>, Vec<Option<S
     Ok((transcript, zh))
 }
 
-fn usable(t: &Transcript, zh: &[Option<String>]) -> (bool, bool) {
-    let mut original = false;
-    let mut translated = false;
-    for (index, seg) in t.segments.iter().enumerate() {
-        if seg.text.trim().is_empty()
-            || !seg.start.is_finite()
-            || !seg.end.is_finite()
-            || seg.end <= seg.start
-        {
-            continue;
-        }
-        original = true;
-        if zh
-            .get(index)
-            .and_then(Option::as_deref)
-            .is_some_and(|s| !s.trim().is_empty() && s.trim() != seg.text.trim())
-        {
-            translated = true;
-            break;
-        }
-    }
-    (original, translated)
+#[path = "download_pairs.rs"]
+mod pairs;
+
+#[derive(Default)]
+pub(super) struct Examples {
+    pub samples: Vec<serde_json::Value>,
+    pub missing: usize,
+    pub translated: bool,
+    pub english: bool,
 }
 
-pub(super) fn available(state: &SipState, id: &str) -> Result<(bool, bool)> {
+// 从播放位置起，按时间轮看邻句、长句、首尾和四分点。IPC 最多传十句。
+pub(super) fn examples(state: &SipState, id: &str, at: f64) -> Result<Examples> {
     let (t, zh) = lines(state, id)?;
-    Ok(t.as_ref().map(|t| usable(t, &zh)).unwrap_or_default())
+    let Some(t) = t else {
+        return Ok(Examples::default());
+    };
+    let mut cues = timed_cues(state, id, &t, &zh)?;
+    if prepare(&mut cues, 0.0).is_err() {
+        return Ok(Examples::default());
+    }
+    let mut out = Examples {
+        english: t
+            .language
+            .split(['-', '_'])
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("en")),
+        missing: cues.iter().filter(|c| c.zh.is_none()).count(),
+        ..Default::default()
+    };
+    out.translated = out.missing < cues.len();
+    let current = cues.partition_point(|c| c.end <= at).min(cues.len() - 1);
+    let mut indices = vec![current];
+    let eligible = |i: &usize| !out.translated || cues[*i].zh.is_some();
+    let ordered = (current..cues.len()).chain(0..current).filter(eligible);
+    indices.extend(ordered.take(3));
+    if let Some(longest) = (0..cues.len())
+        .filter(eligible)
+        .max_by_key(|&i| cues[i].orig.len() + cues[i].zh.as_ref().map_or(0, String::len))
+    {
+        indices.push(longest);
+    }
+    if let Some(last) = (0..cues.len()).rev().find(eligible) {
+        indices.push(last);
+        for part in 0..4 {
+            let at = cues[last].end * part as f64 / 4.;
+            let index = cues.partition_point(|cue| cue.end <= at);
+            if let Some(i) = (index..=last).find(eligible) {
+                indices.push(i);
+            }
+        }
+    }
+    indices.sort_unstable_by_key(|&i| (i < current, i));
+    indices.dedup();
+    for i in indices {
+        let cue = &cues[i];
+        out.samples.push(serde_json::json!({
+            "startSec":cue.start, "original":cue.orig, "translation":cue.zh,
+        }));
+    }
+    Ok(out)
 }
 
 pub(super) fn load(
@@ -95,47 +129,27 @@ pub(super) fn load(
     if mode == Mode::None {
         return Ok(None);
     }
-    let (t, mut zh) = lines(state, id)?;
+    let (t, zh) = lines(state, id)?;
     let t = t.context("本集暂无字幕，请选择不添加字幕")?;
-    let (original, translated) = usable(&t, &zh);
-    ensure!(original, "没有可用的字幕时间轴");
-    ensure!(
-        content != Content::Bilingual || translated,
-        "本集暂无中文对照，请选择原文字幕"
-    );
-    for (z, seg) in zh.iter_mut().zip(&t.segments) {
-        if z.as_deref().is_some_and(|s| s.trim() == seg.text.trim()) {
-            *z = None;
-        }
-    }
-    let style = if content == Content::Bilingual {
-        SubContent::Bilingual
-    } else {
-        SubContent::Original
-    };
-    let mut cues = subexport::build_cues(&t.segments, Some(&zh), style);
-    // SRT 先写 zh，绘图先画 orig。两种输出都沿用播放器指定的顺序。
-    if (mode == Mode::Burn) != original_first {
+    let mut cues = timed_cues(state, id, &t, &zh)?;
+    ensure!(!cues.is_empty(), "没有可用的字幕时间轴");
+    if content == Content::Original {
         for cue in &mut cues {
-            if let Some(line) = &mut cue.zh {
-                std::mem::swap(&mut cue.orig, line);
+            cue.zh = None;
+        }
+    } else {
+        ensure!(
+            cues.iter().any(|c| c.zh.is_some()),
+            "本集暂无中文对照，请选择原文字幕"
+        );
+        // SRT 先写 zh，绘图先画 orig。两种输出都沿用下载窗口的行序。
+        if (mode == Mode::Burn) != original_first {
+            for cue in &mut cues {
+                if let Some(line) = &mut cue.zh {
+                    std::mem::swap(&mut cue.orig, line);
+                }
             }
         }
-    }
-    let (map, offset) = {
-        let conn = state.subcast.db.lock();
-        let map = db::get_blob(&conn, id, "tmap-video")?
-            .and_then(|s| serde_json::from_str::<TimeMap>(&s).ok());
-        let offset = db::get_blob(&conn, id, "sip-offset")?
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0);
-        (map, offset)
-    };
-    for c in &mut cues {
-        let time = |v| (map.as_ref().map_or(v, |m| m.to_play(v)) + offset).max(0.0);
-        c.start = time(c.start);
-        c.end = time(c.end);
     }
     let language = match t.language.split(['-', '_']).next().unwrap_or("") {
         "zh" | "cmn" => "zho",
@@ -155,6 +169,32 @@ pub(super) fn load(
         language,
         cues,
     }))
+}
+
+// 字幕预览、可开关字幕和烧录共用同一时间轴。先保留原文在前的语义顺序。
+fn timed_cues(
+    state: &SipState,
+    id: &str,
+    t: &Transcript,
+    zh: &[Option<String>],
+) -> Result<Vec<Cue>> {
+    let mut cues = pairs::build(&t.segments, zh);
+    let (map, offset) = {
+        let conn = state.subcast.db.lock();
+        let map = db::get_blob(&conn, id, "tmap-video")?
+            .and_then(|s| serde_json::from_str::<TimeMap>(&s).ok());
+        let offset = db::get_blob(&conn, id, "sip-offset")?
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0);
+        (map, offset)
+    };
+    for c in &mut cues {
+        let time = |v| (map.as_ref().map_or(v, |m| m.to_play(v)) + offset).max(0.0);
+        c.start = time(c.start);
+        c.end = time(c.end);
+    }
+    Ok(cues)
 }
 
 fn prepare(cues: &mut Vec<Cue>, duration: f64) -> Result<()> {
@@ -245,7 +285,9 @@ pub(super) async fn apply(
             report.drawing(done, total);
         }
         poster.await.context("字幕绘制任务中断")??;
-        let filter=format!("[1:v]scale={w}:-2[band];[0:v:0][band]overlay=x=0:y=H*0.95-h:eof_action=pass:repeatlast=0[v]");
+        let filter = format!(
+            "[1:v]scale={w}:-2[band];[0:v:0][band]overlay=x=0:y=H*0.95-h:eof_action=pass:repeatlast=0[v]"
+        );
         args.extend(
             [
                 "-f",

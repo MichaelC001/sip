@@ -1,5 +1,5 @@
 /**
- * [INPUT]: videoDownload 统一视频选择。sipSettings 决定双语上下顺序。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
+ * [INPUT]: videoDownload 统一视频选择。播放时间和 sipSettings 提供字幕预览起点与双语初值。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
  * [OUTPUT]: exports resolveCleanPublicMediaUrl, copyImageToClipboard, downloadMediaAsset, downloadEpisodeMedia, buildImageContextMenu, showImageContextMenu, buildVideoContextMenu, showVideoContextMenu, buildEpisodeMediaContextMenu, and showEpisodeMediaContextMenu
  * [POS]: Single zero-clutter native context-menu & media action hub powering images, inline social videos/GIFs, lightbox media, and MediaWorkspace audio/video players with SF Symbols and 120ms deduplication
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -156,14 +156,21 @@ async function saveAsset(opts: AssetRequest) {
 }
 
 export async function downloadEpisodeMedia(
-  ep: Pick<MediaEpisode, "id" | "title" | "videoId" | "audioUrl" | "origin">
+  ep: Pick<MediaEpisode, "id" | "title" | "videoId" | "audioUrl" | "origin">,
+  playbackSec?: number,
 ): Promise<void> {
   if (ep.videoId?.trim()) {
+    const settings = sipSettings();
+    const showing = playbackSec !== undefined && settings.videoSubtitleOverlay !== false;
     return requestVideoDownload({
+      playbackSec,
+      playerContent: showing && settings.subtitleMode !== "zh"
+        ? (settings.subtitleMode === "en" ? "original" : "bilingual") : undefined,
+      originalFirst: settings.subtitleOrder === "orig-first",
       title: ep.title,
       episodeId: ep.id,
       local: ep.origin === "local" || ep.videoId.trim().startsWith("local:"),
-      start: choices => void startEpisode(ep, { ...choices, originalFirst: sipSettings().subtitleOrder === "orig-first" }),
+      start: choices => void startEpisode(ep, choices),
     });
   }
   return startEpisode(ep);
@@ -400,7 +407,7 @@ export function buildEpisodeMediaContextMenu(
       items.push({
         label: t("media.saveLocal"),
         symbol: "square.and.arrow.down",
-        onSelect: () => opts.onDownload ? opts.onDownload() : void downloadEpisodeMedia(ep),
+        onSelect: () => opts.onDownload ? opts.onDownload() : void downloadEpisodeMedia(ep, opts.currentTimeSec),
       });
     }
     if (opts.onRevealLocal) {
@@ -438,7 +445,7 @@ export function buildEpisodeMediaContextMenu(
         symbol: "arrow.down.circle",
         onSelect: () => {
           if (opts.onDownload) opts.onDownload();
-          else void downloadEpisodeMedia(ep);
+          else void downloadEpisodeMedia(ep, opts.currentTimeSec);
         },
       },
     ];

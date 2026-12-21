@@ -1,5 +1,5 @@
 //! [INPUT]: 用临时目录、模拟地址和独立任务测试下载。
-//! [OUTPUT]: 验证媒体地址、命名、格式识别与取消。
+//! [OUTPUT]: 验证下载样本、烧录顺序、媒体地址、命名、格式与取消。
 //! [POS]: media_save 子模块的本机回归用例。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -226,19 +226,45 @@ fn options_validate_source_and_subtitle_availability() -> Result<()> {
     sample(&state, &input, "export")?;
     let payload = json!({"episodeId":"export"});
     let opt = video_download_options(&state, &payload)?;
+    assert_eq!(opt["qualityCaps"], json!([]));
+    assert_eq!(opt["hasSubtitles"], true);
+    assert_eq!(opt["hasTranslation"], true);
+    assert_eq!(opt["englishOriginal"], true);
+    assert_eq!(opt["missingTranslations"], 0);
     assert_eq!(
-        opt,
-        json!({"qualityCaps":[],"hasSubtitles":true,"hasTranslation":true})
+        opt["captionSamples"][0],
+        json!({
+            "original":"The waves return.", "translation":"潮水又回来了。", "startSec":0.75
+        })
+    );
+    let later = video_download_options(&state, &json!({"episodeId":"export", "playbackSec":3.6}))?;
+    assert_eq!(later["captionSamples"][0]["original"], "We wait for dawn.");
+    assert_eq!(later["captionSamples"][0]["startSec"], 3.25);
+    assert_eq!(later["captionSamples"].as_array().unwrap().len(), 2);
+    db::set_blob(
+        &state.subcast.db.lock(),
+        "export",
+        "zh",
+        r#"["The waves return.", "我们等待黎明。"]"#,
+    )?;
+    let partial = video_download_options(&state, &payload)?;
+    assert_eq!(partial["missingTranslations"], 1);
+    assert_eq!(partial["captionSamples"][0]["translation"], Value::Null);
+    assert_eq!(
+        partial["captionSamples"][1]["translation"],
+        "我们等待黎明。"
     );
     assert!(
         start_episode_download(&state, &json!({"episodeId":"export","videoMaxHeight":720}))
             .is_err()
     );
-    assert!(start_episode_download(
-        &state,
-        &json!({"episodeId":"export","subtitleMode":"always"})
-    )
-    .is_err());
+    assert!(
+        start_episode_download(
+            &state,
+            &json!({"episodeId":"export","subtitleMode":"always"})
+        )
+        .is_err()
+    );
     db::delete_blob(&state.subcast.db.lock(), "export", "zh")?;
     assert_eq!(
         video_download_options(&state, &payload)?["hasTranslation"],
@@ -351,7 +377,7 @@ fn local_caption_export() -> Result<()> {
     for &(mode, font, out) in &cases {
         let preview = state.rt.block_on(caption_preview(
             &state,
-            &json!({"subtitleFont":font,"text":"风从海上来 · Sip 2026"}),
+            &json!({"subtitleFont":font,"text":"The waves return.","translation":"潮水又回来了。"}),
         ))?;
         assert_eq!(
             preview["family"],

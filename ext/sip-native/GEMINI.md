@@ -167,11 +167,12 @@ src/mcp_handlers.rs: 按工具名称分派 MCP 请求。复用本机数据接口
 src/show_history.rs: 按平台分页读取节目历史并后台回填。
 src/media_save.rs: 校验媒体地址。负责复制、下载、取消和任务终态。
 src/media_transfer.rs: 传输文件和 HLS 流。失败时清理临时文件。同名文件分开提交。
-src/media_export.rs: 按画质选源。串联下载、字幕与保存。自动画质的原片在后台缓存。
+src/media_export.rs: 返回字幕样本和缺译条数。按画质选源。串联下载、字幕与保存。自动画质的原片在后台缓存。
 src/download_progress.rs: 计量字节、速度、字幕句数与阶段。由任务列表传给前端。
-src/download_font.rs: 校验内置字族。预览与 FFmpeg 烧录共用同一行宽、换行和透明背景。
-src/download_captions.rs: 按本地时间轴生成可关闭或烧录字幕。绘制时分批报告句数。
-src/media_save_tests.rs: 验证字幕回读、错误页拒收、进度、取消与同名文件保护。
+src/download_font.rs: 根据行序绘制单语或双语预览。校验内置字族。预览与 FFmpeg 烧录共用同一行宽、换行和透明背景。
+src/download_pairs.rs: 清理字幕换行标记。匹配同段双语标点。仅在逐词校验通过时使用词头时间。未翻译的段落保留原文。
+src/download_captions.rs: 预览与导出共用逐句校时。取当前句、邻句、长句、首尾和四分点。按下载行序输出可开关字幕或烧录字幕。
+src/media_save_tests.rs: 验证播放时间选句、缺译统计和字幕回读。覆盖错误页拒收、进度、取消与同名文件保护。
 src/library_transfer.rs: 识别稍后读导出格式并导入书库。
 src/briefing_audio_export.rs: 按栏目插入停顿。合并旁白并导出早报音频。
 

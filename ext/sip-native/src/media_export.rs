@@ -1,5 +1,5 @@
 //! [INPUT]: 读取本地单集、字幕和缓存。调用来源解析器及 video_download。
-//! [OUTPUT]: video_download_options 返回可选范围。start_episode_download 启动任务。
+//! [OUTPUT]: video_download_options 返回画质、真实字幕样本与缺译条数。start_episode_download 启动任务。
 //! [POS]: 串联选源、传输、字幕与提交。发布后在后台缓存原片。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -88,11 +88,15 @@ fn episode(state: &SipState, payload: &Value) -> Result<Episode> {
 pub fn video_download_options(state: &SipState, payload: &Value) -> Result<Value> {
     let ep = episode(state, payload)?;
     let source = Source::of(&ep);
-    let (original, translated) = captions::available(state, &ep.id)?;
+    let at = payload["playbackSec"].as_f64().unwrap_or_default().max(0.0);
+    let subtitles = captions::examples(state, &ep.id, at)?;
     Ok(json!({
         "qualityCaps":source.heights(),
-        "hasSubtitles":original,
-        "hasTranslation":translated,
+        "hasSubtitles":!subtitles.samples.is_empty(),
+        "hasTranslation":subtitles.translated,
+        "captionSamples":subtitles.samples,
+        "missingTranslations":subtitles.missing,
+        "englishOriginal":subtitles.english,
     }))
 }
 

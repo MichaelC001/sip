@@ -1,5 +1,5 @@
 //! [INPUT]: font_assets 缓存内置字库。card_art 按实际字族测量并绘图。
-//! [OUTPUT]: Face 验证选字。Band 为下载预览与烧录输出透明 PNG。
+//! [OUTPUT]: Face 验证选字。Band 以同一测量规则绘制单语或双语预览与烧录字幕。
 //! [POS]: media_save 的本机字幕绘制层。每个任务独立选字，不修改全局阅读字体。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -8,11 +8,11 @@ use crate::{
     font_assets,
     state::SipState,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use base64::Engine;
 use cosmic_text::Align;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tiny_skia::Pixmap;
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -64,6 +64,16 @@ impl Band {
     }
 
     pub fn draw(&self, family: &str, primary: &str, secondary: Option<&str>) -> Result<Vec<u8>> {
+        self.render(family, primary, secondary, false)
+    }
+
+    fn render(
+        &self,
+        family: &str,
+        primary: &str,
+        secondary: Option<&str>,
+        center: bool,
+    ) -> Result<Vec<u8>> {
         let mut pm = Pixmap::new(self.width, self.height).context("无法初始化字幕画布")?;
         let w = self.width as f32;
         let h = self.height as f32;
@@ -110,7 +120,12 @@ impl Band {
         let (rows, gap, width, content_height) = layout;
         let box_width = (width + size * 1.3).ceil().min(w);
         let box_height = (content_height + size * 0.52).ceil().min(h);
-        let top = (h - box_height).floor();
+        // 预览只把整条字幕在色板内居中。字距、换行与烧录位置的像素对齐保持一致。
+        let top = if center {
+            ((h - box_height) * 0.5).floor()
+        } else {
+            (h - box_height).floor()
+        };
         card_art::fill_rrect(
             &mut pm,
             ((w - box_width) / 2.).round(),
@@ -153,18 +168,21 @@ pub async fn preview(state: &SipState, payload: &Value) -> Result<Value> {
         return Ok(json!({"needsDownload":true}));
     }
     let family = face.prepare(state).await?;
-    let text = payload["text"]
+    let text = payload["text"].as_str().unwrap_or_default().trim();
+    let translation = payload["translation"]
         .as_str()
-        .unwrap_or("思源 · Sip 2026")
-        .chars()
-        .take(42)
-        .collect::<String>();
-    let band = Band {
-        width: 880,
-        height: 72,
-        size: 38.,
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    ensure!(
+        !text.is_empty() && text.len() <= 16_384 && translation.is_none_or(|s| s.len() <= 16_384),
+        "请更换预览字幕"
+    );
+    let (primary, secondary) = match translation {
+        Some(zh) if payload["originalFirst"] != true => (zh, Some(text)),
+        _ => (text, translation),
     };
-    let png = band.draw(family, &text, None)?;
+    let band = Band::for_frame(1280, 720);
+    let png = band.render(family, primary, secondary, true)?;
     let url = format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(png)
@@ -183,18 +201,72 @@ mod tests {
             .rt
             .block_on(preview(&state, &json!({"subtitleFont":"sans"})))?;
         assert_eq!(missing["needsDownload"], true);
-        let bundled = state
+        let empty = state
             .rt
-            .block_on(preview(&state, &json!({"subtitleFont":"wenkai"})))?;
+            .block_on(preview(&state, &json!({"subtitleFont":"wenkai"})));
+        assert!(empty.is_err());
+        let bundled = state.rt.block_on(preview(
+            &state,
+            &json!({
+                "subtitleFont":"wenkai","text":"The waves return.","translation":"潮水又回来了。"
+            }),
+        ))?;
         assert_eq!(bundled["family"], card_art::FAM_WENKAI);
-        assert!(bundled["dataUrl"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
-        assert!(state
-            .rt
-            .block_on(preview(&state, &json!({"subtitleFont":"invalid"})))
-            .is_err());
+        assert!(
+            bundled["dataUrl"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        assert!(
+            state
+                .rt
+                .block_on(preview(&state, &json!({"subtitleFont":"invalid"})))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    // 预览垂直居中，成片底部对齐。裁去透明行后两者的字形、行序和底板应逐像素相同。
+    #[test]
+    fn preview_matches_burned_text_in_both_orders() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        let band = Band::for_frame(1280, 720);
+        let pixels = |png: &[u8]| -> Result<Vec<u8>> {
+            let img = image::load_from_memory(png)?.into_rgba8();
+            let stride = 4 * img.width() as usize;
+            Ok(img
+                .as_raw()
+                .chunks_exact(stride)
+                .filter(|row| row[3..].iter().step_by(4).any(|alpha| *alpha != 0))
+                .flatten()
+                .copied()
+                .collect())
+        };
+        let en = "We left the village early in the morning and arrived just before sunset.";
+        let zh = "我们清早出发，日落之前抵达。";
+        let mut previous = Vec::new();
+        for order in [false, true] {
+            let sample = state.rt.block_on(preview(
+                &state,
+                &json!({
+                    "subtitleFont":"wenkai","text":en,"translation":zh,"originalFirst":order
+                }),
+            ))?;
+            let data = sample["dataUrl"]
+                .as_str()
+                .unwrap()
+                .split_once(',')
+                .unwrap()
+                .1;
+            let actual = pixels(&base64::engine::general_purpose::STANDARD.decode(data)?)?;
+            let (main, second) = if order { (en, zh) } else { (zh, en) };
+            let target = pixels(&band.draw(card_art::FAM_WENKAI, main, Some(second))?)?;
+            assert!(!actual.is_empty() && actual == target);
+            assert!(actual != previous);
+            previous = actual;
+        }
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Player.tsx 提供内存任务。activity 合并活动时间线。nsh/test 驱动真实右键菜单、键盘和下载窗口。
- * [OUTPUT]: 验证单一入口、偏好记忆、字幕和画质约束、阶段与取消。
+ * [OUTPUT]: 验证真实双语预览、上下行序、漏译提示、单一入口、画质、偏好和取消。
  * [POS]: 下载回归。场景不访问外部视频或用户下载目录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -132,6 +132,43 @@ test("默认回车直接下载，Esc 与改选后取消不提交",async()=>{
   expect(app.shows("id:download-collapse")).toBe(true);
 },15000);
 
+test("播放器双语带入烧录，换一句跳过缺译，原文和上下行序跟随导出",async()=>{
+  using app=await open("./Player.tsx",{platform:"macos",locale:"zh-CN",reducedMotion:true});
+  await app.setViewport(1060,720);
+  await options(app);
+  await app.press("id:download-burn");
+  await app.waitFor("text:双语烧录预览");
+  expect(app.shows("text:中文在上")).toBe(true);
+  expect(app.shows("text:下载双语视频")).toBe(true);
+  expect(app.shows("id:download-caption-warning")).toBe(true);
+  await app.press("id:download-wenkai");
+  await app.waitFor("id:download-type-preview");
+  expect(app.shows("text:00:02")).toBe(true);
+  expect(app.shows("text:1 / 2")).toBe(true);
+  await app.press("id:download-prev-caption");
+  await app.waitFor("text:00:09");
+  expect(app.shows("text:2 / 2")).toBe(true);
+  await app.press("id:download-next-caption");
+  await app.waitFor("text:00:02");
+  await app.press("id:download-next-caption");
+  await app.waitFor("text:00:09");
+  await app.press("id:download-original");
+  await app.waitFor("text:原文烧录预览");
+  expect(app.shows("id:download-swap-order")).toBe(false);
+  expect(app.shows("id:download-caption-warning")).toBe(false);
+  await app.press("id:download-bilingual");
+  await app.press("id:download-swap-order");
+  await app.waitFor("text:英文在上");
+  await app.press("id:download-soft");
+  await app.waitFor("text:We follow the light.");
+  expect(app.shows("text:我们追着光走。")).toBe(true);
+  expect(app.layout("id:download-top-caption")!.y < app.layout("id:download-bottom-caption")!.y).toBe(true);
+  await app.press("id:download-burn");
+  await app.waitFor("id:download-type-preview");
+  await app.keyboard.press("enter");
+  await app.waitFor("text:auto · burn · bilingual · wenkai · We follow the light.");
+},18000);
+
 test("思源黑体首次需确认下载，预览就绪才允许烧录，可切换离线字库",async()=>{
   using app=await open("./Player.tsx",{platform:"macos",locale:"zh-CN"});
   await app.setViewport(920,680);
@@ -146,8 +183,11 @@ test("思源黑体首次需确认下载，预览就绪才允许烧录，可切�
   await app.press("id:download-sans");
   await app.waitFor("id:download-fetch-font");
   await app.press("id:download-fetch-font");
+  await app.press("id:download-next-caption");
+  await app.press("id:download-swap-order");
+  await app.waitFor("text:00:09");
   await app.waitFor("id:download-type-preview");
   await app.press("id:download-start");
-  await app.waitFor("text:auto · burn · original · sans");
+  await app.waitFor("text:auto · burn · bilingual · sans · We follow the light.");
   expect(app.shows("id:video-download-dialog")).toBe(false);
 },15000);
