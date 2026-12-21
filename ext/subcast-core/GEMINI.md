@@ -12,7 +12,7 @@ src/asr.rs: macOS 启动扫描避开受保护目录与指向应用容器的软�
 src/video_download.rs: 选择有上限的 MP4。合计分轨实收字节。区分传输、合并和保存。
 src/agents.rs: 用 OAR 的安装和登录信息补全 Sip 的代理目录。保留用户路径、系统代理、并发设置和中文提示。桌面端和命令行通过 OAR 探测登录状态、查询模型、复用进程、流式问答和退出清理。Codex 生图使用独立进程。
 src/agent_updates.rs: OAR 根据可执行文件来源和版本给出更新方案。Sip 负责请求与缓存、可写检查、手动升级提示和版本复核。
-tests/windows_agent.rs: 启动中文目录中的模拟 npm 工具。核对 Windows 搜索、指定路径和参数。
+tests/windows_agent.rs: 启动中文目录中的模拟 npm 工具。核对搜索、指定路径和参数。用真实 Node 验证 Codex 和 dsh 的预热与重启无可见控制台。
 tests/agent_transport.rs、tests/fixtures/agent.py: 用合成 CLI 验证全部代理入口、权限、预热、排队、换路径、异常退出、生图隔离和宿主退出时在途任务的清理。
 src/ai.rs: 生成播客导读、问答和译文。按模型限制字幕批次并保留原编号。
 src/db.rs: 以临时视图读取收藏记录并按单集去重。退订保留收藏单集和频道快照。收藏记录不可读时跳过单集清理。
