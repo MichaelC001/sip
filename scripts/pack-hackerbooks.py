@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # [INPUT]: Hacker Books 站点的 data、covers 目录与 cwebp，--sample 示例书目，或 --slim-existing 从现有完整快照剥离封面与冷门详情。
-# [OUTPUT]: 为 sip-native 生成精简离线书目索引（默认保留全量目录与榜单，封面与单本详情首次浏览按需缓存）。
+# [OUTPUT]: 生成离线书目索引。--verify-sample 在内存里重建示例，逐字节核对本地快照。
 # [POS]: 仅在更新数据时手动运行。日常构建直接嵌入快照。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 import gzip
+import io
 import json
 import struct
 import subprocess
@@ -75,7 +76,7 @@ def pack(stream):
             for key, (s, l) in old_index.items():
                 if key.startswith("OL") and key.endswith("W"):
                     add(key, raw_bin[s : s + l])
-    elif SITE == Path("--sample"):
+    elif SITE == Path("--sample") or ARG1 == "--verify-sample":
         books = json.loads(Path(__file__).with_name("sample-books.json").read_bytes())
         add("sample", encoded(True))
         for item in books:
@@ -123,6 +124,10 @@ def pack_catalog(add, stream, include_assets=False):
         add(name, encoded(read(name)))
 
 if __name__ == "__main__":
+    if ARG1 == "--verify-sample":
+        sample = io.BytesIO()
+        pack(sample)
+        raise SystemExit(0 if OUT.is_file() and OUT.read_bytes() == sample.getvalue() else 1)
     temp = OUT.with_suffix(".tmp")
     with temp.open("wb") as stream:
         pack(stream)

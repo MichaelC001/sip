@@ -18,7 +18,7 @@ scripts/ - release.sh 将目标版本传给 MCP、诊断和命令行。prepare.s
 </directory>
 
 <config>
-.gitattributes - 保留离线阅读脚本内嵌数据的原始字节。
+.gitattributes - 保留离线阅读脚本内嵌数据。固定核验资源的换行符。
 README.md - 双语使用指南、阅读快捷键、本地检索范围与首次构建入口。
 scripts/desktop_release.py - 按提交与构建号复用桌面候选包。release.sh 支持 --prepare。复验公证包和签名清单后再发布。
 scripts/release_transfer.py - 全平台草稿按摘要复核。只补传缺件。公开权留在本机 release.sh。

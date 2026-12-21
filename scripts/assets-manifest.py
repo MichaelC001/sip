@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-[INPUT]: scans core bundled assets under ext/sip-native/assets/
-[OUTPUT]: generates or verifies ext/sip-native/assets/assets-manifest.json with SHA-256 digests and byte sizes
-[POS]: Build-time and pre-release asset integrity guard preventing corrupted dictionaries, book-engine bundles, or OTA mismatches
+[INPUT]: 读取内嵌资源和摘要清单。仅在开发模式允许 pack-hackerbooks.py 重建示例核对。
+[OUTPUT]: 生成或校验 SHA-256 和字节数。--verify 默认严格匹配正式快照。
+[POS]: 为源码构建和发布前检查提供资源校验。禁止替换现有书目。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -67,7 +68,7 @@ def cmd_generate() -> int:
     return 0
 
 
-def cmd_verify() -> int:
+def cmd_verify(*, allow_sample: bool = False) -> int:
     if not MANIFEST_PATH.is_file():
         print(
             f"Missing {MANIFEST_PATH.relative_to(ROOT)}. Run `python3 scripts/assets-manifest.py --generate`.",
@@ -84,6 +85,14 @@ def cmd_verify() -> int:
             continue
         digest, size = sha256_file(full)
         if size != item["bytes"] or digest != item["sha256"]:
+            if allow_sample and rel == "hackerbooks.bin":
+                checker = Path(__file__).with_name("pack-hackerbooks.py")
+                result = subprocess.run(
+                    [sys.executable, checker, "--verify-sample"], stdout=subprocess.DEVNULL
+                )
+                if result.returncode == 0:
+                    print("✓ 书目与仓库的六本示例逐字节一致")
+                    continue
             failures.append(
                 f"{rel}: mismatch (expected {item['sha256'][:12]} / {item['bytes']}B, got {digest[:12]} / {size}B)"
             )
@@ -101,8 +110,11 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--generate", action="store_true")
     group.add_argument("--verify", action="store_true")
+    parser.add_argument("--allow-sample", action="store_true", help="源码构建允许使用可重建的示例书目")
     args = parser.parse_args()
-    return cmd_generate() if args.generate else cmd_verify()
+    if args.allow_sample and not args.verify:
+        parser.error("--allow-sample 仅与 --verify 一起使用")
+    return cmd_generate() if args.generate else cmd_verify(allow_sample=args.allow_sample)
 
 
 if __name__ == "__main__":

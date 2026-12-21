@@ -20,7 +20,7 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 `tests/` 使用合成数据。`App.test.tsx` 还会访问在线节目搜索和 RSS。可单独运行 Rust 测试。Cohere 模型下载是手动联网测试，默认跳过。不要使用发布脚本测试本地改动。
 
-`scripts/prepare.sh` 只在缺少快照时写入示例数据。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
+`scripts/prepare.sh` 只在缺少快照时写入示例数据。示例必须与当前打包脚本的输出逐字节相同。`python3 scripts/assets-manifest.py --verify` 严格核对正式快照。持有授权数据时，可用 `python3 scripts/pack-hackerbooks.py /path/to/site` 将 data 和 covers 目录打包，需安装 cwebp。生成的快照留在本地。
 
 ## 本机 CLI Agent
 

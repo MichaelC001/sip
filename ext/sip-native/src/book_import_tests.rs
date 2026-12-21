@@ -1,5 +1,5 @@
-//! [INPUT]: WebView2 装载随包的书页样式。独立数据库、临时文件、原生书籍服务。
-//! [OUTPUT]: 验证六种版面中书页边缘可达。覆盖路径解析、格式、拖放入库与失效路径恢复。
+//! [INPUT]: 诊断清单和 WebView2 共用随包的书页样式。独立数据库、临时文件、原生书籍服务。
+//! [OUTPUT]: 核对脚本、压缩副本与样式摘要。验证 14 种版面和 8 种滚动条设置。覆盖路径解析、格式、拖放入库与失效路径恢复。
 //! [POS]: book_import 的跨平台回归测试。不接触用户的书库。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -237,12 +237,37 @@ fn book_drop_windows_legacy_drive_and_unc_paths() -> Result<()> {
 }
 
 #[test]
-fn book_drop_includes_current_reader_styles() {
+fn book_drop_includes_current_reader_assets() -> Result<()> {
+    let css = include_str!("../assets/book-engine/book-engine.css");
     assert_eq!(
-        include_str!("../assets/book-engine/book-engine.css"),
+        css,
         include_str!("../../../book-engine/src/book-engine.css"),
         "书架必须使用当前阅读器样式"
     );
+    let packed = include_bytes!("../assets/book-engine/book-engine.js.gz");
+    let script = include_bytes!("../assets/book-engine/book-engine.js");
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(&packed[..]).read_to_end(&mut decoded)?;
+    assert_eq!(
+        sha256_bytes(&decoded),
+        sha256_bytes(script),
+        "阅读脚本已变动，请同步 .js.gz"
+    );
+
+    let manifest = crate::diagnostics::verify_embedded_asset_manifest().unwrap();
+    for (path, bytes) in [
+        ("book-engine/book-engine.css", css.as_bytes()),
+        ("book-engine/book-engine.js.gz", &packed[..]),
+    ] {
+        let entry = manifest
+            .assets
+            .iter()
+            .find(|item| item.path == path)
+            .expect("随包资产清单缺少阅读器资源");
+        assert_eq!(entry.bytes, bytes.len() as u64, "{path}");
+        assert_eq!(entry.sha256, sha256_bytes(bytes), "{path}");
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -261,32 +286,54 @@ fn windows_desktop_book_page_edges_are_reachable() -> Result<()> {
     let end = Instant::now() + Duration::from_secs(30);
     let mut config = Config::isolated(1050, 750);
     config.allow_script = true;
-    let cases = on_sta(config, end, |page| {
+    let report = on_sta(config, end, |page| {
         page.load_local(dir.path(), "reader.html", end)?;
-        page.eval(r#"(() => {
+        page.eval(r##"(() => {
           const host = document.getElementById("pages");
           host.style.width = "960px";
           host.style.height = "700px";
-          function fits(width, height, paged, count) {
-            host.className = "sip-pdf-host" + (paged ? " sip-pdf-paginated" : "");
-            const leaf = '<div class="sip-pdf-page-shell" style="width:' + width + 'px;height:' + height + 'px"></div>';
-            host.innerHTML = paged ? '<div class="sip-pdf-spread">' + leaf.repeat(count) + '</div>' : leaf.repeat(count);
-            host.scrollTo(0, 0);
-            const pages = host.querySelectorAll(".sip-pdf-page-shell");
-            const first = pages[0].getBoundingClientRect();
-            const centered = width >= host.clientWidth || count > 1 ||
-              Math.abs(first.left * 2 + first.width - host.clientWidth) <= 2;
-            const vertical = !paged || height >= host.clientHeight ||
-              Math.abs(first.top * 2 + first.height - host.clientHeight) <= 2;
-            host.scrollTo(10000, 10000);
-            const last = pages[count - 1].getBoundingClientRect();
-            return first.left >= 0 && first.top >= 0 && centered && vertical &&
-              last.right <= host.clientWidth + 1 && last.bottom <= host.clientHeight + 1;
+          const layouts = [
+            [920, 1302, true, 1], [340, 240, true, 1], [1450, 1900, true, 1],
+            [660, 930, true, 2], [1260, 1600, false, 2], [390, 560, false, 3],
+            [940, 1310, true, 1], [905, 684, true, 1], [461, 700, true, 2],
+            [915, 690, false, 3], [380, 690, true, 1], [930, 1302, false, 3],
+            [912, 1290, true, 1], [440, 620, true, 2],
+          ];
+          const errors = [];
+          const gutter = document.createElement("style");
+          document.head.append(gutter);
+          let total = 0;
+          for (const bar of [null, 0, 12, 15, 17, 20, 24, 32]) {
+            gutter.textContent = bar == null ? "" :
+              "#pages::-webkit-scrollbar { width:" + bar + "px;height:" + bar + "px; }";
+            for (const [w, h, paged, n] of layouts) {
+              host.replaceChildren();
+              host.className = "sip-pdf-host" + (paged ? " sip-pdf-paginated" : "");
+              if (paged) host.scrollTo(0, 0);
+              const leaf = '<div class="sip-pdf-page-shell" style="width:' + w + 'px;height:' + h + 'px"></div>';
+              host.innerHTML = paged ? '<div class="sip-pdf-spread">' + leaf.repeat(n) + '</div>' : leaf.repeat(n);
+              if (!paged) host.scrollTo(0, 0);
+              const pages = host.querySelectorAll(".sip-pdf-page-shell");
+              const first = pages[0].getBoundingClientRect();
+              const width = host.clientWidth, height = host.clientHeight;
+              const row = paged ? host.firstElementChild.getBoundingClientRect().width : first.width;
+              const centered = row > width ||
+                (host.scrollWidth === width && Math.abs(first.left * 2 + row - width) <= 1);
+              const vertical = !paged || h > height ||
+                (host.scrollHeight === height && Math.abs(first.top * 2 + h - height) <= 1);
+              host.scrollTo(10000, 10000);
+              const last = pages[n - 1].getBoundingClientRect();
+              const edges = [first.left, first.top, width - last.right, height - last.bottom];
+              if (!centered || !vertical || first.width !== w || first.height !== h ||
+                  first.left < 0 || first.top < 0 || last.right > width + 1 || last.bottom > height + 1) {
+                errors.push({bar, w, h, paged, n, width, height, edges, centered, vertical});
+              }
+              total++;
+            }
           }
-          return [fits(920, 1302, true, 1), fits(340, 240, true, 1), fits(1450, 1900, true, 1),
-                  fits(660, 930, true, 2), fits(1260, 1600, false, 2), fits(390, 560, false, 3)];
-        })()"#, end)
+          return {total, errors};
+        })()"##, end)
     })?;
-    assert_eq!(cases, json!([true, true, true, true, true, true]));
+    assert_eq!(report, json!({"total": 112, "errors": []}));
     Ok(())
 }

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on foliate-js, pdfjs-dist/legacy, marked, qiaomu-reader PDF CMaps/WASM & text-book logic
- * [OUTPUT]: videoChapterReady 只向视频任务返回当前章，独立于普通问答的长度预算。self-contained offline book canvas engine communicating with Sip NSH host via window.nsh.postMessage
+ * [INPUT]: 书页滚动范围由 book-engine.css 和系统滚动条确定。depends on foliate-js, pdfjs-dist/legacy, marked, qiaomu-reader PDF CMaps/WASM & text-book logic
+ * [OUTPUT]: 换页前清除旧页水平和垂直偏移。videoChapterReady 只向视频任务返回当前章，独立于普通问答的长度预算。self-contained offline book canvas engine communicating with Sip NSH host via window.nsh.postMessage
  * [POS]: Embedded WKWebView rendering core supporting EPUB, PDF, MOBI, AZW3, FB2, CBZ, Markdown, TXT, and HTML
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1249,6 +1249,8 @@ class SipBookController {
     host.classList.toggle("sip-pdf-paginated", !isScroll);
 
     if (!isScroll) {
+      // 旧页有双向滚动条时，先让空容器复位，避免新短页沿用旧的可用宽度。
+      host.scrollTo(0, 0);
       const spread = document.createElement("div");
       spread.className = "sip-pdf-spread";
       const pages = cols === 2 && this.pdfPage + 1 <= this.pdfTotalPages
@@ -1260,7 +1262,6 @@ class SipBookController {
         void this.hydratePdfPage(p, shell, slotW, epoch);
       }
       host.appendChild(spread);
-      host.scrollTop = 0;
     } else {
       for (let p = 1; p <= this.pdfTotalPages; p++) {
         const shell = this.createPdfPageShell(p, slotW, paperBg);

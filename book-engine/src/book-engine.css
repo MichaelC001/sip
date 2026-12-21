@@ -1,7 +1,7 @@
 /**
  * [INPUT]: sip-book-engine.js 将纸色和强调色写入根元素。
- * [OUTPUT]: PDF 短页居中。超出视口时保留可滚动的页首与左边缘。定义阅读画布、朗读选区及加载状态样式。
- * [POS]: WKWebView 书籍引擎的宿主页面样式。
+ * [OUTPUT]: PDF 按滚动条内侧剩余空间居中。保留放大后的页首与左边缘。定义阅读画布、朗读选区及加载状态样式。
+ * [POS]: WKWebView 和 WebView2 共用的书籍引擎宿主样式。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 :root {
@@ -60,7 +60,7 @@ html, body {
   height: 100%;
   overflow: auto;
   background: var(--sip-bg);
-  padding: 20px 16px 32px;
+  padding: 20px 0 32px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -71,13 +71,13 @@ html, body {
   display: none !important;
 }
 
-/* 仅用剩余空间居中。溢出时，起始边必须在滚动范围内。 */
+/* 书页宽度已预留空白。固定内边距叠加系统滚动条会让整页多出横向滚动。 */
 .sip-pdf-host > .sip-pdf-page-shell {
   margin-inline: auto;
 }
 
 .sip-pdf-host.sip-pdf-paginated {
-  padding: 16px;
+  padding: 0;
 }
 
 .sip-pdf-spread {

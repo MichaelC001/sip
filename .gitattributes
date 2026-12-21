@@ -1,2 +1,8 @@
 # 阅读脚本内含压缩字节，换行和空格属于数据。
 ext/sip-native/assets/book-engine/book-engine.js binary
+# 保持 Windows 工作树与内嵌资源清单的字节一致。
+book-engine/src/book-engine.css text eol=lf
+ext/sip-native/assets/book-engine/book-engine.css text eol=lf
+ext/sip-native/assets/book-engine/index.html text eol=lf
+ext/sip-native/assets/bestblogs-wechat.json text eol=lf
+ext/sip-native/assets/qiaomu-source-descriptions.json text eol=lf
