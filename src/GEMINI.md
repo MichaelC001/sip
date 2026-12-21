@@ -36,7 +36,7 @@ utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图�
 utils/auxiliaryModelHealth.ts: 后台轻量 AI 任务健康监控与熔断冷却器（区分配置错误立即熔断与运行时滑窗 3 次提醒/5 次 60s 冷却/单次成功清零，并提供 `resolveLightestEffort` 轻量思考档降级）。
 utils/aiErrorAction.ts: 统一分类 AI 登录过期（`relogin`）与配置/密钥/额度异常（`configure`），过滤社交/视频平台登录错误与普通问答正文，输出可直达对应服务商设置的引导动作。
 utils/videoSource.ts: 提取文章正文、节目字幕、书籍选文和当前章。超长文跨段采样。剔除来源链接的查询令牌。
-utils/videoArtifacts.ts: 新建默认自由定制与自动匹配。手作、动画和摄影预设以完整动作提示为标识。讲解视频和手动日报共用预设。日报单次选择不覆盖偏好。按次授权联网和配图。解析历史作品与发布素材。
+utils/videoArtifacts.ts: 新建默认自由定制与自动匹配。手作、动画、摄影、粒子和印刷预设以完整动作提示为标识。保留既有首屏顺序。讲解视频和手动日报共用预设。日报单次选择不覆盖偏好。按次授权联网和配图。解析历史作品与发布素材。
 utils/useChatVideoGen.ts: 按内容隔离后台视频与首镜预览。取消后忽略迟到响应。重试使用原任务配置。
 utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列化/解析、5 档画幅比例（`1:1`/`3:4`/`4:3`/`16:9`/`9:16` 含平台语义与微缩框尺寸）、自然语言比例与风格自动识别（`extractImageRatioFromText`/`extractImageStyleFromText`）、视觉风格预设及跨三端持久化偏好。
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用自然语言识别出的比例/风格、失败内联重试且不锁对话输入）。

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_pipeline 提供创意偏好。video_prompt 提供分镜和图源。video_alignment 提供实测起音。
- * [OUTPUT]: FREE_DIRECTOR 设计关键动作。AUTO_MEDIUM 供自由导演选拍法。StageBrief 传递风格、起音、跨镜动作、比较尺度、投影方向、标注时机、移动底色的读字对比与字幕避让。竖屏配音片用近景表现纵深。
+ * [OUTPUT]: FREE_DIRECTOR 设计关键动作。AUTO_MEDIUM 供自由导演选拍法。StageBrief 按当次媒介说明点群、透镜和印版工具。传递风格、起音、跨镜动作、比较尺度、投影方向、标注时机、移动底色的读字对比与字幕避让。竖屏配音片用近景表现纵深。
  * [POS]: 带图镜头保留取景笔记。旧稿缺少独立事实时，将笔记移出新时间轴供查证。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,7 +16,7 @@ pub(crate) const FREE_DIRECTOR: &str = r#"你为这篇作品导演一部原创�
 找出原文中能改变观众直觉的具体细节。长文要看到后面的反例与限定。区分实拍、观察、解释和推测。先决定观众会记住哪一个画面，再从素材内部找到拍法。把概念写成可以看见的动作，写清视角、材质和光线如何让这篇内容有自己的气质。制作技术和风格术语不出现在台词里。
 比较候选概念时，改变观众站在哪里、看多大、跟随什么。若已指定媒介，就在这种媒介里尝试不同视点。否则也可以试一种意外而准确的比喻。选解释成本最低、最有视觉发现的一种。若隐喻本身需要再配一行图例才能懂，回到题材本身。近景看清一次动作，全景重新理解它的尺度。让这种材料特有的动作承担一处关键解释。想象拿掉背景和配色，观众是否仍能从动作认出这种拍法？
 一条 scenes 记录是一次口播，画面可以跨多句延续，也可以在一句中切换视点。要求准确同步时，highlightPhrase 逐字摘取 narration 中的关键词，数字也沿用口播写法。重要转折写进 visualBeat，说明说到哪个词、什么东西发生什么变化、观众因此看懂什么。相邻动作有关时，用 transitionToNext 写下留在画面里的对象、位置或运动方向，让下一镜接得住。证据、地点或观点跳变时可以直接切。shot 只供索引和故障恢复使用。无需给每句旁白配一张独立版面。
-给最值得记住的动作设计一对能看出差别的画面。观众先看见什么，哪处细节改变了理解，变化后留下什么？让同一处有辨识度的细节带观众走过转折。若换篇文章只换文字就能沿用，重新寻找题材特有的物体、关系或行为。严谨图解、实拍剪辑、手作动画、表现性文字或未列出的拍法都欢迎。节奏由内容决定，可停留，可留白。"#;
+找一处能让观众亲历的事实。比如让一个实际时长在镜头里真的走完，或跟同一个对象换个视点，推翻第一眼的判断。选择适合这篇的一种，也可另想。回到第一镜中可辨认的细节，让观众自己发现哪里变了。若换篇文章只换文字就能沿用，重新寻找题材特有的物体、关系或行为。严谨图解、实拍剪辑、手作动画、表现性文字或未列出的拍法都欢迎。节奏由内容决定，可停留，可留白。"#;
 
 pub(crate) struct StageBrief<'a> {
     pub width: u32,
@@ -150,6 +150,30 @@ headline、shot 和 highlightPhrase 是内部提示，按需取舍。避免逐�
         }
         if h > w && self.voiced {
             direction.push_str("用竖屏的高度拍出纵深。选一个正在发生的动作，贴近到能看清它接触、牵动下一件东西的瞬间。让近景自然占满画面，跟着它从前景进入深处，或从局部退到全貌。给主体足够的路程，让理解发生在运动途中。方向、比例与参照物服从原文。解说转到证据时也别急着切成一页小图。手机上只留一眼读得清的必要标记。\n");
+        }
+        // 换风格时旧片只贡献事实。自动创作则尊重导演实际选中的媒介。
+        let medium = match (style.trim(), restyle) {
+            ("" | "auto", false) => plan.visual_direction.as_str(),
+            (hint, _) => hint,
+        };
+        let medium = medium.to_ascii_lowercase();
+        if ["粒子", "点群", "点云", "微粒", "particle"]
+            .iter()
+            .any(|term| medium.contains(term))
+        {
+            direction.push_str("若需要立体粒子，可在初始化写 const cloud=S.particles((u,v,w,i)=>[x,y,z,X,Y,Z,0xffbe71],32000)。u、v、w 是三个固定的 0 到 1 乱数，i 从零开始。自行计算每粒的起点与终点三维坐标，通常在 ±0.7 内。颜色后可追加三个数作为二次曲线控制点。每帧先画暗底，再调用 cloud(ctx,p,{x,y,scale,yaw,tilt,roll,size,focus,blur})。ctx 为二维画笔。p 为 0 到 1 的进度。参数均可省略，默认居中。scale 为单位长度对应的像素，默认短边一半。角度用弧度。正 z 朝前。size 默认 2，focus 为焦点 z，blur 由 0 起。动线由你设计，粒子须构成原文里的对象。\n");
+        }
+        if ["折光", "透镜", "lens"]
+            .iter()
+            .any(|term| medium.contains(term))
+        {
+            direction.push_str("曲面特写可调用 S.lens(ctx,source,{x,y,radius,u,v,zoom,angle})。ctx 是二维画笔。source 是你另画的独立画布。x、y、radius 为透镜圆心与像素半径。u、v 是原画中焦点的 0 到 1 比例。zoom 默认 1.6。angle 控制光源弧度。让透镜里的景物随视角变化，避免静态放大框。\n");
+        }
+        if ["铜版", "套印", "蚀刻"]
+            .iter()
+            .any(|term| medium.contains(term))
+        {
+            direction.push_str("可用 S.inkPlate(ctx,mask,{ink:'#ac341e',x,y,pitch:8,angle:0,coverage:.55,bend:0,dots:false})。ctx 是二维画笔，mask 是另画的透明画布，先在上面画出有墨处的实心轮廓。x、y 为左上偏移，pitch 是纹距像素，angle 是弧度，coverage 控制密度，bend 是刻线弯曲像素。dots 为 true 时用网点。浅纸上逐层正片叠底，依动作改变各版的位置或轮廓。\n");
         }
         let (timeline, notes) = screen_plan(plan, restyle);
         let archive = if notes.is_empty() {
@@ -305,6 +329,36 @@ mod tests {
             bilingual: false,
             font: false,
             exploration: "auto",
+        }
+    }
+
+    #[test]
+    fn material_tools_follow_the_new_direction_only() {
+        let plan = VideoDirectorPlan {
+            visual_direction: "点云重建一棵树".into(),
+            ..Default::default()
+        };
+        for (style, restyle, offered) in [
+            ("auto", false, true),
+            ("auto", true, false),
+            ("双色铜版｜刻出纹理", true, false),
+            ("粒子造物｜散开", true, true),
+            ("Particle flow", false, true),
+        ] {
+            let (_, brief) = canvas().prompts(&plan, &[], style, restyle);
+            assert_eq!(brief.contains("S.particles("), offered, "{style}");
+            assert_eq!(brief.contains("S.inkPlate("), style.starts_with("双色铜版"));
+        }
+        for (style, lens, press) in [
+            ("折光电影｜倒影", true, false),
+            ("丝网套印｜透色", false, true),
+            ("跟随长镜｜滑行", false, false),
+            ("层叠纸景｜景深", false, false),
+        ] {
+            let (_, brief) = canvas().prompts(&plan, &[], style, true);
+            assert_eq!(brief.contains("S.lens("), lens);
+            assert_eq!(brief.contains("S.inkPlate("), press);
+            assert!(!brief.contains("S.particles("));
         }
     }
 

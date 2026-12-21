@@ -1,6 +1,6 @@
 /**
  * [INPUT]: VideoSetupDialog.tsx 独立测试窗口与真实 VideoGenSetupDialog 弹窗
- * [OUTPUT]: 验证默认直出、画幅与时长。小窗口滚动到末项。覆盖改选、保存全文、收起与重开。校验单次联网和配图授权。
+ * [OUTPUT]: 验证默认直出、画幅与时长。小窗口滚动到末项。覆盖六种新拍法连续改选、保存全文、收起与重开。校验单次联网和配图授权。
  * [POS]: 守护居中讲解视频制片弹窗的核心路径与隐私边界
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -99,6 +99,30 @@ test("挑选动作风格时不制片，提交和重开保留最后选中的完�
   expect(app.texts().filter((t) => t === chosen.label).length).toBe(1);
 });
 
+test("六种新拍法可连续选择，确认前不启动任务", async () => {
+  using app = await open("./VideoSetupDialog.tsx", { locale: "zh-CN" });
+  await app.setViewport(980, 720);
+  const more = "id:video-setup-more-styles";
+  const scroll = "id:video-setup-options";
+  await app.waitFor(more);
+  await app.press(more);
+  const first = app.layout("id:video-setup-style-折光电影")!;
+  await app.scroll(scroll, Math.max(0, first.y - app.layout(scroll)!.y - 24));
+  for (const name of ["折光电影", "双色铜版", "跟随长镜", "层叠纸景", "丝网套印", "粒子造物"]) {
+    const id = "id:video-setup-style-" + name;
+    expect(app.layout(id)?.clipped).toBe(false);
+    await app.press(id);
+    expect(app.texts().includes("IDLE")).toBe(true);
+    expect(app.texts().includes(VIDEO_CREATIVE_STYLES.find((s) => s.label === name)!.desc)).toBe(true);
+  }
+  const submit = "id:video-setup-submit";
+  expect(app.layout(submit)?.clipped).toBe(false);
+  await app.press(submit);
+  await app.waitFor("text:RUN:1");
+  expect(readJson(app.texts(), "SAVED:").style)
+    .toBe(VIDEO_CREATIVE_STYLES.find((s) => s.label === "粒子造物")!.id);
+});
+
 test("小窗口滚到最后一个风格，确认按钮保持可见", async () => {
   using app = await open("./VideoSetupDialog.tsx", { locale: "zh-CN" });
   await app.setViewport(900, 620);
@@ -108,7 +132,10 @@ test("小窗口滚到最后一个风格，确认按钮保持可见", async () =>
   const choice = "id:video-setup-style-" + last.label;
   const submit = "id:video-setup-submit";
   expect(app.layout(submit)?.clipped).toBe(false);
-  await app.scroll("id:video-setup-options", 296);
+  const scroll = "id:video-setup-options";
+  const viewport = app.layout(scroll)!;
+  const item = app.layout(choice)!;
+  await app.scroll(scroll, Math.max(0, item.y + item.height - viewport.y - viewport.height + 12));
   expect(app.layout(choice)?.clipped).toBe(false);
   await app.press(choice);
   expect(app.texts().includes("IDLE")).toBe(true);

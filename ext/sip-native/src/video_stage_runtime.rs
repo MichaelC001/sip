@@ -1,11 +1,10 @@
 /**
- * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。预检给出本稿的标注、投影与标牌规则。
- * [OUTPUT]: 注入跨镜轨迹、配音时钟、完整取景、画布文字校正、字幕和单帧恢复。illustrate 记录补画镜号。
+ * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。video_stage_particles 和 video_stage_materials 提供点群、透镜和印版。预检给出本稿的标注、投影与标牌规则。
+ * [OUTPUT]: 注入跨镜轨迹、点群、透镜、印版、配音时钟、完整取景、画布文字校正、字幕和单帧恢复。illustrate 记录补画镜号。
  * [POS]: video_storyboard.js 补画指定镜头。未选中的镜头仍调用原作者时间轴。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::video_prompt::{VideoAssetMeta, VideoDirectorPlan};
-
 pub struct PaletteTokens {
     pub id: &'static str,
     pub label: &'static str,
@@ -630,7 +629,7 @@ img[data-sip-frame] {{
     clamp01: clamp01, progress: progress, easeOutExpo: easeOutExpo, easeOutBack: easeOutBack,
     spring: spring, stagger: stagger, counter: counter, drawPath: drawPath,
     highlight: highlight, camera: camera, worldCamera: worldCamera, beatPulse: beatPulse,
-    stepTime: stepTime, rand: rand,
+    ...{materials}, particles: {particles}, stepTime: stepTime, rand: rand,
     noise1D: noise1D, handheld: handheld, parallax: parallax, wipeMask: wipeMask,
     zoomThrough: zoomThrough, mountPaperQuote: mountPaperQuote,
     mountBarChart: mountBarChart, mountSplitCompare: mountSplitCompare,
@@ -639,6 +638,8 @@ img[data-sip-frame] {{
 }})();
 </script>"#,
         clock = include_str!("video_stage_clock.js"),
+        particles = include_str!("video_stage_particles.js"),
+        materials = include_str!("video_stage_materials.js"),
         pid = pal.id,
         bg = pal.bg,
         surface = pal.surface,
@@ -648,7 +649,6 @@ img[data-sip-frame] {{
         accent2 = pal.accent2,
         border = pal.border,
     );
-
     let body_inject = format!(
         r#"<div id="sip-grain-layer"></div>
 <div id="sip-progress-track"><div id="sip-progress-bar"></div></div>
