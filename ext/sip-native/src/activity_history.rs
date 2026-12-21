@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on rusqlite (Connection, params), serde, serde_json, state::{SipState, TaskStatus}, rss_db::RssDb, subcast_core::db::get_episode_resolved
+ * [INPUT]: desktop_files 转换本机路径与 file URL。depends on rusqlite (Connection, params), serde, serde_json, state::{SipState, TaskStatus}, rss_db::RssDb, subcast_core::db::get_episode_resolved
  * [OUTPUT]: exports ActivityHistoryRecord (with disk-enriched previewUrl, fileSizeBytes, durationSec, aspectRatio, hasKit, fileExists) and CRUD/backfill/dismiss/scoped-clear/export/output-folder helpers
  * [POS]: 跳过带 .pending 的未验收视频。Durable SQLite-backed background task & artifact history store in ext/sip-native, bridging live backend/client jobs with persistent cross-restart history, legacy generated-videos/generated-images discovery, single-item dismiss, scoped task clear, and Downloads export
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::desktop_files::file_url as path_to_file_url;
 use std::time::UNIX_EPOCH;
 
 const MAX_HISTORY_ROWS: usize = 200;
@@ -466,10 +466,10 @@ pub fn clear_completed(state: &SipState, payload: &Value) -> Result<Value> {
 }
 
 pub fn export_artifact_to_dir(src_raw: &str, title_raw: Option<&str>, dest_dir: &Path) -> Result<PathBuf> {
-    let clean_src = src_raw.trim().strip_prefix("file://").unwrap_or(src_raw.trim());
-    let src = Path::new(clean_src);
+    let path = crate::desktop_files::local_path(src_raw)?;
+    let src = path.as_path();
     if !src.is_file() {
-        return Err(anyhow!("文件不存在：{clean_src}"));
+        return Err(anyhow!("文件不存在：{}", src.display()));
     }
     let ext = src
         .extension()
@@ -487,38 +487,8 @@ pub fn export_artifact_to_dir(src_raw: &str, title_raw: Option<&str>, dest_dir: 
         })
         .filter(|s| !s.is_empty())
         .unwrap_or("Sip-Output");
-    let safe_base: String = stripped_title
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
-            _ if c.is_control() => ' ',
-            _ => c,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    let base = if safe_base.is_empty() {
-        "Sip-Output".to_string()
-    } else {
-        safe_base
-    };
-    std::fs::create_dir_all(dest_dir).context("创建下载目录失败")?;
-    let mut dest = dest_dir.join(format!("{base}.{ext}"));
-    if dest.exists() {
-        for n in 2..1000 {
-            let cand = dest_dir.join(format!("{base} ({n}).{ext}"));
-            if !cand.exists() {
-                dest = cand;
-                break;
-            }
-        }
-    }
-    std::fs::copy(src, &dest).context("保存文件到下载文件夹失败")?;
-    Ok(dest)
+    let base = crate::desktop_files::safe_stem(stripped_title, "Sip-Output", 64);
+    crate::desktop_files::copy_named(src, dest_dir, &base, &ext).context("保存文件到下载文件夹失败")
 }
 
 pub fn export_artifact_to_downloads(payload: &Value) -> Result<Value> {
@@ -560,13 +530,7 @@ pub fn open_outputs_dir(state: &SipState, kind: Option<&str>) -> Result<Value> {
             }
         }
     };
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .arg(&target)
-            .spawn()
-            .context("无法在 Finder 中打开产出目录")?;
-    }
+    crate::desktop_files::reveal(&target)?;
     Ok(json!({ "ok": true, "path": target.to_string_lossy() }))
 }
 
@@ -607,25 +571,6 @@ fn is_supported_image(path: &Path) -> bool {
     )
 }
 
-fn path_to_file_url(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    let mut encoded = String::with_capacity(s.len() + 16);
-    for ch in s.chars() {
-        match ch {
-            '%' => encoded.push_str("%25"),
-            ' ' => encoded.push_str("%20"),
-            '#' => encoded.push_str("%23"),
-            '?' => encoded.push_str("%3F"),
-            _ => encoded.push(ch),
-        }
-    }
-    if encoded.starts_with('/') {
-        format!("file://{encoded}")
-    } else {
-        format!("file:///{encoded}")
-    }
-}
-
 fn enrich_disk_metadata(rec: &mut ActivityHistoryRecord) {
     let Some(raw) = rec.artifact_path.clone() else {
         return;
@@ -634,8 +579,11 @@ fn enrich_disk_metadata(rec: &mut ActivityHistoryRecord) {
     if trimmed.is_empty() {
         return;
     }
-    let clean = trimmed.strip_prefix("file://").unwrap_or(trimmed);
-    let p = Path::new(clean);
+    let Ok(path) = crate::desktop_files::local_path(trimmed) else {
+        rec.file_exists = Some(false);
+        return;
+    };
+    let p = path.as_path();
     let exists = p.is_file();
     rec.file_exists = Some(exists);
     if exists {

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
+ * [INPUT]: desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
  * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
@@ -31,26 +31,6 @@ pub fn import_book_base64(state: &SipState, payload: &Value) -> Result<Value> {
         .map_err(|e| anyhow!("文件数据解码失败：{e}"))?;
     let book = import_downloaded_book(state, &bytes, file_name, "", "", "local", None)?;
     Ok(json!({ "book": book }))
-}
-
-fn percent_decode_path(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let h1 = (bytes[i + 1] as char).to_digit(16);
-            let h2 = (bytes[i + 2] as char).to_digit(16);
-            if let (Some(a), Some(b)) = (h1, h2) {
-                out.push(((a << 4) | b) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(target_os = "macos")]
@@ -101,28 +81,7 @@ fn resolve_dropped_book_path(raw: &str) -> Result<PathBuf> {
         ));
     }
 
-    // Strip file://localhost/ or file:// and decode percent-encoding
-    let without_scheme = if let Some(rest) = trimmed.strip_prefix("file://localhost") {
-        rest
-    } else if let Some(rest) = trimmed.strip_prefix("file://") {
-        rest
-    } else {
-        trimmed
-    };
-    let without_query = without_scheme
-        .split('?')
-        .next()
-        .unwrap_or(without_scheme)
-        .split('#')
-        .next()
-        .unwrap_or(without_scheme);
-
-    let direct = PathBuf::from(without_query);
-    if direct.is_file() {
-        return Ok(direct);
-    }
-    let decoded = percent_decode_path(without_query);
-    Ok(PathBuf::from(decoded))
+    crate::desktop_files::local_path(trimmed)
 }
 
 fn detect_book_format_from_bytes(bytes: &[u8]) -> Option<&'static str> {

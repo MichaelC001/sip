@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on http_client::client, knowledge::lookup_local_dict, state::SipState, parking_lot::RwLock, serde_json
+ * [INPUT]: desktop_files 转换本机路径与 file URL。depends on http_client::client, knowledge::lookup_local_dict, state::SipState, parking_lot::RwLock, serde_json
  * [OUTPUT]: exports lookup_word(), lookup_batch(), fetch_audio(), and fetch_sfx() backed by https://words.qiaomu.ai with persistent local disk cache
  * [POS]: Rich-media vocabulary enrichment layer (illustrations, thumbnails, UK/US/example audio, UI sfx, collocations, usage tips) for WordCard, VocabView, VocabDetailDialog, and VocabSpellingStage
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -272,7 +272,7 @@ async fn ensure_image(state: &SipState, id: &str) -> Option<String> {
     let path = cache_root(state).join("img").join(format!("{id}.webp"));
     let url = format!("{ATLAS_BASE_URL}/atlas/img/{id}.webp");
     let cached = ensure_cached_file(&path, &url, None).await.ok()?;
-    Some(format!("file://{}", cached.to_string_lossy()))
+    Some(crate::desktop_files::file_url(&cached))
 }
 
 pub async fn lookup_word(state: &SipState, raw_word: &str) -> Result<Value> {

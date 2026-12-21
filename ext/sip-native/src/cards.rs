@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on card_ai, card_art, tiny_skia, image, reqwest, regex, base64, dirs, book_server::allowed_proxy_referer, social::{build_article_ai_material, SocialPostMeta}, bundled CJK fonts (LXGW WenKai, Noto Serif SC, Noto Sans CJK SC, Smiley Sans), subcast_core::{ai, db, ops, shared}, state::SipState
+ * [INPUT]: desktop_files 统一系统文件操作。depends on card_ai, card_art, tiny_skia, image, reqwest, regex, base64, dirs, book_server::allowed_proxy_referer, social::{build_article_ai_material, SocialPostMeta}, bundled CJK fonts (LXGW WenKai, Noto Serif SC, Noto Sans CJK SC, Smiley Sans), subcast_core::{ai, db, ops, shared}, state::SipState
  * [OUTPUT]: exports blazing-fast Joka-grade 3:4 Xiaohongshu unlimited multi-slide deck generator for Episodes, RSS Articles, Social Posts, Books, and Preview Clips (with card_ai scenario routing, anti-cache-poisoning, social metadata, embedded photos, and anti-hotlink Referer fetching), cached-stage 1080×1440 renderer, parallel batch exporter, and Finder opener
  * [POS]: Native visual card deck engine inside ext/sip-native powering MediaCompanionPanel, ArticleReader, and BookReaderInspector "卡片" tabs + full-screen Lightbox
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -1963,13 +1963,7 @@ pub fn open_system_path(path: &str) -> Result<Value> {
     if p.is_empty() {
         return Err(anyhow!("路径为空"));
     }
-    let expanded = if p.starts_with("~/") {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(p.trim_start_matches("~/"))
-    } else {
-        PathBuf::from(p)
-    };
+    let expanded = crate::desktop_files::local_path(p)?;
     let reveal_file = expanded.is_file();
     let target = if reveal_file || expanded.is_dir() {
         expanded
@@ -1979,25 +1973,7 @@ pub fn open_system_path(path: &str) -> Result<Value> {
         let _ = std::fs::create_dir_all(&expanded);
         expanded
     };
-    #[cfg(target_os = "macos")]
-    {
-        if reveal_file {
-            // Reveal and highlight the exact exported file in Finder (macOS HIG).
-            std::process::Command::new("open").arg("-R").arg(&target).spawn()?;
-        } else {
-            std::process::Command::new("open").arg(&target).spawn()?;
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if reveal_file {
-            std::process::Command::new("explorer")
-                .arg(format!("/select,{}", target.display()))
-                .spawn()?;
-        } else {
-            std::process::Command::new("explorer").arg(&target).spawn()?;
-        }
-    }
+    crate::desktop_files::reveal(&target)?;
     Ok(json!({ "ok": true }))
 }
 

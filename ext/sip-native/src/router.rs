@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
+ * [INPUT]: desktop_files 校验并回收本地文章。回收失败时保留列表记录。换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
  * [OUTPUT]: /media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -112,40 +112,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("缺少路径 path"))?;
-            let path = std::path::Path::new(raw);
-            #[cfg(target_os = "macos")]
-            {
-                let mut cmd = std::process::Command::new("open");
-                if path.is_file() {
-                    cmd.arg("-R").arg(path);
-                } else if path.is_dir() {
-                    cmd.arg(path);
-                } else if let Some(parent) = path.parent() {
-                    cmd.arg(parent);
-                }
-                let _ = cmd.spawn();
-            }
-            #[cfg(target_os = "windows")]
-            {
-                if path.is_file() {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(format!("/select,{}", raw))
-                        .spawn();
-                } else {
-                    let _ = std::process::Command::new("explorer").arg(raw).spawn();
-                }
-            }
-            #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-            {
-                let target = if path.is_dir() {
-                    raw.to_string()
-                } else {
-                    path.parent()
-                        .map(|p| p.to_string_lossy().to_string())
-                        .unwrap_or_else(|| raw.to_string())
-                };
-                let _ = std::process::Command::new("xdg-open").arg(target).spawn();
-            }
+            crate::desktop_files::reveal(&crate::desktop_files::local_path(raw)?)?;
             json!({ "ok": true, "path": raw })
         }
         "/pdf/layout-model/status" => crate::pdf_layout_model::model_status()?,
@@ -477,24 +444,11 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 )
             };
 
-            let mut trashed_file = false;
-            if trash_file && origin == "obsidian" {
-                if let Some(raw_path) = local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    let p = std::path::Path::new(raw_path);
-                    let ext_ok = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"))
-                        .unwrap_or(false);
-                    if ext_ok && p.is_file() {
-                        if let Ok(canon) = std::fs::canonicalize(p) {
-                            let inside_root = allowed_roots.iter().any(|root| canon.starts_with(root));
-                            if inside_root {
-                                trashed_file = crate::wk_cookies::trash_file_at_path(&canon);
-                            }
-                        }
-                    }
-                }
+            let trashed_file = trash_file && origin == "obsidian";
+            if trashed_file {
+                let path = local_path.as_deref().filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| anyhow!("缺少本地文章路径，未移除列表记录"))?;
+                crate::desktop_files::trash_article(std::path::Path::new(path), &allowed_roots)?;
             }
 
             let record_tombstone = !trashed_file;

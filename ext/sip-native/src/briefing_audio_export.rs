@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on anyhow, chrono, dirs, serde_json, std::process::Command, tempfile::TempDir, subcast_core::videoclip::find_ffmpeg, and SipState
+ * [INPUT]: desktop_files 转换本机路径与 file URL。depends on anyhow, chrono, dirs, serde_json, std::process::Command, tempfile::TempDir, subcast_core::videoclip::find_ffmpeg, and SipState
  * [OUTPUT]: exports export_briefing_audio(state, payload) — stitches multi-segment Daily Briefing TTS audio with natural section-aware silence padding, 2-pass EBU R128 (-16 LUFS / -1.5 dBTP) loudness normalization, embedded ID3v2.3 metadata & per-article chapter markers (MP3 with M4A fallback), zero-FFmpeg macOS CoreAudio afconvert fallback, and atomic save to ~/Downloads
  * [POS]: Native broadcast-grade audio mastering & export pipeline for Daily Briefing voice playback
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -35,25 +35,7 @@ struct LoudnormStats {
 }
 
 pub fn sanitize_audio_title(raw: &str, fallback: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
-            _ if c.is_control() => ' ',
-            _ => c,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned
-    }
+    crate::desktop_files::safe_stem(raw, fallback, 64)
 }
 
 pub fn unique_export_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
@@ -563,10 +545,9 @@ pub async fn export_briefing_audio(state: &SipState, payload: &Value) -> Result<
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow!("第 {} 个音频分段缺少路径", idx + 1))?;
-        let clean = raw_path.strip_prefix("file://").unwrap_or(raw_path);
-        let p = PathBuf::from(clean);
+        let p = crate::desktop_files::local_path(raw_path)?;
         if !p.is_file() {
-            return Err(anyhow!("音频分段文件不存在：{clean}"));
+            return Err(anyhow!("音频分段文件不存在：{}", p.display()));
         }
         let label = item
             .get("label")

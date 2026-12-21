@@ -1,5 +1,5 @@
 /**
- * [INPUT]: dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [INPUT]: desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
  * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -27,49 +27,7 @@ unsafe extern "C" {
 }
 
 fn sanitize_pdf_filename(raw: &str) -> String {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\n' | '\r' | '\t' => ' ',
-            _ if c.is_control() => ' ',
-            _ => c,
-        })
-        .collect();
-    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clipped: String = collapsed.chars().take(80).collect();
-    let base = clipped.trim_matches(|c: char| c == '.' || c == ' ');
-    #[cfg(target_os = "windows")]
-    if windows_device_name(base) {
-        return format!("_{base}");
-    }
-    if base.is_empty() {
-        "Sip-Export".to_string()
-    } else {
-        base.to_string()
-    }
-}
-
-#[cfg(any(target_os = "windows", test))]
-fn windows_device_name(base: &str) -> bool {
-    let stem = base
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    matches!(
-        stem.as_str(),
-        "AUX" | "CON" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || stem
-        .strip_prefix("COM")
-        .or_else(|| stem.strip_prefix("LPT"))
-        .is_some_and(|n| {
-            matches!(
-                n,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+    crate::desktop_files::safe_stem(raw, "Sip-Export", 80)
 }
 
 fn unique_download_path(dir: &Path, title: &str) -> PathBuf {
@@ -223,16 +181,6 @@ mod tests {
         assert_eq!(sanitize_pdf_filename("  AI / 播客: 精读? "), "AI 播客 精读");
         assert_eq!(sanitize_pdf_filename("..."), "Sip-Export");
         assert_eq!(sanitize_pdf_filename(""), "Sip-Export");
-    }
-
-    #[test]
-    fn recognizes_windows_reserved_stems_even_with_extensions() {
-        for name in ["cOn", "LPT1.txt", "com²", "NUL .txt", "AUX"] {
-            assert!(windows_device_name(name));
-        }
-        for name in ["Content", "COM10", "LPT", "Computer", "AUX 文件"] {
-            assert!(!windows_device_name(name));
-        }
     }
 
     #[cfg(target_os = "windows")]

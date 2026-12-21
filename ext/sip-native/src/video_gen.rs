@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SipState 提供任务环境。StageBrief 约定画面。video_pipeline 调用配音对齐、舞台预检与渲染。
+ * [INPUT]: desktop_files 转换本机路径与 file URL。SipState 提供任务环境。StageBrief 约定画面。video_pipeline 调用配音对齐、舞台预检与渲染。
  * [OUTPUT]: 向 router 提供启动、查询、取消、导出和定位接口。
  * [POS]: 按任务编号记录进度、预览路径、成片和阶段耗时。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -360,49 +360,21 @@ pub fn export_video_to_downloads(payload: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("缺少视频文件路径"))?;
-    let clean_src = raw_path.strip_prefix("file://").unwrap_or(raw_path);
-    let src = Path::new(clean_src);
+    let path = crate::desktop_files::local_path(raw_path)?;
+    let src = path.as_path();
     if !src.is_file() {
-        return Err(anyhow!("视频文件不存在：{clean_src}"));
+        return Err(anyhow!("视频文件不存在：{}", src.display()));
     }
     let title = payload["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Sip-AI-Video");
-    let safe_base: String = title
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
-            _ if c.is_control() => ' ',
-            _ => c,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    let base = if safe_base.is_empty() {
-        "Sip-AI-Video".to_string()
-    } else {
-        safe_base
-    };
+    let base = crate::desktop_files::safe_stem(title, "Sip-AI-Video", 64);
     let downloads = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
-    let mut dest = downloads.join(format!("{base}.mp4"));
-    if dest.exists() {
-        for n in 2..1000 {
-            let cand = downloads.join(format!("{base} ({n}).mp4"));
-            if !cand.exists() {
-                dest = cand;
-                break;
-            }
-        }
-    }
-    std::fs::copy(src, &dest).context("导出 MP4 到下载文件夹失败")?;
+    let dest = crate::desktop_files::copy_named(src, &downloads, &base, "mp4")?;
     Ok(json!({ "path": dest.to_string_lossy() }))
 }
 
@@ -412,30 +384,15 @@ pub fn reveal_video_in_finder(payload: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("缺少视频文件路径"))?;
-    let clean_src = raw_path.strip_prefix("file://").unwrap_or(raw_path);
-    let kit = Path::new(clean_src)
-        .parent()
-        .unwrap_or(Path::new(""))
-        .join("kit");
-    let clean_src = if payload["showKit"] == true {
-        kit.to_str().context("配套资料路径无效")?
-    } else {
-        clean_src
-    };
-    if !Path::new(clean_src).exists() {
-        return Err(anyhow!("文件不存在：{clean_src}"));
+    let mut target = crate::desktop_files::local_path(raw_path)?;
+    if payload["showKit"] == true {
+        target = target.parent().context("找不到配套资料目录")?.join("kit");
     }
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = Command::new("open");
-        if payload["showKit"] != true {
-            cmd.arg("-R");
-        }
-        cmd.arg(clean_src)
-            .spawn()
-            .context("无法在 Finder 中打开文件")?;
+    if !target.exists() {
+        return Err(anyhow!("文件不存在：{}", target.display()));
     }
-    Ok(json!({ "ok": true, "path": clean_src }))
+    crate::desktop_files::reveal(&target)?;
+    Ok(json!({ "ok": true, "path": target }))
 }
 
 #[cfg(test)]

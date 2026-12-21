@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 由 transfer 保存文件，export 选择片源，progress 写入进度。depends on state::SipState, book_server::allowed_proxy_referer, http_client::{client, stream_client}, social::resolve_jike_video_for_post, bilibili/ted/generic_media/media helpers, subcast_core::{db, offline, videoclip::find_ffmpeg}, dirs::download_dir, base64, reqwest, tokio
+ * [INPUT]: desktop_files 转换本机路径与 file URL。由 transfer 保存文件，export 选择片源，progress 写入进度。depends on state::SipState, book_server::allowed_proxy_referer, http_client::{client, stream_client}, social::resolve_jike_video_for_post, bilibili/ted/generic_media/media helpers, subcast_core::{db, offline, videoclip::find_ffmpeg}, dirs::download_dir, base64, reqwest, tokio
  * [OUTPUT]: caption_preview 提供烧录字体预览。exports copy_image (fetches/decodes anti-hotlink or local images to base64 data URLs <= 32 MiB), download_asset (sync image save to ~/Downloads), start_asset_download (tracked async video/audio/HLS download with cancel & byte progress), video_download_options, start_episode_download (原文件与带字幕的后台导出), cancel_download, and format_bytes
  * [POS]: Unified media copy & download backend behind /media/asset/copy-image, /media/asset/download, /media/episode/export-file, and /media/download/cancel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -310,38 +310,7 @@ pub fn detect_media_mime_and_ext(
 
 /// Cleans an optional human title into a safe cross-platform filename stem (max 60 Unicode chars).
 pub fn sanitize_download_stem(title: Option<&str>, fallback: &str) -> String {
-    let raw = title.unwrap_or("").trim();
-    let clean = |input: &str| -> String {
-        let replaced: String = input
-            .chars()
-            .map(|c| {
-                if c.is_control()
-                    || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
-                {
-                    ' '
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let collapsed = replaced
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let trimmed = collapsed.trim_matches(['.', ' ']);
-        let truncated: String = trimmed.chars().take(MAX_DOWNLOAD_STEM_CHARS).collect();
-        truncated.trim_matches(['.', ' ']).to_string()
-    };
-    let stem = clean(raw);
-    if !stem.is_empty() {
-        return stem;
-    }
-    let fb = clean(fallback);
-    if !fb.is_empty() {
-        fb
-    } else {
-        "sip-media".to_string()
-    }
+    crate::desktop_files::safe_stem(title.unwrap_or(""), fallback, MAX_DOWNLOAD_STEM_CHARS)
 }
 
 /// Returns a non-colliding file path (`stem.ext` -> `stem (2).ext` -> ...).
@@ -391,8 +360,7 @@ fn parse_data_url(data_url: &str) -> Result<(String, Vec<u8>)> {
 fn file_url_to_path(raw: &str) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.starts_with("file://") {
-        let parsed = reqwest::Url::parse(trimmed).ok()?;
-        parsed.to_file_path().ok()
+        crate::desktop_files::local_path(trimmed).ok()
     } else {
         let p = Path::new(trimmed);
         if p.is_absolute() && p.is_file() {

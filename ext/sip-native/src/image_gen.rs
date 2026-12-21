@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
+ * [INPUT]: desktop_files 转换本机路径与 file URL。depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
  * [OUTPUT]: exports generate_chat_image, cancel_image_job, fetch_image_models, map_aspect_ratio_to_size
  * [POS]: Multi-engine conversational image generation module inside ext/sip-native supporting OpenAI-compatible /images/generations (Volcengine Ark Seedream, self-hosted Jimeng API, OpenAI, SiliconFlow), Codex app-server built-in imageGeneration, Google Gemini native image output, and cooperative cancellation
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -727,10 +727,10 @@ async fn generate_codex_builtin(
                             .as_str()
                             .or_else(|| item["path"].as_str())
                         {
-                            let clean_p = p.strip_prefix("file://").unwrap_or(p);
-                            let pb = PathBuf::from(clean_p);
-                            if pb.is_file() {
-                                saved_path = Some(pb);
+                            if let Ok(pb) = crate::desktop_files::local_path(p) {
+                                if pb.is_file() {
+                                    saved_path = Some(pb);
+                                }
                             }
                         }
                     }
@@ -1004,11 +1004,8 @@ pub async fn generate_chat_image(state: &SipState, payload: &Value) -> Result<Va
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let path_str = path.to_string_lossy().to_string();
-    let encoded_path = path_str
-        .replace(' ', "%20")
-        .replace('(', "%28")
-        .replace(')', "%29");
-    let file_url = format!("file://{encoded_path}");
+    let file_url = crate::desktop_files::file_url(&path)
+        .replace('(', "%28").replace(')', "%29");
     let alt = raw_prompt
         .chars()
         .take(36)

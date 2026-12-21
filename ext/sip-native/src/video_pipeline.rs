@@ -1,5 +1,5 @@
 /**
- * [INPUT]: video_gen 提供任务与创意偏好。video_alignment 在配音完成后提供起音时间。
+ * [INPUT]: desktop_files 转换本机路径与 file URL。video_gen 提供任务与创意偏好。video_alignment 在配音完成后提供起音时间。
  * [OUTPUT]: 将制片动作传给 video_output，约束整片替换。复检后返回成片、配套文件及分阶段耗时。
  * [POS]: 新建默认走自由舞台。分镜和舞台共用创意偏好。日报按实际渲染模式选择导演指引。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -753,9 +753,9 @@ pub(super) async fn run_video_pipeline(
         color_mood: plan.color_mood.clone(),
         layout_metaphor: plan.layout_metaphor.clone(),
         mp4_path: mp4_str.clone(),
-        mp4_url: format!("file://{mp4_str}"),
+        mp4_url: crate::desktop_files::file_url(Path::new(&mp4_str)),
         poster_path: poster_str.clone(),
-        poster_url: format!("file://{poster_str}"),
+        poster_url: crate::desktop_files::file_url(Path::new(&poster_str)),
         stage_html_path: if studio {
             String::new()
         } else {

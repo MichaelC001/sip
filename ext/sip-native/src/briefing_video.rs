@@ -1,5 +1,5 @@
 /**
- * [INPUT]: daily_briefing 提供当期原文。briefing_video_reuse 解析新建风格与放映室请求。
+ * [INPUT]: desktop_files 转换本机路径与 file URL。daily_briefing 提供当期原文。briefing_video_reuse 解析新建风格与放映室请求。
  * [OUTPUT]: 预热原图、查询当期作品、启动或重用视频、导出封面、记录完成与取消。
  * [POS]: 按日期存储任务与版本。日报预设沿用快制。单次扩展画风走自由舞台。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -378,7 +378,7 @@ pub async fn prewarm_briefing_assets(
                                         order_idx,
                                         PrewarmedAsset {
                                             url,
-                                            local_url: format!("file://{local_path}"),
+                                            local_url: crate::desktop_files::file_url(&cand),
                                             local_path,
                                             width: w,
                                             height: h,
@@ -447,7 +447,7 @@ pub async fn prewarm_briefing_assets(
                     order_idx,
                     PrewarmedAsset {
                         url,
-                        local_url: format!("file://{local_path}"),
+                        local_url: crate::desktop_files::file_url(&dest),
                         local_path,
                         width: w,
                         height: h,
@@ -529,7 +529,7 @@ fn enrich_variant(v: &PersistedVariant) -> Value {
         let rel = a.rel_path.trim_start_matches("./");
         let full = work_dir.join(rel);
         if full.is_file() {
-            asset_url_map.insert(a.id.clone(), format!("file://{}", full.to_string_lossy()));
+            asset_url_map.insert(a.id.clone(), crate::desktop_files::file_url(&full));
         }
     }
 
@@ -1149,49 +1149,21 @@ pub fn export_briefing_cover(payload: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow!("缺少封面文件路径"))?;
-    let clean_src = raw_path.strip_prefix("file://").unwrap_or(raw_path);
-    let src = Path::new(clean_src);
+    let path = crate::desktop_files::local_path(raw_path)?;
+    let src = path.as_path();
     if !src.is_file() {
-        return Err(anyhow!("封面文件不存在：{clean_src}"));
+        return Err(anyhow!("封面文件不存在：{}", src.display()));
     }
     let title = payload["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("今日细品-封面");
-    let safe_base: String = title
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
-            _ if c.is_control() => ' ',
-            _ => c,
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    let base = if safe_base.is_empty() {
-        "今日细品-封面".to_string()
-    } else {
-        format!("{safe_base}-封面")
-    };
+    let base = format!("{}-封面", crate::desktop_files::safe_stem(title, "今日细品", 64));
     let downloads = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
-    let mut dest = downloads.join(format!("{base}.jpg"));
-    if dest.exists() {
-        for n in 2..1000 {
-            let cand = downloads.join(format!("{base} ({n}).jpg"));
-            if !cand.exists() {
-                dest = cand;
-                break;
-            }
-        }
-    }
-    std::fs::copy(src, &dest).context("保存封面图到下载文件夹失败")?;
+    let dest = crate::desktop_files::copy_named(src, &downloads, &base, "jpg")?;
     Ok(json!({ "path": dest.to_string_lossy() }))
 }
 

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on crate::state::SipState, subcast_core::{db, hlsproxy, model, videoclip}, sha2, serde_json, std::fs
+ * [INPUT]: desktop_files 统一系统文件操作。depends on crate::state::SipState, subcast_core::{db, hlsproxy, model, videoclip}, sha2, serde_json, std::fs
  * [OUTPUT]: exports managed local audio/video import (APFS clone-or-copy staging, fast SHA-256 content-hash deduplication, async ffmpeg duration/thumbnail probing, hlsproxy Range playback resolution, file relocation, Finder reveal, and managed disk stats)
  * [POS]: Managed local media asset engine in ext/sip-native, decoupling local file import from ASR transcription and eliminating fragile raw file:// references
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -473,16 +473,7 @@ pub fn reveal_local_file(state: &SipState, id: &str) -> Result<Value> {
         resolve_local_file_path(&conn, &state.subcast.data, &ep)
             .ok_or_else(|| anyhow!("本地文件不存在，请先重新定位"))?
     };
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open").arg("-R").arg(&path).spawn()?;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
-            .spawn()?;
-    }
+    crate::desktop_files::reveal(&path)?;
     Ok(json!({ "ok": true, "path": path.display().to_string() }))
 }
 

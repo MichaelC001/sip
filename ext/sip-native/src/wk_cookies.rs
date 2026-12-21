@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on src/macos_cookies.m C ABI on macOS, src/windows_cookies.rs (WebView2) on Windows, and serde/serde_json
- * [OUTPUT]: exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
+ * [OUTPUT]: 回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
  * [POS]: Native cross-platform WebView cookie bridge in ext/sip-native (WKWebView on macOS, WebView2 on Windows) powering one-click in-app X/Weibo/Jike/Zhihu/Xiaohongshu/Wechat/Reddit/YouTube/Bilibili/TED login without DevTools or Keychain prompts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -245,15 +245,9 @@ pub fn native_login_current_url() -> Option<String> {
     ffi::native_login_current_url()
 }
 
+#[cfg(target_os = "macos")]
 pub fn trash_file_at_path(path: &std::path::Path) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        return ffi::trash_file_at_path(path);
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        std::fs::remove_file(path).is_ok()
-    }
+    ffi::trash_file_at_path(path)
 }
 
 /// Formats an active proxy URL into a safe Chromium `--proxy-server="..."` argument for WebView2.
