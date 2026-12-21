@@ -1,10 +1,10 @@
 /**
- * [INPUT]: 模拟手动检查或正在升级时的阅读视图。ReaderScale 和 Player 提供侧栏、阅读器与播放器。
- * [OUTPUT]: 核对换栏后的页脚数字与切文归零。通过文章菜单核对中英文字体。区分更新建议与进行中的任务。验证长文换栏、专注模式、伴读和字幕命令、分组检索、跨设备标记已读后连续翻页、输入焦点、订阅行复用与窄窗列宽。
+ * [INPUT]: ReaderScale 和 Player 提供侧栏、阅读器与播放器。测试存储区分文章侧栏缺省和空数组。模拟手动检查或正在升级时的阅读视图。
+ * [OUTPUT]: 验证文章侧栏的独立开关、对话回退与临时笔记。核对换栏后的页脚数字与切文归零。通过文章菜单核对中英文字体。区分更新建议与进行中的任务。验证长文换栏、专注模式、伴读和字幕命令、分组检索、跨设备标记已读后连续翻页、输入焦点、订阅行复用与窄窗列宽。
  * [POS]: 用可重复的渲染工作量检查退化。耗时留给单独的性能对照。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
 
 function openReader(storage: Record<string, string> = {}) {
   return open("./ReaderScale.tsx", {
@@ -132,6 +132,103 @@ test("极宽偏好下打开笔记，收起导航与伴读均可还原宽窗布�
   expect(width("sidebar-expanded")).toBe(320);
   expect(width("stream-column")).toBe(460);
   expect(width("article-inspector")).toBe(480);
+});
+
+const articleOptions = ["cards", "notes"] as const;
+type ArticleOption = typeof articleOptions[number];
+const articleTab = (id: ArticleOption | "chat") => "id:article-tab-" + id;
+const articleOption = (id: ArticleOption) => "id:article-option-" + id;
+const articleTabsKey = "audit.articleTabs";
+
+async function checkArticleTabs(app: App, enabled: ArticleOption[]) {
+  await app.waitFor(articleTab("chat"));
+  expect(app.accessibility(articleTab("chat"))?.selected).toBe(true);
+  await app.waitFor("id:ai-composer-send");
+  for (const id of articleOptions) expect(app.shows(articleTab(id))).toBe(enabled.includes(id));
+}
+
+function checkArticleOptions(app: App, enabled: ArticleOption[]) {
+  for (const id of articleOptions) {
+    expect(app.accessibility(articleOption(id))?.checked).toBe(String(enabled.includes(id)));
+  }
+}
+
+async function findArticleOptions(app: App, enabled: ArticleOption[]) {
+  const input = "id:settings-search-input";
+  const title = "文章侧栏标签";
+  await app.keyboard.press("mod+,");
+  await app.waitFor(input);
+  await app.type(input, title);
+  await app.waitFor("id:settings-search-hit-0");
+  expect(app.accessibility("id:settings-search-hit-0")?.label).toBe(title);
+  await app.submit(input);
+  await app.waitFor("id:settings-target-article-tabs");
+  await app.wait(150);
+  checkArticleOptions(app, enabled);
+}
+
+async function toggleArticleOption(app: App, id: ArticleOption, enabled: ArticleOption[]) {
+  await app.press(articleOption(id));
+  await app.waitUntil(() => app.storage()[articleTabsKey] === JSON.stringify(enabled));
+  checkArticleOptions(app, enabled);
+}
+
+test("文章侧栏默认显示卡片和笔记，同时关闭仍可提问，音视频保留自己的卡片和导读", async () => {
+  using app = await openReader({
+    "audit.size": "12", "audit.group": "audio", "audit.mediaTabs": JSON.stringify(["cards", "guide"]),
+  });
+  await app.waitFor("id:article-document");
+  await app.press("id:article-inspector-open");
+  await checkArticleTabs(app, ["cards", "notes"]);
+  await app.press(articleTab("cards"));
+  expect(app.accessibility(articleTab("cards"))?.selected).toBe(true);
+  await findArticleOptions(app, ["cards", "notes"]);
+  await toggleArticleOption(app, "cards", ["notes"]);
+  await toggleArticleOption(app, "notes", []);
+  await app.press("id:settings-back-btn");
+  await checkArticleTabs(app, []);
+  await app.type("text:就这篇文章提问，或让 AI 画图解…", "文章提到了哪些鸟？");
+  expect(app.shows("text:文章提到了哪些鸟？")).toBe(true);
+  await app.press("id:article-inspector-close");
+  await app.waitFor("text:我的频道");
+  await app.press("text:我的频道");
+  await app.waitFor("id:media-tab-cards");
+  expect(app.shows("id:media-tab-guide")).toBe(true);
+  expect(app.shows("id:media-tab-deep")).toBe(false);
+});
+
+for (const current of articleOptions) {
+  test("恢复单项文章侧栏，关闭当前项后切回对话，另一项可独立开启 · " + current, async () => {
+    const other = current === "cards" ? "notes" : "cards";
+    using app = await openReader({ "audit.size": "12", [articleTabsKey]: JSON.stringify([current]) });
+    await app.waitFor("id:article-document");
+    await app.press("id:article-inspector-open");
+    await checkArticleTabs(app, [current]);
+    await app.press(articleTab(current));
+    expect(app.accessibility(articleTab(current))?.selected).toBe(true);
+    await findArticleOptions(app, [current]);
+    await toggleArticleOption(app, current, []);
+    await toggleArticleOption(app, other, [other]);
+    await app.press("id:settings-back-btn");
+    await checkArticleTabs(app, [other]);
+    await app.press(articleTab(other));
+    expect(app.accessibility(articleTab(other))?.selected).toBe(true);
+  });
+}
+
+test("恢复全关的文章侧栏后，H 可临时打开笔记，切回对话不改变偏好", async () => {
+  using app = await openReader({ "audit.size": "12", [articleTabsKey]: "[]" });
+  await app.waitFor("id:article-document");
+  await app.press("id:article-inspector-open");
+  await checkArticleTabs(app, []);
+  await app.keyboard.press("h");
+  await app.waitFor("id:doc-note-empty-trigger");
+  expect(app.accessibility(articleTab("notes"))?.selected).toBe(true);
+  expect(app.shows(articleTab("cards"))).toBe(false);
+  await app.press(articleTab("chat"));
+  await checkArticleTabs(app, []);
+  await findArticleOptions(app, []);
+  expect(app.storage()[articleTabsKey]).toBe("[]");
 });
 
 test("窄窗保留播放与字幕操作，右方括号切换字幕栏", async () => {

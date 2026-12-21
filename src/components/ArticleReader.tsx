@@ -1,6 +1,6 @@
 /**
- * [INPUT]: ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -312,6 +312,19 @@ export function ArticleReader(props: {
   const moreOpen = signal(false);
   const inspectorAaOpenAnchor = popupAnchor();
   const inspectorAaOpen = signal(false);
+  const cardsEnabled = () => companionPrefs().articleTabs.includes("cards");
+  const notesEnabled = () => companionPrefs().articleTabs.includes("notes");
+  const inspectorPage = computed(() => {
+    const tab = inspectorTab();
+    return tab === "cards" && !cardsEnabled() ? "ai" : tab;
+  });
+  // H、知识本和“打开原笔记”只临时打开本篇笔记。换篇、收栏或离开阅读器时结束。
+  function leaveTemporaryNotes() {
+    if (inspectorTab() === "notes" && !notesEnabled()) inspectorTab.set("ai");
+  }
+  effect(() => {
+    if (inspectorVisible()) cleanup(() => untracked(leaveTemporaryNotes));
+  });
   const noteComposerOpen = signal(false);
   const exportingPdf = computed(() => isExportingPdf(`article:${activeArticle()?.id}`));
   const exportingEpub = signal(false);
@@ -629,6 +642,7 @@ export function ArticleReader(props: {
     const art = activeArticle();
     const nextId = art?.id ?? null;
     if (nextId === lastResetArticleId) return;
+    if (lastResetArticleId) untracked(leaveTemporaryNotes);
     clearDocNoteTimer();
     if (docNoteDirtyArticleId && docNoteDirtyArticleId !== nextId) {
       const flushId = docNoteDirtyArticleId;
@@ -1289,7 +1303,7 @@ export function ArticleReader(props: {
   });
 
   effect(() => {
-    const visible = inspectorVisible() && inspectorTab() === "ai";
+    const visible = inspectorVisible() && inspectorPage() === "ai";
     const aid = activeArticle()?.id ?? "";
     if (!visible || !aid) return;
     articleChatScroll.scrollToBottom(false, true);
@@ -1297,7 +1311,7 @@ export function ArticleReader(props: {
 
   let prevArticleTurnCount = 0;
   effect(() => {
-    const visible = inspectorVisible() && inspectorTab() === "ai";
+    const visible = inspectorVisible() && inspectorPage() === "ai";
     const count = articleChat().length;
     const busy = isThisArticleChatBusy();
     if (!visible) {
@@ -1314,7 +1328,7 @@ export function ArticleReader(props: {
     const stream = articleChatStream();
     if (
       inspectorVisible() &&
-      inspectorTab() === "ai" &&
+      inspectorPage() === "ai" &&
       stream &&
       stream.articleId === activeArticle()?.id &&
       stream.text.length > 0
@@ -1590,11 +1604,14 @@ export function ArticleReader(props: {
     icon: string;
     badge?: () => number;
   }) {
-    const active = () => inspectorTab() === props.id;
+    const active = () => inspectorPage() === props.id;
     return (
       <View
+        testID={props.id === "ai" ? "article-tab-chat" : "article-tab-" + props.id}
         onPress={() => inspectorTab.set(props.id)}
-        role="button"
+        role="tab"
+        accessibilityLabel={props.label}
+        accessibilityState={{ selected: active() }}
         style={{ cursor: "pointer", flexShrink: 0 }}
         class={
           active()
@@ -3795,14 +3812,18 @@ export function ArticleReader(props: {
               <SelectionBar prefix="article" passage={passage} close={dismissSelection} ask={askSelectedText}
                 read={()=>{const t=selectedText();dismissSelection();if(t)startArticleReadAloud({selectionText:t});}}
                 noteOpen={selectionNoteOpen} hold={v=>{savingSelection.set(v);if(!v)selectionNoteOpen.set(false);}}
-                afterNote={()=>{inspectorVisible.set(true);inspectorTab.set("notes");}}
+                afterNote={() => {
+                  if (!notesEnabled()) return;
+                  inspectorVisible.set(true);
+                  inspectorTab.set("notes");
+                }}
                 canLookup={/[a-zA-Z]/.test(selectedText())}/>
             </View>
           </Overlay>
         </If>
       </View>
 
-      {/* RIGHT COLUMN: Full-Height Independent 3-Tab Inspector (AI 对话 | 卡片 | 笔记) with its OWN Aa & Collapse */}
+      {/* 文章伴读栏保留 AI 对话，卡片和笔记各自读取文章偏好。 */}
       <If when={inspectorVisible() && Boolean(activeArticle())}>
         <Splitter
           testID="splitter-inspector"
@@ -3825,9 +3846,13 @@ export function ArticleReader(props: {
             style={{ height: SIP_LAYOUT.TOP_BAR_H }}
           >
             <View class="flex-row items-center gap-1 flex-1 min-w-0 overflow-hidden">
-              <InspectorTabBtn id="ai" label="AI 对话" icon={Feather} />
-              <InspectorTabBtn id="cards" label="卡片" icon={Layers} />
-              <InspectorTabBtn id="notes" label="笔记" icon={Highlighter} badge={articleNoteCount} />
+              <InspectorTabBtn id="ai" label={t("reader.tabAi")} icon={Feather} />
+              <If when={cardsEnabled()}>
+                <InspectorTabBtn id="cards" label={t("reader.tabCards")} icon={Layers} />
+              </If>
+              <If when={notesEnabled() || inspectorPage() === "notes"}>
+                <InspectorTabBtn id="notes" label={t("reader.tabNotes")} icon={Highlighter} badge={articleNoteCount} />
+              </If>
             </View>
             <View class="flex-row items-center gap-0.5" style={{ flexShrink: 0 }}>
               <View ref={inspectorAaOpenAnchor.ref}
@@ -4015,7 +4040,7 @@ export function ArticleReader(props: {
           </If>
 
             {/* Tab 1: AI 对话 (SubCast-style empty intro + real-time streaming replies) */}
-            <If when={inspectorTab() === "ai"}>
+            <If when={inspectorPage() === "ai"}>
               <View class="flex-1 flex-col overflow-hidden">
                 <AiQuestionNavRail
                   items={() =>
@@ -4335,7 +4360,7 @@ export function ArticleReader(props: {
             </If>
 
             {/* Tab 2: 文章金句图文卡片 (inline Joka Xiaohongshu PPT with article photos + Lightbox) */}
-            <If when={inspectorTab() === "cards"}>
+            <If when={inspectorPage() === "cards"}>
               <MediaCardDeckPanel
                 articleId={() => activeArticle()?.id ?? ""}
                 article={() => activeArticle()}
@@ -4344,7 +4369,7 @@ export function ArticleReader(props: {
             </If>
 
             {/* Tab 3: 笔记 (Readwise Reader / Matter-style 3-state Document Note + Lazy Tag Picker + Inline Highlight Marginalia + Ambient Recall) */}
-            <If when={inspectorTab() === "notes"}>
+            <If when={inspectorPage() === "notes"}>
               {(() => {
                 const panelFs = () => companionPrefs().chatFontSize;
                 const panelFont = () => resolveFontFamily(companionPrefs().chatFont);

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SettingsReadingPanel 注册伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
- * [OUTPUT]: 搜索伴读标签直达显示设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [INPUT]: SettingsReadingPanel 注册文章侧栏和音视频伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
+ * [OUTPUT]: 按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
  * [POS]: 设置占据主内容区。搜索阅读进度直达排版下的试读区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -112,9 +112,16 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    target: "article-tabs",
+    get title() { return t("reader.sidebarTabs"); },
+    get desc() { return t("reader.sidebarTabsHint"); },
+    keywords: "article sidebar tabs cards notes 文章侧栏标签 文章右侧栏 文章伴读 卡片 笔记 显示 隐藏 文章側欄 標籤 筆記 ノート カード",
+  },
+  {
+    section: "reading",
     target: "media-tabs",
-    title: "音视频伴读标签",
-    desc: "选择精读、卡片和导读的显示方式",
+    get title() { return t("media.readingTabs"); },
+    get desc() { return t("media.tabsHint"); },
     keywords: "media tabs reading guide cards deep 音视频标签 伴读标签 精读 导读 卡片 问答 显示 隐藏",
   },
   {

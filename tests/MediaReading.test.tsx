@@ -1,10 +1,10 @@
 /**
- * [INPUT]: Player 合成节目、内存偏好与 NSH 窗口几何。
- * [OUTPUT]: 验证标签显隐、跨入口设置、换位拖拽和专注往返。
+ * [INPUT]: Player 合成节目、标签保存请求与 NSH 窗口几何。
+ * [OUTPUT]: 验证三项独立开关、回读与当前页回退。检查五标签窄栏、换位和专注往返。
  * [POS]: 覆盖伴读栏与播放器的协作，不依赖外部视频或 AI。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, open, test } from "nsh/test";
+import { expect, open, test, type App } from "nsh/test";
 import { readMediaTabs, visibleMediaTab } from "../src/store/mediaReading";
 
 function player(storage: Record<string,string> = {}, locale = "zh-CN") {
@@ -14,13 +14,32 @@ const panel = "id:media-companion", stage = "id:media-stage";
 const swap = "id:media-swap", focus = "id:media-focus", menu = "id:media-tab-menu";
 const tab = (name: string) => "id:media-tab-" + name;
 const option = (name: string) => "id:media-option-" + name;
+const optional = ["deep","cards","guide"];
+const allTabs = ["transcript","deep","chat","cards","guide"];
+const preference = "media.tabs";
 
-test("媒体偏好区分缺省与全关，旧值和异常值都不能超过四个标签", () => {
+function expectTabs(app: App, enabled: string[]) {
+  for (const id of ["transcript","chat"]) expect(app.shows(tab(id))).toBe(true);
+  for (const id of optional) expect(app.shows(tab(id))).toBe(enabled.includes(id));
+}
+
+async function toggle(app: App, id: string, expected: string[]) {
+  expect(app.accessibility(option(id))?.disabled).not.toBe(true);
+  await app.press(option(id));
+  await app.waitUntil(() => app.storage()[preference] === JSON.stringify(expected));
+  for (const name of optional) {
+    expect(app.accessibility(option(name))?.checked).toBe(String(expected.includes(name)));
+  }
+}
+
+test("伴读偏好保留缺省和八种开关组合，去重并忽略未知标签", () => {
   expect(readMediaTabs(undefined)).toEqual(["deep","cards"]);
-  expect(readMediaTabs([])).toEqual([]);
-  expect(readMediaTabs(["cards","guide","deep","guide","chat"])).toEqual(["deep","cards"]);
-  expect(readMediaTabs(["guide","guide","bad"])).toEqual(["guide"]);
+  for (let mask = 0; mask < 8; mask++) {
+    const enabled = optional.filter((_,i) => mask & (1 << i));
+    expect(readMediaTabs([...enabled].reverse().concat(enabled,"chat","bad"))).toEqual(enabled);
+  }
   expect(visibleMediaTab("deep", [], false)).toBe("chat");
+  expect(visibleMediaTab("guide", ["deep","cards"], false)).toBe("deep");
   expect(visibleMediaTab("cards", ["deep"], true)).toBe("transcript");
 });
 
@@ -61,32 +80,54 @@ test("换位带着栏宽，分隔线跟随，专注与画面逐层退出", async
   expect(width()).toBeLessThan(resized);
 });
 
-test("前台与设置共用标签偏好，隐藏当前页后不留空白", async () => {
+test("前台可直接开启导读，重开后五项并存，关闭当前标签回到字幕", async () => {
   using app = await player();
   await app.waitFor(tab("deep"));
-  await app.press(tab("deep"));
   await app.press(menu);
-  expect(app.accessibility(option("guide"))?.disabled).toBe(true);
-  await app.press(option("deep"));
-  await app.press(option("guide"));
+  await toggle(app,"guide",optional);
   await app.keyboard.press("escape");
-  expect(app.shows(tab("deep"))).toBe(false);
-  expect(app.accessibility(tab("transcript"))?.selected).toBe(true);
-  await app.press(tab("guide"));
+  expectTabs(app,optional);
+  using restored = await player({[preference]:app.storage()[preference]!});
+  await restored.waitFor(tab("guide"));
+  expectTabs(restored,optional);
+  await restored.press(tab("guide"));
+  expect(restored.accessibility(tab("guide"))?.selected).toBe(true);
+  await restored.press(menu);
+  await toggle(restored,"guide",["deep","cards"]);
+  await restored.keyboard.press("escape");
+  expectTabs(restored,["deep","cards"]);
+  expect(restored.accessibility(tab("transcript"))?.selected).toBe(true);
+});
+
+test("后台和前台共享三项开关，全关保留字幕和问答，再次全开不丢标签", async () => {
+  using app = await player({[preference]:"[]"});
+  await app.waitFor(tab("transcript"));
+  expectTabs(app,[]);
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-search-input");
   await app.type("id:settings-search-input","伴读标签");
   await app.submit("id:settings-search-input");
   await app.waitFor(option("guide"));
   await app.wait(150);
-  expect(app.accessibility(option("guide"))?.checked).toBe("true");
-  await app.press(option("guide"));
-  await app.press(option("cards"));
+  await toggle(app,"guide",["guide"]);
+  await toggle(app,"cards",["cards","guide"]);
+  await toggle(app,"deep",optional);
+  await toggle(app,"cards",["deep","guide"]);
+  await toggle(app,"guide",["deep"]);
+  await toggle(app,"deep",[]);
+  await toggle(app,"deep",["deep"]);
+  await toggle(app,"guide",["deep","guide"]);
+  await toggle(app,"cards",optional);
   await app.keyboard.press("escape");
   if (app.shows("id:settings-search-input")) await app.keyboard.press("escape");
   await app.waitFor(tab("transcript"));
-  expect(app.shows(tab("chat"))).toBe(true);
-  for(const id of ["cards","guide","deep"]) expect(app.shows(tab(id))).toBe(false);
+  expectTabs(app,optional);
+  await app.press(menu);
+  await toggle(app,"deep",["cards","guide"]);
+  await toggle(app,"cards",["guide"]);
+  await toggle(app,"guide",[]);
+  await app.keyboard.press("escape");
+  expectTabs(app,[]);
 });
 
 test("精读重排保持进度，切换布局保留问答草稿", async () => {
@@ -134,13 +175,25 @@ test("上下字幕布局也能只保留问答，进入专注后可直接看字�
   expect(app.accessibility(tab("chat"))?.selected).toBe(true);
 });
 
-for(const locale of ["zh-CN","en","ja","zh-TW"]) {
-  test("窄窗标签与阅读工具完整可见 "+locale, async () => {
-    using app=await player({},locale);
+for(const [locale,guide] of [["zh-CN","导读"],["en-US","Guide"],["ja-JP","ガイド"],["zh-TW","導讀"]]) {
+  test("窄窗五项伴读标签与右侧工具完整可见 "+locale, async () => {
+    using app=await player({[preference]:JSON.stringify(optional)},locale);
     await app.setViewport(980,680);
     await app.waitFor(menu);
-    for (const button of [tab("transcript"),tab("deep"),tab("chat"),tab("cards"),menu,swap,focus,"id:media-collapse"]) {
-      expect(app.layout(button)!.clipped).toBe(false);
+    expect(app.accessibility(tab("guide"))?.label).toBe(guide);
+    const header = app.layout("id:media-reading-header")!;
+    let right = header.x;
+    for (const button of [...allTabs.map(tab),menu,"id:media-typography",swap,focus,"id:media-collapse"]) {
+      const box = app.layout(button)!;
+      expect(box.clipped).toBe(false);
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.x).toBeGreaterThanOrEqual(right - 1);
+      right = box.x + box.width;
+      expect(right).toBeLessThanOrEqual(header.x + header.width + 1);
     }
+    await app.press(tab("guide"));
+    expect(app.accessibility(tab("guide"))?.selected).toBe(true);
+    await app.press("id:media-collapse");
+    expect(app.shows(panel)).toBe(false);
   });
 }

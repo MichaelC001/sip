@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Storage 提供长精读、长导读、上下分栏、换位和自选标签。 SipShell 与合成的节目、字幕、精读文章。
- * [OUTPUT]: 内存设置支持跨工作区回读。 校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
+ * [OUTPUT]: Storage 记录实际写入的可选标签。内存设置支持跨工作区回读。校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
  * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,7 +25,11 @@ sipApi.bootstrap=async()=>{
   return {qiaomuSources:[],personalFeeds:[],shows:[],settings};
 };
 sipApi.getSettings=async()=>settings;
-sipApi.saveSettings=async patch=>settings={...settings,...patch};
+sipApi.saveSettings=async patch=>{
+  const tabs = patch.subcast?.sipMediaTabs;
+  if (Array.isArray(tabs)) await Storage.setItem("media.tabs", JSON.stringify(tabs));
+  return settings={...settings,...patch};
+};
 sipApi.setEpisodeProgress=async()=>({ok:true});
 let stage="";
 let download: TaskStatus | null = null;

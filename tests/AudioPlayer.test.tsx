@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AudioPlayer 离线窗口、字幕时间索引和中英句对。
- * [OUTPUT]: 启用导读后核对四个媒体入口读取的字体。验证换位与专注往返不重开音频。覆盖跳句、校准、断句、开关、窄窗和译文流入。
+ * [OUTPUT]: 精读、卡片和导读并存时核对四个入口的导出字体。验证换位与专注往返不重开音频。覆盖跳句、校准、断句、开关、窄窗和译文流入。
  * [POS]: 与视频播放器交互测试互补，单独验证音频播放器下方的随听字幕。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -146,9 +146,9 @@ test("媒体 PDF · 精读、导读、问答、字幕按各自偏好传递字体
   await app.press("text:PDF");
   await check("精读","Noto Serif SC/");
   await app.press("id:media-tab-menu");
-  await app.press("id:media-option-cards");
   await app.press("id:media-option-guide");
   await app.press("id:popup-dismiss");
+  for (const id of ["deep","cards","guide"]) expect(app.shows("id:media-tab-"+id)).toBe(true);
   await app.press("id:media-tab-guide");
   await app.waitFor("text:PDF");
   await app.press("text:PDF");

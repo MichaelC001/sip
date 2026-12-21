@@ -1,11 +1,11 @@
 /**
- * [INPUT]: MediaTabSettings 与伴读栏共用可选标签。 desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
- * [OUTPUT]: 注册 media-tabs 搜索目标。 exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
+ * [INPUT]: ReadingTabSettings 分别提供文章与音视频开关。 desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
+ * [OUTPUT]: 注册 article-tabs 与 media-tabs 搜索目标。 exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
  * [POS]: 设置 › 阅读、双语与输出。ReadingProgressSettings 在排版示样下提供全局进度选择和独立试读区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { desktopFiles } from "../utils/desktopFiles";
-import { MediaTabSettings } from "./MediaReadingHeader";
+import { ArticleTabSettings, MediaTabSettings } from "./ReadingTabSettings";
 import { t } from "../utils/i18n";
 import { settingAnchor } from "./SettingsJump";
 import { computed, effect, signal, Text, View } from "nsh";
@@ -347,6 +347,9 @@ export function SettingsReadingSection() {
         </View>
 
         <ReadingProgressSettings />
+        <View testID="settings-target-article-tabs" ref={settingAnchor("article-tabs")} class="border-t border-border pt-3">
+          <ArticleTabSettings/>
+        </View>
         <View testID="settings-target-media-tabs" ref={settingAnchor("media-tabs")} class="border-t border-border pt-3">
           <MediaTabSettings/>
         </View>
