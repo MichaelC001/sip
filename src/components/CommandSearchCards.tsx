@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供操作和类型标签。commandSources 生成预览和订阅共用的来源标识。depends on nsh primitives (Image, Text, View), appStore (mediaShows, personalFeeds), discoverSearch (isDiscoverSubscribed, normDiscoverUrl, socialTrustTag, LinkDirectSpec), socialMeta (platformBadgeMeta), SipButton, Icons, types
- * [OUTPUT]: 选中条目自动滚入视口，无需转移输入焦点。exports LinkDirectView, LocalHitsGrid, MediaList, SocialGrid, QiaomuGrid, RssGrid, BooksGrid card renderers (with zero-jitter selectedKey keyboard highlight ring) for CommandSearchCanvas
+ * [OUTPUT]: 本地命中突出关键词。单条命中占满可用宽度。选中条目自动滚入视口，无需转移输入焦点。exports LinkDirectView, LocalHitsGrid, MediaList, SocialGrid, QiaomuGrid, RssGrid, BooksGrid card renderers (with zero-jitter selectedKey keyboard highlight ring) for CommandSearchCanvas
  * [POS]: Pure presentation card grids extracted from CommandSearchCanvas to keep file sizes modular
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -143,7 +143,7 @@ function hitMeta(h: BrainSearchHit): { icon: string; badge: string } {
     case "book":
       return { icon: BookOpen, badge: t("command.book") };
     case "obsidian":
-      return { icon: FolderSync, badge: t("nav.highlights") };
+      return { icon: FolderSync, badge: t("discover.filterLocal") };
     default:
       return { icon: FileText, badge: t("stream.modalityArticle") };
   }
@@ -283,6 +283,25 @@ export function LinkDirectView(props: {
   );
 }
 
+function HitLine(props: { text: string; terms: string[]; title?: boolean }) {
+  const fragments = computed(() => {
+    const text = props.text;
+    const lower = text.toLowerCase();
+    for (const term of props.terms ?? []) {
+      if (!term.trim()) continue;
+      const index = lower.indexOf(term.toLowerCase());
+      if (index < 0 || lower.length !== text.length) continue;
+      return [text.slice(0, index), text.slice(index, index + term.length), text.slice(index + term.length)];
+    }
+    return [text, "", ""];
+  });
+  return (
+    <Text class={props.title ? "line-clamp-1 text-[14px] font-semibold text-foreground flex-1" : "line-clamp-1 text-[12.5px] text-muted-foreground"}>
+      {fragments()[0]}<Text class="text-sip-accent font-semibold">{fragments()[1]}</Text>{fragments()[2]}
+    </Text>
+  );
+}
+
 export function LocalHitsGrid(props: {
   items: () => BrainSearchHit[];
   onOpenLocalHit: (hit: BrainSearchHit) => void;
@@ -295,7 +314,7 @@ export function LocalHitsGrid(props: {
           <View class="flex-row gap-3">
             <Each of={row()}>
               {(h) => {
-                const meta = hitMeta(h());
+                const meta = computed(() => hitMeta(h()));
                 const navKey = () => `local:${h().kind}:${h().id}`;
                 const isSel = () => props.selectedKey?.() === navKey();
                 const reveal = selectionRef(isSel);
@@ -303,48 +322,42 @@ export function LocalHitsGrid(props: {
                   <View
                     ref={reveal}
                     accessibilityState={{ selected: isSel() }}
+                    accessibilityLabel={`${meta().badge} · ${h().title || h().snippet}`}
                     testID={`cmd-hit-${h().kind}-${h().id}`}
                     onPress={() => props.onOpenLocalHit(h())}
                     role="button"
                     style={{ cursor: "pointer" }}
                     class={
                       isSel()
-                        ? "flex-1 min-w-0 flex-row items-start gap-2.5 rounded-xl border border-sip-dot bg-accent px-3.5 py-2.5 active:opacity-80"
+                        ? "flex-1 min-w-0 flex-row items-start gap-2.5 rounded-xl border border-sip-dot bg-sip-dot/10 px-3.5 py-2.5 active:opacity-80"
                         : "flex-1 min-w-0 flex-row items-start gap-2.5 rounded-xl border border-border bg-card px-3.5 py-2.5 hover:bg-accent active:opacity-80"
                     }
                   >
-                    <View class="w-7 h-7 rounded-lg bg-muted items-center justify-center mt-0.5" style={{ flexShrink: 0 }}>
-                      <Ico icon={meta.icon} size={13} class="text-muted-foreground" />
+                    <View class="items-center justify-center mt-0.5" style={{ flexShrink: 0 }}>
+                      <Ico icon={meta().icon} size={17} class="text-muted-foreground" />
                     </View>
                     <View class="flex-1 min-w-0 flex-col gap-0.5">
                       <View class="flex-row items-center gap-1.5">
-                        <Text class="line-clamp-1 text-[13px] font-semibold text-foreground flex-1">
-                          {h().title || h().snippet}
-                        </Text>
+                        <HitLine title text={h().title || h().snippet} terms={h().matchedTerms} />
                         <View class="rounded bg-muted px-1.5 py-0.5" style={{ flexShrink: 0 }}>
-                          <Text class="text-[10px] font-medium text-muted-foreground">
-                            {meta.badge}
+                          <Text class="text-[11px] font-medium text-muted-foreground">
+                            {meta().badge}
                           </Text>
                         </View>
                       </View>
                       <If when={Boolean(h().subtitle)}>
-                        <Text class="line-clamp-1 text-[11.5px] text-muted-foreground">
+                        <Text class="line-clamp-1 text-[12px] text-muted-foreground">
                           {h().subtitle}
                         </Text>
                       </If>
-                      <If when={Boolean(h().snippet) && h().snippet !== h().title}>
-                        <Text class="line-clamp-1 text-[11.5px] text-muted-foreground">
-                          {h().snippet}
-                        </Text>
+                      <If when={Boolean(h().title && h().snippet) && h().snippet !== h().title}>
+                        <HitLine text={h().snippet} terms={h().matchedTerms} />
                       </If>
                     </View>
                   </View>
                 );
               }}
             </Each>
-            <If when={row().length < 2}>
-              <View class="flex-1" />
-            </If>
           </View>
         )}
       </Each>

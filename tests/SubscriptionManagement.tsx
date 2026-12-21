@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -145,19 +145,33 @@ const sampleArticles: RssArticle[] = [
   },
 ];
 
-sipApi.bootstrap = async () => ({
-  qiaomuSources: qiaomuList,
-  personalFeeds: personalList,
-  folders,
-  showGroups,
-  shows,
-  obsidianSources: [],
-  settings: {
-    providers: [],
-    subcast: {},
-    sip: savedSipCfg,
-  } as unknown as UnifiedSettings,
-});
+sipApi.bootstrap = async () => {
+  if (await Storage.getItem("test.longCatalog") === "1" && shows.length === 1) {
+    for (let index = 1; index <= 180; index++) {
+      shows.push({
+        ...shows[0], id: `test-show-${index}`, title: `城市深读 ${index} 期`, feedUrl: `https://example.org/${index}.xml`,
+      });
+      const name = `湖畔观察 ${index} 卷`;
+      qiaomuList.push({
+        ...qiaomuList[0], id: `test-feed-${index}`, name, originalName: name, subscribed: true,
+        siteUrl: `https://example.org/news/${index}`, category: "rss", divider: "Newsletter",
+      });
+    }
+  }
+  return {
+    qiaomuSources: qiaomuList,
+    personalFeeds: personalList,
+    folders,
+    showGroups,
+    shows,
+    obsidianSources: [],
+    settings: {
+      providers: [],
+      subcast: {},
+      sip: savedSipCfg,
+    } as unknown as UnifiedSettings,
+  };
+};
 sipApi.detectAgents = async () => ({ agents: [] });
 sipApi.exportHighlightsMarkdown = async () => { throw new Error("导出笔记失败"); };
 sipApi.tasks = async () => ({ tasks: [] });

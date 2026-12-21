@@ -1,10 +1,10 @@
 /**
- * [INPUT]: SipShell 传入 WorkspaceCommands。i18n 提供搜索提示。commandSearch 分开调度本地和在线结果。depends on nsh primitives (computed, effect, keymap, Scroll, signal, Text, View), Dialog/Input from "nsh/base", sipApi, appStore, bookStore, hackerBooks, discoverSearch, commandCatalog, CommandSearchCanvas, PreviewDrawer, SipArt (SipSpinner), Icons, format utilities, tokens
- * [OUTPUT]: 全局查词时才加载推荐书目。仅本地模式禁用链接直达和在线补查。CommandModal 区分自动查询和手动刷新。按内容限定面板高度。dismissCommandStep 依次退出预览和搜索。
- * [POS]: 全局命令与搜索入口。优先读取本地库，异步补齐各平台结果，按键值跟随选择。
+ * [INPUT]: SipShell 提供窗口操作。CommandList 推荐常用命令。commandSearch 分开调度本地和在线结果。
+ * [OUTPUT]: CommandModal 固定查找框与面板宽度。dismissCommandStep 先退出预览并恢复输入焦点。
+ * [POS]: 全局命令与搜索入口。优先读取本地库。结果按键值跟随选择，失效时取消选择。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, View, type InputRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { t } from "../utils/i18n";
 import { sipApi } from "../api/client";
@@ -37,7 +37,9 @@ import type {
 import { buildLinkDirectSpec, normDiscoverUrl } from "../utils/discoverSearch";
 import { looksLikeLink } from "../utils/format";
 import { SIP_ACCENT } from "../utils/tokens";
-import { buildCommandCatalog, type CommandAction, type WorkspaceCommands } from "./commandCatalog";
+import type { CommandAction, WorkspaceCommands } from "./commandCatalog";
+import { CommandFooter, CommandList, commandPanelHeight, createCommandList, isCommandQuery } from "./CommandList";
+import { SipTooltip } from "./SipTooltip";
 import { type CommandNavItem, CommandSearchCanvas } from "./CommandSearchCanvas";
 import { loadCatalog, matchesBookName, type Catalog } from "./hackerBooks";
 import { Check, CommandIcon, Ico, Link2, Search, X } from "./Icons";
@@ -72,11 +74,22 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
   const cmdNavigated = signal(false);
   const wideNavItems = signal<CommandNavItem[]>([]);
   const wideNavIdx = signal(-1);
-  const commandHeight = signal(254);
   const filterHeight = signal(48);
   const resultHeight = signal(205);
   const searchPending = signal(false);
-  const cmdItemRefs = new Map<string, ViewRef>();
+  let input: InputRef | null = null;
+  let composing = false;
+
+  function edit(value: string) {
+    query.set(value);
+    input?.focus();
+    input?.setSelection(value.length);
+  }
+
+  function returnFromPreview() {
+    previewTarget.set(null);
+    input?.focus();
+  }
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let localQueryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -100,6 +113,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
   }
 
   function closeModal() {
+    composing = false;
     clearSearchResults();
     previewTarget.set(null);
     commandOpen.set(false);
@@ -114,7 +128,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
 
   const dismissStep = () => {
     if (previewTarget()) {
-      previewTarget.set(null);
+      returnFromPreview();
       return true;
     }
     if (linkSubscribing()) return true;
@@ -130,6 +144,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
 
   effect(() => {
     if (!commandOpen()) {
+      composing = false;
       search.holdQuery.set(false);
       clearSearchResults();
       previewTarget.set(null);
@@ -165,11 +180,11 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
     }
   }
 
-  const allCommands = computed<CommandAction[]>(() => buildCommandCatalog(props.workspace));
-  const isCommandOnlyMode = computed(() => query().trim().startsWith(">"));
+  const visibleCommands = createCommandList(() => props.workspace, query);
+  const isCommandOnlyMode = computed(() => isCommandQuery(query()));
   const isLinkMode = computed(() => {
     const raw = query().trim();
-    return !search.libraryOnly() && Boolean(raw) && !raw.startsWith(">") && looksLikeLink(raw);
+    return !search.libraryOnly() && Boolean(raw) && !isCommandQuery(raw) && looksLikeLink(raw);
   });
   const isWideSearchMode = computed(
     () => Boolean(previewTarget()) || (query().trim() !== "" && !isCommandOnlyMode())
@@ -183,42 +198,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
       const min = search.libraryOnly() ? 214 : 336;
       return Math.min(680, Math.max(min, resultHeight() + filterHeight() + 118));
     }
-    return Math.min(520, Math.max(206, commandHeight() + 88));
-  });
-
-  const ESSENTIAL_COMMAND_IDS = [
-    "nav-inbox",
-    "nav-recommend",
-    "nav-bookshelf",
-    "act-activity-center",
-    "act-ai-memory",
-    "act-manage-subscriptions",
-  ];
-
-  const visibleCommands = computed<CommandAction[]>(() => {
-    const raw = query().trim();
-    const list = allCommands();
-    if (!raw) {
-      const byId = new Map(list.map((c) => [c.id, c]));
-      const picked = ESSENTIAL_COMMAND_IDS.map((id) => byId.get(id)).filter(
-        (c): c is CommandAction => Boolean(c)
-      );
-      return picked.length > 0 ? picked : list.slice(0, 6);
-    }
-    if (!raw.startsWith(">")) return [];
-    const q = raw.slice(1).trim().toLowerCase();
-    if (!q) return list.slice(0, 22);
-    const matched = list.filter(
-      (c) =>
-        c.label.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q) ||
-        (c.keywords ?? "").toLowerCase().includes(q)
-    );
-    const strong = matched.filter((c) => {
-      const lbl = c.label.toLowerCase();
-      return lbl === q || lbl.startsWith(q);
-    });
-    return [...strong, ...matched.filter((c) => !strong.includes(c))].slice(0, 24);
+    return commandPanelHeight(visibleCommands().length);
   });
 
   const qiaomuMatches = computed<QiaomuSource[]>(() => {
@@ -248,7 +228,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
       search.holdQuery.set(false);
       return;
     }
-    if (!q || q.startsWith(">") || isLinkMode()) {
+    if (!q || isCommandQuery(q) || isLinkMode()) {
       clearSearchResults();
       return;
     }
@@ -271,7 +251,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
     localCatalogQuery.set("");
     clearSearchResults();
     if (!rawQ) search.holdQuery.set(false);
-    if (!rawQ || rawQ.startsWith(">") || isLinkMode()) return;
+    if (!rawQ || isCommandQuery(rawQ) || isLinkMode()) return;
     const library = search.libraryOnly();
     searchPending.set(true);
     localQueryTimer = setTimeout(() => {
@@ -283,19 +263,11 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
   });
 
   effect(() => {
-    if (!commandOpen() || previewTarget() || isWideSearchMode()) return;
-    const list = visibleCommands();
-    const cur = list[selectedCmdIdx()];
-    if (cur && cmdNavigated()) {
-      cmdItemRefs.get(cur.id)?.reveal({ vertical: "nearest", animated: true });
-    }
-  });
-
-  effect(() => {
     if (!commandOpen() || previewTarget()) return;
     return keymap.bind(
       {
         down: () => {
+          if (composing) return;
           if (isWideSearchMode()) {
             const len = wideNavItems().length;
             if (len === 0) return;
@@ -309,6 +281,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
           selectedCmdIdx.update(i => firstMove ? 0 : (i + 1) % len);
         },
         up: () => {
+          if (composing) return;
           if (isWideSearchMode()) {
             const len = wideNavItems().length;
             if (len === 0) return;
@@ -341,10 +314,31 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
     cmd.run();
   }
 
-  function handleSubmit() {
+  const selected = () => cmdNavigated() || isCommandOnlyMode() ? selectedCmdIdx() : -1;
+  function returnAction() {
     if (!isWideSearchMode()) {
+      if (!visibleCommands().length) return "";
+      return t(selected() < 0 ? "command.browseAll" : "command.executeSelection");
+    }
+    const key = wideNavItems()[wideNavIdx()]?.key ?? "";
+    if (key === "link:subscribe") return t("command.subscribe");
+    if (key === "link:single") return t("command.openSelection");
+    if (key.startsWith("local:") || key.startsWith("book:")) return t("command.openSelection");
+    if (key) return t("command.preview");
+    if (isLinkMode()) {
+      return t(buildLinkDirectSpec(query().trim(), sipSettings().showSocial !== false).isSinglePost
+        ? "command.openSelection" : "command.preview");
+    }
+    if (search.holdQuery()) return t("command.onlineSearch");
+    return t(searchPending() ? "command.search" : "command.retryQuery");
+  }
+
+  function handleSubmit() {
+    if (composing || linkSubscribing() || previewTarget()) return;
+    if (!isWideSearchMode()) {
+      if (selected() < 0) return edit(">");
       const list = visibleCommands();
-      const target = list[selectedCmdIdx()] ?? list[0];
+      const target = list[selected()];
       if (target) runCommand(target);
       return;
     }
@@ -506,31 +500,31 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
           focusable={false}
           testID="command-surface"
           class="rounded-2xl bg-card border border-border overflow-hidden flex-col shadow-2xl"
-          style={
-            isWideSearchMode()
-              ? { width: 920, maxWidth: "94%", height: panelHeight(), maxHeight: "86%" }
-              : { width: 620, maxWidth: "92%", height: panelHeight(), maxHeight: "82%" }
-          }
+          style={{ width: 856, maxWidth: "94%", height: panelHeight(), maxHeight: "86%" }}
         >
         <View
           class="flex-1 flex-col min-h-0"
           style={{ display: previewTarget() ? "none" : "flex" }}
         >
               {/* 输入与提交 */}
-              <View class="flex-row items-center gap-2.5 px-4 py-3 border-b border-border">
+              <View class="flex-row shrink-0 items-center gap-2.5 px-4 border-b border-border" style={{ height: 54 }}>
                 <Ico
-                  icon={isLinkMode() ? Link2 : Search}
-                  size={16}
-                  class={isLinkMode() ? SIP_ACCENT.icon : "text-muted-foreground"}
+                  icon={isCommandOnlyMode() ? CommandIcon : isLinkMode() ? Link2 : Search}
+                  size={18}
+                  class={isCommandOnlyMode() || isLinkMode() ? SIP_ACCENT.icon : "text-muted-foreground"}
                 />
                 <Input
                   testID="command-input"
+                  ref={r => { input = r; }}
+                  accessibilityLabel={t("command.panel")}
+                  onCompositionChange={e => { composing = e.composing; }}
+                  onBlur={() => { composing = false; }}
                   value={query()}
                   autoFocus
                   placeholder={t(search.libraryOnly() ? "command.localHint" : "command.hint")}
                   onChange={(e) => query.set(e.value)}
                   onSubmit={handleSubmit}
-                  class="flex-1 text-[14px] text-foreground"
+                  class="flex-1 text-[15px] text-foreground"
                 />
                 <If when={searchPending() || searchingLocal() || searchingDiscover()}>
                   <SipSpinner size={13} color={SIP_ACCENT.mark} />
@@ -540,6 +534,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
                     testID="command-local-only"
                     role="checkbox"
                     accessibilityLabel={t("command.localOnly")}
+                    tooltip={<SipTooltip label={() => t("command.privacyInfo")} />}
                     accessibilityState={{ checked: search.localOnly() }}
                     class="flex-row items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-muted"
                     style={{ cursor: "pointer" }}
@@ -566,26 +561,27 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
                     onPress={() => runUnifiedSearch(query(), true)}
                     role="button"
                     style={{ cursor: "pointer" }}
-                    class="rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80"
+                    class="rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80"
                   >
                     <Text class="text-[12px] font-medium text-primary-foreground">{t(search.holdQuery() ? "command.onlineSearch" : "command.search")}</Text>
                   </View>
                 </If>
                 <View
                   testID="command-clear-btn"
-                  accessibilityLabel={query().trim() !== "" ? t("common.clearSearch") : t("command.close")}
+                  accessibilityLabel={isCommandOnlyMode() ? t("command.returnToSearch") : query() ? t("common.clearSearch") : t("command.close")}
+                  tooltip={<SipTooltip label={() => t(isCommandOnlyMode() ? "command.returnToSearch" : query() ? "common.clearSearch" : "command.close")} />}
                   onPress={() => {
-                    if (query().trim() !== "") {
-                      query.set("");
+                    if (query()) {
+                      edit("");
                     } else {
                       closeModal();
                     }
                   }}
                   role="button"
                   style={{ cursor: "pointer" }}
-                  class="p-1 rounded hover:bg-accent active:opacity-75"
+                  class="w-8 h-8 rounded-lg items-center justify-center hover:bg-accent active:opacity-75"
                 >
-                  <Ico icon={X} size={14} class="text-muted-foreground" />
+                  <Ico icon={X} size={16} class="text-muted-foreground" />
                 </View>
               </View>
 
@@ -593,70 +589,8 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
               <If
                 when={isWideSearchMode()}
                 else={
-                  <Scroll smoothWheel class="flex-1">
-                    <View class="p-2.5 gap-0.5 shrink-0" onLayout={e => commandHeight.set(Math.ceil(e.bounds.size.height))}>
-                    <If when={isCommandOnlyMode()}>
-                      <Text class="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
-                        {t("command.panel")}
-                      </Text>
-                    </If>
-                    <If
-                      when={visibleCommands().length > 0}
-                      else={
-                        <View class="py-10 items-center">
-                          <Text class="text-[13px] text-muted-foreground">{t("command.noCommands")}</Text>
-                        </View>
-                      }
-                    >
-                      <Each of={visibleCommands()} key={(c) => c.id}>
-                        {(cmd, idx) => {
-                          const isSel = () =>
-                            idx() === selectedCmdIdx() && (isCommandOnlyMode() || cmdNavigated());
-                          return (
-                            <View
-                              testID={cmd().id}
-                              accessibilityLabel={cmd().label}
-                              accessibilityState={{ selected: isSel() }}
-                              ref={r => {
-                                if (r) cmdItemRefs.set(cmd().id, r);
-                                else cmdItemRefs.delete(cmd().id);
-                              }}
-                              onPress={() => runCommand(cmd())}
-                              role="button"
-                              style={{ cursor: "pointer" }}
-                              class={
-                                isSel()
-                                  ? "flex-row items-center justify-between gap-2.5 rounded-xl px-3 py-2 border border-sip-dot/40 bg-sip-dot/10"
-                                  : "flex-row items-center justify-between gap-2.5 rounded-xl px-3 py-2 border border-transparent hover:bg-accent active:bg-muted"
-                              }
-                            >
-                              <View class="flex-row items-center gap-2.5 flex-1 min-w-0 overflow-hidden">
-                                <Ico
-                                  icon={cmd().icon}
-                                  size={14}
-                                  class={isSel() ? "text-sip-accent" : "text-muted-foreground"}
-                                />
-                                <Text class="line-clamp-1 text-[13px] text-foreground flex-1">
-                                  {cmd().label}
-                                </Text>
-                              </View>
-                              <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
-                                <Text class="text-[11px] text-muted-foreground">{cmd().group}</Text>
-                                <If when={Boolean(cmd().shortcut)}>
-                                  <View class="rounded border border-border bg-secondary px-1.5 py-0.5">
-                                    <Text class="text-[10px] font-mono text-muted-foreground">
-                                      {cmd().shortcut}
-                                    </Text>
-                                  </View>
-                                </If>
-                              </View>
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </If>
-                    </View>
-                  </Scroll>
+                  <CommandList items={visibleCommands} commandMode={isCommandOnlyMode}
+                    selected={selected} browse={() => edit(">")} run={runCommand} />
                 }
               >
                 <CommandSearchCanvas
@@ -702,7 +636,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
                         return;
                       }
                     }
-                    wideNavIdx.set(items.length > 0 ? 0 : -1);
+                    wideNavIdx.set(-1);
                   }}
                   onOpenLocalHit={handleOpenLocalHit}
                   onPreviewTarget={(target) => previewTarget.set(target)}
@@ -727,18 +661,8 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
                 />
               </If>
 
-              {/* 当前可用按键 */}
-              <View class="flex-row items-center justify-between px-4 py-2 border-t border-border bg-muted">
-                <View class="flex-row items-center gap-1.5">
-                  <Ico icon={CommandIcon} size={11} class="text-muted-foreground" />
-                  <Text class="text-[11px] text-muted-foreground">
-                    {isWideSearchMode()
-                      ? t("command.navigate")
-                      : t("command.run")}
-                  </Text>
-                </View>
-                <Text class="text-[11px] text-muted-foreground">{t("command.escape")}</Text>
-              </View>
+              <CommandFooter action={returnAction}
+                navigable={() => (isWideSearchMode() ? wideNavItems() : visibleCommands()).length > 0} />
         </View>
         <If when={previewTarget()}>
           {(target) => (
@@ -746,7 +670,7 @@ export function CommandModal(props: { workspace: WorkspaceCommands }) {
               target={target}
               backLabel={t("command.back")}
               embedded
-              onBack={() => previewTarget.set(null)}
+              onBack={returnFromPreview}
               onOpenContent={closeModal}
             />
           )}

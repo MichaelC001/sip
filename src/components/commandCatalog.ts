@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供命令和分组名称。SipShell 提供当前可用的分栏操作。depends on Clipboard from "nsh", sipApi, appStore, bookStore, openSubscriptionManager from FeedGroups, Icons, PLATFORM_ORDER/platformBadgeMeta from socialMeta, SIP_THEMES from tokens
- * [OUTPUT]: 复制命令读取剪贴板结果后提示。WorkspaceCommands 区分文章和播放器。exports CommandAction interface (含精简展示标签与隐藏 keywords 检索词) and buildCommandCatalog() reactive command list builder (含订阅整理台快捷指令) for Spotlight Cmd+K
+ * [OUTPUT]: buildCommandCatalog 只构造固定操作。buildLibraryCommands 延迟构造订阅和书籍命令。复制命令读取剪贴板结果后提示。WorkspaceCommands 区分文章和播放器。exports CommandAction interface (含精简展示标签与隐藏 keywords 检索词) and buildCommandCatalog() reactive command list builder (含订阅整理台快捷指令) for Spotlight Cmd+K
  * [POS]: Static + subscribed-channel command registry extracted from CommandModal to keep modal UI concise and modular
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,11 +10,11 @@ import {
   enterSidebarEditMode,
   loadCurrentStream,
   markCurrentAllRead,
-  mediaShows,
+  subscribedShows,
   notify,
   openDiscoverPage,
   openSettingsPage,
-  personalFeeds,
+  rssPersonalFeeds,
   selectChannel,
   setAppColorMode,
   setAppTheme,
@@ -63,6 +63,7 @@ import {
   GraduationCap,
   Headphones,
   Highlighter,
+  Activity,
   Inbox,
   Maximize2,
   MessageCircle,
@@ -225,7 +226,7 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
       group: t("command.groupActions"),
       keywords: "activity 后台任务中心 待处理 转写 翻译 同步 产出",
       shortcut: "⌘⇧A",
-      icon: Inbox,
+      icon: Activity,
       run: () => openActivityCenter(),
     },
     {
@@ -491,9 +492,11 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
     },
   ];
 
-  const showCmds: CommandAction[] = mediaShows()
-    .filter((s) => s.id !== "single")
-    .slice(0, 20)
+  return base;
+}
+
+export function buildLibraryCommands(): CommandAction[] {
+  const showCmds: CommandAction[] = subscribedShows()
     .map((s) => ({
       id: `show-${s.id}`,
       label: s.title,
@@ -502,8 +505,7 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
       run: () => void selectChannel({ mode: "media", showId: s.id, label: s.title }),
     }));
 
-  const feedCmds: CommandAction[] = personalFeeds()
-    .filter((f) => f.feedKind !== "social")
+  const feedCmds: CommandAction[] = rssPersonalFeeds()
     .map((f) => ({
       id: `feed-${f.id}`,
       label: f.title,
@@ -538,7 +540,6 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
   });
 
   const qiaomuCmds: CommandAction[] = subscribedQiaomuSources()
-    .slice(0, 25)
     .map((s) => ({
       id: `qm-${s.id}`,
       label: s.name,
@@ -555,5 +556,5 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
     run: () => void openBookReader(b.id),
   }));
 
-  return [...base, ...socialPlatCmds, ...socialFeedCmds, ...bookCmds, ...showCmds, ...feedCmds, ...qiaomuCmds];
+  return [...socialPlatCmds, ...socialFeedCmds, ...bookCmds, ...showCmds, ...feedCmds, ...qiaomuCmds];
 }

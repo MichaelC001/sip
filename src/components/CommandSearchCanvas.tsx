@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供分类和恢复操作。CommandModal 提供查询与分批结果。commandSources 生成稳定的预览目标。
- * [OUTPUT]: 账号检索先展示费用。文案跟随当前语言。本地模式隐藏在线入口与分类。CommandSearchCanvas 显示分区、范围与空状态。CommandNavItem 向键盘提供同一批可见行。
+ * [OUTPUT]: 范围与平台按钮保持等高，选中时不挤动相邻按钮。账号检索先展示费用。文案跟随当前语言。本地模式隐藏在线入口与分类。CommandSearchCanvas 显示分区、范围与空状态。CommandNavItem 向键盘提供同一批可见行。
  * [POS]: 向面板报告可见结果高度。保留当前范围。新词重置滚动和展开状态。关窗由 CommandModal 决定。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -297,15 +297,15 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
         style={{ cursor: "pointer", flexShrink: 0 }}
         class={
           p.active()
-            ? "flex-row items-center gap-1.5 rounded-full bg-foreground px-3 py-1 active:opacity-80"
-            : "flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 hover:bg-accent active:opacity-75"
+            ? "h-8 flex-row items-center rounded-lg bg-sip-dot/10 px-2.5 active:opacity-80"
+            : "h-8 flex-row items-center rounded-lg px-2.5 hover:bg-accent active:opacity-75"
         }
       >
         <Text
           class={
             p.active()
-              ? "text-[12px] font-medium text-background"
-              : "text-[12px] font-medium text-muted-foreground"
+              ? "text-[12.5px] font-medium text-sip-accent"
+              : "text-[12.5px] font-medium text-muted-foreground"
           }
         >
           {p.label}
@@ -477,7 +477,7 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
     <View class="flex-1 flex-col min-h-0">
       <View class="shrink-0" onLayout={e => props.onMeasureFilters(Math.ceil(e.bounds.size.height))}>
       <If when={!props.isLinkMode() && !props.libraryOnly()}>
-        <View class="flex-col gap-2 px-5 py-2.5 border-b border-border bg-background/95">
+        <View class="flex-col gap-1 px-3.5 py-2 border-b border-border bg-card">
           <View class="flex-row items-center gap-1.5 flex-wrap">
             <ScopePill id="cmd-scope-all" label={t("stream.all")} active={overview} onPress={() => switchScope("all")} />
             <ScopePill id="cmd-scope-local" label={`${t("command.local")} (${count("local")})`}
@@ -550,7 +550,7 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
             />
           }
         >
-          <View class="flex-col gap-6 shrink-0" onLayout={e => props.onMeasureResults(Math.ceil(e.bounds.size.height))}>
+          <View class="flex-col gap-4 shrink-0" onLayout={e => props.onMeasureResults(Math.ceil(e.bounds.size.height))}>
             <Each of={sections()} key={(key) => key}>
               {(key) => renderSection(key())}
             </Each>
@@ -696,7 +696,7 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
               onPress={() => props.onOpenFullDiscover(trimmedQ())}
               role="button"
               style={{ cursor: "pointer" }}
-              class="flex-row items-center justify-between rounded-xl border border-border bg-muted/60 px-4 py-2.5 hover:bg-accent active:opacity-80"
+              class="flex-row items-center justify-between rounded-lg bg-muted/60 px-3 py-2.5 hover:bg-accent active:opacity-80"
             >
               <View class="flex-row items-center gap-2 flex-1 min-w-0">
                 <Ico icon={Compass} size={14} class="text-muted-foreground" />
@@ -704,7 +704,7 @@ export function CommandSearchCanvas(props: CommandSearchCanvasProps) {
                   {t("command.discoverHint")}
                 </Text>
               </View>
-              <Text class="text-[12px] font-medium text-foreground" style={{ flexShrink: 0 }}>
+              <Text class="text-[12px] font-medium text-sip-accent" style={{ flexShrink: 0 }}>
                 {t("command.discover")}
               </Text>
             </View>

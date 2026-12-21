@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubscriptionManagement 的离线账户、播客与频道检索。
- * [OUTPUT]: 校验按需加载书目。校验仅本地模式的请求边界。验证导出失败提示。验证四种语言的命令、卡片和链接。验证手动刷新、面板高度、分类、平台、空状态、增量结果、失败重试、键盘目标与视口滚动。
+ * [OUTPUT]: 覆盖长清单末项、切换焦点、范围和回车提示。校验按需加载书目。校验仅本地模式的请求边界。验证导出失败提示。验证四种语言的命令、卡片和链接。验证手动刷新、面板高度、分类、平台、空状态、增量结果、失败重试、键盘目标与视口滚动。
  * [POS]: Cmd+K 的跨来源回归。用测试时钟控制各来源的返回顺序。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -266,3 +266,81 @@ for (const [locale, name, local, retry] of [
     expect(app.layout("id:cmd-link-single")?.clipped).toBe(false);
   });
 }
+
+test("首字输入、命令和清空保持焦点与搜索位置，回车提示跟随选择", async () => {
+  using app = await openSearch();
+  const x = app.layout(input)!.x;
+  const returnAction = "id:cmd-return-action";
+  await app.keyboard.press("enter");
+  expect(app.value(input)).toBe(">");
+  expect(app.layout(input)!.x).toBe(x);
+  await app.keyboard.press("a");
+  expect(app.value(input)).toBe(">a");
+  await app.press(clear);
+  await app.keyboard.press("b");
+  expect(app.value(input)).toBe("b");
+  await app.clear(input);
+  await app.type(input, "信息源");
+  await app.waitFor("id:cmd-hit-article-art-1");
+  await app.wait(350);
+  expect(app.layout(input)!.x).toBe(x);
+  expect(app.layout("id:cmd-hit-article-art-1")!.width > app.layout("id:command-surface")!.width * 0.8).toBe(true);
+  expect(app.shows(returnAction)).toBe(true);
+  expect(app.shows("text:重新搜索")).toBe(true);
+  await app.keyboard.press("down");
+  expect(app.accessibility("id:cmd-hit-article-art-1")?.selected).toBe(true);
+  expect(app.shows("text:打开")).toBe(true);
+  await app.keyboard.press("enter");
+  await app.waitFor("text:AI 信息源怎么只留高信噪比");
+  expect(app.shows(input)).toBe(false);
+});
+
+test("中英文命令前缀都能检索到完整节目和精选目录末项", async () => {
+  using app = await openSearch({ "test.longCatalog": "1" });
+  await app.type(input, "＞城市深读 180");
+  await app.waitFor("id:show-test-show-180");
+  expect(app.shows("id:cmd-search-discover")).toBe(false);
+  await app.press(clear);
+  await app.press("id:cmd-browse-commands");
+  await app.type(input, "湖畔 180");
+  await app.waitFor("id:qm-test-feed-180");
+  expect(app.shows("id:cmd-search-discover")).toBe(false);
+});
+
+test("命令列表回绕时完整露出远端行，空结果可回到全部操作", async () => {
+  using app = await openSearch({ "test.longCatalog": "1" });
+  await app.type(input, ">城市深读");
+  const first = "id:show-test-show-1";
+  const last = "id:show-test-show-180";
+  await app.waitFor(first);
+  await app.wait(150);
+  await app.keyboard.press("up");
+  await app.waitFor(last);
+  expect(app.accessibility(last)?.selected).toBe(true);
+  expect(app.layout(last)?.clipped).toBe(false);
+  await app.keyboard.press("down");
+  await app.waitFor(first);
+  expect(app.accessibility(first)?.selected).toBe(true);
+  expect(app.layout(first)?.clipped).toBe(false);
+  await app.type(input, "未收录");
+  await app.waitFor("id:cmd-reset-commands");
+  await app.press("id:cmd-reset-commands");
+  await app.waitFor("id:nav-inbox");
+  expect(app.value(input)).toBe(">");
+});
+
+test("输入法组字不会改变命令选择，预览返回后能继续输入", async () => {
+  using app = await openSearch();
+  await app.compose(input, "ni");
+  await app.keyboard.press("down");
+  expect(app.accessibility("id:nav-inbox")?.selected).toBe(false);
+  await app.compose(input, "");
+  await app.type(input, "karpathy");
+  await app.waitFor("id:cmd-discover-preview-soc-x-karpathy");
+  await app.press("id:cmd-discover-preview-soc-x-karpathy");
+  await app.waitFor("id:discover-preview-panel");
+  await app.keyboard.press("escape");
+  await app.waitFor(input);
+  await app.keyboard.press("x");
+  expect(app.value(input)).toBe("karpathyx");
+});
