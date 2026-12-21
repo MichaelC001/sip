@@ -185,7 +185,7 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 ### 阅读与搜索快捷键
 
-下面是当前源码版的快捷键。输入文字时，单键操作会让位给编辑框。Windows 和 Linux 上用 `Ctrl` 代替 `⌘`。
+输入文字时，单键操作会让位给编辑框。Windows 和 Linux 上用 `Ctrl` 代替 `⌘`。
 
 | 想做的事 | 操作 |
 | --- | --- |
@@ -194,6 +194,13 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 | 调出导航或笔记 | 按 `[` 切换左栏，按 `H` 打开笔记。`]` 切换伴读栏或字幕栏。 |
 | 查找当前列表或字幕 | 按 `⌘F`。在文章列表按回车可立即查找。 |
 | 查本地内容或在线来源 | 按 `⌘K`。用方向键选择，按回车打开。输入 `>` 可查命令。 |
+
+### 下载带双语字幕的视频
+
+右键点击视频，选择「下载视频…」。本地文件请选择「导出视频…」。画质可选「自动」，也可指定分辨率上限。
+
+- **发布到其他平台**　先确认本集已有原文和译文，再选「烧录到画面」→「双语」。点「换一句」抽查真实字幕，切换字体和上下顺序。烧录的字幕会永久留在画面中。
+- **留给自己看**　选「可开关字幕」，在支持字幕轨的播放器里按需显示。缺少译文的片段只显示原文。
 
 ## 数据和隐私
 
@@ -290,7 +297,9 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
 - **Native Craft, Cloud Sync & Local MCP.** Five light/dark editorial themes, 4 UI languages (Simplified/Traditional Chinese, English, Japanese), cross-modal learning stats with a 24-hour clock, 7-domain sync over either local cloud-drive folders (iCloud / OneDrive / Nutstore) or WebDAV, and an embedded local MCP server (`127.0.0.1:41937/mcp`) with separated read/write Bearer tokens.
 
-**Reading and search in the source build.** Press `F` to focus on an article, `J` or `K` to move between articles, and `Esc` to restore the columns. Press `[` for navigation and `]` for notes or subtitles. Use `⌘F` to search the current list or transcript. Use `Ctrl` in place of `⌘` on Windows and Linux.
+**Reading and search shortcuts.** Press `F` to focus on an article, `J` or `K` to move between articles, and `Esc` to restore the columns. Press `[` for navigation and `]` for notes or subtitles. Use `⌘F` to search the current list or transcript. Use `Ctrl` in place of `⌘` on Windows and Linux.
+
+**Download a video with bilingual subtitles.** Right-click a video and select **Download video…** or **Export video…** for a local file. Choose a resolution limit or leave it on **Auto**. For sharing, select **Burn in** → **Bilingual**. Use **Another line** to preview the episode’s captions and check the font and line order. Burned-in text stays on screen. Choose **Switchable** to turn subtitles on or off in a compatible player. Bilingual export requires an existing translation. Untranslated lines show only the original.
 
 **Local search.** `⌘K` searches both your library and online sources by default. Select **Local only** before typing a private query. Sip remembers the choice and treats pasted links as search text. When you uncheck it, submit the current query again to search online. Earlier requests cannot be recalled.
 
