@@ -109,7 +109,7 @@ import { VideoPlatformHub } from "./VideoPlatformHub";
 import { WechatCatalogPanel } from "./WechatCatalogPanel";
 
 const QIAOMU_DIVIDERS = ["全部", "微信公众号", "播客", "Newsletter", "博客与资讯"] as const;
-const MEDIA_TOPICS = ["全部", "AI", "科技", "商业", "人物", "中文"] as const;
+const MEDIA_TOPICS = ["全部", "AI", "科技", "商业", "科学", "历史", "人文", "设计", "视频", "中文"] as const;
 
 function normUrl(u: string): string {
   return u.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -210,7 +210,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const readwiseOverview = signal<SocialSearchPerson[]>([]);
 
   // Catalog state
-  const media = createDirectory("media",80);
+  const media = createDirectory("media", 500);
   const featured = createDirectory("featured",40);
   const wechat = createDirectory("wechat",400);
   const mediaPicks = media.items;
@@ -811,6 +811,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     const tLow = topic.toLowerCase();
     return list.filter((p) => {
       const hay = `${p.name} ${p.subtitle} ${p.description} ${p.tags.join(" ")}`.toLowerCase();
+      if (topic === "视频") return p.isVideo;
       if (topic === "中文") return /[\u4e00-\u9fff]/.test(p.subtitle + p.tags.join(""));
       return hay.includes(tLow);
     });

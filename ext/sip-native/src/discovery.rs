@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on assets/independent-blogs.json.gz, assets/bestblogs-wechat.json, assets/qiaomu-source-descriptions.json, subcast_core::picks, serde
- * [OUTPUT]: exports unified discovery search over Featured RSS, BestBlogs-backed WeChat RSS (including legacy t5t6→BestBlogs resolver), 1,332 Independent Blogs (Chinese + Global), Qiaomu curated source descriptions, and SubCast Video/Podcast Picks
+ * [OUTPUT]: exports unified discovery search over Featured RSS, BestBlogs-backed WeChat RSS (including legacy t5t6→BestBlogs resolver), 2,044 Independent Blogs/Newsletters/Engineering Blogs (Chinese + Global), Qiaomu curated source descriptions, and 184 SubCast Video/Podcast Picks
  * [POS]: Discovery catalog module serving Sip's unified Subscribe & Discover dialog and legacy WeChat RSS migration
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
@@ -325,7 +325,7 @@ pub fn query_discovery(collection: &str, query: &str, limit: usize) -> (Vec<Disc
             .collect()
     };
     let total = filtered.len();
-    let items = filtered.into_iter().take(limit.clamp(1, 2000)).collect();
+    let items = filtered.into_iter().take(limit.clamp(1, 5000)).collect();
     (items, total)
 }
 
@@ -398,8 +398,8 @@ mod tests {
         );
         let blogs = independent_blogs();
         assert!(
-            blogs.len() >= 1300,
-            "expected >= 1300 curated independent blogs, got {}",
+            blogs.len() >= 2000,
+            "expected >= 2000 curated independent blogs/newsletters, got {}",
             blogs.len()
         );
         let ids: std::collections::HashSet<&str> = blogs.iter().map(|it| it.id.as_str()).collect();
@@ -415,8 +415,38 @@ mod tests {
             "expected newly merged Paul Graham - Essays blog"
         );
         assert!(
-            blogs.iter().any(|it| it.name == "Dwarkesh Podcast"),
-            "expected newly merged Dwarkesh Podcast blog"
+            blogs.iter().any(|it| it.name == "SemiAnalysis"),
+            "expected newly merged SemiAnalysis newsletter"
+        );
+        assert!(
+            blogs.iter().any(|it| it.name == "The Pragmatic Engineer"),
+            "expected newly merged The Pragmatic Engineer newsletter"
+        );
+        let picks = media_picks();
+        assert!(
+            picks.len() >= 180,
+            "expected >= 180 media picks, got {}",
+            picks.len()
+        );
+        let pick_ids: std::collections::HashSet<&str> = picks.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(pick_ids.len(), picks.len(), "media pick IDs must be unique");
+        assert!(
+            picks.iter().all(|it| it.url.starts_with("http")
+                && !it.description.trim().is_empty()
+                && it.cover.as_deref().is_some_and(|c| c.starts_with("http"))),
+            "every media pick should have valid url, description, and cover"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("Founders")),
+            "expected newly merged Founders podcast"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("Darknet Diaries")),
+            "expected newly merged Darknet Diaries podcast"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("3Blue1Brown")),
+            "expected newly merged 3Blue1Brown channel"
         );
     }
 }

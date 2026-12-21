@@ -860,5 +860,1660 @@
       "产品与增长"
     ],
     "video": true
+  },
+  {
+    "id": "founders",
+    "title": "Founders",
+    "zh": "Founders 传记精读",
+    "by": "David Senra",
+    "intro": "拆解乔布斯、贝索斯、马斯克与巴菲特等数百年创业者传记",
+    "input": "https://feeds.megaphone.fm/DSLLC6297708582",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/ed/71/4f/ed714f67-f095-a4ef-f38e-d8c02300666a/mza_11432355988627368701.jpg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "conversations-with-tyler",
+    "title": "Conversations with Tyler",
+    "zh": "Tyler 对谈录",
+    "by": "Mercatus Center at George Mason University",
+    "intro": "经济学家 Tyler Cowen 信息密度天花板级跨学科深度访谈",
+    "input": "https://rss.libsyn.com/shows/137081/destinations/850607.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts115/v4/e9/5f/21/e95f218a-2962-8ae4-7e85-a006bb2b7d3b/mza_11200897794344120781.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "odd-lots",
+    "title": "Odd Lots",
+    "zh": "Odd Lots 宏观洞察",
+    "by": "Bloomberg",
+    "intro": "Bloomberg 出品，深挖全球宏观金融、供应链与硬科技现象",
+    "input": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/8a94442e-5a74-4fa2-8b8d-ae27003a8d6b/982f5071-765c-403d-969d-ae27003a8d83/podcast.rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/f3/99/6a/f3996a52-e4a4-bf0d-b7d6-e376c4058568/mza_15550359494736224565.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "how-i-built-this",
+    "title": "How I Built This with Guy Raz",
+    "zh": "我如何造就它",
+    "by": "Guy Raz | Vox Media",
+    "intro": "NPR 经典商业访谈，还原全球知名品牌创始人从零起步的抉择",
+    "input": "https://feeds.megaphone.fm/VMP2035168248",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/15/96/f6/1596f64d-347f-87b6-b5f2-04dcc079a598/mza_10725073278164213531.jpeg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "planet-money",
+    "title": "Planet Money",
+    "zh": "地球金钱",
+    "by": "NPR",
+    "intro": "NPR 出品，用精彩故事讲透全球经济学与日常商业现象",
+    "input": "https://feeds.npr.org/510289/podcast.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/85/df/53/85df5334-0fae-28a9-2bc4-b97b81061d0e/mza_10839245066228881011.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经"
+    ]
+  },
+  {
+    "id": "the-indicator",
+    "title": "The Indicator from Planet Money",
+    "zh": "经济风向标",
+    "by": "NPR",
+    "intro": "每天 10 分钟速览驱动全球经济与市场的关键指标",
+    "input": "https://feeds.npr.org/510325/podcast.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/52/43/7a/52437a60-2f82-5abd-e65a-77e1a4fc41c2/mza_16254826952631581399.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经"
+    ]
+  },
+  {
+    "id": "econtalk",
+    "title": "EconTalk",
+    "zh": "经济学漫谈",
+    "by": "Russ Roberts",
+    "intro": "斯坦福学者 Russ Roberts 主持的常青经济学与人文长对谈",
+    "input": "https://feeds.simplecast.com/wgl4xEgL",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts115/v4/a0/13/c5/a013c54f-362a-670d-a75c-1c5486dfc40f/mza_6055952261821533990.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "哲学思辨"
+    ]
+  },
+  {
+    "id": "business-breakdowns",
+    "title": "Business Breakdowns",
+    "zh": "商业拆解",
+    "by": "Colossus | Investing & Business Podcasts",
+    "intro": "每期深度解剖一家全球上市或传奇公司的盈利模型与护城河",
+    "input": "https://feeds.megaphone.fm/breakdowns",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/37/6a/6a/376a6a31-5cfb-2683-bfa4-1a7f4ff5cc55/mza_12512680869138185132.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "masters-of-scale",
+    "title": "Masters of Scale",
+    "zh": "规模大师",
+    "by": "WaitWhat",
+    "intro": "LinkedIn 创始人 Reid Hoffman 对话顶级 CEO 讲述扩张之道",
+    "input": "https://rss.art19.com/masters-of-scale",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/13/4b/81/134b8173-d713-cbb2-2d3b-4a8692bd87c0/mza_996010941061703843.jpeg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "sharp-tech",
+    "title": "Sharp Tech with Ben Thompson",
+    "zh": "Sharp Tech 科技战略",
+    "by": "Andrew Sharp and Ben Thompson",
+    "intro": "Stratechery 作者 Ben Thompson 与搭档剖析科技巨头战略与硬件趋势",
+    "input": "https://sharptech.fm/feed/podcast",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/dd/86/fe/dd86feaa-95de-bd4c-9481-4fc6bf9fe4da/mza_10010438997650084877.png/600x600bb.jpg",
+    "topics": [
+      "科技评论",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "rational-reminder",
+    "title": "The Rational Reminder Podcast",
+    "zh": "理性提醒",
+    "by": "Benjamin Felix, Cameron Passmore, and Dan Bortolotti",
+    "intro": "循证投资、金融学研究与长期财富决策的硬核讨论",
+    "input": "https://rss.libsyn.com/shows/127327/destinations/763774.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts113/v4/f0/30/81/f03081e3-1519-91f7-a7d7-9f7ecce8068c/mza_275116148720082316.png/600x600bb.jpg",
+    "topics": [
+      "商业财经"
+    ]
+  },
+  {
+    "id": "capital-allocators",
+    "title": "Capital Allocators – Inside the Institutional Investment Industry",
+    "zh": "资本配置者",
+    "by": "Ted Seides – Allocator and Asset Management Expert",
+    "intro": "深度对话全球顶级基金、大学捐赠基金与机构投资决策者",
+    "input": "https://rss.libsyn.com/shows/94820/destinations/482814.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/b7/2c/85/b72c8514-3554-1fa8-5931-361010dfd84b/mza_6665040082077933863.jpg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "we-study-billionaires",
+    "title": "The Investor's Podcast (We Study Billionaires)  - The Investor’s Podcast Network",
+    "zh": "研究亿万富豪",
+    "by": "The Investor's Podcast Network",
+    "intro": "精读巴菲特、芒格等大师投资哲学与经典商业书籍",
+    "input": "https://feeds.megaphone.fm/PPLLC8974708240",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/f7/8b/ab/f78bab41-ca54-ff6c-b351-8d60f13500bb/mza_7509818263305350160.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "prof-g-pod",
+    "title": "Prof G Markets",
+    "zh": "Prof G 商业课",
+    "by": "Vox Media Podcast Network",
+    "intro": "Scott Galloway 犀利点评科技、市场、品牌与职业发展",
+    "input": "https://feeds.megaphone.fm/profgmarkets",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/7a/23/3b/7a233bad-e655-5d9a-e9a4-532b2ad03f2f/mza_14391801209796191046.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "the-rest-is-money",
+    "title": "The Rest Is Money",
+    "zh": "金融内幕",
+    "by": "Goalhanger",
+    "intro": "探讨全球货币史、金融危机与商业巨头兴衰的高能对谈",
+    "input": "https://feeds.megaphone.fm/therestismoney",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/a4/87/ba/a487ba10-5322-e680-ebbf-700810906517/mza_1048449418612094833.jpg/600x600bb.jpg",
+    "topics": [
+      "商业财经",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "more-or-less",
+    "title": "More or Less",
+    "zh": "数据真相",
+    "by": "BBC Radio 4",
+    "intro": "BBC 出品，用严谨统计学拆解新闻报道里的数字真伪",
+    "input": "https://podcasts.files.bbci.co.uk/b006qshd.rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/f0/4c/42/f04c4216-9ade-c6e2-4533-1298b53105ce/mza_17883283720943903636.jpg/600x600bb.jpg",
+    "topics": [
+      "科学科普",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "this-week-in-startups",
+    "title": "This Week in Startups",
+    "zh": "本周创业",
+    "by": "Jason Calacanis",
+    "intro": "硅谷老牌创业与天使投资播客，高频覆盖 AI 与早期项目",
+    "input": "https://feeds.megaphone.fm/LTANT7633840743",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/4f/42/0e/4f420e73-86a3-f96a-152c-c4387697d74d/mza_2451050393234505388.jpg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "dialectic",
+    "title": "Dialectic",
+    "zh": "Dialectic 深度对话",
+    "by": "Jackson Dahl",
+    "intro": "与全球思想家、创作者和科学家探讨科技、艺术与意义",
+    "input": "https://feeds.megaphone.fm/dialectic",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/4d/de/34/4dde34a7-d2e6-b914-d4d5-f95d60f7b42c/mza_17081698042994260829.jpg/600x600bb.jpg",
+    "topics": [
+      "哲学思辨",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "sourcery",
+    "title": "Sourcery with Molly O'Shea",
+    "zh": "Sourcery 创投",
+    "by": "Molly O'Shea",
+    "intro": "近距离访谈硅谷前沿 VC 合伙人与 AI 独角兽创始人",
+    "input": "https://anchor.fm/s/f192713c/podcast/rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/1b/27/6d/1b276d53-ab6d-4063-86c4-849089067fae/mza_434361463720122753.jpg/600x600bb.jpg",
+    "topics": [
+      "创业投资",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "darknet-diaries",
+    "title": "Darknet Diaries",
+    "zh": "暗网日记",
+    "by": "Jack Rhysider",
+    "intro": "电影级叙事的黑客、网络攻防与暗网真实案件纪录播客",
+    "input": "https://podcast.darknetdiaries.com",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts122/v4/3a/80/a7/3a80a7db-5620-f77b-9935-016e61cc2fbc/mza_9399859904175514567.jpg/600x600bb.jpg",
+    "topics": [
+      "网络安全",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "atp",
+    "title": "Accidental Tech Podcast",
+    "zh": "ATP 极客三人谈",
+    "by": "Marco Arment, Casey Liss, John Siracusa",
+    "intro": "苹果生态、软件开发与硬件工程圈最传奇的长青三人谈",
+    "input": "https://cdn.atp.fm/rss/public?wtvryzdm",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts126/v4/91/22/42/9122426f-df98-4302-6ba3-da67b0648e70/mza_5041274938111919910.png/600x600bb.jpg",
+    "topics": [
+      "科技评论",
+      "软件工程"
+    ]
+  },
+  {
+    "id": "pragmatic-engineer-pod",
+    "title": "The Pragmatic Engineer",
+    "zh": "务实工程师播客",
+    "by": "Gergely Orosz",
+    "intro": "深度访谈顶级科技公司 CTO 与架构师，揭秘大厂工程管理",
+    "input": "https://api.substack.com/feed/podcast/458709.rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/23/aa/d0/23aad0e1-171c-b33b-a4bd-cce9bdeca10f/mza_9290477682119347549.jpg/600x600bb.jpg",
+    "topics": [
+      "软件工程",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "vergecast",
+    "title": "The Vergecast",
+    "zh": "Vergecast 科技周报",
+    "by": "The Verge",
+    "intro": "The Verge 旗舰播客，每周复盘消费电子、平台与 AI 大事件",
+    "input": "https://feeds.megaphone.fm/vergecast",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/1d/64/cd/1d64cd45-4497-ee37-0e35-df108046d9e6/mza_781548057726205094.jpg/600x600bb.jpg",
+    "topics": [
+      "科技评论"
+    ]
+  },
+  {
+    "id": "waveform",
+    "title": "Waveform: The MKBHD Podcast",
+    "zh": "Waveform 硬件漫谈",
+    "by": "MKBHD",
+    "intro": "MKBHD 团队畅聊旗舰手机、芯片、相机与消费科技产品力",
+    "input": "https://feeds.megaphone.fm/STU4418364045",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/41/05/7a/41057aba-90a5-679e-9750-05a9b05b0544/mza_18207446647865039831.jpg/600x600bb.jpg",
+    "topics": [
+      "科技评论"
+    ]
+  },
+  {
+    "id": "se-daily",
+    "title": "Software Engineering Daily",
+    "zh": "软件工程日报",
+    "by": "Software Engineering Daily",
+    "intro": "高频深度访谈分布式系统、云原生、数据库与 AI 基础设施工程师",
+    "input": "https://softwareengineeringdaily.com/feed/podcast/",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/36/a1/dd/36a1dd7e-52ed-78f7-e13f-4261a65cfc58/mza_12039623462681143710.png/600x600bb.jpg",
+    "topics": [
+      "软件工程"
+    ]
+  },
+  {
+    "id": "se-radio",
+    "title": "Software Engineering Radio - the podcast for professional software developers",
+    "zh": "软件工程电台",
+    "by": "team@se-radio.net (SE-Radio Team)",
+    "intro": "IEEE 出品，面向专业开发者的系统架构与工程方法论硬核课程",
+    "input": "https://rss.libsyn.com/shows/21070/destinations/23379.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts116/v4/cf/da/b9/cfdab986-4a2c-61c4-42a5-ec511eea0b1a/mza_8712856294784819153.png/600x600bb.jpg",
+    "topics": [
+      "软件工程"
+    ]
+  },
+  {
+    "id": "changelog",
+    "title": "The Changelog: Software Development, Open Source",
+    "zh": "Changelog 开源之声",
+    "by": "Changelog Media",
+    "intro": "对话全球最具影响力的开源作者、语言设计师与工程领袖",
+    "input": "https://changelog.com/podcast/feed",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts123/v4/b5/b1/43/b5b14333-7cbe-123d-c444-0204e5d08102/mza_311421542997449775.png/600x600bb.jpg",
+    "topics": [
+      "软件工程"
+    ]
+  },
+  {
+    "id": "practical-ai",
+    "title": "Practical AI",
+    "zh": "实用 AI",
+    "by": "Daniel Whitenack and Chris Benson",
+    "intro": "专注让人工智能真正落地生产环境、清晰不浮夸的工程播客",
+    "input": "https://feeds.transistor.fm/practical-ai-machine-learning-data-science-llm",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/72/7a/be/727abe96-2e44-d9ac-a6d9-7226372b5eb9/mza_6848050469316823102.jpg/600x600bb.jpg",
+    "topics": [
+      "AI 工程",
+      "软件工程"
+    ]
+  },
+  {
+    "id": "corecursive",
+    "title": "CoRecursive: Coding Stories",
+    "zh": "CoRecursive 编程故事",
+    "by": "Adam Gordon Bell - Software Developer",
+    "intro": "像电影一样讲述软件史上经典工具与算法诞生的真实人物故事",
+    "input": "https://rss.libsyn.com/shows/112428/destinations/628353.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts114/v4/d1/68/fa/d168faa0-54ad-137d-c936-b728cdb61a06/mza_6770579440872689479.png/600x600bb.jpg",
+    "topics": [
+      "软件工程",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "oxide-and-friends",
+    "title": "Oxide and Friends",
+    "zh": "Oxide 硬件与系统",
+    "by": "Oxide Computer Company",
+    "intro": "Oxide 创始人 Bryan Cantrill 等硬核讨论操作系统、服务器与 Rust",
+    "input": "https://feeds.transistor.fm/oxide-and-friends",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/4c/53/20/4c53201c-e7c7-bb4a-ea2b-9670640b73cf/mza_7061185541732410222.jpg/600x600bb.jpg",
+    "topics": [
+      "软件工程"
+    ]
+  },
+  {
+    "id": "syntax-fm",
+    "title": "Syntax - Tasty Web Development Treats",
+    "zh": "Syntax 前端电台",
+    "by": "Wes Bos, Scott Tolinski & CJ Reynolds",
+    "intro": "Wes Bos 与 Scott Tolinski 幽默实用的全栈与 Web 开发周播",
+    "input": "https://feeds.megaphone.fm/FSI1483080183",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/14/0a/50/140a50d8-f974-6542-e6d5-8362701cde23/mza_16091458091864441720.jpeg/600x600bb.jpg",
+    "topics": [
+      "软件工程"
+    ]
+  },
+  {
+    "id": "core-intuition",
+    "title": "Core Intuition",
+    "zh": "Core Intuition",
+    "by": "Daniel Jalkut and Manton Reece",
+    "intro": "独立苹果开发者与 Micro.blog 创始人聊独立开发与开放网络",
+    "input": "https://coreint.org/podcast.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts123/v4/47/db/18/47db186f-e1c9-51cd-fdb0-90f059964961/mza_8053754129605178573.png/600x600bb.jpg",
+    "topics": [
+      "软件工程",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "upgrade",
+    "title": "Upgrade",
+    "zh": "Upgrade 科技评论",
+    "by": "Relay",
+    "intro": "Jason Snell 与 Myke Hurley 深度跟进苹果与科技产业动态",
+    "input": "https://relay.fm/upgrade/feed",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/80/dd/ec/80ddec16-1b50-250e-8762-65cad8f8042d/mza_4384378408962811661.jpeg/600x600bb.jpg",
+    "topics": [
+      "科技评论"
+    ]
+  },
+  {
+    "id": "cortex",
+    "title": "Cortex",
+    "zh": "Cortex 效率与创作",
+    "by": "Relay",
+    "intro": "CGP Grey 与 Myke Hurley 探讨工作流、习惯与创作者经营",
+    "input": "https://relay.fm/cortex/feed",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/ee/03/f2/ee03f282-20b5-4eac-a02e-fbc15c5e8678/mza_3426121129365552284.jpeg/600x600bb.jpg",
+    "topics": [
+      "个人成长",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "security-now",
+    "title": "Security Now (Audio)",
+    "zh": "安全进行时",
+    "by": "TWiT",
+    "intro": "网络安全老牌硬核周报，详尽拆解最新漏洞、密码学与防御机制",
+    "input": "https://rss.pdrl.fm/f84ea4/feeds.twit.tv/sn.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts116/v4/a1/be/2b/a1be2b5b-416d-eb8b-f008-dbf8f4dad378/mza_13520720204623959175.jpg/600x600bb.jpg",
+    "topics": [
+      "网络安全",
+      "软件工程"
+    ]
+  },
+  {
+    "id": "risky-business",
+    "title": "Risky Business",
+    "zh": "Risky Business 安全",
+    "by": "Risky Business Media",
+    "intro": "信息安全业内高管与研究员必听的全球安全新闻与威胁分析",
+    "input": "https://risky.biz/feeds/risky-business/",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/ab/1b/98/ab1b98b1-a647-5bda-d4cd-e9937c2254de/mza_8709271612325930559.png/600x600bb.jpg",
+    "topics": [
+      "网络安全"
+    ]
+  },
+  {
+    "id": "smashing-security",
+    "title": "Smashing Security: cybersecurity news and hacking stories",
+    "zh": "粉碎安全",
+    "by": "Graham Cluley",
+    "intro": "轻松幽默又信息量十足的网络犯罪与隐私安全周报",
+    "input": "https://feeds.redcircle.com/c478d684-038f-4b13-8507-bc32af486a2c",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/c5/d7/a8/c5d7a894-f886-7dee-8814-18204dabad46/mza_16440597878419294581.jpeg/600x600bb.jpg",
+    "topics": [
+      "网络安全",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "twiml-ai",
+    "title": "The TWIML AI Podcast (formerly This Week in Machine Learning & Artificial Intelligence)",
+    "zh": "TWIML 机器学习",
+    "by": "Sam Charrington",
+    "intro": "深访全球机器学习学者与工业界 AI 负责人，覆盖前沿论文与应用",
+    "input": "https://feeds.megaphone.fm/MLN2155636147",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/16/e7/85/16e78525-cfa1-a5f6-0ca9-f80dab699c61/mza_5916579879984323845.jpeg/600x600bb.jpg",
+    "topics": [
+      "AI 前沿",
+      "AI 工程"
+    ]
+  },
+  {
+    "id": "eye-on-ai",
+    "title": "Eye on AI Weekly Research Watch",
+    "zh": "聚焦 AI",
+    "by": "Craig Spencer Smith",
+    "intro": "前纽约时报记者 Craig Smith 深度访谈 AI 领军研究者与政策制定者",
+    "input": "https://feeds.transistor.fm/eye-on-ai-weekly-research-watch",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/57/38/e2/5738e27c-d358-ca97-b796-1c502d4954ff/mza_13744261972067435238.jpg/600x600bb.jpg",
+    "topics": [
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "last-week-in-ai-pod",
+    "title": "Last Week in AI",
+    "zh": "AI 上周回顾",
+    "by": "Skynet Today",
+    "intro": "每周完整梳理人工智能领域重大模型、论文与产业新闻",
+    "input": "https://rss.art19.com/last-week-in-ai",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/49/6b/53/496b532c-27d1-9cfa-9538-65a88c322b4b/mza_9426444235964349583.png/600x600bb.jpg",
+    "topics": [
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "deepmind-podcast",
+    "title": "Google DeepMind: The Podcast",
+    "zh": "DeepMind 官方播客",
+    "by": "Hannah Fry",
+    "intro": "Hannah Fry 主持，直击 AlphaFold、Gemini 与 AGI 研究第一现场",
+    "input": "https://feeds.simplecast.com/JT6pbPkg",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/ba/f3/63/baf363d0-598a-cc22-34a9-52ba955cb1c3/mza_14017418948880786929.jpg/600x600bb.jpg",
+    "topics": [
+      "AI 前沿",
+      "科学科普"
+    ]
+  },
+  {
+    "id": "hardcore-history",
+    "title": "Dan Carlin's Hardcore History",
+    "zh": "硬核历史",
+    "by": "Dan Carlin",
+    "intro": "播客史公认殿堂级神作，电影般震撼还原一战与蒙古帝国等史诗时刻",
+    "input": "https://feeds.feedburner.com/dancarlin/history?format=xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts115/v4/49/b7/eb/49b7eb32-8f08-6fac-aadb-2f002131fe5f/mza_15196161972010256532.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "fall-of-civilizations",
+    "title": "Fall of Civilizations Podcast",
+    "zh": "文明的陨落",
+    "by": "Fall of Civilizations Podcast",
+    "intro": "史诗级音频纪录片，沉浸式讲述古代帝国为何崛起又走向崩塌",
+    "input": "https://anchor.fm/s/101adcf44/podcast/rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts113/v4/0a/06/85/0a0685c1-86d4-6f5d-27e4-75e1771d0bae/mza_3060333100547218575.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "rest-is-history",
+    "title": "The Rest Is History",
+    "zh": "历史其余部分",
+    "by": "Goalhanger",
+    "intro": "全球播放量最高的历史对谈，两位史学家风趣重现古今关键转折",
+    "input": "https://feeds.megaphone.fm/GLT4787413333",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/12/e4/4e/12e44e6e-f250-0621-75c4-668fda6c48a3/mza_9347628783012573828.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "revolutions",
+    "title": "Revolutions",
+    "zh": "革命史",
+    "by": "Mike Duncan",
+    "intro": "严谨生动地讲述英国、美国、法国、海地到俄国近代革命全景",
+    "input": "https://rss.libsyn.com/shows/47475/destinations/159998.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts/v4/fc/90/04/fc9004c7-afd6-4b5e-5033-0fb3dfd6c3a3/mza_7623711418780898276.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "history-of-rome",
+    "title": "The History of Rome",
+    "zh": "罗马史",
+    "by": "Mike Duncan",
+    "intro": "从建城到西罗马覆灭，被誉为历史播客黄金标准的经典系列",
+    "input": "https://rss.libsyn.com/shows/17332/destinations/5627.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts125/v4/ec/d6/60/ecd660d3-f7d4-b92f-4043-7671b3459b25/mza_16584089291257984575.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "99-percent-invisible",
+    "title": "99% Invisible",
+    "zh": "99% 的隐形设计",
+    "by": "Roman Mars",
+    "intro": "Roman Mars 主持，发掘塑造日常世界的建筑、工业与系统设计秘密",
+    "input": "https://feeds.simplecast.com/BqbsxVfO",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/79/d0/35/79d035ea-9043-b43e-7380-33cd47bd968b/mza_2606971010425550919.jpg/600x600bb.jpg",
+    "topics": [
+      "设计与艺术",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "radiolab",
+    "title": "Radiolab",
+    "zh": "Radiolab 科学声场",
+    "by": "WNYC Studios",
+    "intro": "音频制作美学天花板，将深度科学与震撼人性故事编织在一起",
+    "input": "https://feeds.simplecast.com/EmVW7VGp",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/2b/b2/4d/2bb24d28-f3bb-916f-6bf3-9e125ba5219b/mza_4476298389845914795.jpg/600x600bb.jpg",
+    "topics": [
+      "科学科普",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "this-american-life",
+    "title": "This American Life",
+    "zh": "美国生活",
+    "by": "This American Life",
+    "intro": "普利策奖加持的非虚构音频叙事殿堂，每周用故事看懂真实世界",
+    "input": "https://www.thisamericanlife.org/podcast/rss.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/b7/73/47/b773474c-0534-4e80-480c-b00aa32f25d4/mza_3756570108403768713.png/600x600bb.jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "ezra-klein-show",
+    "title": "The Ezra Klein Show",
+    "zh": "Ezra Klein 深度对谈",
+    "by": "New York Times Opinion",
+    "intro": "纽约时报旗舰访谈，深度探讨 AI、政治经济与当代社会思潮",
+    "input": "https://feeds.simplecast.com/kEKXbjuJ",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/9d/ca/35/9dca35d8-e7d2-7e4f-63b5-c2ff4973a3f5/mza_16891544429738729361.jpg/600x600bb.jpg",
+    "topics": [
+      "哲学思辨",
+      "历史人文",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "in-our-time",
+    "title": "In Our Time",
+    "zh": "我们时代 · BBC",
+    "by": "BBC Radio 4",
+    "intro": "BBC 传世学术对谈，用 45 分钟请三位顶级学者讲透一个历史或哲学命题",
+    "input": "https://podcasts.files.bbci.co.uk/b006qykl.rss",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/f3/12/e7/f312e703-b626-0091-5bdf-73d79cce25c5/mza_16900938594910783199.jpg/600x600bb.jpg",
+    "topics": [
+      "历史人文",
+      "哲学思辨",
+      "科学科普"
+    ]
+  },
+  {
+    "id": "philosophize-this",
+    "title": "Philosophize This!",
+    "zh": "哲学这回事",
+    "by": "Stephen West",
+    "intro": "从古希腊到现代存在主义，将深奥哲学思想讲得极度通透好懂",
+    "input": "https://feeds.megaphone.fm/QCD6036500916",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts211/v4/c1/b7/51/c1b751eb-ab38-f11c-d6c1-0a9de79b7061/mza_12134548126279202007.jpg/600x600bb.jpg",
+    "topics": [
+      "哲学思辨",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "hidden-brain",
+    "title": "Hidden Brain",
+    "zh": "隐藏的大脑",
+    "by": "Hidden Brain, Shankar Vedantam",
+    "intro": "用心理学与社会科学实验揭示人类行为背后的无意识模式",
+    "input": "https://feeds.simplecast.com/kwWc0lhf",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts221/v4/e2/18/b8/e218b838-b790-3a33-441f-c3772d9abbbf/mza_6896085647855199484.jpg/600x600bb.jpg",
+    "topics": [
+      "科学科普",
+      "个人成长"
+    ]
+  },
+  {
+    "id": "making-sense",
+    "title": "Making Sense with Sam Harris",
+    "zh": "理智思辨",
+    "by": "Sam Harris",
+    "intro": "Sam Harris 与顶尖学者深度探讨意识、自由意志、伦理与 AI",
+    "input": "https://rss.libsyn.com/shows/94577/destinations/480596.xml",
+    "cover": "https://is1-ssl.mzstatic.com/image/thumb/Podcasts123/v4/5b/70/e7/5b70e7ed-6c28-654b-99b1-f243bff3dbe5/mza_8512518449833623366.png/600x600bb.jpg",
+    "topics": [
+      "哲学思辨",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "shoptalk",
+    "title": "ShopTalk",
+    "zh": "ShopTalk 前端秀",
+    "by": "Dave Rupert & Chris Coyier",
+    "intro": "聚焦 CSS、前端性能、设计系统与 Web 标准的常青播客",
+    "input": "https://shoptalkshow.com/feed/podcast/",
+    "cover": "https://shoptalkshow.com/wp-content/uploads/2021/02/artwork.png",
+    "topics": [
+      "软件工程",
+      "设计与艺术"
+    ]
+  },
+  {
+    "id": "throughline",
+    "title": "Throughline",
+    "zh": "历史脉络",
+    "by": "NPR",
+    "intro": "NPR 深度历史叙事节目，追溯今天每个全球热点的历史起源",
+    "input": "https://feeds.npr.org/510333/podcast.xml",
+    "cover": "https://media.npr.org/assets/img/2024/05/15/throughline_tile-art_sq-a59d7da2ea2bf97562aeec6440ddf837e8f7de65.jpg?s=1400&c=66&f=jpg",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "rest-is-politics",
+    "title": "The Rest Is Politics",
+    "zh": "政治其余部分",
+    "by": "Goalhanger",
+    "intro": "跨立场政界老将深度拆解全球时局与制度博弈",
+    "input": "https://feeds.megaphone.fm/GLT9190936013",
+    "cover": "https://megaphone-images.spotifycdn.com/podcasts/ebd5041a-2425-11ee-9505-bbe771b4af3b/image/e65e7d3f7665fc8da759a53ed8b182b5.jpg?max-w=3000&max-h=3000&fit=crop&auto=format,compress",
+    "topics": [
+      "历史人文"
+    ]
+  },
+  {
+    "id": "onboard-pod",
+    "title": "OnBoard!",
+    "zh": "OnBoard!",
+    "by": "OnBoard!",
+    "intro": "聚焦全球 AI、SaaS 与出海商业化一线从业者的深度访谈",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/61cbaac48bb4cd867fcabe22",
+    "cover": "https://image.xyzcdn.net/FvG5Cv5Djs6Iik6Q4sKN3qTxYVmS.jpg@small",
+    "topics": [
+      "中文播客",
+      "AI 前沿",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "yingdi-haike",
+    "title": "硬地骇客",
+    "zh": "硬地骇客",
+    "by": "硬地骇客",
+    "intro": "独立开发者与 AI 产品创业者分享从想法到商业化的实战经验",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/640ee2438be5d40013fe4a87",
+    "cover": "https://image.xyzcdn.net/Foh1xIoMiHfy0-OHv1DBIoHtURaG.png@small",
+    "topics": [
+      "中文播客",
+      "创业投资",
+      "软件工程"
+    ]
+  },
+  {
+    "id": "renmin-park-ai",
+    "title": "人民公园说AI",
+    "zh": "人民公园说AI",
+    "by": "人民公园说AI",
+    "intro": "接地气又不失深度的中文 AI 产品、模型与应用观察",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/65257ff6e8ce9deaf70a65e9",
+    "cover": "https://image.xyzcdn.net/Fvyw7ScDEDNIQX7L9rcjkr_HOmMN.png@small",
+    "topics": [
+      "中文播客",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "keep-biased",
+    "title": "保持偏见",
+    "zh": "保持偏见",
+    "by": "保持偏见",
+    "intro": "聚焦 AI 时代个体思考、内容创作与科技观察的对谈播客",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/663e3c95af1e22bb157dcee3",
+    "cover": "https://image.xyzcdn.net/Fh0I9rvIX-NveDRHMTf7tuTiLU2Z.jpeg@small",
+    "topics": [
+      "中文播客",
+      "AI 前沿"
+    ]
+  },
+  {
+    "id": "fengyan-fengyu",
+    "title": "枫言枫语",
+    "zh": "枫言枫语",
+    "by": "Justin & 枫影",
+    "intro": "聊苹果生态、效率工具、独立开发与数码生活的经典播客",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e2864f5418a84a04628e249",
+    "cover": "https://image.xyzcdn.net/5e2864f5418a84a04628e249/Fqn3getj06e-eQjn-zhuidK9VQRA.png@small",
+    "topics": [
+      "中文播客",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "tulong-zhishu",
+    "title": "屠龙之术",
+    "zh": "屠龙之术",
+    "by": "庄明浩",
+    "intro": "互联网投资人与从业者聊行业格局、创投周期与游戏科技",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/6507bc165c88d2412626b401",
+    "cover": "https://image.xyzcdn.net/FvvPM3sEvVQkdruogqL50XgNhZHi.jpg@small",
+    "topics": [
+      "中文播客",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "linkstart-pod",
+    "title": "开始连接LinkStart",
+    "zh": "开始连接LinkStart",
+    "by": "LinkStart",
+    "intro": "追踪 AI 产品、出海增长与硅谷一线创业动态",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/63ff0da51b1faf8a0b70b337",
+    "cover": "https://image.xyzcdn.net/Flp3Ec3MZVZbbJ2-zd9dDnTKl8o_.JPG@small",
+    "topics": [
+      "中文播客",
+      "AI 前沿",
+      "创业投资"
+    ]
+  },
+  {
+    "id": "qixiangyi-pod",
+    "title": "奇想驿 by 产品沉思录",
+    "zh": "奇想驿",
+    "by": "产品沉思录",
+    "intro": "延伸自《产品沉思录》的深度产品、设计与思维模型对谈",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/6034daea97755b8fc9c66480",
+    "cover": "https://image.xyzcdn.net/Fu2lrqNVFpGdz9_XUCecsX7PoarX.png@small",
+    "topics": [
+      "中文播客",
+      "设计与艺术",
+      "个人成长"
+    ]
+  },
+  {
+    "id": "zixishi-pod",
+    "title": "自习室 STUDY ROOM",
+    "zh": "自习室",
+    "by": "STUDY ROOM",
+    "intro": "聚焦 AI 时代认知升级、学习方法与个体成长",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/65a5fb7540d4ef949c0140ac",
+    "cover": "https://image.xyzcdn.net/FlVp6xDa8RCnaBfh68xENgTHBNP0.jpg@small",
+    "topics": [
+      "中文播客",
+      "个人成长"
+    ]
+  },
+  {
+    "id": "tianzhen-pod",
+    "title": "天真不天真",
+    "zh": "天真不天真",
+    "by": "天真不天真",
+    "intro": "真诚直率的跨界人物访谈与商业文化观察",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/65cef9e3cace72dff8d98de3",
+    "cover": "https://image.xyzcdn.net/FrWUqiEBAO1e09f2azGd_BXbNTck.JPG@small",
+    "topics": [
+      "中文播客",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "cihua-dangzhen",
+    "title": "此话当真",
+    "zh": "此话当真",
+    "by": "此话当真",
+    "intro": "与有趣的一线从业者拆解真实行业故事与底层逻辑",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/646f194853a5e5ea1408d97c",
+    "cover": "https://image.xyzcdn.net/Fj8Ngyos8pr9mhE6zVvSH-03_nQM.png@small",
+    "topics": [
+      "中文播客",
+      "商业财经"
+    ]
+  },
+  {
+    "id": "kuaguo-chuanmen",
+    "title": "跨国串门儿计划",
+    "zh": "跨国串门儿计划",
+    "by": "跨国串门儿计划",
+    "intro": "走访海外各地华人与当地人，讲述跨文化真实生活与观察",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/670f3da40d2f24f28978736f",
+    "cover": "https://image.xyzcdn.net/FgPi3C76e0yvQlUYo8TDbk1GTgp8.png@small",
+    "topics": [
+      "中文播客",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "niuyouguo-toast",
+    "title": "牛油果烤面包",
+    "zh": "牛油果烤面包",
+    "by": "牛油果烤面包",
+    "intro": "年轻视角下的职场成长、情感关系与当代生活方式",
+    "input": "https://rsshub.bestblogs.dev/xiaoyuzhou/podcast/5e7c8b2b418a84a046e3ecbc",
+    "cover": "https://image.xyzcdn.net/5e7c8b2b418a84a046e3ecbc/Fmqm-pG9ijNH006IZX9AGtVdayDz.jpg@small",
+    "topics": [
+      "中文播客",
+      "个人成长"
+    ]
+  },
+  {
+    "id": "story-fm",
+    "title": "故事FM",
+    "zh": "故事FM",
+    "by": "故事FM",
+    "intro": "中文非虚构音频叙事天花板，用亲历者的声音讲述普通人的传奇",
+    "input": "https://storyfm.cn/feed/episodes",
+    "cover": "https://media-one.wavpub.com/covers/1ebcbf5d-9dd2-4b69-b681-b54c22541cf2/977035cf6ab63b6e.png",
+    "topics": [
+      "中文播客",
+      "历史人文"
+    ]
+  },
+  {
+    "id": "yitian-shijie",
+    "title": "一天世界",
+    "zh": "一天世界",
+    "by": "李如一",
+    "intro": "李如一主持的高密度独立文化、设计与技术思辨播客",
+    "input": "https://ipn.li/yitianshijie/feed",
+    "cover": "https://i.typlog.com/yitianshijie/7W/tnVvKh-Z0xzWG-t4G7mA.png?x-oss-process=style/sl",
+    "topics": [
+      "中文播客",
+      "科技评论",
+      "设计与艺术"
+    ]
+  },
+  {
+    "id": "chizao-gengxin",
+    "title": "迟早更新",
+    "zh": "迟早更新",
+    "by": "任宁 & 枪枪",
+    "intro": "探讨科技、商业、设计与新媒体交叉地带的经典中文播客",
+    "input": "https://podcast.weareones.com/rss",
+    "cover": "https://i.typlog.com/chizaogengxin/8369445294_803372.png?x-oss-process=style/sl",
+    "topics": [
+      "中文播客",
+      "设计与艺术",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "jinjin-ledao",
+    "title": "津津乐道",
+    "zh": "津津乐道",
+    "by": "津津乐道",
+    "intro": "资深科技从业者聊互联网产品、苹果生态与职场观察",
+    "input": "https://feeds.jjldbk.com/all.xml",
+    "cover": "https://media-one.wavpub.com/covers/e398876c-8602-4786-a959-468fe32115e7/dacfbc36562d8443.png",
+    "topics": [
+      "中文播客",
+      "科技评论"
+    ]
+  },
+  {
+    "id": "python-hunter",
+    "title": "捕蛇者说",
+    "zh": "捕蛇者说",
+    "by": "捕蛇者说",
+    "intro": "中文社区最具口碑的 Python 与软件工程技术播客",
+    "input": "https://pythonhunter.org/feed/audio.xml",
+    "cover": "https://i.typlog.com/pythonhunter/8444690454_041962.png?x-oss-process=style/sl",
+    "topics": [
+      "中文播客",
+      "软件工程"
+    ]
+  },
+  {
+    "id": "yt-karpathy",
+    "title": "Andrej Karpathy",
+    "zh": "Andrej Karpathy",
+    "by": "Andrej Karpathy",
+    "intro": "从零手写神经网络与大模型的公认 AI 教学天花板",
+    "input": "https://www.youtube.com/@AndrejKarpathy",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nDvyq2NoPL626bk1IbxQ94SfQsD-B0qgZchghtQNkLWoEz=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-anthropic",
+    "title": "Anthropic",
+    "zh": "Anthropic 官方频道",
+    "by": "Anthropic",
+    "intro": "Claude 研发团队关于安全、推理与 Agent 工程的一手分享",
+    "input": "https://www.youtube.com/@anthropic-ai",
+    "cover": "https://yt3.googleusercontent.com/ux-GXUpB4PkI-qXVOpj9gGEiCkytT0Q78ka4srlxOm_Y3m1gEh5qy8Vu6vTjGSDztMT0NybtC7I=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-openai",
+    "title": "OpenAI",
+    "zh": "OpenAI 官方频道",
+    "by": "OpenAI",
+    "intro": "OpenAI 模型发布、技术演示与研究团队对谈",
+    "input": "https://www.youtube.com/@OpenAI",
+    "cover": "https://yt3.googleusercontent.com/MopgmVAFV9BqlzOJ-UINtmutvEPcNe5IbKMmP_4vZZo3vnJXcZGtybUBsXaEVxkmxKyGqX9R=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ai-engineer",
+    "title": "AI Engineer",
+    "zh": "AI Engineer 大会",
+    "by": "AI Engineer",
+    "intro": "汇聚全球顶级 AI 工程师与开源作者的硬核实战演讲",
+    "input": "https://www.youtube.com/@aiDotEngineer",
+    "cover": "https://yt3.googleusercontent.com/ajVemEB89DAOemsbfuMY6ZOWXJAACx3cbty9z21jeqRKODaVkDBSRun1b1xfQJljEsziOWS_Mg=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-huggingface",
+    "title": "Hugging Face",
+    "zh": "Hugging Face",
+    "by": "Hugging Face",
+    "intro": "开源大模型、工具链与工程实践官方视频频道",
+    "input": "https://www.youtube.com/@HuggingFace",
+    "cover": "https://yt3.googleusercontent.com/QhCZTykZ0f6tD2LkKU03ksOjALRXViIO25ZqU0Otncr8BE7bmk8Rzfzh6ojWfN52fvA03TNvCQ=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-langchain",
+    "title": "LangChain",
+    "zh": "LangChain 官方",
+    "by": "LangChain",
+    "intro": "Agent 架构、评估、记忆系统与生产工作流实战视频",
+    "input": "https://www.youtube.com/@LangChain",
+    "cover": "https://yt3.googleusercontent.com/a37xtLmxeZMFCB5Zj4isLgU9hKznc5qceLU4DOfdCdgiZJi0pORPqlc145VTJU6Sne1Ti6RJ=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ai-explained",
+    "title": "AI Explained",
+    "zh": "AI Explained",
+    "by": "AI Explained",
+    "intro": "全网最冷静严谨的大模型评测、论文与 AGI 趋势解析频道",
+    "input": "https://www.youtube.com/@aiexplained-official",
+    "cover": "https://yt3.googleusercontent.com/GFuvgO3IZvs5XkYOxyLoWQto2lyY6-7Ob-7sfZRyoann4eBgvBMxuGgSVU1cvBgRCgAn41St7g=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-two-minute-papers",
+    "title": "Two Minute Papers",
+    "zh": "两分钟论文",
+    "by": "Károly Zsolnai-Fehér",
+    "intro": "用极强视觉感染力速递最新 AI 与图形学论文突破",
+    "input": "https://www.youtube.com/@TwoMinutePapers",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_ljAkSpv16cJNUsE_rI1X-Kz9s78w1WNojUga-aZ1uVzEQ=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-yannic-kilcher",
+    "title": "Yannic Kilcher",
+    "zh": "Yannic Kilcher",
+    "by": "Yannic Kilcher",
+    "intro": "硬核精读重磅机器学习论文与开源模型技术细节",
+    "input": "https://www.youtube.com/@YannicKilcher",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nqmmpWC-iPIeVF4grbJGcGmoWyYX0E6_PFGITlKv7jTMrh=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-matthew-berman",
+    "title": "Matthew Berman",
+    "zh": "Matthew Berman",
+    "by": "Matthew Berman",
+    "intro": "高频实测开源大模型、本地部署与最新 AI 工具",
+    "input": "https://www.youtube.com/@matthew_berman",
+    "cover": "https://yt3.googleusercontent.com/1X83USLZjNCWy21jOEP9rhsLujx6airwI-ANVsBhWMoErFuUkbx6-tDBjM-OAaIwxDv8MoUlHUk=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-matt-wolfe",
+    "title": "Matt Wolfe",
+    "zh": "Matt Wolfe AI",
+    "by": "Matt Wolfe",
+    "intro": "每周全面盘点全球 AI 新产品、新模型与创作工作流",
+    "input": "https://www.youtube.com/@mreflow",
+    "cover": "https://yt3.googleusercontent.com/Xfsv8L8S4Dt2PPpgaexoMluK9gkm4H77TY-Sae7DbY8qKSaGI0FOS_uzw65kxVtdQlYvc02bB6k=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-greg-isenberg",
+    "title": "Greg Isenberg",
+    "zh": "Greg Isenberg",
+    "by": "Greg Isenberg",
+    "intro": "拆解 AI 时代独立产品创意、增长与社区商业模式",
+    "input": "https://www.youtube.com/@GregIsenberg",
+    "cover": "https://yt3.googleusercontent.com/5wiiTxMamM0NnCmGOt0iJ6eoVRmFLNIGF-BEiTZ_AVqaS02YIxAsB-2XY6xwLCUWQfoENG1MHKo=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "创业投资",
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-tina-huang",
+    "title": "Tina Huang",
+    "zh": "Tina Huang",
+    "by": "Tina Huang",
+    "intro": "前 Meta 数据科学家分享 AI 学习路线与高效工作法",
+    "input": "https://www.youtube.com/@TinaHuang1",
+    "cover": "https://yt3.googleusercontent.com/5Eyvt8Lqdea_DD_YRQoZ1EPrROHQuhbqfZmBfiiXrqYBv1PGU2cHAWGR0QzXKp3O9NVxTtOd=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 工程",
+      "个人成长",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-hungyi-lee",
+    "title": "Hung-yi Lee (李宏毅)",
+    "zh": "李宏毅机器学习",
+    "by": "李宏毅",
+    "intro": "华语圈最受欢迎的机器学习与生成式 AI 系统公开课",
+    "input": "https://www.youtube.com/@HungyiLeeNTU",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_mlTtuvk8IoEtfAKvw7WDc0XuxqGBCjMn-klO63nQbfVjE=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "AI 工程",
+      "中文播客",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-stanford-online",
+    "title": "Stanford Online",
+    "zh": "斯坦福公开课",
+    "by": "Stanford University",
+    "intro": "斯坦福 AI、系统与计算机科学顶级课程免费全集",
+    "input": "https://www.youtube.com/@stanfordonline",
+    "cover": "https://yt3.googleusercontent.com/UE4m1O9zmzlEViC33IbGBU0idM-rbGzN1NWag8xMt6JHBG5SmuWmJdF1_uQhhGKLjLiUXvOTwA=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "软件工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-mit-ocw",
+    "title": "MIT OpenCourseWare",
+    "zh": "麻省理工公开课",
+    "by": "MIT",
+    "intro": "MIT 数学、物理、算法与经济学传世公开课宝库",
+    "input": "https://www.youtube.com/@mitocw",
+    "cover": "https://yt3.googleusercontent.com/swNtJDBP8xHP_zwrbL4tCUQt02B-7Mr8XggFMBjANHn_Q5aUtPmxPs8f8Ag3wO2O-rJpsQQGpA=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "软件工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-fireship",
+    "title": "Fireship",
+    "zh": "Fireship 极速开发",
+    "by": "Jeff Delaney",
+    "intro": "100 秒讲透一门语言或框架的高密度幽默技术频道",
+    "input": "https://www.youtube.com/@Fireship",
+    "cover": "https://yt3.googleusercontent.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "科技评论",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-bytebytego",
+    "title": "ByteByteGo",
+    "zh": "ByteByteGo 系统设计",
+    "by": "Alex Xu",
+    "intro": "用动画图解讲透分布式架构、数据库与高并发系统设计",
+    "input": "https://www.youtube.com/@ByteByteGo",
+    "cover": "https://yt3.googleusercontent.com/ZDRUyBUwc2WXZzvNKP9VS9myI6Mg2puQLaWyp4hibRu-owlsasZ3DVNGSQJwzO1IU-tqoMiGgdc=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-computerphile",
+    "title": "Computerphile",
+    "zh": "计算机迷",
+    "by": "Computerphile",
+    "intro": "大学教授亲授加密、编译器、AI 与操作系统底层原理",
+    "input": "https://www.youtube.com/@Computerphile",
+    "cover": "https://yt3.googleusercontent.com/ebHMyRfch3u2UTZN1WQJDp9J5U7o38T_WnGkd2QhAIQwBgvozdaOCOnfDMtngtoHWutJvLl4i0c=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-primetime",
+    "title": "ThePrimeTime",
+    "zh": "ThePrimeTime",
+    "by": "ThePrimeagen",
+    "intro": "前 Netflix 工程师犀利幽默的技术文章精读与编程评论",
+    "input": "https://www.youtube.com/@ThePrimeTimeagen",
+    "cover": "https://yt3.googleusercontent.com/Eu_xR4JfLlrruwj1lrmfDiOpe8GARBs8M0hgQ6NsGhQ0qC8S-po9HEHw1W21sPN2BHO6EHXrSwM=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "科技评论",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-theo",
+    "title": "Theo - t3.gg",
+    "zh": "Theo 全栈锐评",
+    "by": "Theo Browne",
+    "intro": "聚焦现代 Web 生态、TypeScript、AI 编程工具与工程趋势",
+    "input": "https://www.youtube.com/@t3dotgg",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_myl-YmOKaQ9kxMtKOAdaPMJldzsPDEcsnggcBZXO8kc8SSiqeYJmVBLTYymzxK0z14ww=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "科技评论",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-mkbhd",
+    "title": "Marques Brownlee",
+    "zh": "MKBHD",
+    "by": "Marques Brownlee",
+    "intro": "全球消费电子与工业设计评测的画质和审美标杆",
+    "input": "https://www.youtube.com/@mkbhd",
+    "cover": "https://yt3.googleusercontent.com/qu4TmIaYUlS41-dJ9gZ7DUR3nilvmB5_11i6OKSdvNnBNiyOusZP1bMN6ICnuxtjFBb6ioKgRQ=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科技评论",
+      "设计与艺术",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ltt",
+    "title": "Linus Tech Tips",
+    "zh": "Linus 科技",
+    "by": "Linus Media Group",
+    "intro": "硬核 PC 硬件、服务器与极客实验室折腾频道",
+    "input": "https://www.youtube.com/@LinusTechTips",
+    "cover": "https://yt3.googleusercontent.com/gnvYLhXy8FAlPXZ2RTrkrgj-5kyt0vdE2FUGVOiKGdEZIa-wN5A-7nwZBlWJLzUMmoh1NWAU=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科技评论",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-dave2d",
+    "title": "Dave2D",
+    "zh": "Dave2D",
+    "by": "Dave Lee",
+    "intro": "克制清爽的笔记本、芯片与工业设计深度评测",
+    "input": "https://www.youtube.com/@Dave2D",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_lltZkOAE5XVIlI8U5QVXmdASgYyJiJps-LkO-uQnTwLMQ=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科技评论",
+      "设计与艺术",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ben-eater",
+    "title": "Ben Eater",
+    "zh": "Ben Eater",
+    "by": "Ben Eater",
+    "intro": "在面包板上从零手搓 8 位 CPU 与网络协议的封神频道",
+    "input": "https://www.youtube.com/@BenEater",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_kzQ9Fabth3QHyk1YLRHA62goVPgxJdd68G0CPIs0tU3A=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-low-level",
+    "title": "Low Level",
+    "zh": "Low Level 底层编程",
+    "by": "Low Level",
+    "intro": "C/Rust、操作系统漏洞、逆向与硬件安全深度科普",
+    "input": "https://www.youtube.com/@LowLevelTV",
+    "cover": "https://yt3.googleusercontent.com/npUuy7Y37eUqanNoISokGb5a5rk1wotnx0Yzs1kfdOzYgnlwYnV82izSKmaoYpObYewKOAacs8o=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "网络安全",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-jonhoo",
+    "title": "Jon Gjengset",
+    "zh": "Jon Gjengset Rust",
+    "by": "Jon Gjengset",
+    "intro": "Rust 生态公认最硬核的系统编程与分布式实现直播课",
+    "input": "https://www.youtube.com/@jonhoo",
+    "cover": "https://yt3.googleusercontent.com/qeOPL5VD3HyYtB2IR45AamePTTlAPLAVMIJR1gnqB8-RB5giim7SBLhOz2NRYZx-CeBAF3wp=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-leerob",
+    "title": "Lee Robinson",
+    "zh": "Lee Robinson",
+    "by": "Lee Robinson",
+    "intro": "现代 Web 架构、Next.js 与开发者体验工程实战",
+    "input": "https://www.youtube.com/@leerob",
+    "cover": "https://yt3.googleusercontent.com/oDcRpUB1QqqCk94ud3WfkUjbNc4EXBryaLI261_Bw2zmWeYF3iR_2L3LlmRUXl2fT74WawWwB9Y=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-3b1b",
+    "title": "3Blue1Brown",
+    "zh": "3Blue1Brown",
+    "by": "Grant Sanderson",
+    "intro": "用绝美动画讲透微积分、线性代数与神经网络本质的世界级神作",
+    "input": "https://www.youtube.com/@3blue1brown",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nFzZFPLxPZRHcE3SSwzdrbuWqfoWYwLAu0_2iO6blQYAU=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-veritasium",
+    "title": "Veritasium",
+    "zh": "真理元素",
+    "by": "Derek Muller",
+    "intro": "硬核物理、数学与科学史深度实验纪录片频道",
+    "input": "https://www.youtube.com/@veritasium",
+    "cover": "https://yt3.googleusercontent.com/7vCbvtCqtjQ3YLgsJt7Y952MQV1sBvhllSCSxHP8_sVZdcPCBrITfhkN2RdyCuwPnsByq-1GoA=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-kurzgesagt",
+    "title": "Kurzgesagt – In a Nutshell",
+    "zh": "简而言之",
+    "by": "Kurzgesagt",
+    "intro": "极致扁平插画演绎宇宙、生物、AI 与人类未来的哲学科普",
+    "input": "https://www.youtube.com/@kurzgesagt",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_n1Ribd7LwdP_qKtqWL3ZDfIgv9M1d6g78VwpHGXVR2Ir4=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "设计与艺术",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-smartereveryday",
+    "title": "SmarterEveryDay",
+    "zh": "每天聪明一点",
+    "by": "Destin Sandlin",
+    "intro": "用高速摄影与第一性原理探索工程、航空与物理奇观",
+    "input": "https://www.youtube.com/@smartereveryday",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_l59Ewmp0DHZBRWbY9dVqjd2_mWwvrn8ad0bJfmdbMRYcA=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-numberphile",
+    "title": "Numberphile",
+    "zh": "数字迷",
+    "by": "Brady Haran",
+    "intro": "全球数学家分享奇妙定理、密码学与数论之美的经典频道",
+    "input": "https://www.youtube.com/@numberphile",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nmbQSAGKk1OZCBBf_sPJqLoFfYOVDWRDzALocBjGQtHeI=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-ted",
+    "title": "TED",
+    "zh": "TED 演讲",
+    "by": "TED",
+    "intro": "汇聚全球科学家、思想家与创造者的经典短演讲宝库",
+    "input": "https://www.youtube.com/@TED",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_koIFcCOrvh0KThLNOiazAIDu6hcs8bjkGNwe1f6A_OYm8=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "历史人文",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-vox",
+    "title": "Vox",
+    "zh": "Vox 解释视频",
+    "by": "Vox",
+    "intro": "信息设计与视觉叙事标杆，拆解文化、经济、设计及全球议题",
+    "input": "https://www.youtube.com/@Vox",
+    "cover": "https://yt3.googleusercontent.com/iak9xjDjDoQHn9UNWSvkobPuxAzK1ApefjPH7HGObwo71AbaiEqdafMjmUJCgOoBFWNKPS2t2eI=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "设计与艺术",
+      "历史人文",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-johnny-harris",
+    "title": "Johnny Harris",
+    "zh": "Johnny Harris",
+    "by": "Johnny Harris",
+    "intro": "电影感地图动画与实地调查相结合的历史和地缘故事",
+    "input": "https://www.youtube.com/@johnnyharris",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_kswBDn49WW5IneVE-5RlKyud5GvdzyQQ5SJQyVvJ4S3pk=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "历史人文",
+      "设计与艺术",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-practical-eng",
+    "title": "Practical Engineering",
+    "zh": "实用工程学",
+    "by": "Grady Hillhouse",
+    "intro": "用精致微缩模型讲解桥梁、大坝、电网等土木工程奥秘",
+    "input": "https://www.youtube.com/@PracticalEngineeringChannel",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_m1Y4p9FzWjJBIhIwbVt6Z1qGKa8eWUTzE3kizORZMFKf4=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科学科普",
+      "设计与艺术",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-branch-edu",
+    "title": "Branch Education",
+    "zh": "Branch 芯片拆解",
+    "by": "Branch Education",
+    "intro": "惊艳 3D 动画拆解光刻机、GPU、SSD 与智能手机内部原理",
+    "input": "https://www.youtube.com/@BranchEducation",
+    "cover": "https://yt3.googleusercontent.com/3NA84SrZjBn4mqokZwGCNLeqAldLRdGZihlfXcTg_thd20VxdXvE69aswDmEOydcEitGC2DEQlY=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科技评论",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-asianometry",
+    "title": "Asianometry",
+    "zh": "Asianometry 产业史",
+    "by": "Jon Y",
+    "intro": "极高信息密度剖析半导体、台积电、东亚经济与科技制造史",
+    "input": "https://www.youtube.com/@Asianometry",
+    "cover": "https://yt3.googleusercontent.com/t_WHWwjVFb-837gRQ-ExcsjK1q5Z4dZ-mb4I6ItI4aBo3woGH7MkO7RAKf5kiAZUa3148lgNWw=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "商业财经",
+      "科技评论",
+      "历史人文",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-polymatter",
+    "title": "PolyMatter",
+    "zh": "PolyMatter",
+    "by": "Evan",
+    "intro": "克制精良的动画解析全球商业案例、科技公司与社会变迁",
+    "input": "https://www.youtube.com/@PolyMatter",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_k7mHPp3VaPARiKIoiAhfRXjAJ3NehjdPPC3pkaDWEOrcg=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "商业财经",
+      "历史人文",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-mediastorm",
+    "title": "影视飓风",
+    "zh": "影视飓风",
+    "by": "潘天鸿 Tim",
+    "intro": "中文影像科技、摄影器材与极客创作体验的标杆频道",
+    "input": "https://www.youtube.com/@Mediastorm",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nuCrIHLklr_qTn7JeX_IC-nYwALJIxc3vBBlVlhWSt4Og=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "科技评论",
+      "设计与艺术",
+      "中文播客",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-deepmind",
+    "title": "Google DeepMind",
+    "zh": "Google DeepMind",
+    "by": "Google DeepMind",
+    "intro": "全球顶尖 AI 实验室的科学突破与前沿研究纪录片",
+    "input": "https://www.youtube.com/channel/UCP7jMXSY2xbc3KCAE0MHQ-A",
+    "cover": "https://yt3.googleusercontent.com/xofhdRNoyqgAB_YpJgAQeasGtE6gTEXpR2v1vyMmtqlRCmoEUIsTGJcavUORLhhKQk3b9UeUFw=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-stripe-dev",
+    "title": "Stripe",
+    "zh": "Stripe 开发者",
+    "by": "Stripe",
+    "intro": "高水准的支付架构、API 设计与开发者工程分享",
+    "input": "https://www.youtube.com/channel/UCM1guA1E-RHLO2OyfQPOkEQ",
+    "cover": "https://yt3.googleusercontent.com/kUa_ydk-cYKrVa3F2Xbrs54qzmIXl6ZCuSgrJR6lIMWj-VqZLtycN7M4DvxyeewPY3ldF3vL=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "创业投资",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-freecodecamp",
+    "title": "freeCodeCamp.org",
+    "zh": "freeCodeCamp",
+    "by": "freeCodeCamp",
+    "intro": "全球最大免费编程、算法与 AI 系统实战全长课程库",
+    "input": "https://www.youtube.com/channel/UC8butISFwT-Wl7EV0hUK0BQ",
+    "cover": "https://yt3.googleusercontent.com/ytc/AIdro_lGRc-05M2OoE1ejQdxeFhyP7OkJg9h4Y-7CK_5je3QqFI=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "AI 工程",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-welch-labs",
+    "title": "Welch Labs",
+    "zh": "Welch Labs",
+    "by": "Welch Labs",
+    "intro": "用电影级可视化拆解 Transformer 与数学底层原理",
+    "input": "https://www.youtube.com/@WelchLabs",
+    "cover": "https://yt3.googleusercontent.com/2iLVDebIe8qFdyAjY48p8XVZYmIA4umizNlZNmURd7q2OOWJLDBD5qQjlLZTUnkehcMIqEHfDw=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "AI 前沿",
+      "科学科普",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-sequoia",
+    "title": "Sequoia Capital",
+    "zh": "红杉资本",
+    "by": "Sequoia Capital",
+    "intro": "红杉资本官方频道，汇集全球顶级 AI 创始人与学者演讲",
+    "input": "https://www.youtube.com/channel/UCWrF0oN6unbXrWsTN7RctTw",
+    "cover": "https://yt3.googleusercontent.com/uCN-D7KzMQY-Ti-xTsNAwilXVFFMYjEBRju_mXrR22HUYxJZjVZgP_SnamO9KbPo2XN-nE3O-A=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "创业投资",
+      "AI 前沿",
+      "硬核视频"
+    ],
+    "video": true
+  },
+  {
+    "id": "yt-spring-io",
+    "title": "Spring I/O",
+    "zh": "Spring I/O",
+    "by": "Spring I/O",
+    "intro": "高质量服务端架构、JVM 与云原生技术大会演讲合集",
+    "input": "https://www.youtube.com/channel/UCLMPXsvSrhNPN3i9h-u8PYg",
+    "cover": "https://yt3.googleusercontent.com/WZblQzigEED1WlfnrsMds4u-uL5y7_sgN4K_Ct5_MmCQmXfd-iULG4061RquXHBv7l_Jb3NNjc0=s900-c-k-c0x00ffffff-no-rj",
+    "topics": [
+      "软件工程",
+      "硬核视频"
+    ],
+    "video": true
   }
 ]

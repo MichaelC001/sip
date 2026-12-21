@@ -556,7 +556,7 @@ pub fn recommend_for_you(
         }
     }
 
-    // 3d. Enrich with External Discovery Pool (unsubscribed blogs/WeChat, 62 SubCast picks, embedded Hacker Books)
+    // 3d. Enrich with External Discovery Pool (unsubscribed blogs/WeChat, 184 SubCast picks, embedded Hacker Books)
     let external_cands = collect_external_candidates(
         state,
         allow_article,
