@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, discovery::{featured_rss, wechat_rss, media_picks, independent_blogs}, hackerbooks::top, serde_json
- * [OUTPUT]: exports ExternalCandidate and collect_external_candidates pulling unsubscribed curated RSS/WeChat/1,332 Independent Blogs, 62 SubCast Video/Podcast picks, and embedded Hacker Books Top rankings
+ * [OUTPUT]: exports ExternalCandidate and collect_external_candidates pulling unsubscribed curated RSS/WeChat/2,044 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books Top rankings
  * [POS]: External discovery pool feeding recommender.rs so "为你推荐" & "换一批" always have rich, high-signal, non-repeating content beyond the user's existing subscriptions
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -133,7 +133,7 @@ pub fn collect_external_candidates(
         }
     }
 
-    // 2. Unsubscribed 62 SubCast Flagship Video & Podcast Picks
+    // 2. Unsubscribed 184 SubCast Flagship Video & Podcast Picks
     if allow_media {
         let sub_show_urls: HashSet<String> = {
             let conn = state.subcast.db.lock();

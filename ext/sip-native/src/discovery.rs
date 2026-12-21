@@ -316,7 +316,7 @@ pub fn query_discovery_page(
             &owned
         }
     };
-    let page_size = limit.clamp(1, 2000);
+    let page_size = limit.clamp(1, 5_000);
     if q.is_empty() {
         let from = offset.min(pool.len());
         let end = (from + page_size).min(pool.len());
@@ -351,7 +351,10 @@ mod tests {
     #[test]
     fn blog_pages_cover_the_catalog_and_all_filtered_matches() {
         for query in ["", "技术"] {
-            let (all, total) = query_discovery("blogs", query, 2_000);
+            let (all, total) = query_discovery("blogs", query, independent_blogs().len());
+            if query.is_empty() {
+                assert_eq!(total, independent_blogs().len());
+            }
             assert!(total > 200);
             let mut ids = Vec::new();
             for offset in (0..total).step_by(80) {
@@ -432,8 +435,8 @@ mod tests {
         );
         let blogs = independent_blogs();
         assert!(
-            blogs.len() >= 1300,
-            "expected >= 1300 curated independent blogs, got {}",
+            blogs.len() >= 2000,
+            "expected >= 2000 curated independent blogs/newsletters, got {}",
             blogs.len()
         );
         let ids: std::collections::HashSet<&str> = blogs.iter().map(|it| it.id.as_str()).collect();
@@ -449,8 +452,38 @@ mod tests {
             "expected newly merged Paul Graham - Essays blog"
         );
         assert!(
-            blogs.iter().any(|it| it.name == "Dwarkesh Podcast"),
-            "expected newly merged Dwarkesh Podcast blog"
+            blogs.iter().any(|it| it.name == "SemiAnalysis"),
+            "expected newly merged SemiAnalysis newsletter"
+        );
+        assert!(
+            blogs.iter().any(|it| it.name == "The Pragmatic Engineer"),
+            "expected newly merged The Pragmatic Engineer newsletter"
+        );
+        let picks = media_picks();
+        assert!(
+            picks.len() >= 180,
+            "expected >= 180 media picks, got {}",
+            picks.len()
+        );
+        let pick_ids: std::collections::HashSet<&str> = picks.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(pick_ids.len(), picks.len(), "media pick IDs must be unique");
+        assert!(
+            picks.iter().all(|it| it.url.starts_with("http")
+                && !it.description.trim().is_empty()
+                && it.cover.as_deref().is_some_and(|c| c.starts_with("http"))),
+            "every media pick should have valid url, description, and cover"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("Founders")),
+            "expected newly merged Founders podcast"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("Darknet Diaries")),
+            "expected newly merged Darknet Diaries podcast"
+        );
+        assert!(
+            picks.iter().any(|it| it.name.contains("3Blue1Brown")),
+            "expected newly merged 3Blue1Brown channel"
         );
     }
 }
