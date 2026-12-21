@@ -71,7 +71,7 @@ ReaderScale.test.tsx: 验证专注时的更新提示。验证重排后的阅读�
 mediaContextMenu.test.ts: 验证统一下载入口、直存音频和进度兼容。
 globalShortcuts.test.ts: 验证系统快捷键。
 AiErrorGuidance.test.tsx: 验证错误卡片、对话与任务中的恢复引导。
-ActivityCenter.test.ts: 验证产出与后台任务的分栏。
+ActivityCenter.test.ts: 验证 PDF 导出切换状态、失败和定位文件。验证产出与后台任务的分栏。
 AiArtifacts.test.tsx: 验证导图、SVG 与 HTML 画布。
 AmbientRecall.tsx: 为笔记测试提供记忆卡片和返回入口。
 agentUpdates.test.ts: 验证本机 Agent 更新提示的显示条件。

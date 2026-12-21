@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktop_files 转换本机路径与 file URL。depends on rusqlite (Connection, params), serde, serde_json, state::{SipState, TaskStatus}, rss_db::RssDb, subcast_core::db::get_episode_resolved
- * [OUTPUT]: exports ActivityHistoryRecord (with disk-enriched previewUrl, fileSizeBytes, durationSec, aspectRatio, hasKit, fileExists) and CRUD/backfill/dismiss/scoped-clear/export/output-folder helpers
+ * [OUTPUT]: 单清任务时移除 PDF 和下载历史，保留生成产出与磁盘文件。exports ActivityHistoryRecord (with disk-enriched previewUrl, fileSizeBytes, durationSec, aspectRatio, hasKit, fileExists) and CRUD/backfill/dismiss/scoped-clear/export/output-folder helpers
  * [POS]: 跳过带 .pending 的未验收视频。Durable SQLite-backed background task & artifact history store in ext/sip-native, bridging live backend/client jobs with persistent cross-restart history, legacy generated-videos/generated-images discovery, single-item dismiss, scoped task clear, and Downloads export
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -202,7 +202,7 @@ pub fn clear_completed_scoped_in_db(db: &RssDb, now_ms: i64, scope: &str) -> Res
         let deleted = conn.execute(
             "DELETE FROM activity_history
              WHERE kind NOT IN ('video', 'ai')
-               AND (artifact_path IS NULL OR artifact_path = '')",
+               AND (kind IN ('pdf-export', 'media-download') OR artifact_path IS NULL OR artifact_path = '')",
             [],
         )?;
         return Ok(deleted);
@@ -858,8 +858,25 @@ mod tests {
         assert_eq!(dismiss_record_in_db(&db, "err-1").unwrap(), 1);
         assert_eq!(query_in_db(&db, 50).unwrap().len(), 3);
 
-        // Scoped task clear removes sync-1 but preserves vid-1 and img-1, and does not advance cleared watermark
-        assert_eq!(clear_completed_scoped_in_db(&db, 999999, "tasks").unwrap(), 1);
+        // 清空后台任务只移除记录。保留生成产出与用户已经保存的文件。
+        for (kind, name) in [("pdf-export", "文章.pdf"), ("media-download", "本地节目.mp4")] {
+            let path = dir.join(name);
+            std::fs::write(&path, "keep").unwrap();
+            upsert_in_db(&db, &ActivityHistoryRecord {
+                id: kind.into(),
+                kind: kind.into(),
+                title: name.into(),
+                message: "已保存".into(),
+                status: "done".into(),
+                artifact_path: Some(path.to_string_lossy().into_owned()),
+                updated_at: 5000,
+                ..Default::default()
+            }).unwrap();
+        }
+        assert_eq!(clear_completed_scoped_in_db(&db, 999999, "tasks").unwrap(), 3);
+        for name in ["文章.pdf", "本地节目.mp4"] {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "keep");
+        }
         assert!(db.get_kv(KV_CLEARED_AT).is_none());
         let left = query_in_db(&db, 50).unwrap();
         assert_eq!(left.len(), 2);

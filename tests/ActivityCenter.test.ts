@@ -1,14 +1,17 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test" and activity store helpers from ../src/store/activity
- * [OUTPUT]: verifies deliverable classification, title cleaning, raw CLI error message sanitization, single-item dismiss, and scoped background task clearing that preserves generated deliverables
+ * [OUTPUT]: 验证 PDF 的后台状态、来源、失败和定位。verifies deliverable classification, title cleaning, raw CLI error message sanitization, single-item dismiss, and scoped background task clearing that preserves generated deliverables
  * [POS]: Automated regression suite for the dual-tab「生成产出 / 后台任务」Activity Center store
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, test } from "nsh/test";
+import { sipApi } from "../src/api/client";
 import {
   cleanDeliverableTitle,
   clearTaskActivities,
   dismissActivityEntry,
+  exportPdfWithActivity,
+  isExportingPdf,
   formatActivityMessage,
   isDeliverableActivity,
   mergedActivities,
@@ -22,6 +25,50 @@ test("isDeliverableActivity separates AI videos/images from background tasks", (
   expect(isDeliverableActivity({ kind: "transcribe" })).toBe(false);
   expect(isDeliverableActivity({ kind: "translate" })).toBe(false);
   expect(isDeliverableActivity({ kind: "sync" })).toBe(false);
+});
+
+test("PDF 导出离开原文后仍可追踪，完成后定位准确，错误保留原文入口", async () => {
+  const original = sipApi.exportPdf;
+  const reveal = sipApi.revealPath;
+  const path = "D:\\下载\\资料 #1 (2).pdf";
+  let shown = "";
+  let finish!: (result: { path: string }) => void;
+  try {
+    sipApi.exportPdf = () => new Promise(resolve => { finish = resolve; });
+    sipApi.revealPath = async (s) => { shown = s; return { ok: true, path: s }; };
+    const current = (key: string) => mergedActivities().find(t => t.targetKey === key)!;
+    const task = exportPdfWithActivity("文章", "<p>正文不会写入任务</p>", "article:test-pdf");
+    expect(current("article:test-pdf").status).toBe("running");
+    expect(isExportingPdf("article:test-pdf")).toBe(true);
+    expect(isExportingPdf("article:test-pdf", "文章")).toBe(true);
+    expect(isExportingPdf("article:test-pdf", "其他内容")).toBe(false);
+    expect(isExportingPdf("article:next")).toBe(false);
+    expect(Boolean(current("article:test-pdf").onReveal)).toBe(false);
+    finish({ path });
+    await task;
+    const done = current("article:test-pdf");
+    expect(done.status).toBe("done");
+    expect(isExportingPdf("article:test-pdf")).toBe(false);
+    expect(done.artifactPath).toBe(path);
+    expect(Boolean(done.onOpen)).toBe(true);
+    expect(isDeliverableActivity(done)).toBe(false);
+    expect(JSON.stringify(done).includes("正文不会写入任务")).toBe(false);
+    done.onReveal!();
+    expect(shown).toBe(path);
+    sipApi.exportPdf = async () => { throw new Error("下载目录不可用"); };
+    await exportPdfWithActivity("字幕", "", "media:pdf-test").catch(() => {});
+    const failed = current("media:pdf-test");
+    expect(failed.status).toBe("error");
+    expect(isExportingPdf("media:pdf-test")).toBe(false);
+    expect(failed.message).toContain("下载目录不可用");
+    expect(Boolean(failed.onOpen)).toBe(true);
+    expect(Boolean(failed.onReveal)).toBe(false);
+    dismissActivityEntry(done);
+    dismissActivityEntry(failed);
+  } finally {
+    sipApi.exportPdf = original;
+    sipApi.revealPath = reveal;
+  }
 });
 
 test("cleanDeliverableTitle strips redundant kind prefixes", () => {

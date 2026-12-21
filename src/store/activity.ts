@@ -1,6 +1,6 @@
 /**
- * [INPUT]: desktopFiles 提供本机文件操作文案。downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
- * [OUTPUT]: exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
+ * [INPUT]: sipApi.exportPdf 返回真实落盘路径。desktopFiles 提供本机文件操作文案。downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
+ * [OUTPUT]: isExportingPdf 按来源与标题查询。exportPdfWithActivity 跟踪 A4 导出并保留原文入口。exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
  * [POS]: Unified background task and "生成产出" deliverable store aggregating live Rust backend tasks, frontend async jobs, and SQLite-persisted cross-restart task/artifact history with disk-enriched preview/duration/size metadata, smart tab routing, single-item dismiss, and scoped task clearing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -61,7 +61,7 @@ export function isDeliverableActivity(entry: {
   kind: string;
   artifactPath?: string | null;
 }): boolean {
-  if (entry.kind === "media-download") return false;
+  if (entry.kind === "media-download" || entry.kind === "pdf-export") return false;
   return entry.kind === "video" || entry.kind === "ai" || Boolean(entry.artifactPath);
 }
 
@@ -142,7 +142,8 @@ function resolveArtifactReveal(
   const path = artifactPath?.trim();
   if (!path) return undefined;
   return () => {
-    void sipApi.revealChatVideo(path, showKit).catch((err) => {
+    const reveal = showKit ? sipApi.revealChatVideo(path, true) : sipApi.revealPath(path);
+    void reveal.catch((err) => {
       notify(`打开文件夹失败：${String(err)}`, "error");
     });
   };
@@ -206,7 +207,7 @@ function persistClientRecord(entry: ActivityEntry) {
     });
     return [record, ...rest].slice(0, 200);
   });
-  if (record.artifactPath) {
+  if (record.artifactPath && isDeliverableActivity(record)) {
     hasOutputFiles.set(true);
   }
   try {
@@ -308,6 +309,7 @@ export function upsertClientActivity(
     updatedAt: entry.updatedAt ?? Date.now(),
     openLabel: entry.openLabel ?? fallback.openLabel,
     onOpen: entry.onOpen ?? fallback.onOpen,
+    revealLabel: entry.revealLabel ?? (entry.artifactPath ? desktopFiles.reveal : undefined),
     onReveal: entry.onReveal ?? resolveArtifactReveal(entry.artifactPath),
     onRevealKit:
       entry.onRevealKit ??
@@ -343,7 +345,7 @@ export async function trackClientActivity<T>(
     runningMessage?: string;
     doneMessage?: string;
     targetKey?: string;
-    artifactPath?: string;
+    artifactPath?: string | ((result: T) => string);
     onOpen?: () => void;
     onRetry?: () => void;
   },
@@ -369,7 +371,7 @@ export async function trackClientActivity<T>(
       status: "done",
       progress: 1,
       targetKey: opts.targetKey,
-      artifactPath: opts.artifactPath,
+      artifactPath: typeof opts.artifactPath === "function" ? opts.artifactPath(res) : opts.artifactPath,
       onOpen: opts.onOpen,
     });
     return res;
@@ -385,6 +387,30 @@ export async function trackClientActivity<T>(
     });
     throw err;
   }
+}
+
+let pdfExportSeq = 0;
+
+const pdfTaskTitle = (title: string) => `A4 PDF · ${title}`;
+
+export function isExportingPdf(targetKey: string, title?: string): boolean {
+  return clientTasks().some(t =>
+    t.kind === "pdf-export" && t.status === "running" && t.targetKey === targetKey &&
+    (title === undefined || t.title === pdfTaskTitle(title))
+  );
+}
+
+// 只保存任务状态和成品位置。正文只在本次导出时交给原生端。
+export function exportPdfWithActivity(title: string, html: string, targetKey: string) {
+  return trackClientActivity<{ path: string }>({
+    id: `pdf-export:${Date.now()}:${++pdfExportSeq}`,
+    title: pdfTaskTitle(title),
+    kind: "pdf-export",
+    targetKey,
+    runningMessage: "正在生成 PDF…",
+    doneMessage: "PDF 已保存",
+    artifactPath: result => result.path,
+  }, () => sipApi.exportPdf(title, html));
 }
 
 export function dismissActivityEntry(entry: ActivityEntry) {
@@ -558,18 +584,19 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
       rec.openLabel,
     );
     const hasKit = rec.hasKit ?? undefined;
+    const pdfMissing = rec.kind === "pdf-export" && rec.fileExists === false;
     historyEntries.push({
       id: rec.id,
       kind: rec.kind,
       title: rec.title,
-      message: rec.message,
+      message: pdfMissing ? "PDF 已移动或删除，可返回原文重新导出" : rec.message,
       status: rec.status === "error" ? "error" : "done",
       updatedAt: rec.updatedAt,
       source: "history",
       targetKey: rec.targetKey ?? undefined,
       artifactPath: rec.artifactPath ?? undefined,
       openLabel: fallback.openLabel,
-      revealLabel: rec.revealLabel === "在访达中显示" ? desktopFiles.reveal : rec.revealLabel ?? undefined,
+      revealLabel: rec.kind === "pdf-export" || rec.revealLabel === "在访达中显示" ? desktopFiles.reveal : rec.revealLabel ?? undefined,
       previewUrl: rec.previewUrl ?? undefined,
       fileSizeBytes: rec.fileSizeBytes ?? undefined,
       durationSec: rec.durationSec ?? undefined,
@@ -577,7 +604,7 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
       hasKit,
       fileExists: rec.fileExists ?? undefined,
       onOpen: fallback.onOpen,
-      onReveal: resolveArtifactReveal(rec.artifactPath),
+      onReveal: pdfMissing ? undefined : resolveArtifactReveal(rec.artifactPath),
       onRevealKit:
         rec.kind === "video" && rec.artifactPath && hasKit
           ? resolveArtifactReveal(rec.artifactPath, true)

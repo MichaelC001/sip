@@ -1,5 +1,5 @@
 /**
- * [INPUT]: exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
+ * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
  * [OUTPUT]: 提供可测量的字幕栏边界。精读正文与朗读模式互切，Markdown 正文图片支持点击灯箱放大。exports MediaCompanionPanel SubCast-style right panel (.ep-right) with clean underline tabs (字幕/导读/问答), Aa popover, and collapse toggle
  * [POS]: Resizable right companion column of MediaWorkspace paired with MediaWorkspace's left player stage via Splitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -15,6 +15,7 @@ import { t } from "../utils/i18n";
 import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { citeTimes,hasCue,playbackTime,showCiteStamps } from "../store/study";
 import { sipApi } from "../api/client";
+import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
 import { pdfSavedMessage, pdfErrorMessage, buildChatPdfHtml, buildEpisodePdfHtml } from "../utils/exportPdfHtml";
 import { Input, TextView } from "nsh/base";
 import {
@@ -348,28 +349,37 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }
   }
   const copiedDeep = signal(false);
-  const exportingPdf = signal<"deep" | "guide" | "chat" | null>(null);
-  const exportedPdf = signal<"deep" | "guide" | "chat" | null>(null);
+  const pdfLabels = { deep: "精读", guide: "导读", chat: "问答" };
+  type PdfKind = keyof typeof pdfLabels;
+  const pdfTitle = (kind: PdfKind) => `${props.detail().episode.title} - ${pdfLabels[kind]}`;
+  const pdfTarget = () => `media:${props.detail().episode.id}`;
+  const exportingPdf = (kind: PdfKind) => isExportingPdf(pdfTarget(), pdfTitle(kind));
+  const lastPdf = signal<{ target: string; kind: PdfKind } | null>(null);
+  const exportedPdf = () => lastPdf()?.target === pdfTarget() ? lastPdf()?.kind : null;
+  let pdfTimer: ReturnType<typeof setTimeout> | undefined;
+  let pdfPanelClosed = false;
+  cleanup(() => {
+    pdfPanelClosed = true;
+    if (pdfTimer !== undefined) clearTimeout(pdfTimer);
+  });
   const deepProgress = signal(0);
   const guideProgress = signal(0);
   let lastDeepMaxY = 0;
   let lastGuideMaxY = 0;
   const reading=signal<{id:string;lines:string[]}|null>(null);
 
-  async function runExportPdf(kind: "deep" | "guide" | "chat", title: string, html: string) {
-    if (exportingPdf()) return;
-    exportingPdf.set(kind);
+  async function runExportPdf(kind: PdfKind, html: string) {
+    if (exportingPdf(kind)) return;
+    const target = pdfTarget();
     try {
-      const res = await sipApi.exportPdf(title, html);
-      exportedPdf.set(kind);
+      const res = await exportPdfWithActivity(pdfTitle(kind), html, target);
       notifyFileSaved(pdfSavedMessage(res.path), res.path);
-      setTimeout(() => {
-        if (exportedPdf() === kind) exportedPdf.set(null);
-      }, 2200);
+      if (pdfPanelClosed || pdfTarget() !== target) return;
+      if (pdfTimer !== undefined) clearTimeout(pdfTimer);
+      lastPdf.set({ target, kind });
+      pdfTimer = setTimeout(() => lastPdf.set(null), 2200);
     } catch (e) {
       notify(pdfErrorMessage(e), "error");
-    } finally {
-      exportingPdf.set(null);
     }
   }
   let soundTick=props.stopReading();
@@ -1527,11 +1537,11 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                           icon={Download}
                           size="xs"
                           variant="ghost"
-                          loading={() => exportingPdf() === "deep"}
+                          loading={() => exportingPdf("deep")}
                           done={() => exportedPdf() === "deep"}
                           onPress={() => {
                             const html = buildEpisodePdfHtml(props.detail(), "deep", article());
-                            void runExportPdf("deep", `${ep().title} - 精读`, html);
+                            void runExportPdf("deep", html);
                           }}
                         />
                         <SipButton
@@ -1752,11 +1762,11 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         icon={Download}
                         size="xs"
                         variant="ghost"
-                        loading={() => exportingPdf() === "guide"}
+                        loading={() => exportingPdf("guide")}
                         done={() => exportedPdf() === "guide"}
                         onPress={() => {
                           const html = buildEpisodePdfHtml(props.detail(), "guide", guide());
-                          void runExportPdf("guide", `${props.detail().episode.title} - 导读`, html);
+                          void runExportPdf("guide", html);
                         }}
                       />
                       <SipButton
@@ -2124,7 +2134,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             quickPrompts={() => MEDIA_PROMPTS}
             onPickPrompt={(p) => submitMediaQuestion(p)}
             hasTurns={() => !resetNextChat() && combinedMediaChat().length > 0}
-            exportingPdf={() => exportingPdf() === "chat"}
+            exportingPdf={() => exportingPdf("chat")}
             onExportPdf={() => {
               const d = props.detail();
               const html = buildChatPdfHtml(
@@ -2133,7 +2143,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                 d.chat,
                 d.episode.link
               );
-              void runExportPdf("chat", `${d.episode.title} - 问答`, html);
+              void runExportPdf("chat", html);
             }}
             onClear={() => {
               resetNextChat.set(true);
