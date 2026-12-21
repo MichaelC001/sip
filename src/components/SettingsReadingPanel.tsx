@@ -1,10 +1,12 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
- * [OUTPUT]: exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
+ * [INPUT]: MediaTabSettings 与伴读栏共用可选标签。 desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
+ * [OUTPUT]: 注册 media-tabs 搜索目标。 exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
  * [POS]: Mounted as Settings › 阅读、双语与输出 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { desktopFiles } from "../utils/desktopFiles";
+import { MediaTabSettings } from "./MediaReadingHeader";
+import { t } from "../utils/i18n";
 import { settingAnchor } from "./SettingsJump";
 import { computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -299,7 +301,7 @@ export function SettingsReadingSection() {
                   class="text-muted-foreground"
                 />
                 <Text class="text-[12px] text-muted-foreground">
-                  {s().mediaLayout === "below" ? "上播下字幕" : "左播右字幕"}
+                  {t(s().mediaLayout === "below" ? "media.layoutBelow" : "media.layoutSide")}
                 </Text>
               </View>
             </View>
@@ -341,6 +343,10 @@ export function SettingsReadingSection() {
               慢慢读，深度思考——每一个好想法，都始于一句安静的话。
             </Text>
           </View>
+        </View>
+
+        <View testID="settings-target-media-tabs" ref={settingAnchor("media-tabs")} class="border-t border-border pt-3">
+          <MediaTabSettings/>
         </View>
 
         {/* Ebook Top-Bar Reading Timer Toggle */}

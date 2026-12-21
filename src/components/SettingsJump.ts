@@ -1,13 +1,13 @@
 /**
- * [INPUT]: 设置卡片挂载时提供 NSH ViewRef。SettingsView 提供目标与内容滚动区。
- * [OUTPUT]: settingAnchor 注册卡片。settingsScroller 在切页后定位到目标或页首。
+ * [INPUT]: SettingsReadingPanel 提供 media-tabs 锚点。 设置卡片挂载时提供 NSH ViewRef。SettingsView 提供目标与内容滚动区。
+ * [OUTPUT]: 支持直达音视频标签设置。 settingAnchor 注册卡片。settingsScroller 在切页后定位到目标或页首。
  * [POS]: 只保留当前面板的原生视图引用。卸载和下一次导航都会撤销旧定位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, type ScrollRef, type ViewRef } from "nsh";
 
 export type SettingAnchor =
-  | "language" | "sidebar" | "density" | "bilingual" | "selection" | "poster" | "prefetch"
+  | "language" | "sidebar" | "density" | "media-tabs" | "bilingual" | "selection" | "poster" | "prefetch"
   | "transfer" | "anki" | "mcp" | "doctor" | "youtube" | "bilibili" | "storage";
 
 const cards = new Map<SettingAnchor, ViewRef>();
