@@ -3459,6 +3459,7 @@ dependencies = [
  "libloading",
  "notify",
  "nsh-core",
+ "objc2-app-kit",
  "once_cell",
  "parking_lot",
  "qrcode",

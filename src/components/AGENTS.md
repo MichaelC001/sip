@@ -149,7 +149,7 @@ ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`�
 SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页面标注专注和全屏按键。独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
 SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
 ArticleDeleteDialog.tsx: 区分列表移除与系统回收。文件回收失败时保留条目并允许重试。
-GlobalShortcutHud.tsx: 后台触发全局快捷键时的非抢焦点悬浮 HUD 轻提示窗（`Window kind="overlay"`，仅在桌面端且 Sip 非聚焦时展示）。
+GlobalShortcutHud.tsx: 按快捷键时选屏。在可用区域右上角显示不抢焦点的 panel。
 UpdateWhatsNewCard.tsx: 右下角非模态「Sip 已更新」亮点说明浮窗，按 `version#build` 每版严格只弹一次、支持 Esc 关闭、自动避让 Toast 与随机漫步底部栏、提供「完整更新日志」外链与「知道了」确认。
 OnboardingArt.tsx: 原生画布叠加热气、水光、银杏叶和窗外雪。WGSL 绘制翻页。
 OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位。离页释放。

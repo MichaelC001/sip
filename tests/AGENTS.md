@@ -76,6 +76,8 @@ ReaderScale.test.tsx: 验证阅读与专注模式不出现工具升级浮卡。�
 
 mediaContextMenu.test.ts: 验证统一下载入口、直存音频和进度兼容。
 globalShortcuts.test.ts: 验证系统快捷键。
+GlobalHud.tsx: 模拟网页剪藏。测试剪贴板与用户数据隔离。
+GlobalHud.test.tsx: 验证多屏定位、后台提示、前台接管与定时消失。
 AiErrorGuidance.test.tsx: 验证错误卡片、对话与任务中的恢复引导。
 ActivityCenter.test.ts: 验证 PDF 导出切换状态、失败和定位文件。验证产出与后台任务的分栏。
 AiArtifacts.test.tsx: 验证导图、SVG 与 HTML 画布。
