@@ -1,9 +1,10 @@
 /**
- * [INPUT]: videoArtifacts 提供风格全文与偏好。ChatVideoJobState 提供进度。SipDialog 承载滚动设置和固定操作区。
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoArtifacts 提供风格全文与偏好。ChatVideoJobState 提供进度。SipDialog 承载滚动设置和固定操作区。
  * [OUTPUT]: VideoGenSetupDialog 提交画风、画幅、时长与音画设置。收起保留已选项。联网、配图和侧重点仅本次生效。
  * [POS]: 文章、音视频和书籍共用讲解视频弹窗。直接输入 /视频 时跳过此窗。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { effect, Scroll, signal, Text, Video, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ChatVideoJobState } from "../utils/useChatVideoGen";
@@ -391,9 +392,7 @@ export function VideoGenSetupDialog(props: VideoGenSetupDialogProps) {
             <View class="rounded-xl border border-border bg-black/90 overflow-hidden items-center">
               <Video
                 src={
-                  runningJob()!.previewPath!.startsWith("file://")
-                    ? runningJob()!.previewPath!
-                    : `file://${runningJob()!.previewPath}`
+                  toFileUrl(runningJob()!.previewPath!)
                 }
                 controls={true}
                 paused={true}

@@ -1,9 +1,11 @@
 /**
  * [INPUT]: depends on sipApi from ../api/client, unifiedSettings from ../store/appStore, and MacOsVoiceItem from ../types
- * [OUTPUT]: exports TTS_VOICE_CATALOG (voices + selectable models), OPENAI_VOICES, TtsProfile, TtsModelOption, TtsRecentChoice, ttsPreviewTextForVoice, engine readiness & model-option helpers, voice label resolution, recent-choice LRU management (max 8, credential-free), and unified TTS settings persistence
+ * [OUTPUT]: 设置与朗读弹窗共用系统音色和一次进行中的查询。exports TTS_VOICE_CATALOG (voices + selectable models), OPENAI_VOICES, TtsProfile, TtsModelOption, TtsRecentChoice, ttsPreviewTextForVoice, engine readiness & model-option helpers, voice label resolution, recent-choice LRU management (max 8, credential-free), and unified TTS settings persistence
  * [POS]: Single source of truth for TTS voice/model catalogs, active profile resolution, preview sample copy, and recent voice history across SettingsVoicePanel, TtsVoicePopover, and SipTtsController
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { platform } from "os";
+import { signal } from "nsh";
 import { sipApi } from "../api/client";
 import { unifiedSettings } from "../store/appStore";
 import type { MacOsVoiceItem } from "../types";
@@ -222,6 +224,20 @@ export const TTS_VOICE_CATALOG: Record<string, TtsVoiceCatalog> = {
   },
 };
 
+// ---- 本机朗读引擎 ----
+export const SYSTEM_TTS_ENGINE = platform() === "macos" ? "macos" : "system";
+export const systemVoices = signal<MacOsVoiceItem[]>([]);
+export const loadingSystemVoices = signal(false);
+
+export function loadSystemVoices(): void {
+  if (systemVoices().length || loadingSystemVoices()) return;
+  loadingSystemVoices.set(true);
+  void sipApi.listSystemVoices()
+    .then(({ voices }) => systemVoices.set(voices ?? []))
+    .catch(() => systemVoices.set([]))
+    .finally(() => loadingSystemVoices.set(false));
+}
+
 export const TTS_ENGINE_LABELS: Record<string, string> = {
   edge: "Edge",
   macos: "Mac 本机",
@@ -321,21 +337,22 @@ export function resolveActiveTtsProfile(): TtsProfile {
   const savedVoice = typeof sub.ttsVoice === "string" ? sub.ttsVoice.trim() : "";
   // Upgrade legacy mismatched default (system + doubao voice) seamlessly to free Edge Neural TTS
   const isLegacyUnconfiguredDefault =
-    savedEngine === "system" && (!savedVoice || savedVoice === "zh_female_vv_uranus_bigtts");
+    savedEngine === "system" && savedVoice === "zh_female_vv_uranus_bigtts";
   const rawEngine = !savedEngine || isLegacyUnconfiguredDefault ? "edge" : savedEngine;
-  const engine = rawEngine === "system" ? "macos" : rawEngine;
-  const preset = u?.ttsPresets?.find((p) => p.id === engine);
+  const system = rawEngine === "system" || rawEngine === "macos";
+  const engine = system ? SYSTEM_TTS_ENGINE : rawEngine;
+  const preset = findTtsPreset(engine);
   const services = (sub.ttsServices as Record<string, Record<string, unknown>> | undefined) ?? {};
   const svc = services[engine] ?? services[rawEngine] ?? {};
   const voice =
     (typeof svc.voice === "string" && svc.voice.trim()) ||
     (!isLegacyUnconfiguredDefault && savedVoice) ||
     preset?.voice ||
-    (engine === "macos" ? "Tingting" : "zh-CN-YunxiNeural");
+    (system ? "" : "zh-CN-YunxiNeural");
   return {
     engine,
-    voice,
-    protocol: (typeof svc.protocol === "string" && svc.protocol) || preset?.protocol,
+    voice: engine === "system" && /^(?:Tingting|Samantha|.*Neural)$/.test(voice) ? "" : voice,
+    protocol: system ? "system" : (typeof svc.protocol === "string" && svc.protocol) || preset?.protocol,
     model: (typeof svc.model === "string" && svc.model) || preset?.model,
     baseUrl: (typeof svc.baseUrl === "string" && svc.baseUrl) || preset?.baseUrl,
     resource: (typeof svc.resource === "string" && svc.resource) || preset?.resource || undefined,

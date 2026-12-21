@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SettingsJump 接收设置卡片位置。depends on nsh primitives (Picker, signal, Text, View), sipApi, appStore (notify, loadHighlights, loadBootstrap), Icons, SipButton
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。depends on nsh primitives (Picker, signal, Text, View), sipApi, appStore (notify, loadHighlights, loadBootstrap), Icons, SipButton
  * [OUTPUT]: exports SettingsLibraryTransferCard — Picker-First universal read-it-later importer (16 formats auto-detected) and sovereign full-library ZIP exporter
  * [POS]: Settings card mounted inside SettingsFeedsPanel right beneath OPML import/export
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { settingAnchor } from "./SettingsJump";
 import { Picker, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
@@ -314,7 +315,7 @@ export function SettingsLibraryTransferCard() {
                   size="xs"
                   variant="secondary"
                   icon={FolderOpen}
-                  label="在 Finder 中显示"
+                  label={desktopFiles.reveal}
                   onPress={() => void sipApi.revealPath(res().path)}
                 />
               </View>

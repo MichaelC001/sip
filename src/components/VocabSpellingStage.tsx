@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (AudioPlayer, cleanup, computed, effect, Image, signal, Text, View, InputRef), Input from "nsh/base", sipApi, Icons, SipButton, SipEmptyState, WordCard (PronounceButton, fetchWordAtlasCached, vocabSource), and VocabWord / WordAtlasEntry / WordAtlasSfxName types
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on nsh primitives (AudioPlayer, cleanup, computed, effect, Image, signal, Text, View, InputRef), Input from "nsh/base", sipApi, Icons, SipButton, SipEmptyState, WordCard (PronounceButton, fetchWordAtlasCached, vocabSource), and VocabWord / WordAtlasEntry / WordAtlasSfxName types
  * [OUTPUT]: exports VocabSpellingStage and blankTargetWord() providing unified direct-on-slot letter-by-letter spelling input (transparent native Input over slots, honest focus highlight, auto-refocus after audio/hint controls), illustrations, UK/US/example audio, blanked context sentences, hint/reveal controls, optional Word Atlas sfx cues, streak counter, and FSRS grading loop
  * [POS]: Spelling trainer stage inside VocabView's third mode ("spell"), inspired by SubCast's spelling review and enhanced with Word Atlas media
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { AudioPlayer, cleanup, computed, effect, Image, signal, Text, View, type InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -21,7 +22,7 @@ function getSfxPath(name: WordAtlasSfxName): Promise<string | null> {
   if (cached) return cached;
   const req = sipApi
     .getWordAtlasSfx(name)
-    .then((res) => (res.filePath ? (res.filePath.startsWith("file://") ? res.filePath : `file://${res.filePath}`) : null))
+    .then((res) => (res.filePath ? toFileUrl(res.filePath) : null))
     .catch(() => {
       sfxPathCache.delete(name);
       return null;

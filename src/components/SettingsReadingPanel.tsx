@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
  * [OUTPUT]: exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
  * [POS]: Mounted as Settings › 阅读、双语与输出 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { settingAnchor } from "./SettingsJump";
 import { computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -982,7 +983,7 @@ export function SettingsReadingSection() {
                 style={{ cursor: "pointer" }}
                 class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
               >
-                <Text class="text-[11px] font-medium text-sip-accent">在访达中打开</Text>
+                <Text class="text-[11px] font-medium text-sip-accent">{desktopFiles.open}</Text>
               </View>
             </View>
             <View class="flex-row items-center gap-1.5">
@@ -1027,7 +1028,7 @@ export function SettingsReadingSection() {
                 style={{ cursor: "pointer" }}
                 class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
               >
-                <Text class="text-[11px] font-medium text-sip-accent">在访达中打开</Text>
+                <Text class="text-[11px] font-medium text-sip-accent">{desktopFiles.open}</Text>
               </View>
             </View>
             <View class="flex-row items-center gap-1.5">

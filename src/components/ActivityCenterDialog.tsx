@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (Each, effect, Image, Scroll, signal, Text, View), sipApi, activity store (activityCenterOpen, activityCenterTab, activityHistoryLoading, clearTaskActivities, cleanDeliverableTitle, closeActivityCenter, dismissActivityEntry, formatActivityMessage, isDeliverableActivity, mergedActivities, openActivityOutputs, rescanActivityHistory), notify from appStore, SipDialog, SipButton, SipEmptyState, SipArt (SipSpinner), SipTooltip, Icons, formatDuration/formatRelativeTime, tokens (SIP_ACCENT)
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on nsh primitives (Each, effect, Image, Scroll, signal, Text, View), sipApi, activity store (activityCenterOpen, activityCenterTab, activityHistoryLoading, clearTaskActivities, cleanDeliverableTitle, closeActivityCenter, dismissActivityEntry, formatActivityMessage, isDeliverableActivity, mergedActivities, openActivityOutputs, rescanActivityHistory), notify from appStore, SipDialog, SipButton, SipEmptyState, SipArt (SipSpinner), SipTooltip, Icons, formatDuration/formatRelativeTime, tokens (SIP_ACCENT)
  * [OUTPUT]: 下载进度条在阶段切换时保留行高。exports ActivityCenterDialog dual-tab「生成产出 / 后台任务」center with deliverable thumbnails, one-click MP4/image save to Downloads, kit/Finder reveal, cleaned error messages, single-item error dismiss, and Trash2 icon + custom SipDialog confirmation for clearing background task logs without touching deliverables
  * [POS]: Global outputs & background task center mounted in SipShell and opened from Sidebar footer or Cmd+K
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { effect, Image, Scroll, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import {
@@ -228,8 +229,8 @@ function DeliverableRowCard(props: { item: () => ActivityEntry }) {
             <If when={Boolean(item().onReveal) && !missingFile()}>
               <View
                 role="button"
-                accessibilityLabel="在 Finder 中显示源文件"
-                tooltip={<SipTooltip label="在 Finder 中显示源文件" placement="top" align="end" />}
+                accessibilityLabel={`${desktopFiles.reveal}源文件`}
+                tooltip={<SipTooltip label={`${desktopFiles.reveal}源文件`} placement="top" align="end" />}
                 onPress={() => item().onReveal?.()}
                 style={{ width: 26, height: 24, cursor: "pointer", flexShrink: 0 }}
                 class="rounded-lg border border-border/70 bg-background hover:bg-accent active:opacity-70 items-center justify-center"

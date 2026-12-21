@@ -124,7 +124,7 @@ SettingsAiScenarios.tsx: Per-scenario Provider, Model & conditional native reaso
 SettingsAiPanel.tsx: Standalone Settings › AI 模型与路由 panel with compact default dialogue + image-gen overview bar (with brand icons), 1-click DeepSeek shortcut, clean account-only OAuth login UX for ChatGPT (SIWC) plus TokenDance / OpenRouter, Magpie-style effort pill, embedded `SettingsImageGenCard`, and 3 segmented sub-tabs (模型与 Agent / 按场景分配 / 自动生成).
 SettingsAppearancePanel.tsx: 通过 SipShell 就地编辑侧栏。注册搜索定位点 language、sidebar、density。Standalone Settings › 外观与界面 panel managing 5 four-character themes (5-column mini-window gallery with hover/active inspector strip), Light/Dark/System mode, 界面语言即时切换（跟随系统 / 简体中文 / English / 繁體中文 / 日本語，原生自称防迷路）, 书房与侧栏栏目开关（收藏内 X 书签 Tab、知识本金句/生词本/学习统计 Tab 与动态开关）, and stream list density/thumbnail/summary options.
 SettingsReadingPanel.tsx: 注册搜索定位点 bilingual、selection、poster、prefetch。Standalone Settings › 阅读、双语与输出 panel unifying typography (with `FontChipStrip` / `EnglishFontChipStrip` / `EnglishSizeOffsetControl` local/custom font pairing) & media layout, bilingual display & selection translation defaults (moved from Books), selection toolbar settings, and poster/card export settings (default card aspect ratio `3:4`/`4:5`/`1:1`/`16:9`/`9:16`, footer brand `auto`/`custom`/`hidden`, and export directories).
-SettingsVoicePanel.tsx: Standalone Settings › 语音与朗读 panel with segmented sub-tabs for ASR (mutually exclusive local/cloud mode tabs + saved-key masking) and TTS (hydrated engine/voice/rate read-aloud settings with click-to-preview voice chips, sequence-token cancellation, and auto-save on ready engines).
+SettingsVoicePanel.tsx: 系统音色优先显示当前选择与前十二项。Standalone Settings › 语音与朗读 panel with segmented sub-tabs for ASR (mutually exclusive local/cloud mode tabs + saved-key masking) and TTS (hydrated engine/voice/rate read-aloud settings with click-to-preview voice chips, sequence-token cancellation, and auto-save on ready engines).
 SettingsSocialPanel.tsx: Standalone Settings › 社交平台 workspace ([X] [微博] [即刻] [知乎] [公众号] [YouTube] [B 站] [更多平台], with feature-flagged [小红书] via `SHOW_XHS_UI_ENTRY`) uniting account connection, inline per-platform subscriptions, X Bookmarks, WeChat MP dual-track setup, and collapsed advanced options.
 SocialWechatTab.tsx: [公众号] tab in SettingsSocialPanel managing Dajiala API fallback key & free balance check, native `mp.weixin.qq.com` personal official account WKWebView QR login, connection testing, rate-limit cooldown reset, and optional custom `we-mp-rss`/`wewe-rss` bridge URL.
 WechatCatalogPanel.tsx: Discover › 微信公众号 panel offering instant 0-cost local filtering over 375+ BestBlogs & curated free WeChat feeds, with explicit on-demand Dajiala direct-subscribe (~¥0.14) and account search (~¥4, 10m cache) shown only when configured.
@@ -142,11 +142,11 @@ subscriptionManagerModel.ts: createRowSearch 在筛选或排序变化后重建�
 SettingsObsidianPanel.tsx: 发现页可传入筛选后的文件夹。发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
 WeReadSettings.tsx: 书架弹窗与设置复用同步配置。列出暂停和隐藏的书并提供恢复。
 SettingsBrainMcpPanel.tsx: 注册搜索定位点 mcp、doctor。先显示三项可复制示例。展开后显示全部工具。手动配置和测试默认收起。
-SettingsAboutPanel.tsx: 注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
+SettingsAboutPanel.tsx: 按设置返回的真实路径打开数据目录。注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
 ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`、`ShortcutPillSwitch`、`ShortcutRecorderControl`），支持点击录制、固定槽位零抖动清空/重置与冲突互换提示栏。
 SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页面标注专注和全屏按键。独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
 SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
-ArticleDeleteDialog.tsx: 本地 Markdown / 网页剪藏文章删除确认弹窗（`仅从列表移除` 写入 tombstone vs `移入废纸篓` 调用 macOS 原生废纸篓 API）。
+ArticleDeleteDialog.tsx: 区分列表移除与系统回收。文件回收失败时保留条目并允许重试。
 GlobalShortcutHud.tsx: 后台触发全局快捷键时的非抢焦点悬浮 HUD 轻提示窗（`Window kind="overlay"`，仅在桌面端且 Sip 非聚焦时展示）。
 UpdateWhatsNewCard.tsx: 右下角非模态「Sip 已更新」亮点说明浮窗，按 `version#build` 每版严格只弹一次、支持 Esc 关闭、自动避让 Toast 与随机漫步底部栏、提供「完整更新日志」外链与「知道了」确认。
 OnboardingArt.tsx: 原生画布叠加热气、水光、银杏叶和窗外雪。WGSL 绘制翻页。
@@ -167,7 +167,7 @@ PlaybackControls.tsx: SeekBar 禁用时禁止定位。拖动预览进度，松�
 
 DeepReader.tsx: 接入共享 `sipTts` 与 `TtsTransportBar`，支持按句拖动跳句、暂停态安全跳转、可搜索音色弹窗、最近 8 组历史、指纹持久化续播与自动跟随开关。
 TtsTransportBar.tsx: 零抖动统一朗读控制条，提供可搜索音色触发器、按句 `PanResponder` 进度滑块（拖动预览、松手跳转且保持暂停态）、常驻跟随/定位回读按钮与实时倍速切换，供电子书、文章与精读面板共用。
-TtsVoicePopover.tsx: 一站式可搜索朗读语音选择器弹窗（显式滚动高度防塌陷、左对齐锚点），按就绪态优先排列引擎芯片、标记当前朗读引擎、弹窗内直接切换模型与音色、一键直切引擎、未配 Key 引导、最近 8 组「引擎+模型+音色」历史（不含密钥、可清空）、macOS 本机音色加载、无损试听（试听中选音色自动恢复并续播）及全局持久化保存。
+TtsVoicePopover.tsx: 与设置共用系统音色和加载状态。一站式可搜索朗读语音选择器弹窗（显式滚动高度防塌陷、左对齐锚点），按就绪态优先排列引擎芯片、标记当前朗读引擎、弹窗内直接切换模型与音色、一键直切引擎、未配 Key 引导、最近 8 组「引擎+模型+音色」历史（不含密钥、可清空）、macOS 本机音色加载、无损试听（试听中选音色自动恢复并续播）及全局持久化保存。
 
 StudyDialog.tsx: 字幕修改交给 applyEpisodeStudyDetail 保留当前收藏。章节、字幕轨、补译、校准、校订、导出、下载和队列共用一个弹窗。修改带上字幕版本。
 SocialStreamView.tsx: 640 pt 居中纸感动态卡片速览视图。仅在聚合「全部动态」保留轻量「找博主」按钮，自动隐藏 `uid:...`/UUID 内部 ID 并修复时间戳隔点；支持按已订阅平台筛选、`SocialAvatar` 头像角标、长文 5 行收起、长引用 2 行收起、微博截断正文与引用按需点击拉取完整长文（`/social/weibo-hydrate`）、顶栏 `双语 | 中文 | 原文` 模式切换与 4 套排印样式、内嵌 `SocialVideoPlayer`、多外链展示、`MediaLightbox` 全屏多图灯箱、收金句、做海报、自定义 `SipTooltip` 与一键切回三栏精读。

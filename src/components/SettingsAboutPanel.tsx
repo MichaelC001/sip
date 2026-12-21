@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
  * [OUTPUT]: 分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { settingAnchor } from "./SettingsJump";
 import { SIP_ACCENT } from "../utils/tokens";
 import { effect, Image, openUrl, signal, Text, View } from "nsh";
@@ -439,36 +440,36 @@ export function SettingsGeneralSection() {
         </View>
         <View class="flex-row items-center justify-between gap-3">
           <Text class="flex-1 min-w-0 line-clamp-1 text-[11px] font-mono text-muted-foreground">
-            Sip 数据与 RSS 库：{unifiedSettings()?.dataDir || "~/Library/Application Support/ai.qiaomu.sip"}
+            Sip 数据与 RSS 库：{unifiedSettings()?.dataDir || "正在读取目录…"}
           </Text>
           <View
-            onPress={() =>
-              void sipApi.openSystemPath(
-                unifiedSettings()?.dataDir || "~/Library/Application Support/ai.qiaomu.sip"
-              )
-            }
+            onPress={() => {
+              const folder = unifiedSettings()?.dataDir;
+              if (folder) void sipApi.openSystemPath(folder).catch(() => notify("无法打开数据目录", "error"));
+            }}
+            disabled={!unifiedSettings()?.dataDir}
             role="button"
             style={{ cursor: "pointer", flexShrink: 0 }}
             class="rounded-md px-2 py-0.5 hover:bg-accent"
           >
-            <Text class="text-[11px] font-medium text-sip-accent">在访达中打开</Text>
+            <Text class="text-[11px] font-medium text-sip-accent">{desktopFiles.open}</Text>
           </View>
         </View>
         <View class="flex-row items-center justify-between gap-3">
           <Text class="flex-1 min-w-0 line-clamp-1 text-[11px] font-mono text-muted-foreground">
-            SubCast 共享媒体与模型库：{unifiedSettings()?.subcastDataDir || "~/Library/Application Support/ai.qiaomu.subcast"}
+            SubCast 共享媒体与模型库：{unifiedSettings()?.subcastDataDir || "正在读取目录…"}
           </Text>
           <View
-            onPress={() =>
-              void sipApi.openSystemPath(
-                unifiedSettings()?.subcastDataDir || "~/Library/Application Support/ai.qiaomu.subcast"
-              )
-            }
+            onPress={() => {
+              const folder = unifiedSettings()?.subcastDataDir;
+              if (folder) void sipApi.openSystemPath(folder).catch(() => notify("无法打开数据目录", "error"));
+            }}
+            disabled={!unifiedSettings()?.subcastDataDir}
             role="button"
             style={{ cursor: "pointer", flexShrink: 0 }}
             class="rounded-md px-2 py-0.5 hover:bg-accent"
           >
-            <Text class="text-[11px] font-medium text-sip-accent">在访达中打开</Text>
+            <Text class="text-[11px] font-medium text-sip-accent">{desktopFiles.open}</Text>
           </View>
         </View>
       </View>

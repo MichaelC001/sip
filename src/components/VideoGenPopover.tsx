@@ -1,9 +1,10 @@
 /**
- * [INPUT]: VideoChoices 选择或改写风格。videoArtifacts 提供制作选项。原生播放器读取本地首镜。
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。VideoChoices 选择或改写风格。videoArtifacts 提供制作选项。原生播放器读取本地首镜。
  * [OUTPUT]: 导出视频配置、进度和重试面板。联网授权和检索词随本次弹层销毁。
  * [POS]: Shared frontend quick-config popover and progress bar mounted above AI chat composers in ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { cleanup, Scroll, signal, Text, Video, View } from "nsh";
 import { Input } from "nsh/base";
 import { openAiProviderSettings } from "../store/appStore";
@@ -193,7 +194,7 @@ export interface VideoGenProgressBarProps {
 
 export function VideoGenProgressBar(props: VideoGenProgressBarProps) {
   const previewing = signal(false);
-  const previewUrl = () => props.previewPath().startsWith("file://") ? props.previewPath() : "file://" + props.previewPath();
+  const previewUrl = () => toFileUrl(props.previewPath());
   const pct = () => Math.max(4, Math.min(100, Math.round(props.progress() * 100)));
   return (
     <View class="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2.5 gap-2 my-1">

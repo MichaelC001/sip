@@ -16,7 +16,7 @@ const WORD = /[\p{L}\p{N}]/u;
 
 function wikiDisplay(target: string): string {
   const [path, ...rest] = target.split("#");
-  const name = (path.split("/").pop() || "").replace(/\.md$/i, "");
+  const name = (path.split(/[\\/]/).pop() || "").replace(/\.md$/i, "");
   const sub = rest.filter((x) => x && !x.startsWith("^")).join(" ");
   return [name, sub].filter(Boolean).join(" ");
 }

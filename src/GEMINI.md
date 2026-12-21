@@ -26,6 +26,7 @@ utils/subtitlePieces.ts: 词级时间推进（`segmentProgress`）、字幕分�
 utils/subtitleColors.ts: 视频双语字幕颜色色板、三套观影场景预设（经典白/学英语/影院黄）与对比度校验。
 utils/shadowing.ts: 跟读模式词级比对（`compareShadowWords`）、通过阈值与智能停顿时长计算。
 utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`isLabEnabled`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关）。
+utils/desktopFiles.ts: 按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
 utils/exportPdfHtml.ts: 生成无脚本 A4 HTML。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
@@ -67,10 +68,10 @@ utils/downloadProgress.ts: 统一下载浮窗与任务中心的阶段说明。�
 utils/kubaiIconsData.ts: 向 KubaiIcon 提供双色图标数据。
 utils/ttsText.ts: 清理朗读文本。按合成引擎分句。
 utils/highlightAnchor.ts: 同版正文按需构建折叠和宽松索引。生成选文锚点。原文修改后按位置和上下文重定位。
-utils/ttsController.ts: 协调文章、精读和书籍的语音播放。
+utils/ttsController.ts: 用本机路径往返封装音频地址。协调文章、精读和书籍的语音播放。
 utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
 utils/quickPrompts.ts: 按伴读场景读取常用提示词。
-utils/ttsCatalog.ts: 按朗读配置提供模型和声音选项。
+utils/ttsCatalog.ts: 统一系统音色查询和旧引擎映射。按朗读配置提供模型和声音选项。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

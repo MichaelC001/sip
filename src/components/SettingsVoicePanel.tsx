@@ -1,9 +1,10 @@
 /**
- * [INPUT]: recognition 读取本机默认模型。SIP_ACCENT 提供品牌橙。SettingsSegmentedTabs 与 SettingsSecretField 提供子标签切换与已保存密钥安全态。depends on nsh primitives (AudioPlayer, cleanup, computed, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore, ttsCatalog (TTS_VOICE_CATALOG, persistTtsProfile, ttsPreviewTextForVoice), Icons, SipArt (SipSpinner), SipButton, SipTooltip
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。recognition 读取本机默认模型。SIP_ACCENT 提供品牌橙。SettingsSegmentedTabs 与 SettingsSecretField 提供子标签切换与已保存密钥安全态。depends on nsh primitives (AudioPlayer, cleanup, computed, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore, ttsCatalog (TTS_VOICE_CATALOG, persistTtsProfile, ttsPreviewTextForVoice), Icons, SipArt (SipSpinner), SipButton, SipTooltip
  * [OUTPUT]: exports SettingsVoicePanel (ASR + TTS sub-tabs), SettingsAsrSection (local/cloud tabbed switcher), and SettingsTtsSection with state hydration, saved-key masking, click-to-preview voice chips with sequence-token cancellation, and automatic persistence on ready engines
  * [POS]: Mounted as Settings › 语音与朗读 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { AudioPlayer, cleanup, computed, effect, openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -17,6 +18,7 @@ import { COHERE_ID, recognition } from "../store/transcription";
 import { SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
 import {
+  loadSystemVoices, systemVoices, resolveActiveTtsProfile,
   persistTtsProfile,
   TTS_VOICE_CATALOG,
   ttsPreviewTextForVoice,
@@ -506,15 +508,11 @@ export function SettingsTtsSection() {
     const s = sub();
     if (hydrated || !unifiedSettings()) return;
     hydrated = true;
-    const eng = typeof s.ttsEngine === "string" && s.ttsEngine ? s.ttsEngine : "edge";
-    selectedEngine.set(eng);
-    const ttsServices = (s.ttsServices as Record<string, Record<string, unknown>> | undefined) ?? {};
-    const savedVoice =
-      (typeof ttsServices[eng]?.voice === "string" && String(ttsServices[eng].voice)) ||
-      (typeof s.ttsVoice === "string" && s.ttsVoice) ||
-      unifiedSettings()?.ttsPresets?.find((t) => t.id === eng)?.voice ||
-      "zh-CN-YunxiNeural";
-    selectedVoice.set(savedVoice);
+    const profile = resolveActiveTtsProfile();
+    const engine = profile.engine === "macos" ? "system" : profile.engine;
+    selectedEngine.set(engine);
+    selectedVoice.set(profile.voice);
+    if (engine === "system") loadSystemVoices();
     if (typeof s.ttsRate === "number" && s.ttsRate > 0) {
       ttsRate.set(s.ttsRate);
     }
@@ -559,6 +557,13 @@ export function SettingsTtsSection() {
   const activeCatalog = computed(() => TTS_VOICE_CATALOG[selectedEngine()]);
 
   const voiceSuggestions = computed<TtsVoiceOption[]>(() => {
+    if (selectedEngine() === "system") {
+      const voices = systemVoices();
+      const selected = voices.find((voice) => voice.id === selectedVoice());
+      const top = voices.slice(0, 12);
+      if (selected && !top.includes(selected)) top.unshift(selected);
+      return top.map((voice) => ({ id: voice.id, label: `${voice.name} · ${voice.lang}` }));
+    }
     const cat = activeCatalog();
     if (cat && cat.voices.length > 0) return cat.voices;
     const def = activePreset()?.voice;
@@ -573,9 +578,10 @@ export function SettingsTtsSection() {
     const p = unifiedSettings()?.ttsPresets?.find((t) => t.id === id);
     if (typeof savedVoice === "string" && savedVoice) {
       selectedVoice.set(savedVoice);
-    } else if (p?.voice) {
-      selectedVoice.set(p.voice);
+    } else {
+      selectedVoice.set(p?.voice || "");
     }
+    if (id === "system") loadSystemVoices();
     ttsKeyInput.set("");
     editingTtsKey.set(false);
   }
@@ -667,7 +673,7 @@ export function SettingsTtsSection() {
         text: ttsPreviewTextForVoice(engine, targetVoice),
       });
       if (mySeq !== previewSeq) return;
-      const fileUrl = res.path.startsWith("file://") ? res.path : `file://${res.path}`;
+      const fileUrl = toFileUrl(res.path);
       const audio = new AudioPlayer(fileUrl, { rate: 1 });
       previewAudio = audio;
       audio.on("end", () => {

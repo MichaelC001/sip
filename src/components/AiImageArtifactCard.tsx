@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, IMAGE_ASPECT_RATIOS, ImageAspectRatio, getImageStylePreset), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT from "../utils/tokens", nsh primitives (Clipboard, Image, Text, View, signal), sipApi, appStore (notify), imageArtifacts (AiImageArtifactData, IMAGE_ASPECT_RATIOS, ImageAspectRatio, getImageStylePreset), showImageContextMenu from "../utils/mediaContextMenu", Icons, SipSpinner, SipTooltip
  * [OUTPUT]: exports AiImageArtifactCard (inline generated-image card with click-to-lightbox preview, one-click aspect-ratio re-draw pills, Finder reveal, path copy, and turn-into-video handoff), ImageGenProgressBar (non-blocking background drawing status bar), and ImageGenErrorCard (inline retry/dismiss card)
  * [POS]: Image artifact presentation component mounted inside AiArtifactCard and AI chat panels across Article, Media, and Book readers
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles, localFilePath } from "../utils/desktopFiles";
 import { Clipboard, Image, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify, openAiProviderSettings } from "../store/appStore";
@@ -75,7 +76,7 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
 
   function handleCopyPath() {
     const img = props.image();
-    const p = img.path || img.fileUrl.replace(/^file:\/\//, "");
+    const p = img.path || localFilePath(img.fileUrl);
     if (!p) return;
     void Clipboard.write({ text: p });
     copiedPath.set(true);
@@ -217,9 +218,9 @@ export function AiImageArtifactCard(props: AiImageArtifactCardProps) {
               onPress={() => void handleReveal()}
               class="flex-row items-center gap-1 rounded-md border border-border/70 bg-secondary/40 hover:bg-secondary/80 px-2 py-1 active:opacity-75"
             >
-              <SipTooltip label="在 Finder 中显示原图文件" />
+              <SipTooltip label={`${desktopFiles.reveal}原图文件`} />
               <Ico icon={FolderOpen} size={11} class="text-muted-foreground" />
-              <Text class="text-[10.5px] text-foreground">Finder</Text>
+              <Text class="text-[10.5px] text-foreground">定位</Text>
             </View>
 
             <View

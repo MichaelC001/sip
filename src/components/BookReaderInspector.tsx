@@ -1,9 +1,10 @@
 /**
- * [INPUT]: videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
  * [OUTPUT]: 区分尚未搜索与搜索无结果。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { cleanup, Clipboard, computed, effect, openUrl, Scroll, signal, Text, View, type ViewRef } from "nsh";
@@ -233,7 +234,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const images: Array<{ url: string; caption?: string }> = [];
     if (book.coverPath) {
       images.push({
-        url: book.coverPath.startsWith("file://") ? book.coverPath : `file://${book.coverPath}`,
+        url: toFileUrl(book.coverPath),
         caption: book.title,
       });
     }

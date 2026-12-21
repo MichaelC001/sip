@@ -1,9 +1,10 @@
 /**
- * [INPUT]: videoArtifacts 提供成片记录与编辑动作。VideoChoices 选择风格、画幅与镜头。
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoArtifacts 提供成片记录与编辑动作。VideoChoices 选择风格、画幅与镜头。
  * [OUTPUT]: AiVideoArtifactCard 预览、导出和定位成片。编辑时只回传本次选择和原任务编号。
  * [POS]: 文章、媒体和书籍伴读共享作品卡。换风格保留配音，不改下次创作的偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles, localFilePath } from "../utils/desktopFiles";
 import { Clipboard, Image, signal, Text, Video, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -146,7 +147,7 @@ export function AiVideoArtifactCard(props: AiVideoArtifactCardProps) {
 
   function handleCopyPath() {
     const v = props.video();
-    const p = v.mp4Path || v.mp4Url.replace(/^file:\/\//, "");
+    const p = v.mp4Path || localFilePath(v.mp4Url);
     if (!p) return;
     void Clipboard.write({ text: p });
     notify("已复制 MP4 本地路径");
@@ -277,7 +278,7 @@ export function AiVideoArtifactCard(props: AiVideoArtifactCardProps) {
             class="p-1.5 rounded-md bg-secondary/40 hover:bg-secondary/80 active:opacity-75"
             onPress={() => void handleReveal()}
           >
-            <SipTooltip label="在 Finder 中显示视频" />
+            <SipTooltip label={`${desktopFiles.reveal}视频`} />
             <Ico icon={FolderOpen} size={12} class="text-foreground" />
           </View>
         </View>
@@ -415,7 +416,7 @@ export function AiVideoArtifactCard(props: AiVideoArtifactCardProps) {
                 onPress={() => void handleReveal()}
               >
                 <Ico icon={FolderOpen} size={12} class="text-white" />
-                <Text class="text-[12px] text-white">在 Finder 显示</Text>
+                <Text class="text-[12px] text-white">{desktopFiles.reveal}</Text>
               </View>
               <View
                 role="button"

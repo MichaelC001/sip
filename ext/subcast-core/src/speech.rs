@@ -1,3 +1,7 @@
+//! [INPUT]: 系统音色、本机语音模型和远程语音引擎。
+//! [OUTPUT]: list_system_voices 返回系统音色。synthesize 返回音频路径和时长。
+//! [POS]: 朗读、试听和旁白共用缓存。Windows 通过 SAPI 按文本语言选音色。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //! Multi-engine text-to-speech synthesis with on-disk caching (`<data>/tts-cache/`).
 //!
 //! Supports key-free engines (Microsoft Edge Read Aloud, offline Melo/Kokoro via sherpa-onnx, system voice) and cloud services
@@ -675,12 +679,16 @@ fn system_tts_sync(voice: &str, text: &str, rate: f64) -> Result<Vec<u8>> {
     let tmp = std::env::temp_dir().join(format!("subcast-sapi-{}.wav", uuid::Uuid::new_v4().simple()));
     let txt_file = std::env::temp_dir().join(format!("subcast-sapi-{}.txt", uuid::Uuid::new_v4().simple()));
     std::fs::write(&txt_file, text)?;
+    let lang = if text.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)) { "zh" } else { "en" };
     let sapi_rate = ((rate - 1.0) * 6.0).round().clamp(-10.0, 10.0) as i32;
     let script = format!(
-        "Add-Type -AssemblyName System.Speech; \
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Speech; \
          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
          $s.Rate = {sapi_rate}; \
-         if ($env:SC_VOICE) {{ try {{ $s.SelectVoice($env:SC_VOICE) }} catch {{}} }}; \
+         $voices = @($s.GetInstalledVoices() | Where-Object Enabled | ForEach-Object VoiceInfo); \
+         $v = $voices | Where-Object Name -eq $env:SC_VOICE | Select-Object -First 1; \
+         if (!$v) {{ $v = $voices | Where-Object {{ $_.Culture.TwoLetterISOLanguageName -eq '{lang}' }} | Select-Object -First 1 }}; \
+         if ($v) {{ $s.SelectVoice($v.Name) }}; \
          $s.SetOutputToWaveFile($env:SC_OUT); \
          $t = [System.IO.File]::ReadAllText($env:SC_TXT, [System.Text.Encoding]::UTF8); \
          $s.Speak($t); $s.Dispose()"
@@ -698,8 +706,12 @@ fn system_tts_sync(voice: &str, text: &str, rate: f64) -> Result<Vec<u8>> {
         let _ = std::fs::remove_file(&tmp);
         return Err(anyhow!("系统语音合成失败，请切换 Edge 或其他引擎"));
     }
-    let bytes = std::fs::read(&tmp)?;
+    let bytes = std::fs::read(&tmp);
     let _ = std::fs::remove_file(&tmp);
+    let bytes = bytes?;
+    if bytes.len() <= 44 || !bytes.starts_with(b"RIFF") {
+        return Err(anyhow!("系统语音没有生成音频，请检查 Windows 语音包或更换音色"));
+    }
     Ok(bytes)
 }
 
@@ -755,8 +767,8 @@ pub fn list_system_voices() -> Vec<SystemVoice> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = "Add-Type -AssemblyName System.Speech; \
-            (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | \
+        let script = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; \
+            (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | Where-Object Enabled | \
             ForEach-Object { \"$($_.VoiceInfo.Name)`t$($_.VoiceInfo.Culture.Name)\" }";
         let Ok(out) = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])

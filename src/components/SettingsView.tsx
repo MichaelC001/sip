@@ -304,8 +304,8 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     section: "general",
     target: "storage",
     title: "本地缓存与数据目录",
-    desc: "图片/微信读书缓存清理、数据目录在访达打开",
-    keywords: "cache clear data dir finder 缓存 清理 目录 访达",
+    desc: "清理图片和微信读书缓存、打开数据目录",
+    keywords: "cache clear data dir finder explorer 缓存 清理 目录 访达 资源管理器",
   },
   {
     section: "appearance", target: "density",

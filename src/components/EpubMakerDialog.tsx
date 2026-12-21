@@ -1,9 +1,10 @@
 /**
- * [INPUT]: epubBasket 提供章节与顺序。sipApi 写入 EPUB。bookStore 打开新书。
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。epubBasket 提供章节与顺序。sipApi 写入 EPUB。bookStore 打开新书。
  * [OUTPUT]: EpubMakerDialog 预览封面、编排章节并确认导出。
  * [POS]: 全局制书对话框。文章和转写内容共用同一份章节列表。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -579,7 +580,7 @@ export function EpubMakerDialog() {
                     size="xs"
                     variant="secondary"
                     icon={FolderOpen}
-                    label="在 Finder 中显示"
+                    label={desktopFiles.reveal}
                     onPress={() => void sipApi.revealPath(res().path)}
                   />
                   <SipButton

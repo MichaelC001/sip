@@ -1,13 +1,15 @@
 /**
- * [INPUT]: depends on AudioPlayer and signal from "nsh", sipApi from ../api/client, unifiedSettings and sipSettings from ../store/appStore, ttsCatalog, and ttsText
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on AudioPlayer and signal from "nsh", sipApi from ../api/client, unifiedSettings and sipSettings from ../store/appStore, ttsCatalog, and ttsText
  * [OUTPUT]: exports singleton sipTts (SipTtsController) providing single-active-session coordination, LRU audio caching, concurrent deduplication, adaptive prefetching (1 cloud / 3 local), live rate adjustment, paused seeking, and lossless voice audition/preview
  * [POS]: Central TTS playback controller shared by BookReaderWorkspace, DeepReader, ArticleReader, and TtsVoicePopover
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { localFilePath, toFileUrl } from "./desktopFiles";
 import { AudioPlayer, signal } from "nsh";
 import { sipApi } from "../api/client";
 import { sipSettings, unifiedSettings } from "../store/appStore";
 import {
+  SYSTEM_TTS_ENGINE,
   getRecentTtsChoices,
   persistRecentTtsChoices,
   prependRecentChoice,
@@ -67,10 +69,6 @@ function initialRate(): number {
   const fromSub = Number((unifiedSettings()?.subcast as Record<string, unknown> | undefined)?.ttsRate);
   if (Number.isFinite(fromSub) && fromSub >= 0.5 && fromSub <= 2) return fromSub;
   return 1.0;
-}
-
-function toFileUrl(rawPath: string): string {
-  return rawPath.startsWith("file://") ? rawPath : `file://${rawPath}`;
 }
 
 export class SipTtsController {
@@ -140,14 +138,14 @@ export class SipTtsController {
     const inflight = this.pending.get(key);
     if (inflight) return inflight;
 
-    const isLocalMac = profile.engine === "macos" || profile.engine === "system";
+    const system = profile.engine === "macos" || profile.engine === "system";
     const resolvedVoice =
-      profile.voice || (isLocalMac ? (/[\u3400-\u9fff]/.test(text) ? "Tingting" : "Samantha") : "");
+      profile.voice || (system && SYSTEM_TTS_ENGINE === "macos" ? (/[\u3400-\u9fff]/.test(text) ? "Tingting" : "Samantha") : "");
 
     const promise = sipApi
       .synthesizeBookTts({
         text,
-        engine: isLocalMac ? "macos" : profile.engine,
+        engine: system ? SYSTEM_TTS_ENGINE : profile.engine,
         voice: resolvedVoice,
         // Always synthesize at 1.0x so live AudioPlayer.rate changes are instant and share cache
         rate: 1.0,
@@ -157,8 +155,8 @@ export class SipTtsController {
         resource: profile.resource,
       })
       .catch((err) => {
-        if (!isLocalMac) throw err;
-        return sipApi.synthesizeBookTts({ engine: "macos", text, rate: 1.0 });
+        if (!system || !resolvedVoice) throw err;
+        return sipApi.synthesizeBookTts({ engine: SYSTEM_TTS_ENGINE, text, rate: 1.0 });
       })
       .then((res) => {
         const rawPath = res.filePath || res.path;
@@ -181,7 +179,7 @@ export class SipTtsController {
    */
   async ensureSegmentFile(profile: TtsProfile, text: string): Promise<string> {
     const url = await this.synthesizeOne(profile, text);
-    return url.startsWith("file://") ? url.slice("file://".length) : url;
+    return localFilePath(url);
   }
 
   private recordProgress(idx: number, ended = false, immediate = false): void {

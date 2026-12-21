@@ -1,15 +1,14 @@
 /**
- * [INPUT]: depends on nsh primitives (cleanup, computed, Scroll, signal, Text, View), Input from "nsh/base", sipApi, appStore, ttsCatalog, ttsController, Icons, SipSpinner, SipTooltip
- * [OUTPUT]: exports TtsVoicePopover searchable all-in-one voice & model picker with readiness-sorted engine chips, inline model switcher, recent 8 voice combinations (credential-free, clearable), macOS native voice loading, API-key setup banner, lossless audition, and global settings persistence
+ * [INPUT]: ttsCatalog 提供本机音色、模型选项和共享加载状态。sipTts 立即试听并应用选择。
+ * [OUTPUT]: TtsVoicePopover 只列出本机可用的系统音色。云端引擎沿用各自的模型与音色。
  * [POS]: Reusable voice & model picker popup anchored to TtsTransportBar across BookReaderWorkspace, ArticleReader, and DeepReader
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { sipApi } from "../api/client";
 import { notify, openSettingsPage, unifiedSettings } from "../store/appStore";
-import type { MacOsVoiceItem } from "../types";
 import {
+  SYSTEM_TTS_ENGINE, systemVoices, loadSystemVoices, loadingSystemVoices,
   engineDisplayName,
   findTtsPreset,
   formatTtsVoiceLabel,
@@ -34,7 +33,7 @@ import { SipTooltip } from "./SipTooltip";
 
 const ENGINE_ORDER = [
   "edge",
-  "macos",
+  SYSTEM_TTS_ENGINE,
   "local",
   "doubao",
   "qwen",
@@ -46,23 +45,6 @@ const ENGINE_ORDER = [
   "elevenlabs",
   "custom",
 ] as const;
-
-// Cache macOS voices across popover openings
-export const sharedMacVoices = signal<MacOsVoiceItem[]>([]);
-let macVoicesLoaded = false;
-
-export function ensureMacVoicesLoaded(): void {
-  if (macVoicesLoaded && sharedMacVoices().length > 0) return;
-  macVoicesLoaded = true;
-  void sipApi
-    .listMacOsVoices()
-    .then((r) => {
-      if (Array.isArray(r.voices)) sharedMacVoices.set(r.voices);
-    })
-    .catch(() => {
-      macVoicesLoaded = false;
-    });
-}
 
 function savedModelForEngine(engine: string): string {
   const u = unifiedSettings();
@@ -85,7 +67,7 @@ function defaultVoiceForEngine(engine: string): string {
   if (fromSvc) return fromSvc;
   const preset = findTtsPreset(engine);
   if (preset?.voice) return preset.voice;
-  if (engine === "macos") return sharedMacVoices()[0]?.id || "Tingting";
+  if (engine === SYSTEM_TTS_ENGINE) return systemVoices()[0]?.id || "";
   return TTS_VOICE_CATALOG[engine]?.voices[0]?.id || "";
 }
 
@@ -125,18 +107,10 @@ export function TtsVoicePopover(props: {
   const browseEngine = signal<string>(initialEngine);
   const selectedModel = signal<string>(activeProfile().model || savedModelForEngine(initialEngine));
   const query = signal("");
-  const loadingMac = signal(false);
   const modelFeedback = signal<string | null>(null);
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
-  if (browseEngine() === "macos" && sharedMacVoices().length === 0) {
-    loadingMac.set(true);
-    void sipApi
-      .listMacOsVoices()
-      .then((r) => sharedMacVoices.set(r.voices ?? []))
-      .catch(() => {})
-      .finally(() => loadingMac.set(false));
-  }
+  if (browseEngine() === SYSTEM_TTS_ENGINE) loadSystemVoices();
 
   cleanup(() => {
     sipTts.stopPreview();
@@ -183,8 +157,8 @@ export function TtsVoicePopover(props: {
 
   const voicesForEngine = computed<TtsVoiceOption[]>(() => {
     const eng = browseEngine();
-    if (eng === "macos") {
-      return sharedMacVoices().map((v) => ({
+    if (eng === SYSTEM_TTS_ENGINE) {
+      return systemVoices().map((v) => ({
         id: v.id,
         label: `${v.name} · ${v.lang}${v.quality === "premium" ? " (Premium)" : v.quality === "enhanced" ? " (Enhanced)" : ""}`,
       }));
@@ -218,14 +192,7 @@ export function TtsVoicePopover(props: {
       active.engine === eng && active.model ? active.model : savedModelForEngine(eng)
     );
     modelFeedback.set(null);
-    if (eng === "macos" && sharedMacVoices().length === 0) {
-      loadingMac.set(true);
-      void sipApi
-        .listMacOsVoices()
-        .then((r) => sharedMacVoices.set(r.voices ?? []))
-        .catch(() => {})
-        .finally(() => loadingMac.set(false));
-    }
+    if (eng === SYSTEM_TTS_ENGINE) loadSystemVoices();
   }
 
   async function selectModel(modelId: string) {
@@ -464,15 +431,17 @@ export function TtsVoicePopover(props: {
             </If>
           </View>
 
-          <If when={loadingMac()}>
+          <If when={loadingSystemVoices() && browseEngine() === SYSTEM_TTS_ENGINE}>
             <View class="py-4 items-center justify-center flex-row gap-2">
               <SipSpinner size={13} />
-              <Text class="text-[12px] text-muted-foreground">正在加载 macOS 本机音色…</Text>
+              <Text class="text-[12px] text-muted-foreground">正在读取本机音色…</Text>
             </View>
           </If>
-          <If when={!loadingMac() && filteredVoices().length === 0}>
+          <If when={!(loadingSystemVoices() && browseEngine() === SYSTEM_TTS_ENGINE) && filteredVoices().length === 0}>
             <Text class="text-[12px] text-muted-foreground py-3 px-1">
-              未找到匹配的音色，请尝试其他关键词或切换引擎。
+              {browseEngine() === SYSTEM_TTS_ENGINE && !systemVoices().length
+                ? "未找到可用的本机音色，请安装系统语音包或切换朗读引擎。"
+                : "未找到匹配的音色，请尝试其他关键词或切换引擎。"}
             </Text>
           </If>
           <View class="gap-1">
@@ -594,7 +563,7 @@ export function TtsVoicePopover(props: {
                               : "text-[12px] text-foreground line-clamp-1"
                           }
                         >
-                          {formatTtsVoiceLabel(entry().engine, entry().voice, sharedMacVoices())}
+                          {formatTtsVoiceLabel(entry().engine, entry().voice, systemVoices())}
                           {entry().model ? ` · ${entry().model}` : ""}
                         </Text>
                       </View>

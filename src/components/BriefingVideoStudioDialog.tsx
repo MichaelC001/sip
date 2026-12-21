@@ -666,7 +666,7 @@ export function BriefingVideoStudioDialog(props: BriefingVideoStudioDialogProps)
                   variant="secondary"
                   icon={FolderOpen}
                   label="配套目录"
-                  tooltip="在 Finder 打开字幕、封面、文案和分镜稿目录"
+                  tooltip="打开字幕、封面、文案和分镜稿所在的文件夹"
                   onPress={() => void handleRevealKit()}
                 />
               </View>

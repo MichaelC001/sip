@@ -1,9 +1,10 @@
 /**
- * [INPUT]: briefingVideo 提供每日偏好。VideoChoice 显示新建与重绘共用的画风。
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。briefingVideo 提供每日偏好。VideoChoice 显示新建与重绘共用的画风。
  * [OUTPUT]: 设置区滚动，确认按钮常驻。确认后提交本次画风、画幅、素材、音色和片尾。显示首镜与进度。
  * [POS]: 整期和单篇共用。切换目标或关窗清除单次选择。BriefingVideoDefaults 写入每日偏好。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { effect, Image, Scroll, signal, Text, Video, View } from "nsh";
 import {
   briefingAssetsByDate,
@@ -487,7 +488,7 @@ export function BriefingVideoSetupDialog(props: BriefingVideoSetupDialogProps) {
           <If when={Boolean(liveJob()?.previewPath)}>
             <View class="rounded-xl border border-border bg-black/90 overflow-hidden items-center">
               <Video
-                src={`file://${liveJob()!.previewPath}`}
+                src={toFileUrl(liveJob()!.previewPath!)}
                 controls={true}
                 paused={true}
                 style={{ width: "100%", height: 240 }}

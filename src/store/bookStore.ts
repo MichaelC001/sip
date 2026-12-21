@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
  * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBookUris`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { localFilePath } from "../utils/desktopFiles";
 import { computed, Picker, signal } from "nsh";
 import { sipApi } from "../api/client";
 import type {
@@ -406,27 +407,6 @@ export const SUPPORTED_BOOK_EXTENSIONS = new Set([
   "htm",
 ]);
 
-function fileUriToLocalPath(uri: string): string {
-  const raw = String(uri || "").trim();
-  // Keep macOS AppKit / WeChat File Reference URLs intact for native Rust NSURL resolution
-  if (raw.includes("/.file/id=")) {
-    return raw;
-  }
-  if (raw.startsWith("file://")) {
-    let rest = raw.slice("file://".length);
-    if (rest.startsWith("localhost/")) {
-      rest = rest.slice("localhost".length);
-    }
-    const clean = rest.split("?")[0].split("#")[0];
-    try {
-      return decodeURIComponent(clean);
-    } catch {
-      return clean;
-    }
-  }
-  return raw;
-}
-
 export async function importDroppedBookUris(uris: string[]): Promise<{
   added: number;
   skipped: number;
@@ -439,7 +419,7 @@ export async function importDroppedBookUris(uris: string[]): Promise<{
   let firstError = "";
   let firstBook: BookItem | null = null;
   for (const uri of uris) {
-    const localPath = fileUriToLocalPath(uri);
+    const localPath = localFilePath(uri.trim());
     const isFileRef = localPath.includes("/.file/id=");
     if (!isFileRef) {
       const baseName = localPath.split(/[\\/]/).pop() ?? "";

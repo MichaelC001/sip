@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on Text, View from "nsh", appStore (articleDeleteBusy, articleDeleteDialogTarget, deleteArticleById), Icons (Trash2), SipButton, and SipDialog
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on Text, View from "nsh", appStore (articleDeleteBusy, articleDeleteDialogTarget, deleteArticleById), Icons (Trash2), SipButton, and SipDialog
  * [OUTPUT]: exports ArticleDeleteDialog confirmation modal for local Markdown / web-clip articles (remove from list vs move Markdown file to Trash)
  * [POS]: Mounted once in SipShell alongside XBookmarkDeleteDialog whenever articleDeleteDialogTarget() is non-null
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { Text, View } from "nsh";
 import {
   articleDeleteBusy,
@@ -39,7 +40,7 @@ export function ArticleDeleteDialog() {
     <SipDialog
       open={() => Boolean(articleDeleteDialogTarget())}
       title="删除本地文章"
-      subtitle="可仅从 Sip 列表移除，或同时将 Markdown 文件移入废纸篓"
+      subtitle={`可仅从 Sip 列表移除，或同时将本地文件移入${desktopFiles.trash}`}
       size="sm"
       closeDisabled={() => articleDeleteBusy()}
       onClose={handleClose}
@@ -68,7 +69,7 @@ export function ArticleDeleteDialog() {
             size="sm"
             variant="danger"
             icon={Trash2}
-            label="移入废纸篓"
+            label={`移入${desktopFiles.trash}`}
             loadingLabel="删除中…"
             loading={() => articleDeleteBusy()}
             disabled={() => articleDeleteBusy()}

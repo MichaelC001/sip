@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, cleanup, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore::notify, Icons, SipButton, SIP_BACKDROP
+ * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, cleanup, effect, signal, Text, View), Input from "nsh/base", sipApi, appStore::notify, Icons, SipButton, SIP_BACKDROP
  * [OUTPUT]: exports BookReadAlongBar supporting both native EPUB3 Media Overlays (SMIL word/sentence highlight) and local audiobook attachment with SRT/VTT/LRC cue preview & proportional page sync
  * [POS]: Modular Read-Along audio-text synchronization bar mounted inside BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { toFileUrl } from "../utils/desktopFiles";
 import { SIP_ACCENT } from "../utils/tokens";
 import { AudioPlayer, cleanup, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -92,7 +93,7 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
   // Dispose player when book switches or audio changes
   effect(() => {
     const st = props.audioState();
-    const src = st?.attached && st.audioPath ? `file://${st.audioPath}` : "";
+    const src = st?.attached && st.audioPath ? toFileUrl(st.audioPath) : "";
     if (src !== loadedSrc) {
       disposePlayer();
       position.set(0);
@@ -105,7 +106,7 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
   function ensurePlayer(): AudioPlayer | null {
     const st = props.audioState();
     if (!st?.attached || !st.audioPath) return null;
-    const src = `file://${st.audioPath}`;
+    const src = toFileUrl(st.audioPath);
     if (player && loadedSrc === src) return player;
     disposePlayer();
     const p = new AudioPlayer(src, { rate: rate() });

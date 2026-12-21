@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
+ * [INPUT]: macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
  * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
@@ -828,8 +828,17 @@ pub fn kindle_send_book(state: &SipState, book_id: &str) -> Result<Value> {
     kindle_send_file_path(state, Path::new(&book.file_path), &book.title)
 }
 
-// ── 4. Enhanced TTS: macOS Native Voices + Unified Segment Synthesis ─────────
-pub fn list_macos_voices() -> Value {
+// ---- 系统音色与分段朗读 ----
+#[cfg(not(target_os = "macos"))]
+pub fn list_system_voices() -> Value {
+    let voices: Vec<_> = subcast_core::speech::list_system_voices().into_iter().map(|v| {
+        json!({"id": v.id, "name": v.name, "lang": v.lang, "quality": "standard", "sample": ""})
+    }).collect();
+    json!({ "voices": voices })
+}
+
+#[cfg(target_os = "macos")]
+pub fn list_system_voices() -> Value {
     let mut voices = Vec::new();
     if let Ok(out) = Command::new("say").args(["-v", "?"]).output() {
         if out.status.success() {
@@ -881,6 +890,7 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
     let voice = payload.get("voice").and_then(Value::as_str).unwrap_or("");
     let rate = payload.get("rate").and_then(Value::as_f64).unwrap_or(1.0);
 
+    #[cfg(target_os = "macos")]
     if engine == "macos" {
         let tmp = state.data_dir.join("tts_cache");
         std::fs::create_dir_all(&tmp)?;
@@ -923,6 +933,11 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
     let mut synth_payload = payload.clone();
     synth_payload["text"] = json!(text);
     synth_payload["engine"] = json!(engine);
+    // 兼容旧版保存的 macos 引擎。系统朗读始终留在本机。
+    if matches!(engine, "system" | "macos") {
+        synth_payload["engine"] = json!("system");
+        synth_payload["protocol"] = json!("system");
+    }
     if !voice.is_empty() {
         synth_payload["voice"] = json!(voice);
     }
@@ -934,6 +949,36 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_desktop_reads_the_installed_voice_with_legacy_settings() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(tmp.path());
+        let installed = list_system_voices();
+        let voices = installed["voices"].as_array().unwrap();
+        if voices.is_empty() {
+            println!("No system voices installed, verified empty picker");
+            return Ok(());
+        }
+        let response = state.rt.block_on(synthesize_book_tts(&state, &json!({
+            "engine":"macos", "voice":"Samantha", "text":"Read the whole article.", "rate":1.0
+        })))?;
+        let wav = std::fs::read(response["path"].as_str().unwrap())?;
+        assert!(wav.starts_with(b"RIFF") && wav.len() > 1000);
+        println!("Windows SAPI: {} voices, {} audio bytes", voices.len(), wav.len());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_desktop_dropped_book_paths() {
+        let raw = r"D:\笔记 #100%20\测试.pdf";
+        assert_eq!(resolve_dropped_book_path(raw).unwrap(), Path::new(raw));
+        let url = "file://localhost/D:/Book%20s/100%25%23.epub?session=1";
+        assert_eq!(resolve_dropped_book_path(url).unwrap(), Path::new(r"D:\Book s\100%#.epub"));
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn resolve_dropped_path_handles_localhost_and_percent_encoding() {
         let p = resolve_dropped_book_path(
