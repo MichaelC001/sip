@@ -1,4 +1,4 @@
-//! [INPUT]: macOS 通过 pdf_cff 保留思源字形与文本的对应关系。font_assets 提供缓存。book_fonts 核对导入记录。exportPdfHtml 提供样式插槽。
+//! [INPUT]: macOS 通过 pdf_cff 保留原文用字。font_assets 提供缓存。book_fonts 核对导入记录。exportPdfHtml 提供样式插槽。
 //! [OUTPUT]: apply 将本次阅读选中的字体写入离线打印页。英文覆盖范围限于拉丁字符。
 //! [POS]: 文章和四类媒体 PDF 共用。拒绝重定向到目录外的路径。页面不接触书库路径、回环令牌或远程字体地址。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -49,7 +49,7 @@ fn system_names(family: &str) -> Vec<String> {
     vec![quoted(family)]
 }
 
-fn read_font(dir: &Path, file: &Path) -> Result<(&'static str, Vec<u8>)> {
+fn read_font(dir: &Path, file: &Path, _content: &str) -> Result<(&'static str, Vec<u8>)> {
     ensure!(
         !file.is_symlink() && !dir.is_symlink(),
         "字体文件不在 Sip 字体目录内"
@@ -79,7 +79,7 @@ fn read_font(dir: &Path, file: &Path) -> Result<(&'static str, Vec<u8>)> {
     #[cfg(target_os = "macos")]
     if bytes.starts_with(b"OTTO") {
         let mut copy = bytes;
-        cff::normalize(&mut copy);
+        cff::normalize(&mut copy, _content);
         return Ok((mime, copy));
     }
     Ok((mime, bytes))
@@ -94,7 +94,13 @@ fn embed(css: &mut String, name: &str, mime: &str, bytes: &[u8], range: &str) {
     let _ = writeln!(css, "\");font-display:block;{range}}}");
 }
 
-async fn face(state: &SipState, css: &mut String, family: &str, latin: bool) -> Result<String> {
+async fn face(
+    state: &SipState,
+    css: &mut String,
+    family: &str,
+    latin: bool,
+    content: &str,
+) -> Result<String> {
     let (name, range) = if latin {
         ("SipPrintLatin", LATIN)
     } else {
@@ -113,7 +119,7 @@ async fn face(state: &SipState, css: &mut String, family: &str, latin: bool) -> 
         .find(|f| f.id == family)
     {
         let (path, _) = font_assets::ensure_font(&state.data_dir, &state.http(), spec.id).await?;
-        let (mime, bytes) = read_font(&font_assets::builtin_dir(&state.data_dir), &path)?;
+        let (mime, bytes) = read_font(&font_assets::builtin_dir(&state.data_dir), &path, content)?;
         embed(css, name, mime, &bytes, range);
     } else {
         // 请求仅提供名称。文件路径来自本机已导入的字体记录。
@@ -131,7 +137,7 @@ async fn face(state: &SipState, css: &mut String, family: &str, latin: bool) -> 
                 .transpose()?
         };
         if let Some((dir, file)) = imported {
-            let (mime, bytes) = read_font(&dir, &file)?;
+            let (mime, bytes) = read_font(&dir, &file, content)?;
             embed(css, name, mime, &bytes, range);
         } else {
             let names = system_names(family);
@@ -173,14 +179,15 @@ pub(super) async fn apply(state: &SipState, html: &str, fonts: &Value) -> Result
     css.push_str("<style>");
     css.push_str(before);
     let family = family.trim();
-    let primary = face(state, &mut css, family, false).await?;
+    let content = after.split_once("</style>").map_or(after, |(_, body)| body);
+    let primary = face(state, &mut css, family, false, content).await?;
     let mut stack = String::new();
     if let Some(en) = fonts["englishFontFamily"]
         .as_str()
         .map(str::trim)
         .filter(|&v| !v.is_empty() && v != "__follow_zh__" && v != family)
     {
-        stack = face(state, &mut css, en, true).await?;
+        stack = face(state, &mut css, en, true, content).await?;
         stack.push(',');
     }
     // 文章的内联样式不能盖过阅读偏好。保留代码的等宽字体。
@@ -191,8 +198,12 @@ main :not(pre,pre *,code,code *,kbd,kbd *,samp,samp *){{font-family:inherit!impo
     )?;
     // WebKit 模拟粗体会把同一段文字印四次，复制时也重复。单字重字体只描一次边。
     #[cfg(target_os = "macos")]
-    if primary == "SipPrintMain" {
-        css.push_str("html{font-synthesis-weight:none} h1,h2,h3,h4,strong,b,.chat-role{-webkit-text-stroke:0.03em}\n");
+    {
+        // 等宽数字替换会让朱雀仿宋的时间戳复制成其他数字。
+        css.push_str("*{font-variant-numeric:normal!important}\n");
+        if primary == "SipPrintMain" {
+            css.push_str("html{font-synthesis-weight:none} h1,h2,h3,h4,strong,b,.chat-role{-webkit-text-stroke:0.03em}\n");
+        }
     }
     css.push_str(after);
     Ok(css)
@@ -223,6 +234,8 @@ mod tests {
         assert!(html.contains("data:font/ttf;base64,AAEA"));
         assert!(html.contains("local(\"Georgia\")"));
         assert!(html.contains(LATIN));
+        #[cfg(target_os = "macos")]
+        assert!(html.contains("font-variant-numeric:normal!important"));
         assert!(html.contains("font-family:SipLocalLatin,SipPrintMain,"));
         assert_eq!(html.matches("data:font").count(), 1);
         let html = render(json!({"fontFamily":"Songti SC","englishFontFamily":"__follow_zh__"}))?;
@@ -258,12 +271,12 @@ mod tests {
         let rogue = dir.path().join("unregistered.ttf");
         std::fs::write(&rogue, font_assets::wenkai_ttf_bytes())?;
         let managed = state.book_db.lock().custom_fonts_dir();
-        assert!(read_font(&managed, &rogue).is_err());
+        assert!(read_font(&managed, &rogue, DOC).is_err());
         #[cfg(unix)]
         {
             let alias = managed.join("alias.ttf");
             std::os::unix::fs::symlink(&entry.file_path, &alias)?;
-            assert!(read_font(&managed, &alias).is_err());
+            assert!(read_font(&managed, &alias, DOC).is_err());
         }
         Ok(())
     }
