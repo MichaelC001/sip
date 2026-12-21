@@ -4,7 +4,7 @@
 Member list
 Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories. Enables only the `text` feature of OAR at a pinned Git revision.
 assets/logo.png: Bundled PNG watermark used by `src/render.rs` when rendering media cards.
-src/asr.rs: 提供下载器环境、音频下载与本地语音识别。
+src/asr.rs: macOS 启动扫描避开受保护目录与指向应用容器的软链接。提供下载器环境、音频下载与本地语音识别。
 src/video_download.rs: 选择有上限的 MP4。合计分轨实收字节。区分传输、合并和保存。
 src/agents.rs: 本机 CLI 的检测、登录状态、模型目录、FIFO 预热连接池、进程退出归因和宿主退出时的资源清理。
 src/agents/transport.rs: 将厂商参数和模型配置交给固定版本的 OAR Rust 文本客户端，处理流式回复和取消。

@@ -82,5 +82,6 @@ TtsUnified.test.ts: 验证跨阅读场景的朗读行为。
 highlightAnchor.test.ts: 交叉、空格、换色、移动和替换文档不复用过时位置。验证选文锚点的重定位。
 I18n.test.ts: 验证界面语言切换和翻译。
 articleContextMenu.test.ts: 验证文章右键菜单。
+vaultAssetVideo.test.ts: 重开应用后刷新本地剪藏资源地址。验证视频封面、路径加号和 Markdown 缩略图。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
