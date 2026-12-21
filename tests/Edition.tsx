@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Walk 挂载隔离的 SipShell。测试存储指定原生请求的延迟与失败。
- * [OUTPUT]: 模拟登录过期、延迟补译与首批缺句。 固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
+ * [OUTPUT]: 模拟登录过期、精编断线、延迟补译与首批缺句。固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
  * [POS]: Edition.test 从随机漫步进入今日细品。所有简报读写都止于此文件。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -42,7 +42,8 @@ sipApi.getDailyBriefing=async (params) => {
   const issue = edition(params?.date || today);
   const mode = await Storage.getItem("issue.translation");
   if (mode && issue.date === today) {
-    issue.generatedByAi = mode !== "auth";
+    issue.generatedByAi = mode !== "auth" && mode !== "offline";
+    if (params?.useAi && mode === "offline") throw new Error("精编连接中断");
     issue.briefs[0].headline = "Top papers of the week";
     issue.briefs[0].summary = "A smarter way to work.";
     issue.missingTranslations = 2;

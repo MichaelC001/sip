@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Edition 挂载含两期数据的 SipShell。使用 NSH 窗口坐标和无障碍状态。
- * [OUTPUT]: 验证补译保留已读、翻期防串和登录引导。 复现窄窗首屏、迟到精编、换篇切期、写入失败与目录返回位置。
+ * [OUTPUT]: 验证精编失败仍补译、保留已读、翻期防串与登录引导。复现窄窗首屏、迟到精编、换篇切期、写入失败与目录返回位置。
  * [POS]: 验证 UI 与简报会话的组合。SQLite 回归由 rss_briefing 覆盖。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -177,6 +177,15 @@ test("简报 · 登录失效后仍接收中文，保留原题和读过的标记"
   expect(app.shows("text:Top papers of the week")).toBe(true);
   expect(app.shows("text:高效工作的新方法。")).toBe(true);
   expect(app.accessibility(read)?.selected).toBe(true);
+  expect(app.shows("id:briefing-translate")).toBe(false);
+});
+
+test("简报 · 精编请求断开后独立补译，不重选文章",async()=>{
+  using app=await launch({"issue.translation":"offline"});
+  await visit(app);
+  await app.waitFor("text:本周论文精选");
+  expect(app.shows("text:高效工作的新方法。")).toBe(true);
+  expect(app.shows("id:briefing-ai-settings")).toBe(false);
   expect(app.shows("id:briefing-translate")).toBe(false);
 });
 

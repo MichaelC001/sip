@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sipApi 提供简报、换篇与进度写入。ForYouView 决定本次会话寿命。
- * [OUTPUT]: 当前期后台补译只更新缺少的中文。 createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
+ * [OUTPUT]: 精编失败时独立补译，保留原有中文。createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
  * [POS]: 简报面板和原位阅读器共用。切换期次后，旧请求不能覆盖新一期。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -184,7 +184,9 @@ export function createBriefingSession() {
             acceptTranslation(next);
           }
         } catch {
-          if (request === seq && empty) error.set(t("briefing.edError"));
+          if (request !== seq) return;
+          if (empty) error.set(t("briefing.edError"));
+          else void translateMissing();
         } finally {
           if (request === seq) {
             loading.set(false);
