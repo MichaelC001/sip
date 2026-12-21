@@ -7,8 +7,7 @@ authors = ["Qiaomu"]
 edition = "2024"
 
 [dependencies]
-oar = { git = "https://github.com/botiverse/oar-rs.git", rev = "ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2", default-features = false, features = ["text"] }
-tempfile = "3"
+oar = { git = "https://github.com/botiverse/oar-rs.git", rev = "b031cf7fa07dbc8342b21dfe6f4a868e39ec7970", default-features = false, features = ["local"] }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -47,6 +46,9 @@ cosmic-text = "0.12"
 tiny-skia = "0.11"
 qrcode = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.14", features = ["metal"] }

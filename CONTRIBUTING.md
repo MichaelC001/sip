@@ -24,14 +24,25 @@ cargo test --locked --manifest-path ext/sip-native/Cargo.toml
 
 ## 本机 CLI Agent
 
-`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 文本客户端](https://github.com/botiverse/oar-rs/tree/ee62e4fc9eb73e084a5eb2ec548a47bd35d9b8b2/src/runtimes/text)。Sip 关闭 OAR 默认功能，只启用 `text`。首次构建需要 Cargo 能访问 GitHub。更新版本时同步检查 `subcast-core`、`sip-native` 和 `sip-cli` 的 `Cargo.lock`。用 `cargo tree --locked --manifest-path ext/subcast-core/Cargo.toml -e features -i oar` 确认 OAR 仅启用了 `text`。
+`ext/subcast-core` 通过固定 Git 提交引入 [OAR 的 Rust 本机客户端](https://github.com/botiverse/oar-rs/tree/b031cf7fa07dbc8342b21dfe6f4a868e39ec7970/src/local)。首次构建需要 Cargo 能访问 GitHub。Sip 关闭 OAR 的默认功能，启用 `local`。它包含 `text`，用 `tempfile` 隔离工作目录，用 `semver` 比较版本。无需启动 OAR 服务或安装 Node.js 版 SDK。各厂商 CLI 仍有各自的运行环境要求。
 
-Sip 保留可执行文件选择、厂商参数、登录检测、模型配置与并发队列。OAR 管理子进程、协议和流式回复，不需要额外运行 OAR 服务。各厂商 CLI 仍有各自的运行环境要求。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
-
-在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、取消、异常退出和预热连接复用。
+更新 OAR 时同步三个锁文件和 `licenses/oar-NOTICE.txt`。用下面的命令确认三个入口都只启用了 OAR 的 `local` 和 `text`。
 
 ```sh
-cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --lib agents::
+for crate in subcast-core sip-native sip-cli; do
+  cargo tree --locked --manifest-path "ext/$crate/Cargo.toml" -e features -i oar
+done
+```
+
+Sip 保留用户选择的路径、代理设置、并发限制和中文提示。OAR 提供安装与登录说明，管理程序查找、厂商参数、模型协商、排队、预热和进程回收。Windows 上如果自定义批处理启动脚本无法识别，请在设置里指定原生可执行文件。
+
+OAR 根据程序的实际路径和版本选择更新来源和升级方式。Sip 使用自己的网络设置请求版本，缓存一小时。用户确认升级后，只有 `Upgrade::Invoke` 里的参数会交给选定程序。包管理器命令和桌面升级链接仅供显示。升级结束后重新读取版本。
+
+在 macOS 或 Linux 上用 Python 3 模拟全部本机代理，无需安装厂商 CLI 或登录账号。测试使用临时工作目录，覆盖权限拒绝、模型选择、排队取消、异常退出、预热连接复用和 Codex 生图隔离。
+
+```sh
+cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --lib agents:: agent_updates::
+cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib image_gen::
 cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
 cargo test --locked --manifest-path ext/sip-cli/Cargo.toml --test agent_exit
 python3 scripts/test-agent-shutdown.py
@@ -39,9 +50,9 @@ python3 scripts/test-agent-shutdown.py
 
 `agent_exit` 直接运行 `sip ask`，检查退出后工作目录和系统提示文件是否清理，也验证进程断开时返回 `runtime_exited`。最后一项测试通过 NSH 运行真实的应用入口，在模拟 CLI 尚未回答模型查询时关闭应用，检查子进程和工作目录是否已清理。
 
-桌面端收到 `quit` 事件后会停止接收新请求，通知正在进行的探测、模型查询、预热和问答释放临时文件，并在退出时限内关闭空闲连接。macOS 仅隐藏窗口时保留连接。
+桌面端收到 `quit` 事件后会停止接收新请求，通知正在进行的探测、模型查询、预热、问答和生图任务退出，并在退出时限内关闭空闲连接。macOS 仅隐藏窗口时保留连接。
 
-协议层拒绝宿主工具请求，不能限制可执行文件自身的行为。只选择可信程序。Claude Code 在一次预热进程的生命周期内保留上下文，Codex 和 ACP 每次请求分别创建临时线程和独立会话。
+Codex 问答线程请求只读权限。用户选择 Codex 生图时，独立进程启用内置工具，并将生成图片目录作为可写工作区。两类请求共用 Codex 并发限制。协议层拒绝宿主工具请求，不能限制可执行文件自身的行为。只选择可信程序。Claude Code 在一次预热进程的生命周期内保留上下文，Codex 和 ACP 每次请求分别创建临时线程和独立会话。
 
 ## 可选：重建离线资源 / Optional asset rebuild
 

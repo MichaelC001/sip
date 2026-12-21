@@ -168,7 +168,7 @@ src/x_sync_sources.rs: 零外部 CLI 依赖的 X 书签同步引擎（Sip 原生
 - 自由舞台按口播时序生成离线 HTML。画面可跨句延续。换风格和精修走 WebKit 渲染路径。
 - 两条路径共用成片验收。任务交付后移除 `.pending`，历史扫描才收录 `video.mp4`。
 
-src/image_gen.rs: 复用本机代理工具路径。把对话绘图请求转给所选模型。
+src/image_gen.rs: 接收绘图提示，调用云端接口或独立 Codex 生图进程。问答进程保持只读。支持取消。由 desktop_files 将成图路径转换为 file URL。
 src/mcp_omni.rs: 为 CLI 聚合多渠道检索与两阶段调研。
 src/epub_digest.rs: 将章节和封面组装成含 NCX 目录的 EPUB 3 文件。
 src/mcp_handlers.rs: 与阅读器共用预览收藏和标记回填。按工具名称分派 MCP 请求。复用本机数据接口。
