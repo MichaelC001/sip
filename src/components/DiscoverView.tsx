@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [OUTPUT]: 按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -110,6 +110,21 @@ import { WechatCatalogPanel } from "./WechatCatalogPanel";
 
 const QIAOMU_DIVIDERS = ["全部", "微信公众号", "播客", "Newsletter", "博客与资讯"] as const;
 const MEDIA_TOPICS = ["全部", "AI", "科技", "商业", "科学", "历史", "人文", "设计", "视频", "中文"] as const;
+type MediaTopic = typeof MEDIA_TOPICS[number];
+
+// 英文节目也有中文译名与简介。语言和技术标签只读目录字段。
+function matchesMediaTopic(p: DiscoveryItem, topic: MediaTopic): boolean {
+  switch (topic) {
+    case "全部": return true;
+    case "视频": return p.isVideo;
+    case "中文": return p.tags.some(tag => tag.startsWith("中文"));
+    case "AI": return p.tags.some(tag => /^AI\b/i.test(tag));
+    case "科技": return p.tags.some(tag => /科技|软件工程|网络安全/.test(tag));
+    case "商业": return p.tags.some(tag => /商业|财经|创业|投资|产品与增长/.test(tag));
+    case "人文": return p.tags.some(tag => /人文|哲学/.test(tag));
+    default: return p.tags.some(tag => tag.includes(topic));
+  }
+}
 
 function normUrl(u: string): string {
   return u.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -236,7 +251,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const readwiseFailed = signal(false);
 
   // Filters & bottom import drawers
-  const mediaTopic = signal<string>("全部");
+  const mediaTopic = signal<MediaTopic>("全部");
   const qiaomuDivider = signal<string>("全部");
   const qiaomuLocalQuery = signal("");
   const busyKeys = signal<Record<string, boolean>>({});
@@ -808,13 +823,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     const topic = mediaTopic();
     const list = mediaPicks();
     if (topic === "全部") return list;
-    const tLow = topic.toLowerCase();
-    return list.filter((p) => {
-      const hay = `${p.name} ${p.subtitle} ${p.description} ${p.tags.join(" ")}`.toLowerCase();
-      if (topic === "视频") return p.isVideo;
-      if (topic === "中文") return /[\u4e00-\u9fff]/.test(p.subtitle + p.tags.join(""));
-      return hay.includes(tLow);
-    });
+    return list.filter(p => matchesMediaTopic(p, topic));
   });
 
   const mediaPickRows = computed(() => chunkRows(filteredMediaPicks(), 4));
@@ -1986,6 +1995,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                             const on = () => mediaTopic() === topic();
                             return (
                               <View
+                                testID={`discover-media-topic-${topic()}`}
+                                accessibilityLabel={topic()}
+                                accessibilityState={{ selected: on() }}
                                 onPress={() => mediaTopic.set(topic())}
                                 role="button"
                                 style={{ cursor: "pointer" }}

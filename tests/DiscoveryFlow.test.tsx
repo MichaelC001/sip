@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubscriptionManagement 提供目录故障、单条退订与试读的离线宿主。
- * [OUTPUT]: 核对博客筛选总数、翻页与重试。验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
+ * [OUTPUT]: 核对媒体语言、AI 和视频筛选。核对博客筛选总数、翻页与重试。验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
  * [POS]: 探索发现的端到端回归。只修改测试宿主的内存清单。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -75,6 +75,24 @@ test("空目录可以直接进入搜索", async () => {
   await app.keyboard.press("escape");
   await app.press("id:discover-tab-blogs");
   await app.waitFor("id:blog-search-empty");
+});
+
+test("媒体筛选区分节目语种、译名、视频和 Daily 中的 ai", async () => {
+  using app = await discover({ "test.directory": "topics" });
+  await app.press("id:discover-tab-media");
+  await app.waitFor("text:3 档精选节目");
+  for (const [topic, name] of [
+    ["中文", "中文节目"], ["视频", "技术讲堂 · Engineering"],
+    ["科学", "每日科学 · Daily"], ["AI", "技术讲堂 · Engineering"],
+  ]) {
+    const id = `id:discover-media-topic-${topic}`;
+    await app.press(id);
+    await app.waitFor("text:1 档精选节目");
+    await app.waitFor("text:" + name);
+    expect(app.accessibility(id)?.selected).toBe(true);
+  }
+  await app.press("id:discover-media-topic-全部");
+  await app.waitFor("text:3 档精选节目");
 });
 
 test("博客保留匹配总数，按偏移翻页，失败时重试同一页", async () => {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 模拟多页博客检索和第二页失败。按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 区分中文标签、中文译名和英文节目。模拟多页博客检索和第二页失败。按需注入长节目清单与精选清单。模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -229,6 +229,18 @@ sipApi.queryDiscovery = async (_col, q, limit = 60, offset = 0) => {
         url: `https://example.org/${offset + i}.xml`, tags: ["技术"], isVideo: false, hasDeep: false,
       })),
     };
+  }
+  if (_col === "media" && !q && await Storage.getItem("test.directory") === "topics") {
+    const sample = [
+      { name: "中文节目", tags: ["中文播客", "科技评论"], isVideo: false },
+      { name: "每日科学 · Daily", tags: ["科学科普"], isVideo: false },
+      { name: "技术讲堂 · Engineering", tags: ["AI 工程", "硬核视频"], isVideo: true },
+    ];
+    return { items: sample.map((p,i) => ({
+      ...p, id: `topic-show-${i}`, subtitle: "Host", description: "中文简介",
+      collection: "media" as const, kind: "media" as const,
+      url: `https://example.org/${i}.xml`, hasDeep: false,
+    })), total: sample.length };
   }
   if (_col === "media" && !q && await Storage.getItem("test.directory") === "retry") {
     if (mediaOffline) {
