@@ -1,10 +1,10 @@
 /**
  * [INPUT]: navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: 单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [OUTPUT]: 全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { moveInHistory, readingPosition, recordDeparture, type BrowseDirection, type BrowsePoint,
+import { moveInHistory, readingPosition, recordDeparture, sameFilters, type BrowseDirection, type BrowsePoint,
   type ForYouReadingTarget, type HnSort, type LinkPlatform, type StreamFilter } from "./navigation";
 import { INSPECTOR_MIN } from "../utils/workspaceLayout";
 import { colorScheme, computed, effect, lifecycle, signal, Storage } from "nsh";
@@ -1947,8 +1947,13 @@ function currentPoint(): BrowsePoint {
   const briefing = channel.mode === "recommend" ? activeForYouReadingTarget() : null;
   const hasReader = ARTICLE_STREAM_MODES.has(channel.mode) || !!briefing;
   const articleId = !media && hasReader ? selectedArticleId() : null;
+  const episodeId = media ? selectedEpisodeId() : null;
+  const position = episodeId ? episodes().findIndex(e => e.id === episodeId) :
+    articleId && !briefing ? articles().findIndex(a => a.id === articleId) : -1;
   return {
-    channel, articleId, briefing, episodeId: media ? selectedEpisodeId() : null,
+    channel, articleId, briefing, episodeId, position,
+    nextUnreadId: articleId && position >= 0 && streamFilter() === "unread"
+      ? articles().find((row, i) => i > position && !row.isRead)?.id : undefined,
     scrollY: readingPosition(articleId),
     streamModality: streamModality(), streamFilter: streamFilter(),
     platform: socialPlatformFilter(), links: linkPlatformFilter(), sort: hnSort(),
@@ -1956,14 +1961,14 @@ function currentPoint(): BrowsePoint {
   };
 }
 
-function rememberDeparture(next: ChannelSelection) {
+function rememberDeparture(next: ChannelSelection, targetId?: string) {
   if (next.mode === "settings") return;
   if (activeChannel().mode === "settings") {
     const snap = settingsReturnTarget();
     settingsReturnTarget.set(null);
-    if (snap && !snap.preview) recordDeparture(snap.point, next);
+    if (snap && !snap.preview) recordDeparture(snap.point, next, targetId);
   } else if (!previewSession()) {
-    recordDeparture(currentPoint(), next);
+    recordDeparture(currentPoint(), next, targetId);
   }
 }
 
@@ -2269,15 +2274,30 @@ export async function openArticleNotesFromKnowledge(articleId: string, sourceKin
   inspectorTab.set("notes");
 }
 
+function directPoint(channel: ChannelSelection, articleId: string | null, episodeId: string | null): BrowsePoint {
+  return {
+    channel, articleId, episodeId, scrollY: 0,
+    streamModality: "all", streamFilter: "all", platform: "all", links: "all",
+    sort: "default", search: false, query: "",
+  };
+}
+
 export async function openEpisodeFromCommand(
   episodeId: string,
-  opts?: { keepReturnStack?: boolean }
+  opts?: { keepReturnStack?: boolean; detail?: EpisodeDetail }
 ) {
-  selectedEpisodeId.set(episodeId);
-  if (activeChannel().mode !== "media") {
-    await selectChannel({ mode: "media", label: "全部音视频" }, opts);
+  const here = activeChannel();
+  const inList = !previewSession() && isEffectiveMediaView() && visibleEpisodes().some(ep => ep.id === episodeId);
+  const next: ChannelSelection = inList ? here : { mode: "media", label: "全部音视频" };
+  if (!opts?.keepReturnStack) {
+    rememberDeparture(next, episodeId);
+    clearReaderReturnStack();
   }
-  await openEpisode(episodeId);
+  if (inList) {
+    await openEpisode(episodeId, opts?.detail);
+    return;
+  }
+  await selectChannel(next, { ...opts, restore: directPoint(next, null, episodeId) });
 }
 
 export async function searchLibraryFromCommand(rawQuery: string) {
@@ -2315,17 +2335,15 @@ export async function openArticleFromCommand(
   if (sourceKind === "social" && sipSettings().socialViewMode === "cards") {
     void updateSipTypography({ socialViewMode: "split" });
   }
-  const switched = !streamModes.has(cur.mode) || (sourceKind && cur.mode !== targetChannel.mode);
-  if (switched || isEffectiveMediaView()) {
-    rememberDeparture(targetChannel);
-    await selectChannel(targetChannel, { ...opts, restore: {
-      channel: targetChannel, articleId, episodeId: null, scrollY: 0,
-      streamModality: "all", streamFilter: "all", platform: "all", links: "all",
-      sort: "default", search: false, query: "",
-    } });
+  const inList = !previewSession() && streamModes.has(cur.mode) && !isEffectiveMediaView() &&
+    (!sourceKind || visibleArticles().some(article => article.id === articleId));
+  const next = inList ? cur : targetChannel;
+  if (!opts?.keepReturnStack) rememberDeparture(next, articleId);
+  if (inList) {
+    await openArticle(articleId, { keepReturnStack: opts?.keepReturnStack });
     return;
   }
-  await openArticle(articleId, { keepReturnStack: opts?.keepReturnStack });
+  await selectChannel(next, { ...opts, restore: directPoint(next, articleId, null) });
 }
 
 export function returnFromPreview() {
@@ -2788,9 +2806,20 @@ export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "sta
 
 export async function selectChannel(
   next: ChannelSelection,
-  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint }
+  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint; detail?: EpisodeDetail }
 ) {
   const restore = opts?.restore;
+  // 同一列表内直达或回退时复用仍然有效的页，避免滚动复位和再次查库。
+  if (restore && next === activeChannel() && !restore.briefing && !streamLoading() &&
+    !streamSearch?.pending() && !previewSession() && sameFilters(currentPoint(), restore) &&
+    ((restore.articleId && articles().some(row => row.id === restore.articleId)) ||
+     (restore.episodeId && episodes().some(row => row.id === restore.episodeId)))) {
+    if (!opts?.keepReturnStack) clearReaderReturnStack();
+    restoreFilters(restore);
+    if (restore.articleId) await openArticle(restore.articleId, { keepReturnStack: true });
+    else if (restore.episodeId) await openEpisode(restore.episodeId, opts?.detail);
+    return;
+  }
   if (!restore) rememberDeparture(next);
   if (!opts?.keepReturnStack && next.mode !== "settings") {
     clearReaderReturnStack();
@@ -2890,14 +2919,52 @@ export async function selectChannel(
   }
   let detail: Promise<unknown> | undefined;
   if (restore?.episodeId && isEffectiveMediaView()) {
-    if (activeEpisodeDetail()?.episode.id !== restore.episodeId || selectedEpisodeId() !== restore.episodeId) {
-      detail = openEpisode(restore.episodeId);
+    if (opts?.detail || activeEpisodeDetail()?.episode.id !== restore.episodeId || selectedEpisodeId() !== restore.episodeId) {
+      detail = openEpisode(restore.episodeId, opts?.detail);
     }
   } else if (restore?.articleId && !isEffectiveMediaView()) {
     // 先锁定原文，防止首屏请求误把第一篇标为已读。
     detail = openArticle(restore.articleId, { keepReturnStack: true });
   }
-  await Promise.all([detail, loadCurrentStream(false, restore?.articleId || restore?.episodeId || undefined)]);
+  const loading = loadCurrentStream(false, restore?.articleId || restore?.episodeId || undefined);
+  const request = streamReqSeq;
+  await Promise.all([detail, loading]);
+  if (restore && (restore.position ?? -1) >= 0) await restoreListDepth(restore, request);
+}
+
+// 每次只读下一页。读到离开时的位置就停，失效、失败或无新增都不能追读旧列表。
+async function restoreListDepth(point: BrowsePoint, request: number) {
+  const media = !!point.episodeId;
+  const id = point.episodeId ?? point.articleId;
+  const rows = media ? episodes : articles;
+  const more = media ? moreEpisodes : moreArticles;
+  const load = media ? loadOlderEpisodes : loadOlderArticles;
+  const current = media ? selectedEpisodeId : selectedArticleId;
+  const valid = () => request === streamReqSeq && activeChannel() === point.channel && current() === id &&
+    !streamError() && searchQuery() === point.query && streamFilter() === point.streamFilter;
+  const art = activeArticle();
+  const pin = !media && point.streamFilter === "unread" && art?.id === id && art.isRead;
+  const anchor = pin ? point.nextUnreadId : id;
+  let start = 0;
+  seek: while (valid() && more() && rows().length <= (point.position ?? -1)) {
+    const batch = rows();
+    if (anchor) {
+      for (let i = start; i < batch.length; i++) {
+        if (batch[i].id === anchor) break seek;
+      }
+    }
+    start = batch.length;
+    await load();
+    if (rows().length <= start) break;
+  }
+  // 原文已读会退出未读查询。只保留当前行，未读数量和后续分页仍按真实标记计算。
+  if (pin && valid() && !articles().some(row => row.id === id)) {
+    const list = articles();
+    let index = list.findIndex(row => row.id === point.nextUnreadId);
+    if (index < 0) index = list.findIndex(row => row.publishedTs < art.publishedTs);
+    if (index < 0) index = list.length;
+    articles.set([...list.slice(0, index), art, ...list.slice(index)]);
+  }
 }
 
 const pendingTitleIds = new Set<string>();
@@ -4774,12 +4841,12 @@ export function openPosterForQuote(draft: PosterDraft) {
 // ── Media / SubCast Actions ───────────────────────────────────────────────────
 let episodeReqSeq = 0;
 
-export async function openEpisode(id: string): Promise<string | null> {
+export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<string | null> {
   const reqSeq = ++episodeReqSeq;
   selectedEpisodeId.set(id);
   episodeLoading.set(true);
   const stub = episodes().find((e) => e.id === id);
-  if (stub && activeEpisodeDetail()?.episode.id !== id) {
+  if (!loaded && stub && activeEpisodeDetail()?.episode.id !== id) {
     const show = mediaShows().find((s) => s.id === stub.showId) ?? null;
     activeEpisodeDetail.set({
       episode: stub,
@@ -4795,7 +4862,7 @@ export async function openEpisode(id: string): Promise<string | null> {
   }
   let resolvedId = id;
   try {
-    const detail = await sipApi.getEpisodeDetail(id);
+    const detail = loaded?.episode.id === id ? loaded : await sipApi.getEpisodeDetail(id);
     if (reqSeq !== episodeReqSeq || selectedEpisodeId() !== id) return null;
     resolvedId = detail.episode.id;
     if (resolvedId !== id) {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [OUTPUT]: 全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,6 +109,17 @@ sipApi.bootstrap = async () => {
 };
 sipApi.getSettings = async () => settings;
 sipApi.saveSettings = async (patch) => settings = { ...settings, ...patch };
+sipApi.hybridSearchKnowledge = async ({ query }) => {
+  const article = articles.find(a => a.id === query);
+  if (article) return { hits: [{
+    kind: "article", id: query, title: article.title, subtitle: article.sourceName,
+    snippet: article.summary, url: "", sourceKind: article.origin, score: 1, matchedTerms: [query],
+  }], total: 1 };
+  return { hits: query.startsWith("ep-") ? [{
+    kind: "episode", id: query, title: "节目 " + query, subtitle: "我的电台",
+    snippet: "", url: "", sourceKind: "media", score: 1, matchedTerms: [query],
+  }] : [], total: query.startsWith("ep-") ? 1 : 0 };
+};
 sipApi.listArticles = async (opts) => {
   if (syncBeforeNextPage && opts.onlyUnread && (opts.afterId || opts.offset)) {
     syncBeforeNextPage = false;

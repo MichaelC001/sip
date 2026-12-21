@@ -1,5 +1,5 @@
 /**
- * [INPUT]: study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
+ * [INPUT]: openEpisodeFromCommand 统一跳转并保留返回点。study 校准节目时间。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出浮层菜单。depends on nsh primitives (Clipboard, List, openUrl), Input from "nsh/base", sipApi, appStore, fonts, Icons
  * [OUTPUT]: 支持从 Cmd+K 精准定位任意历史金句并置顶高亮（`pendingHighlightFocus`）。金句页提供单行整合工具栏、导出菜单、分批展开及返回节目/原书/原文/海报操作。exports HighlightsView unified knowledge notebook for RSS article highlights and SubCast media quotes with one-click Poster Studio launch
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "highlights"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,10 +11,8 @@ import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
-  activeEpisodeDetail,
-  episodes,
+  openEpisodeFromCommand,
   escapeDismissTick,
-  selectedEpisodeId,
   openArticleNotesFromKnowledge,
   deleteHighlightById,
   highlights,
@@ -76,10 +74,7 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
           if (Number.isFinite(raw)) progress = playbackTime(raw, d.study);
         } catch { /* 旧版摘录只保存播放时间。 */ }
         const episode = { ...d.episode, progress };
-        episodes.set([episode]);
-        selectedEpisodeId.set(episode.id);
-        activeEpisodeDetail.set({ ...d, episode });
-        activeChannel.set({ mode: "media", label: h.sourceAuthor || "音视频" });
+        await openEpisodeFromCommand(episode.id, { detail: { ...d, episode } });
         return;
       } catch {
         if (!stillHere()) return;

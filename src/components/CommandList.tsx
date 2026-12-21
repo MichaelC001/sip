@@ -81,9 +81,14 @@ export function CommandList(props: {
   return (
     <View class="flex-1 min-h-0 px-2.5 pb-2.5">
       <View class="flex-row items-center justify-between px-2.5" style={{ height: 40 }}>
-        <Text class="text-[12px] font-medium text-muted-foreground">
-          {t(props.commandMode() ? "command.findTarget" : "command.frequent")}
-        </Text>
+        <View class="flex-row items-center gap-3 flex-1 min-w-0">
+          <Text class="text-[12px] font-medium text-muted-foreground">
+            {t(props.commandMode() ? "command.panel" : "command.frequent")}
+          </Text>
+          <If when={props.commandMode()}>
+            <Text class="text-[12px] text-muted-foreground line-clamp-1 shrink">{t("command.findTarget")}</Text>
+          </If>
+        </View>
         <If when={!props.commandMode()} else={
           <Text class="text-[12px] text-muted-foreground">{props.items().length}</Text>
         }>

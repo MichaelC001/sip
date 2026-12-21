@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ReaderScale 提供百段长文、多个频道与本地检索。
- * [OUTPUT]: 未读跨页与节目组检索都能往返。验证续读写入失败及异步切文。验证回顶和相邻项。验证离开页面后恢复选中项、筛选词与阅读位置。
+ * [OUTPUT]: 验证直接跳转、同栏目多次往返与跨页恢复。未读跨页与节目组检索都能往返。验证续读写入失败及异步切文。验证回顶和相邻项。验证离开页面后恢复选中项、筛选词与阅读位置。
  * [POS]: 侧栏、设置和阅读区共用的连续操作回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -143,3 +143,83 @@ test("离开节目组后，后退恢复节目输入词和选中集", async () =>
   expect(app.accessibility(episode)?.selected).toBe(true);
   expect(app.shows("id:stream-episode-ep-120")).toBe(false);
 });
+
+async function jump(app: Awaited<ReturnType<typeof reader>>, id: string) {
+  const type = id.startsWith("article-") ? "article" : "episode";
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:command-input");
+  await app.type("id:command-input", id);
+  const row = `id:cmd-hit-${type}-${id}`;
+  await app.waitFor(row);
+  await app.press(row);
+}
+
+test("全局直达能在同一栏目多次前进和后退，恢复段落与原筛选", async () => {
+  using app = await reader({ "sip.command.localOnly": "1" });
+  const verify = await reading(app);
+  await jump(app, "article-0");
+  await app.waitFor("text:河畔观察手记 · 1 篇");
+  expect(app.value(input)).toBe("城市");
+  await jump(app, "article-11");
+  await app.waitFor("text:河畔观察手记 · 12 篇");
+  await app.press("id:sidebar-back");
+  await app.waitFor("text:河畔观察手记 · 1 篇");
+  await app.press("id:sidebar-back");
+  await verify();
+  await app.press("id:sidebar-forward");
+  await app.waitFor("text:河畔观察手记 · 1 篇");
+  await app.press("id:sidebar-forward");
+  await app.waitFor("text:河畔观察手记 · 12 篇");
+  expect(app.accessibility("id:stream-article-article-11")?.selected).toBe(true);
+});
+
+test("节目组直达组外节目后返回原检索与选中单集", async () => {
+  using app = await reader({ "audit.group": "audio", "sip.command.localOnly": "1" });
+  await app.waitFor("text:我的频道");
+  await app.press("text:我的频道");
+  await app.waitFor("text:80 集");
+  await app.press("id:stream-search-toggle");
+  await app.type(input, "125");
+  await app.submit(input);
+  const episode = "id:stream-episode-ep-244";
+  await app.waitFor(episode);
+  await app.press(episode);
+  await app.waitUntil(() => app.accessibility(episode)?.selected === true);
+  await jump(app, "ep-2");
+  const other = "id:stream-episode-ep-2";
+  await app.waitUntil(() => app.accessibility(other)?.selected === true);
+  await app.press("id:sidebar-back");
+  await app.waitFor(episode);
+  expect(app.value(input)).toBe("125");
+  expect(app.accessibility(episode)?.selected).toBe(true);
+  await app.press("id:sidebar-forward");
+  await app.waitUntil(() => app.accessibility(other)?.selected === true);
+});
+
+for (const unread of [false, true]) {
+  test("第二页离开栏目后恢复选中行，可继续下一篇 · " + (unread ? "未读" : "全部"), async () => {
+    using app = await reader({ "audit.paged": "local", "audit.long": "" });
+    await app.waitFor("text:河畔观察手记 · 1 篇");
+    if (unread) {
+      await app.press("id:stream-filter-btn");
+      await app.press("id:stream-filter-unread");
+      await app.waitFor("id:stream-article-article-1");
+      await app.press("id:stream-article-article-1");
+    }
+    for (let n = unread ? 2 : 1; n < 16; n++) {
+      await app.waitFor("text:河畔观察手记 · " + n + " 篇");
+      await app.keyboard.press("e");
+    }
+    await app.waitFor("text:河畔观察手记 · 16 篇");
+    await app.press("id:sidebar-knowledge-btn");
+    await app.press("id:sidebar-back");
+    await app.waitFor("text:河畔观察手记 · 16 篇");
+    await app.wait(340);
+    const row = "id:stream-article-article-15";
+    expect(app.accessibility(row)?.selected).toBe(true);
+    expect(app.layout(row)?.clipped).toBe(false);
+    await app.keyboard.press("e");
+    await app.waitFor("text:河畔观察手记 · 17 篇");
+    if (unread) expect(app.shows("id:stream-article-article-0")).toBe(false);
+  });
+}
