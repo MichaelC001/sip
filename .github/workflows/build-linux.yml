@@ -36,6 +36,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install libraries for native tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev libasound2-dev libdbus-1-dev libglib2.0-bin pkg-config
       - name: Test article recovery and local AI tools
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
