@@ -1,6 +1,6 @@
 /**
  * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 文章伴读栏支持 `articlePanelLeft` 左右互换与专注模式平滑动效。AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [OUTPUT]: 文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -147,11 +147,13 @@ import {
 import { formatDuration, formatRelativeTime } from "../utils/format";
 import {
   type BilingualMode,
+  type BilingualSourceFormat,
   bilingualToggleTick,
   extractTranslatableBlocks,
   translateArticleBatches,
   isNonChineseText,
   isPredominantlyForeignArticle,
+  stripMarkdownToPlain,
 } from "../utils/bilingual";
 import {
   extractHtmlImageUrls,
@@ -1073,18 +1075,23 @@ export function ArticleReader(props: {
     return art.origin === "x_bookmark" ? stripHtmlImages(raw) : raw;
   });
 
+  const rawBodyFormat = computed<BilingualSourceFormat>(() =>
+    activeArticle()?.origin === "obsidian" ? "markdown" : "html"
+  );
+
   const isForeignBody = computed(() => {
     const art = activeArticle();
     if (!art) return false;
     if (articleVersion() !== "original") return false;
     if (art.translationMd) return false;
     const raw = rawOriginalHtml();
+    const fmt = rawBodyFormat();
     const qText = socialMeta()?.quoted?.text ?? "";
     const hasForeignQuote = qText.length >= 8 && isNonChineseText(qText);
-    if (!isPredominantlyForeignArticle(raw, art.title)) {
+    if (!isPredominantlyForeignArticle(raw, art.title, fmt)) {
       return hasForeignQuote;
     }
-    const { translatableTexts } = extractTranslatableBlocks(raw);
+    const { translatableTexts } = extractTranslatableBlocks(raw, fmt);
     return translatableTexts.length > 0 || hasForeignQuote;
   });
 
@@ -1092,6 +1099,7 @@ export function ArticleReader(props: {
     const art = activeArticle();
     if (!art || !isForeignBody()) return;
     const rawHtml = rawOriginalHtml();
+    const fmt = rawBodyFormat();
     const qText = socialMeta()?.quoted?.text?.trim() ?? "";
     const previous = bilingualJob;
     const sameBody = previous?.id === art.id && previous.html === rawHtml && previous.quote === qText;
@@ -1101,7 +1109,7 @@ export function ArticleReader(props: {
     // 切文时界面信号仍可指向上篇，按文章 ID 读取已完成的译文。
     const existing = force ? {} : (getPrefetchedBilingual(art.id) ?? {});
     const needQuote = qText.length >= 4 && isNonChineseText(qText);
-    const allTexts = extractTranslatableBlocks(rawHtml).translatableTexts;
+    const allTexts = extractTranslatableBlocks(rawHtml, fmt).translatableTexts;
     const allTargets = new Set(allTexts);
     if (needQuote) allTargets.add(qText);
     const pending = action === "retry" && sameBody
@@ -1265,16 +1273,19 @@ export function ArticleReader(props: {
     const _tick = knownWordsTick();
     const _vocab = vocabBook()?.words?.length ?? 0;
     const html = rawOriginalHtml();
-    if (!art || level === "off" || !html || !isPredominantlyForeignArticle(html, art.title)) {
+    const fmt = rawBodyFormat();
+    if (!art || level === "off" || !html || !isPredominantlyForeignArticle(html, art.title, fmt)) {
       scannedWords.set([]);
       return;
     }
-    const plain = html
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
+    const plain = fmt === "markdown"
+      ? stripMarkdownToPlain(html)
+      : html
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
     if (!plain) {
       scannedWords.set([]);
       return;
@@ -1646,27 +1657,18 @@ export function ArticleReader(props: {
         role="tab"
         accessibilityLabel={props.label}
         accessibilityState={{ selected: active() }}
-        style={{ cursor: "pointer", flexShrink: 0 }}
+        style={{ height: 28, paddingLeft: 10, paddingRight: 10, cursor: "pointer", flexShrink: 0 }}
         class={
           active()
-            ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-1"
-            : "flex-row items-center gap-1 rounded-md border border-transparent px-2 py-1 hover:bg-[#ECEAE5]/70 dark:hover:bg-[#1E1D1B]"
+            ? "flex-row items-center justify-center gap-1 rounded-md border border-border bg-card active:opacity-75"
+            : "flex-row items-center justify-center gap-1 rounded-md border border-transparent hover:bg-accent active:opacity-75"
         }
       >
-        <Ico
-          icon={props.icon}
-          size={12}
-          class={
-            active()
-              ? SIP_ACCENT.text
-              : "text-muted-foreground"
-          }
-        />
         <Text
           class={
             active()
-              ? "text-[11.5px] font-medium text-foreground"
-              : "text-[11.5px] font-medium text-muted-foreground"
+              ? "text-[12px] font-semibold text-foreground"
+              : "text-[12px] font-medium text-muted-foreground"
           }
         >
           {props.label}
@@ -3254,8 +3256,7 @@ export function ArticleReader(props: {
                       when={
                         isForeignBody() &&
                         bilingualMode() !== "orig" &&
-                        articleVersion() === "original" &&
-                        art().origin !== "obsidian"
+                        articleVersion() === "original"
                       }
                       else={
                         <TextView
@@ -3311,6 +3312,7 @@ export function ArticleReader(props: {
                       </If>
                       <BilingualArticleBody
                         rawHtml={rawOriginalHtml}
+                        format={rawBodyFormat}
                         baseUrl={() => art().link}
                         translations={bilingualMap}
                         mode={bilingualMode}
@@ -3884,16 +3886,16 @@ export function ArticleReader(props: {
           onCommit={(w) => void updateSipTypography({ inspectorWidth: Math.max(INSPECTOR_MIN_WIDTH, w) })}
         />
         <View
-          class="bg-muted flex-col relative overflow-hidden"
+          class="bg-background flex-col relative overflow-hidden"
           testID="article-inspector"
           style={{ width: fittedInspector(), flexShrink: 0 }}
         >
           <View
             desktop={{ windowDrag: true }}
-            class="flex-row items-center justify-between gap-2 pr-3 border-b border-border"
+            class="flex-row items-center justify-between gap-2 pr-2.5 border-b border-border"
             style={{
               height: SIP_LAYOUT.TOP_BAR_H,
-              paddingLeft: inspectorHasTrafficLights() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 12,
+              paddingLeft: inspectorHasTrafficLights() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 10,
             }}
           >
             <View class="flex-row items-center gap-1 flex-1 min-w-0 overflow-hidden">
@@ -3905,19 +3907,20 @@ export function ArticleReader(props: {
                 <InspectorTabBtn id="notes" label={t("reader.tabNotes")} icon={Highlighter} badge={articleNoteCount} />
               </If>
             </View>
-            <View class="flex-row items-center gap-0.5" style={{ flexShrink: 0 }}>
+            <View class="flex-row items-center gap-0.5 pl-1.5" style={{ flexShrink: 0 }}>
               <View ref={inspectorAaOpenAnchor.ref}
                 onPress={() => inspectorAaOpen.update((v) => !v)}
                 role="button"
+                accessibilityState={{ selected: inspectorAaOpen() }}
                 tooltip={<SipTooltip label="伴读栏排版设置" disabled={inspectorAaOpen} />}
-                style={{ cursor: "pointer" }}
+                style={{ width: 28, height: 26, flexShrink: 0, cursor: "pointer" }}
                 class={
                   inspectorAaOpen()
-                    ? "rounded-md bg-card border border-border px-2 py-1"
-                    : "rounded-md border border-transparent px-2 py-1 hover:bg-accent active:opacity-75"
+                    ? "items-center justify-center rounded-md border border-border bg-card active:opacity-75"
+                    : "items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
                 }
               >
-                <Text class="text-[12px] font-semibold text-muted-foreground">Aa</Text>
+                <Text class={inspectorAaOpen() ? "text-[12px] font-semibold text-foreground" : "text-[12px] font-semibold text-muted-foreground"}>Aa</Text>
               </View>
               <View
                 testID="article-inspector-swap"
@@ -3928,10 +3931,10 @@ export function ArticleReader(props: {
                 }}
                 role="button"
                 tooltip={<SipTooltip label={() => t(inspectorLeft() ? "media.moveRight" : "media.moveLeft")} />}
-                style={{ cursor: "pointer" }}
-                class="p-1.5 rounded-md hover:bg-accent active:opacity-75"
+                style={{ width: 26, height: 26, flexShrink: 0, cursor: "pointer" }}
+                class="items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
               >
-                <Ico icon={ArrowLeftRight} size={14} class="text-muted-foreground" />
+                <Ico icon={ArrowLeftRight} size={13} class="text-muted-foreground" />
               </View>
               <View
                 testID="article-inspector-close"
@@ -3942,10 +3945,10 @@ export function ArticleReader(props: {
                 }}
                 role="button"
                 tooltip={<SipTooltip label="收起 AI 助手" />}
-                style={{ cursor: "pointer" }}
-                class="p-1.5 rounded-md hover:bg-accent active:opacity-75"
+                style={{ width: 26, height: 26, flexShrink: 0, cursor: "pointer" }}
+                class="items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
               >
-                <Ico icon={inspectorLeft() ? PanelLeftClose : PanelRightClose} size={15} class="text-muted-foreground" />
+                <Ico icon={inspectorLeft() ? PanelLeftClose : PanelRightClose} size={14} class="text-muted-foreground" />
               </View>
             </View>
           </View>

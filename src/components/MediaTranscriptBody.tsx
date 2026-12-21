@@ -1,6 +1,6 @@
 /**
  * [INPUT]: List 回收字幕行。study 共享查找、校准、跟读与循环。restoreTranscript 交换两版字幕。TranscriptionControls 提供换引擎重转和任务操作。recognition 读取模型、语言和可用引擎。SelectionBar 显示整句与选段工具。WordCard 保存字幕原句、译文和起止时间。Popup/SipPopoverCard 提供顶栏「更多」自定义下拉菜单。SIP_ACCENT 提供品牌橙。使用 Overlay、signal、Text、View, appStore, types, utils/format, Icons, SipPixelFriend
- * [OUTPUT]: 区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
+ * [OUTPUT]: 字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
  * [POS]: Shared transcript view mounted inside MediaCompanionPanel (side mode) or directly below player (below mode)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -47,6 +47,7 @@ import {
 import { formatClock } from "../utils/format";
 import {
   Check,
+  Compass,
   Copy,
   Cpu,
   Download,
@@ -646,8 +647,8 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
           {/* Compact single-row transcript toolbar (40px) or inline search bar */}
           <If when={finding()} else={
             <View
-              class="flex-row items-center justify-between gap-1.5 px-2.5 border-b border-border bg-background"
-              style={{ height: 40, flexShrink: 0 }}
+              class="flex-row items-center justify-between gap-1.5 px-2.5 pt-1.5 pb-1 bg-background"
+              style={{ minHeight: 36, flexShrink: 0 }}
             >
               <View class="flex-row items-center gap-1 min-w-0">
                 <SipButton
@@ -951,7 +952,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
           </If>
 
           <If when={!translateTask() && !transcribeTask() && !hasZhTranslation()}>
-            <View class="flex-row items-center justify-between px-3 py-1.5 border-b border-border bg-sidebar gap-2" style={{ flexShrink: 0 }}>
+            <View class="mx-2.5 mb-1.5 px-3 py-1.5 rounded-xl border border-border bg-card flex-row items-center justify-between gap-2" style={{ flexShrink: 0 }}>
               <Text class="text-[11.5px] text-muted-foreground line-clamp-1">
                 {zhEngineLabel()}
               </Text>
@@ -1015,32 +1016,53 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
             }}
           />
           {renderSegments()}
-          {/* Floating bottom pill for Jump-to-Active / Stop-Loop (zero layout push) */}
+          {/* Floating single-layer frosted pill for Jump-to-Active / Stop-Loop (zero layout push) */}
           <If when={!follow()&&!finding() || loopLine()!==null}>
             <View
-              class="absolute left-0 right-0 flex-row justify-center gap-2"
+              class="absolute left-0 right-0 flex-row justify-center"
               style={{ bottom: 14, pointerEvents: "box-none" }}
             >
               <View
                 macos={SIP_BACKDROP.popover}
-                class="flex-row items-center gap-1.5 rounded-full border border-border bg-popover/95 px-2 py-1 shadow-md"
+                class="flex-row items-center rounded-full border border-border bg-card/95 shadow-md overflow-hidden"
               >
                 <If when={!follow()&&!finding()}>
-                  <SipButton size="xs" variant="primary" label="回到当前句" testID="sub-follow" onPress={()=>{
-                    follow.set(true);
-                    const segs = props.detail().transcript?.segments ?? [];
-                    const idx = props.activeSegmentIndex();
-                    if (idx >= 0) {
-                      focusLine(idx);
-                    } else if (segs.length > 0) {
-                      const pos = playhead();
-                      const near = Math.max(0, segs.findIndex((s) => timeAt(s.end) >= pos));
-                      focusLine(near);
-                    }
-                  }}/>
+                  <View
+                    testID="sub-follow"
+                    role="button"
+                    accessibilityLabel="回到当前句"
+                    style={{ cursor: "pointer" }}
+                    class="flex-row items-center gap-1.5 px-3 py-1.5 hover:bg-accent active:opacity-75"
+                    onPress={()=>{
+                      follow.set(true);
+                      const segs = props.detail().transcript?.segments ?? [];
+                      const idx = props.activeSegmentIndex();
+                      if (idx >= 0) {
+                        focusLine(idx);
+                      } else if (segs.length > 0) {
+                        const pos = playhead();
+                        const near = Math.max(0, segs.findIndex((s) => timeAt(s.end) >= pos));
+                        focusLine(near);
+                      }
+                    }}
+                  >
+                    <Ico icon={Compass} size={12.5} class="text-muted-foreground" />
+                    <Text class="text-[12px] font-medium text-foreground">回到当前句</Text>
+                  </View>
+                </If>
+                <If when={!follow()&&!finding() && loopLine()!==null}>
+                  <View class="bg-border" style={{ width: 1, height: 14, flexShrink: 0 }} />
                 </If>
                 <If when={loopLine()!==null}>
-                  <SipButton size="xs" variant="ghost" label="结束循环" onPress={()=>loopLine.set(null)}/>
+                  <View
+                    role="button"
+                    accessibilityLabel="结束循环"
+                    style={{ cursor: "pointer" }}
+                    class="flex-row items-center px-2.5 py-1.5 hover:bg-accent active:opacity-75"
+                    onPress={()=>loopLine.set(null)}
+                  >
+                    <Text class="text-[12px] text-muted-foreground">结束循环</Text>
+                  </View>
                 </If>
               </View>
             </View>

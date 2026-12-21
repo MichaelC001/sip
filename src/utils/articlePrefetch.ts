@@ -208,8 +208,9 @@ async function runSequentialPrefetch(
       !inFlightBilingualIds.has(id)
     ) {
       const rawHtml = fullArticle.contentHtml || fullArticle.summary || "";
-      if (rawHtml && isPredominantlyForeignArticle(rawHtml, fullArticle.title)) {
-        const { translatableTexts } = extractTranslatableBlocks(rawHtml);
+      const fmt = fullArticle.origin === "obsidian" ? "markdown" : "html";
+      if (rawHtml && isPredominantlyForeignArticle(rawHtml, fullArticle.title, fmt)) {
+        const { translatableTexts } = extractTranslatableBlocks(rawHtml, fmt);
         const existing = bilingualCache.get(id) ?? {};
         const firstScreenMissing = translatableTexts
           .slice(0, FIRST_SCREEN_PARAGRAPHS)

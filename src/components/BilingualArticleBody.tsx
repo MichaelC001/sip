@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 原文先通过阅读主题的字色校验，再加入译文。depends on colorScheme/computed/effect/signal/Text/View from "nsh", TextView/TextViewBlock/TextViewDocument/TextViewInline/TextViewProps from "nsh/base", HighlightItem/BilingualDisplayMode/BilingualOrder/BilingualStyle from "../types", extractTranslatableBlocks from "../utils/bilingual", applyHighlightsToDocument from "../utils/textHighlights", and prepareDocumentImages/openDocumentImageLightbox from "../utils/articleImages"
+ * [INPUT]: 原文先通过阅读主题的字色校验，再加入译文；支持 html 与 markdown 两种源格式。depends on colorScheme/computed/effect/signal/Text/View from "nsh", TextView/TextViewBlock/TextViewDocument/TextViewInline/TextViewProps from "nsh/base", HighlightItem/BilingualDisplayMode/BilingualOrder/BilingualStyle from "../types", extractTranslatableBlocks/BilingualSourceFormat from "../utils/bilingual", applyHighlightsToDocument from "../utils/textHighlights", and prepareDocumentImages/openDocumentImageLightbox from "../utils/articleImages"
  * [OUTPUT]: exports BilingualArticleBody and buildUnifiedBilingualDocument rendering publication-grade line-by-line/paragraph-by-paragraph bilingual content inside a single selectable TextView (so both original text and Chinese translations are freely selectable and support continuous multi-paragraph drag selection across subtle/tint/paper/zh/orig modes, with selectable revealed TextView blocks in blur mode, zero left vertical bars, and unified image Lightbox support)
  * [POS]: Replaces multi-TextView / non-selectable Text bilingual rendering inside ArticleReader and HnReaderPane while preserving full cross-paragraph selection, lookup, links, inline image Lightbox zoom, and persistent colored highlights
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -24,13 +24,18 @@ import {
   openDocumentImageLightbox,
   prepareDocumentImages,
 } from "../utils/articleImages";
-import { extractTranslatableBlocks, type TranslatableBlock } from "../utils/bilingual";
+import {
+  type BilingualSourceFormat,
+  extractTranslatableBlocks,
+  type TranslatableBlock,
+} from "../utils/bilingual";
 import { applyDifficultWordsToDocument } from "../utils/difficultWords";
 import { applyHighlightsToDocument } from "../utils/textHighlights";
 import { activeThemePalette } from "../utils/tokens";
 
 export interface BilingualArticleBodyProps {
   rawHtml: () => string;
+  format?: () => BilingualSourceFormat;
   baseUrl?: () => string | null;
   translations: () => Record<string, string>;
   mode: () => BilingualDisplayMode;
@@ -113,6 +118,17 @@ function mergeBilingualBlock(
       return { ...orig, children: [inner] };
     }
   }
+  if (
+    orig.type === "list" &&
+    orig.items.length === 1 &&
+    orig.items[0]!.children.length === 1
+  ) {
+    const item = orig.items[0]!;
+    const inner = mergeBilingualBlock(item.children[0]!, zhInlines, isZhFirst);
+    if (inner) {
+      return { ...orig, items: [{ ...item, children: [inner] }] };
+    }
+  }
   return null;
 }
 
@@ -132,6 +148,15 @@ function muteOriginalBlocks(blocks: TextViewBlock[], mutedColor: string): TextVi
     }
     if (b.type === "blockquote") {
       return { ...b, children: muteOriginalBlocks(b.children, mutedColor) };
+    }
+    if (b.type === "list") {
+      return {
+        ...b,
+        items: b.items.map((item) => ({
+          ...item,
+          children: muteOriginalBlocks(item.children, mutedColor),
+        })),
+      };
     }
     return b;
   });
@@ -222,11 +247,13 @@ export function BilingualArticleBody(props: BilingualArticleBodyProps) {
     revealedMap.set({});
   });
 
-  const parsedBlocks = computed(() =>
-    extractTranslatableBlocks(props.rawHtml()).blocks.map((blk) => ({
-      blk, parsed: TextView.parseHtml(blk.rawHtml),
-    }))
-  );
+  const parsedBlocks = computed(() => {
+    const fmt = props.format?.() ?? "html";
+    return extractTranslatableBlocks(props.rawHtml(), fmt).blocks.map((blk) => ({
+      blk,
+      parsed: fmt === "markdown" ? TextView.parse(blk.rawHtml) : TextView.parseHtml(blk.rawHtml),
+    }));
+  });
   const preparedState = computed(() => {
     const colors = activeThemePalette();
     const base = props.baseUrl?.() ?? null;

@@ -812,39 +812,34 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
 
   return (
     <View
-      class="border-l border-border bg-sidebar flex-col overflow-hidden"
+      class="border-l border-border bg-background flex-col overflow-hidden"
       style={{ width: props.width(), flexShrink: 0 }}
     >
-      {/* 4 Clean Underline Tabs */}
-      <View class="flex-row items-center border-b border-border px-2 bg-card" style={{ height: 44 }}>
+      {/* 4 Clean Text-Only Pill Tabs (aligned with article & media companion panels) */}
+      <View class="flex-row items-center gap-1 border-b border-border px-2 bg-background" style={{ height: 44 }}>
         {(
           [
-            ["ai", "AI 伴读", Feather],
-            ["toc", "目录", BookOpen],
-            ["notes", "笔记", Highlighter],
-            ["cards", "卡片", Layers],
+            ["ai", "AI 伴读"],
+            ["toc", "目录"],
+            ["notes", "笔记"],
+            ["cards", "卡片"],
           ] as const
-        ).map(([key, label, icon]) => (
+        ).map(([key, label]) => (
           <View
             onPress={() => props.onTabChange(key)}
             role="button"
-            style={{ cursor: "pointer", height: 44 }}
+            style={{ cursor: "pointer", height: 28 }}
             class={
               props.tab() === key
-                ? "flex-1 flex-row items-center justify-center gap-1 border-b-2 border-sip-dot dark:border-[#FFA45C]"
-                : "flex-1 flex-row items-center justify-center gap-1 border-b-2 border-transparent hover:bg-accent"
+                ? "flex-1 items-center justify-center rounded-md border border-border bg-card active:opacity-75"
+                : "flex-1 items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
             }
           >
-            <Ico
-              icon={icon}
-              size={12.5}
-              class={props.tab() === key ? SIP_ACCENT.text : "text-muted-foreground"}
-            />
             <Text
               class={
                 props.tab() === key
                   ? "text-[12px] font-semibold text-foreground"
-                  : "text-[12px] text-muted-foreground"
+                  : "text-[12px] font-medium text-muted-foreground"
               }
             >
               {label}
@@ -858,7 +853,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       <If when={props.tab() === "ai"}>
         <View class="flex-1 flex-col overflow-hidden">
           {/* Session Bar */}
-          <View class="px-3 py-2 border-b border-border flex-row items-center justify-between gap-2 bg-card/80">
+          <View class="px-3 pt-2.5 pb-1 flex-row items-center justify-between gap-2">
             <Scroll horizontal class="flex-1" contentStyle={{ gap: 6, flexDirection: "row", alignItems: "center" }}>
               <View
                 onPress={() => activeSessionId.set("")}
@@ -866,14 +861,14 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 style={{ cursor: "pointer" }}
                 class={
                   !activeSessionId()
-                    ? "rounded-md bg-primary px-2 py-1"
-                    : "rounded-md border border-border px-2 py-1 hover:bg-accent"
+                    ? "rounded-md border border-border bg-card px-2 py-1 active:opacity-75"
+                    : "rounded-md border border-transparent px-2 py-1 hover:bg-accent active:opacity-75"
                 }
               >
                 <Text
                   class={
                     !activeSessionId()
-                      ? "text-[11px] font-medium text-primary-foreground"
+                      ? "text-[11px] font-medium text-foreground"
                       : "text-[11px] text-muted-foreground"
                   }
                 >

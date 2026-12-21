@@ -1,7 +1,7 @@
 /**
- * [INPUT]: BilingualDisplayMode 定义显示方式。调用方提供翻译接口和任务有效性检查。
- * [OUTPUT]: exports BilingualBlockKind, TranslatableBlock, isNonChineseText, isPredominantlyForeignArticle, extractTranslatableBlocks, translateArticleBatches, and composeBilingualHtml
- * [POS]: 阅读器和动态流共用段落切分。按原生接口上限串行翻译，每批只交付当前任务的有效译文。
+ * [INPUT]: BilingualDisplayMode 与 BilingualSourceFormat 定义显示方式与源格式。调用方提供翻译接口和任务有效性检查。
+ * [OUTPUT]: exports BilingualBlockKind, BilingualSourceFormat, TranslatableBlock, isNonChineseText, isPredominantlyForeignArticle, extractTranslatableBlocks, translateArticleBatches, and composeBilingualHtml
+ * [POS]: 阅读器和动态流共用 HTML/Markdown 段落切分。按原生接口上限串行翻译，每批只交付当前任务的有效译文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal } from "nsh";
@@ -10,6 +10,7 @@ import type { BilingualDisplayMode } from "../types";
 export const bilingualToggleTick = signal(0);
 
 export type BilingualMode = BilingualDisplayMode;
+export type BilingualSourceFormat = "html" | "markdown";
 export type BilingualBlockKind = "heading" | "paragraph" | "list" | "quote" | "code";
 
 export interface TranslatableBlock {
@@ -106,12 +107,32 @@ export function isNonChineseText(raw: string): boolean {
   return cjkCount / nonSpaceLen < 0.15;
 }
 
+export function stripMarkdownToPlain(md: string): string {
+  const withoutImages = (md || "").replace(/!\[[^\]]*\]\((?:[^()]+|\([^)]*\))*\)/g, " ");
+  const unwrappedLinks = withoutImages.replace(/\[([^\]]+)\]\((?:[^()]+|\([^)]*\))*\)/g, "$1");
+  const stripped = unwrappedLinks
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*(?:>\s?)+/gm, "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, "")
+    .replace(/(\*\*|__|~~|`)(.*?)\1/g, "$2")
+    .replace(/(^|[\s(])(\*|_)([^\s*_](?:.*?[^\s*_])?)\2(?=[\s).,!?;:]|$)/g, "$1$3")
+    .replace(/[`*_~]+/g, "");
+  return stripTagsToPlain(stripped);
+}
+
 /**
  * 判断整篇文章或动态正文在整体上是否为外文（非中文）内容。
  * 避免中文长文（如科技周刊、中文博客）仅因夹杂 1–2 句英文引用、仓库名或图片说明而误触发全文双语翻译与错误提示。
  */
-export function isPredominantlyForeignArticle(htmlOrText: string, title = ""): boolean {
-  const plain = stripUrls(stripTagsToPlain(htmlOrText)).trim();
+export function isPredominantlyForeignArticle(
+  htmlOrText: string,
+  title = "",
+  format: BilingualSourceFormat = "html",
+): boolean {
+  const plainRaw = format === "markdown"
+    ? stripMarkdownToPlain(htmlOrText)
+    : stripTagsToPlain(htmlOrText);
+  const plain = stripUrls(plainRaw).trim();
   if (!plain) return isNonChineseText(title);
   const cjkCount = plain.match(/[\u4E00-\u9FFF]/g)?.length ?? 0;
   const kanaCount = plain.match(/[\u3040-\u30FF]/g)?.length ?? 0;
@@ -121,7 +142,7 @@ export function isPredominantlyForeignArticle(htmlOrText: string, title = ""): b
   // 明显以中文撰写的文章：汉字达一定规模且占比显著，直接判定为中文正文
   if (cjkCount >= 40 && cjkCount / nonSpaceLen >= 0.16) return false;
   if (cjkCount >= 12 && cjkCount / nonSpaceLen >= 0.25) return false;
-  const { translatableTexts } = extractTranslatableBlocks(htmlOrText);
+  const { translatableTexts } = extractTranslatableBlocks(htmlOrText, format);
   return translatableTexts.length > 0;
 }
 
@@ -240,16 +261,182 @@ export async function translateArticleBatches(
   return count;
 }
 
+const MD_FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+const MD_RULE_RE = /^ {0,3}(?:-\s*){3,}$|^ {0,3}(?:\*\s*){3,}$|^ {0,3}(?:_\s*){3,}$/;
+const MD_IMAGE_ONLY_RE = /^\s*!\[[^\]]*\]\((?:[^()]+|\([^)]*\))*\)\s*$/;
+const MD_HEADING_RE = /^ {0,3}#{1,6}\s+/;
+const MD_QUOTE_RE = /^ {0,3}>/;
+const MD_LIST_ITEM_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
+const MD_TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
+
+function isMarkdownTableStart(lines: string[], idx: number): boolean {
+  const cur = lines[idx] ?? "";
+  const next = lines[idx + 1] ?? "";
+  return cur.includes("|") && MD_TABLE_SEP_RE.test(next);
+}
+
+function isMarkdownBlockStarter(lines: string[], idx: number): boolean {
+  const line = lines[idx] ?? "";
+  if (!line.trim()) return true;
+  if (MD_FENCE_RE.test(line)) return true;
+  if (MD_RULE_RE.test(line)) return true;
+  if (MD_IMAGE_ONLY_RE.test(line)) return true;
+  if (MD_HEADING_RE.test(line)) return true;
+  if (MD_QUOTE_RE.test(line)) return true;
+  if (MD_LIST_ITEM_RE.test(line)) return true;
+  if (isMarkdownTableStart(lines, idx)) return true;
+  return false;
+}
+
+function extractMarkdownBlocks(md: string): {
+  blocks: TranslatableBlock[];
+  translatableTexts: string[];
+  blockToTextIdx: (number | null)[];
+} {
+  const normalized = (md || "").replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const blocks: TranslatableBlock[] = [];
+  const translatableTexts: string[] = [];
+  const blockToTextIdx: (number | null)[] = [];
+
+  const pushBlock = (kind: BilingualBlockKind, raw: string, forceNonTranslatable = false) => {
+    const chunk = raw.trimEnd();
+    if (!chunk.trim()) return;
+    const plain = forceNonTranslatable ? "" : stripMarkdownToPlain(chunk);
+    const canTranslate =
+      !forceNonTranslatable &&
+      kind !== "code" &&
+      plain.length >= 4 &&
+      isNonChineseText(plain);
+
+    blocks.push({
+      kind,
+      rawHtml: chunk,
+      plainText: plain,
+      isBlockTag: true,
+      translatable: canTranslate,
+    });
+    if (canTranslate) {
+      blockToTextIdx.push(translatableTexts.length);
+      translatableTexts.push(plain);
+    } else {
+      blockToTextIdx.push(null);
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    const fenceMatch = line.match(MD_FENCE_RE);
+    if (fenceMatch) {
+      const marker = fenceMatch[1]!;
+      const closeChar = marker[0]!;
+      const buf: string[] = [line];
+      i++;
+      while (i < lines.length) {
+        const cur = lines[i]!;
+        buf.push(cur);
+        i++;
+        const trimmedCur = cur.trim();
+        if (
+          trimmedCur.length >= marker.length &&
+          new RegExp(`^${closeChar}{${marker.length},}$`).test(trimmedCur)
+        ) {
+          break;
+        }
+      }
+      pushBlock("code", buf.join("\n"), true);
+      continue;
+    }
+
+    if (isMarkdownTableStart(lines, i)) {
+      const buf: string[] = [line, lines[i + 1]!];
+      i += 2;
+      while (i < lines.length && lines[i]!.trim() && lines[i]!.includes("|")) {
+        buf.push(lines[i]!);
+        i++;
+      }
+      pushBlock("paragraph", buf.join("\n"), true);
+      continue;
+    }
+
+    if (MD_RULE_RE.test(line) || MD_IMAGE_ONLY_RE.test(line)) {
+      pushBlock("paragraph", line.trim(), true);
+      i++;
+      continue;
+    }
+
+    if (MD_HEADING_RE.test(line)) {
+      pushBlock("heading", line.trim());
+      i++;
+      continue;
+    }
+
+    if (MD_QUOTE_RE.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && MD_QUOTE_RE.test(lines[i]!)) {
+        buf.push(lines[i]!);
+        i++;
+      }
+      pushBlock("quote", buf.join("\n"));
+      continue;
+    }
+
+    if (MD_LIST_ITEM_RE.test(line)) {
+      const buf: string[] = [line];
+      i++;
+      while (i < lines.length) {
+        const cur = lines[i]!;
+        if (!cur.trim()) break;
+        if (
+          MD_LIST_ITEM_RE.test(cur) ||
+          MD_HEADING_RE.test(cur) ||
+          MD_FENCE_RE.test(cur) ||
+          MD_RULE_RE.test(cur) ||
+          MD_QUOTE_RE.test(cur) ||
+          MD_IMAGE_ONLY_RE.test(cur) ||
+          isMarkdownTableStart(lines, i)
+        ) {
+          break;
+        }
+        buf.push(cur);
+        i++;
+      }
+      pushBlock("list", buf.join("\n"));
+      continue;
+    }
+
+    const buf: string[] = [line];
+    i++;
+    while (i < lines.length && !isMarkdownBlockStarter(lines, i)) {
+      buf.push(lines[i]!);
+      i++;
+    }
+    pushBlock("paragraph", buf.join("\n"));
+  }
+
+  return { blocks, translatableTexts, blockToTextIdx };
+}
+
 /**
- * 将 HTML 或纯文本拆分为可独立逐行/逐段对照的翻译单元，跳过代码块、纯 URL 与数字行。
+ * 将 HTML、Markdown 或纯文本拆分为可独立逐行/逐段对照的翻译单元，跳过代码块、表格、图片、纯 URL 与数字行。
  */
-export function extractTranslatableBlocks(htmlOrText: string): {
+export function extractTranslatableBlocks(
+  htmlOrText: string,
+  format: BilingualSourceFormat = "html",
+): {
   blocks: TranslatableBlock[];
   translatableTexts: string[];
   blockToTextIdx: (number | null)[];
 } {
   const trimmed = (htmlOrText || "").trim();
   if (!trimmed) return { blocks: [], translatableTexts: [], blockToTextIdx: [] };
+  if (format === "markdown") return extractMarkdownBlocks(trimmed);
 
   const coarseParts = /<(?:p|h[1-6]|li|blockquote|pre|div)\b/i.test(trimmed)
     ? trimmed.split(BLOCK_SPLIT_RE).filter((part) => part.trim().length > 0)

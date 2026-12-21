@@ -5,10 +5,13 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { TextView } from "nsh/base";
+import { buildUnifiedBilingualDocument } from "../src/components/BilingualArticleBody";
 import {
   extractTranslatableBlocks,
   isNonChineseText,
   isPredominantlyForeignArticle,
+  stripMarkdownToPlain,
   translateArticleBatches,
 } from "../src/utils/bilingual";
 
@@ -145,4 +148,61 @@ test("已有部分译文时，剩余段落失败不误报全篇未能获取译�
   await app.waitFor("text:有 1 段未获得译文，请重试");
   expect(app.shows("text:未能获取双语译文，请检查网络代理或 AI 模型配置")).toBe(false);
   await app.waitFor("text:请求 long/48,long/48,long/1,partial/1,partial/1 完毕");
+});
+
+test("markdown clippings extract paragraphs and bullets cleanly while skipping images, code, and tables", () => {
+  const md = [
+    "![](assets/clip-demo/img-01.jpg)",
+    "",
+    "**Why it matters:** This release represents a major shift in frontier AI access.",
+    "",
+    "*   Some customers said they feared this is the end of open access.",
+    "*   OpenAI says [GPT-6.3 Astra](https://example.com/gpt) remains broadly available.",
+    "",
+    "```ts",
+    "const secret = 'do not translate code blocks';",
+    "```",
+    "",
+    "| Model | Access |",
+    "| --- | --- |",
+    "| Voyager | Gated |",
+  ].join("\n");
+
+  expect(isPredominantlyForeignArticle(md, "SCOOP", "markdown")).toBe(true);
+  expect(stripMarkdownToPlain("**Why it matters:** Read [docs](https://example.com).")).toBe(
+    "Why it matters: Read docs.",
+  );
+
+  const { blocks, translatableTexts } = extractTranslatableBlocks(md, "markdown");
+  expect(translatableTexts).toEqual([
+    "Why it matters: This release represents a major shift in frontier AI access.",
+    "Some customers said they feared this is the end of open access.",
+    "OpenAI says GPT-6.3 Astra remains broadly available.",
+  ]);
+  expect(blocks.some((b) => b.kind === "code" && !b.translatable)).toBe(true);
+  expect(blocks.some((b) => b.rawHtml.startsWith("![](assets/"))).toBe(true);
+
+  const items = blocks.map((blk) => ({ blk, preparedDoc: TextView.parse(blk.rawHtml) }));
+  const zhText = "一些客户表示担心这标志着开放访问的结束。";
+  const mergedDoc = buildUnifiedBilingualDocument(items, {
+    translations: {
+      "Some customers said they feared this is the end of open access.": zhText,
+    },
+    mode: "bilingual",
+    order: "zh-first",
+    style: "subtle",
+    mutedColor: "#666666",
+    accentColor: "#cc5500",
+    inkColor: "#111111",
+  });
+  const listBlock = mergedDoc.blocks.find((b) => b.type === "list");
+  expect(listBlock?.type).toBe("list");
+  if (listBlock?.type === "list") {
+    const firstPara = listBlock.items[0]?.children[0];
+    expect(firstPara?.type).toBe("paragraph");
+    if (firstPara?.type === "paragraph") {
+      expect(JSON.stringify(firstPara.content)).toContain(zhText);
+      expect(JSON.stringify(firstPara.content)).toContain("#666666");
+    }
+  }
 });

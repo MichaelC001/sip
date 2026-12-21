@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机文件操作文案。downloadEpisodeMedia 统一视频导出入口。savedCounts 提供各类收藏总数。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
- * [OUTPUT]: 收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
+ * [OUTPUT]: 列表顶部采用方案 2 顶栏合一设计，计数与筛选图标收进顶栏，仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，多标签/筛选芯片/搜索框无边框轻浮）。收藏页按文章、音视频和可选 X 书签分栏。剪藏与导入收敛为「全部 | 文章 | 音视频」三栏分段控制，全部页混排文档与导入音视频并复用 `ArticleStreamRow`/`EpisodeStreamRow`，文章页在多目录时显示去重消歧的目录筛选芯片（默认剪藏目录标注「默认」），音视频页整合链接平台与本地文件筛选，顶栏 `+ 导入` 收口三种导入入口。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and unified top header + filter popover
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -565,6 +565,13 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
     () => Math.max(0, mediaCollections().linkCount || 0) + Math.max(0, mediaCollections().localCount || 0)
   );
   const clipsGrandTotal = computed(() => clipsArticlesTotal() + clipsMediaTotal());
+
+  const streamHeaderCount = computed(() => {
+    if (isClipsAll()) return visibleClipItems().length;
+    if (isMedia()) return filteredEpisodes().length;
+    if (activeChannel().mode === "bookmarks") return savedCounts().articles;
+    return visibleArticles().length;
+  });
 
   const streamCountText = computed(() =>
     streamLoading()
@@ -1427,13 +1434,25 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             paddingLeft: (props.sidebarInline ?? sidebarVisible()) ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
           }}
         >
-          <Text
-            testID="stream-header-title"
-            class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground flex-1"
-          >
-            {isClipsHub() ? "剪藏与导入" : activeChannel().label}
-          </Text>
-          <View class="flex-row items-center gap-0.5">
+          <View class="flex-row items-baseline gap-1.5 flex-1 min-w-0">
+            <Text
+              testID="stream-header-title"
+              class="line-clamp-1 text-[14.5px] font-semibold tracking-tight text-foreground"
+              style={{ flexShrink: 1 }}
+            >
+              {isClipsHub() ? "剪藏与导入" : activeChannel().label}
+            </Text>
+            <If when={!streamLoading() && !canRecommendSort() && !isHnView() && activeChannel().mode !== "bookmarks" && streamHeaderCount() > 0}>
+              <Text
+                testID="stream-header-count"
+                class="text-[11.5px] tabular-nums text-muted-foreground"
+                style={{ flexShrink: 0 }}
+              >
+                {streamCountText()}
+              </Text>
+            </If>
+          </View>
+          <View class="flex-row items-center gap-0.5" style={{ flexShrink: 0 }}>
             <If when={isClipsHub()}>
               <View
                 ref={clipsImportAnchor.ref}
@@ -1488,6 +1507,42 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 class="items-center justify-center rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
               >
                 <Ico icon={Layers} size={14} class="text-muted-foreground" />
+              </View>
+            </If>
+            <If when={activeChannel().mode !== "bookmarks"}>
+              <View
+                ref={filterMenuAnchor.ref}
+                testID="stream-filter-btn"
+                role="button"
+                tooltip={<SipTooltip label={activeFilterTooltip} placement="bottom" disabled={filterMenuOpen} />}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+                onPress={() => {
+                  menuOpen.set(false);
+                  filterMenuOpen.update((v) => !v);
+                }}
+                class={
+                  filterMenuOpen() || hasActiveFilter()
+                    ? "relative items-center justify-center rounded-md bg-sip-accent/10 border border-sip-accent/30"
+                    : "relative items-center justify-center rounded-md border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
+                }
+              >
+                <Ico
+                  icon={SlidersHorizontal}
+                  size={13}
+                  class={hasActiveFilter() ? SIP_ACCENT.icon : "text-muted-foreground"}
+                />
+                <If when={hasActiveFilter()}>
+                  <View
+                    class="absolute rounded-full"
+                    style={{
+                      width: 5,
+                      height: 5,
+                      top: 4,
+                      right: 4,
+                      backgroundColor: SIP_ACCENT.mark,
+                    }}
+                  />
+                </If>
               </View>
             </If>
             <View
@@ -1764,7 +1819,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
 
         {/* Unified Modality Filter Bar (全部 | 文章 | 动态 | 视听) for 全部订阅 & Multi-Modal Folders */}
         <If when={availableModalities().length > 0}>
-          <View class="px-3 py-1.5 border-b border-border bg-sidebar/50">
+          <View class="px-3 pt-2 pb-1">
             <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
               <Each of={availableModalities()}>
                 {(tab) => {
@@ -1802,7 +1857,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         <If when={isClipsHub()}>
           <View
             testID="clips-hub-tabs"
-            class="px-2 py-1.5 border-b border-border bg-sidebar/50"
+            class="px-2.5 pt-2 pb-1"
           >
             <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
               {(
@@ -1888,7 +1943,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         <If when={activeChannel().mode === "obsidian" && obsidianSources().length >= 2}>
           <View
             testID="clips-folder-filters"
-            class="flex-row items-center flex-wrap gap-1 px-3 py-1.5 border-b border-border bg-sidebar/30"
+            class="flex-row items-center flex-wrap gap-1 px-3 pt-1 pb-1"
           >
             <View
               testID="clips-folder-all"
@@ -2002,7 +2057,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         </If>
 
         <If when={activeChannel().mode === "bookmarks" || activeChannel().mode === "x_bookmarks"}>
-          <View class="px-2 py-1.5 border-b border-border bg-sidebar/50">
+          <View class="px-2.5 pt-2 pb-1">
             <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
               <SavedTabButton id="bookmarks" label={() => t("nav.savedArticles")} count={() => savedCounts().articles} />
               <SavedTabButton id="media" label={() => t("nav.savedMedia")} count={() => savedCounts().episodes} />
@@ -2015,7 +2070,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
 
         {/* 按需展开搜索框 */}
         <If when={searchOpen()}>
-          <View class="px-3.5 py-2 border-b border-border gap-1.5">
+          <View class="px-3 pt-2 pb-1 gap-1.5">
             <View class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5">
               <Ico icon={Search} size={13} class="text-muted-foreground" />
               <Input
@@ -2067,9 +2122,9 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
           </View>
         </If>
 
-        {/* Minimalist Sort & Filter Bar (all filters tucked into popover) */}
-        <If when={showFilterRow()}>
-          <View class="flex-row items-center gap-1.5 px-3.5 py-1.5 border-b border-border">
+        {/* Borderless Sort Strip (shown only when recommend sort or Hacker News sort applies) */}
+        <If when={!searchOpen() && (canRecommendSort() || isHnView())}>
+          <View class="flex-row items-center justify-between gap-1.5 px-3 pt-2 pb-1">
             <If when={canRecommendSort()}>
               <SortModeSegmented />
             </If>
@@ -2098,51 +2153,10 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 </Each>
               </View>
             </If>
-            <If when={!canRecommendSort() && !isHnView()}>
-              <Text class="text-[11px] text-muted-foreground">
-                {streamCountText()}
-              </Text>
-            </If>
             <View class="flex-1" />
-            <If when={canRecommendSort() || isHnView()}>
-              <Text class="text-[11px] text-muted-foreground">
-                {streamCountText()}
-              </Text>
-            </If>
-            <View
-              ref={filterMenuAnchor.ref}
-              testID="stream-filter-btn"
-              role="button"
-              tooltip={<SipTooltip label={activeFilterTooltip} placement="bottom" disabled={filterMenuOpen} />}
-              style={{ cursor: "pointer", height: 22, width: 22 }}
-              onPress={() => {
-                menuOpen.set(false);
-                filterMenuOpen.update((v) => !v);
-              }}
-              class={
-                filterMenuOpen() || hasActiveFilter()
-                  ? "relative items-center justify-center rounded-md bg-sip-accent/10 border border-sip-accent/30"
-                  : "relative items-center justify-center rounded-md border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
-              }
-            >
-              <Ico
-                icon={SlidersHorizontal}
-                size={12}
-                class={hasActiveFilter() ? SIP_ACCENT.icon : "text-muted-foreground"}
-              />
-              <If when={hasActiveFilter()}>
-                <View
-                  class="absolute rounded-full"
-                  style={{
-                    width: 5,
-                    height: 5,
-                    top: 2,
-                    right: 2,
-                    backgroundColor: SIP_ACCENT.mark,
-                  }}
-                />
-              </If>
-            </View>
+            <Text class="text-[11px] tabular-nums text-muted-foreground">
+              {showFilterRow() ? streamCountText() : (streamLoading() ? t("stream.syncing") : t("stream.articlesCount", { n: savedCounts().articles }))}
+            </Text>
           </View>
         </If>
         <If when={filterMenuOpen()}>
@@ -2219,17 +2233,9 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             </View>
           </Popup>
         </If>
-        <If when={!showFilterRow() && canRecommendSort()}>
-          <View class="flex-row items-center justify-between px-3.5 py-1.5 border-b border-border">
-            <SortModeSegmented />
-            <Text class="text-[11px] text-muted-foreground">
-              {streamLoading() ? t("stream.syncing") : t("stream.articlesCount", { n: savedCounts().articles })}
-            </Text>
-          </View>
-        </If>
         {/* Dynamic Platform Filter Chips in Social Mode (only shows platforms actually subscribed!) */}
         <If when={(() => { const ch = activeChannel(); return ((ch.mode === "social" && !ch.feedId && !ch.platform) || (ch.mode === "all" && streamModality() === "social")) && subscribedPlatforms().length >= 2; })()}>
-          <View class="flex-row items-center flex-wrap gap-1 px-3.5 py-1.5 border-b border-border">
+          <View class="flex-row items-center flex-wrap gap-1 px-3 pt-1.5 pb-1">
             <View
               role="button"
               style={{ cursor: "pointer" }}
@@ -2275,7 +2281,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         </If>
         {/* X Bookmarks Folder Filter Chips */}
         <If when={activeChannel().mode === "x_bookmarks" && xFolders().length > 0}>
-          <View class="flex-row items-center flex-wrap gap-1 px-3.5 py-1.5 border-b border-border">
+          <View class="flex-row items-center flex-wrap gap-1 px-3 pt-1.5 pb-1">
             <View
               role="button"
               style={{ cursor: "pointer" }}
@@ -2329,7 +2335,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         >
           <View
             testID="clips-media-filters"
-            class="flex-row items-center flex-wrap gap-1 px-3 py-1.5 border-b border-border bg-sidebar/30"
+            class="flex-row items-center flex-wrap gap-1 px-3 pt-1 pb-1"
           >
             {(
               [

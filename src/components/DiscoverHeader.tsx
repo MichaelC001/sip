@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverView 提供范围、目录、输入和链接动作。appStore 提供订阅计数和侧栏。
- * [OUTPUT]: DiscoverHeader 固定跨平台搜索和栏目入口。向 SipShell 注册查找与清空。
+ * [OUTPUT]: DiscoverHeader 固定跨平台搜索和统一轻胶囊栏目入口。向 SipShell 注册查找与清空。
  * [POS]: 输入法组字只更新输入框。提交、预览和订阅是三个独立动作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -76,12 +76,12 @@ export function DiscoverHeader(props: HeaderProps) {
     return (
       <View testID={`discover-tab-${propsTab.id}`} role="button"
         accessibilityLabel={propsTab.label} accessibilityState={{selected:active()}}
-        onPress={()=>select(propsTab.id)} style={{cursor:"pointer",height:37}}
-        class={`border-b-2 justify-center px-0.5 ${active() ? "border-sip-accent" : "border-transparent hover:border-border active:opacity-75"}`}>
-        <View class="flex-row items-center gap-1">
-          <Text class={active()?"text-[13.5px] font-semibold text-foreground":"text-[13.5px] text-muted-foreground"}>{propsTab.label}</Text>
-          <If when={!!propsTab.count}><Text class="text-[11.5px] text-muted-foreground">{propsTab.count}</Text></If>
-        </View>
+        onPress={()=>select(propsTab.id)} style={{cursor:"pointer",height:28}}
+        class={active()
+          ? "flex-row items-center gap-1 rounded-md border border-border bg-card px-2.5 active:opacity-75"
+          : "flex-row items-center gap-1 rounded-md border border-transparent px-2.5 hover:bg-accent active:opacity-75"}>
+        <Text class={active()?"text-[12.5px] font-semibold text-foreground":"text-[12.5px] font-medium text-muted-foreground"}>{propsTab.label}</Text>
+        <If when={!!propsTab.count}><Text class="text-[11px] tabular-nums text-muted-foreground">{propsTab.count}</Text></If>
       </View>
     );
   }
@@ -170,7 +170,7 @@ export function DiscoverHeader(props: HeaderProps) {
           </If>
         </View>
         <If when={!searching()} else={<View style={{height:2}}/>}>
-          <View class="flex-row flex-wrap items-center gap-x-5">
+          <View class="flex-row flex-wrap items-center gap-1 pb-2.5">
             <Tab id="overview" label={t("discover.tabFeatured")}/>
             <Tab id="books" label={t("discover.tabBooks")}/>
             <Tab id="media" label={t("discover.tabMedia")}/>

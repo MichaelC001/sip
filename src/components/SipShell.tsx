@@ -152,6 +152,7 @@ import { FeedGroupDialog } from "./SettingsFeedsPanel";
 import { groupDialogOpen } from "./FeedGroups";
 import { LocalFolderDialog } from "./SettingsObsidianPanel";
 import { PlatformIcon } from "./PlatformIcon";
+import { Ico, X } from "./Icons";
 import { SelectionTranslation, closeTranslation, translatingSelection } from "./SelectionTools";
 import { SentenceAnalysisDialog, closeSentenceAnalysis, sentenceAnalysisVisible } from "./SentenceAnalysisDialog";
 import { WordCard, closeWordCard, wordCardVisible } from "./WordCard";
@@ -1246,10 +1247,10 @@ export function SipShell(props: PosterOptions = {}) {
                 role="button"
                 accessibilityLabel="关闭剪贴板提示"
                 tooltip={<SipTooltip label="忽略" placement="top" />}
-                style={{ cursor: "pointer", flexShrink: 0 }}
-                class="p-1 rounded-md hover:bg-accent active:opacity-75"
+                style={{ width: 24, height: 24, cursor: "pointer", flexShrink: 0 }}
+                class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
               >
-                <Text class="text-[12px] text-muted-foreground">✕</Text>
+                <Ico icon={X} size={13} class="text-muted-foreground" />
               </View>
             </View>
           );

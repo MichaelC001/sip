@@ -1,6 +1,6 @@
 /**
  * [INPUT]: appStore 提供 activeChannel、vocabBook、sipSettings、sidebarVisible 与 selectChannel。SIP_ACCENT 与 SIP_LAYOUT 提供统一主题色与顶栏安全间距。
- * [OUTPUT]: exports KnowledgeHub（「知识本」统一工作台壳：顶部单行分段 Tab 栏切换金句 / 生词本 / 学习统计，仅 1 项开启时自动收起 Tab 栏）
+ * [OUTPUT]: exports KnowledgeHub（「知识本」统一工作台壳：顶部单行纯文字轻胶囊 Tab 栏切换金句 / 生词本 / 学习统计，仅 1 项开启时自动收起 Tab 栏）
  * [POS]: SipShell 主内容区「知识本」容器，收敛原金句/生词本/学习统计三个独立视图
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,10 +19,7 @@ import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { ReaderReturnButton } from "./AmbientRecallCards";
 import { HighlightsView } from "./HighlightsView";
 import {
-  BarChart3,
   BookMarked,
-  GraduationCap,
-  Highlighter,
   Ico,
   PanelLeftClose,
   PanelLeftOpen,
@@ -99,30 +96,25 @@ export function KnowledgeHub() {
               <Text class="text-[14.5px] font-semibold text-foreground">{t("knowledge.title")}</Text>
             </View>
 
-            {/* Segmented Tab Strip (zero left vertical bars, zero hover/async layout jitter) */}
-            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
+            {/* Pure-text Light Pill Tab Strip (aligned with companion panels) */}
+            <View class="flex-row items-center gap-1">
               <If when={showHighlights()}>
                 <View
                   testID="knowledge-tab-highlights"
                   onPress={() => switchTab("highlights")}
                   role="button"
-                  style={{ cursor: "pointer", minHeight: 26 }}
+                  style={{ cursor: "pointer", height: 28 }}
                   class={
                     currentTab() === "highlights"
-                      ? "flex-row items-center gap-1.5 rounded-md bg-card border border-border/80 px-2.5 py-0.5 shadow-xs"
-                      : "flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
+                      ? "flex-row items-center gap-1 rounded-md border border-border bg-card px-2.5 active:opacity-75"
+                      : "flex-row items-center gap-1 rounded-md border border-transparent px-2.5 hover:bg-accent active:opacity-75"
                   }
                 >
-                  <Ico
-                    icon={Highlighter}
-                    size={12.5}
-                    class={currentTab() === "highlights" ? SIP_ACCENT.text : "text-muted-foreground"}
-                  />
                   <Text
                     class={
                       currentTab() === "highlights"
-                        ? "text-[12px] font-medium text-foreground"
-                        : "text-[12px] text-muted-foreground"
+                        ? "text-[12px] font-semibold text-foreground"
+                        : "text-[12px] font-medium text-muted-foreground"
                     }
                   >
                     {t("knowledge.highlights")}
@@ -135,29 +127,24 @@ export function KnowledgeHub() {
                   testID="knowledge-tab-vocab"
                   onPress={() => switchTab("vocab")}
                   role="button"
-                  style={{ cursor: "pointer", minHeight: 26 }}
+                  style={{ cursor: "pointer", height: 28 }}
                   class={
                     currentTab() === "vocab"
-                      ? "flex-row items-center gap-1.5 rounded-md bg-card border border-border/80 px-2.5 py-0.5 shadow-xs"
-                      : "flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
+                      ? "flex-row items-center gap-1 rounded-md border border-border bg-card px-2.5 active:opacity-75"
+                      : "flex-row items-center gap-1 rounded-md border border-transparent px-2.5 hover:bg-accent active:opacity-75"
                   }
                 >
-                  <Ico
-                    icon={GraduationCap}
-                    size={12.5}
-                    class={currentTab() === "vocab" ? SIP_ACCENT.text : "text-muted-foreground"}
-                  />
                   <Text
                     class={
                       currentTab() === "vocab"
-                        ? "text-[12px] font-medium text-foreground"
-                        : "text-[12px] text-muted-foreground"
+                        ? "text-[12px] font-semibold text-foreground"
+                        : "text-[12px] font-medium text-muted-foreground"
                     }
                   >
                     {t("knowledge.vocab")}
                   </Text>
                   <If when={dueCount() > 0}>
-                    <Text class="text-[11px] font-mono text-muted-foreground/80">
+                    <Text class="text-[11px] tabular-nums text-muted-foreground/80">
                       {dueCount()}
                     </Text>
                   </If>
@@ -169,23 +156,18 @@ export function KnowledgeHub() {
                   testID="knowledge-tab-stats"
                   onPress={() => switchTab("stats")}
                   role="button"
-                  style={{ cursor: "pointer", minHeight: 26 }}
+                  style={{ cursor: "pointer", height: 28 }}
                   class={
                     currentTab() === "stats"
-                      ? "flex-row items-center gap-1.5 rounded-md bg-card border border-border/80 px-2.5 py-0.5 shadow-xs"
-                      : "flex-row items-center gap-1.5 rounded-md border border-transparent px-2.5 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
+                      ? "flex-row items-center gap-1 rounded-md border border-border bg-card px-2.5 active:opacity-75"
+                      : "flex-row items-center gap-1 rounded-md border border-transparent px-2.5 hover:bg-accent active:opacity-75"
                   }
                 >
-                  <Ico
-                    icon={BarChart3}
-                    size={12.5}
-                    class={currentTab() === "stats" ? SIP_ACCENT.text : "text-muted-foreground"}
-                  />
                   <Text
                     class={
                       currentTab() === "stats"
-                        ? "text-[12px] font-medium text-foreground"
-                        : "text-[12px] text-muted-foreground"
+                        ? "text-[12px] font-semibold text-foreground"
+                        : "text-[12px] font-medium text-muted-foreground"
                     }
                   >
                     {t("knowledge.stats")}
