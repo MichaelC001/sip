@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# [INPUT]: Optional repeatable --verify-symbol <symbol> flags; repository nsh.json and Rust crates.
-# [OUTPUT]: Cleans stale target/runner cache, packages .nsh/out/Sip.app, verifies SHA-256 freshness and embedded symbols, installs /Applications/Sip.app, refreshes LaunchServices, and launches Sip.
-# [POS]: Standard local macOS delivery script preventing stale Rust runner binaries from silently entering Sip.app.
+# [INPUT]: 读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
+# [OUTPUT]: 核对原始 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
+# [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 
@@ -38,7 +38,8 @@ rm -rf .nsh/out/Sip.app
 echo "▶ 执行 Release 打包（nsh package --target macos）..."
 nsh package --target macos
 
-PACKAGED_BIN="$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/Sip"
+APP_BUNDLE="$ROOT_DIR/.nsh/out/Sip.app"
+PACKAGED_BIN="$APP_BUNDLE/Contents/MacOS/Sip"
 if [[ ! -x "$PACKAGED_BIN" ]]; then
   echo "❌ 缺少打包产物：$PACKAGED_BIN" >&2
   exit 1
@@ -90,19 +91,26 @@ if [[ ! -x "$CLI_BUILT" ]]; then
   echo "❌ 缺少 sip-cli 构建产物：$CLI_BUILT" >&2
   exit 1
 fi
-echo "▶ 退出运行中的 Sip 并覆盖安装到 /Applications/Sip.app..."
-cp -f "$CLI_BUILT" "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli"
-chmod +x "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli"
-codesign --force --sign - "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli" >/dev/null 2>&1 || true
-CLI_SHA="$(shasum -a 256 "$ROOT_DIR/.nsh/out/Sip.app/Contents/MacOS/sip-cli" | awk '{print $1}')"
+# -- 内嵌 CLI 后封存资源。签名会改变主程序的哈希。 --
+PACKAGED_CLI="$APP_BUNDLE/Contents/MacOS/sip-cli"
+cp -f "$CLI_BUILT" "$PACKAGED_CLI"
+chmod +x "$PACKAGED_CLI"
+codesign --force --sign - "$PACKAGED_CLI"
+codesign --force --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
+SIGNED_SHA="$(shasum -a 256 "$PACKAGED_BIN" | awk '{print $1}')"
+CLI_SHA="$(shasum -a 256 "$PACKAGED_CLI" | awk '{print $1}')"
+
+echo "▶ 本机签名已验证，退出 Sip 并覆盖安装到 /Applications/Sip.app..."
 osascript -e 'quit app "Sip"' 2>/dev/null || true
 sleep 1
 rm -rf /Applications/Sip.app
-ditto "$ROOT_DIR/.nsh/out/Sip.app" /Applications/Sip.app
+ditto "$APP_BUNDLE" /Applications/Sip.app
+codesign --verify --deep --strict /Applications/Sip.app
 
 INSTALLED_BIN="/Applications/Sip.app/Contents/MacOS/Sip"
 INSTALLED_SHA="$(shasum -a 256 "$INSTALLED_BIN" | awk '{print $1}')"
-if [[ "$INSTALLED_SHA" != "$PACKAGED_SHA" ]]; then
+if [[ "$INSTALLED_SHA" != "$SIGNED_SHA" ]]; then
   echo "❌ 安装校验失败：/Applications/Sip.app 二进制 SHA-256 与打包产物不一致！" >&2
   exit 1
 fi

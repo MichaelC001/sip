@@ -5,7 +5,7 @@ prepare.sh: 核验内嵌 SubCast 与压缩词典资产，缺少书目时生成�
 assets-manifest.py: 生成与校验 `ext/sip-native/assets/assets-manifest.json` 核心打包资产 SHA-256 与字节大小清单。
 sample-books.json: 仅提供六条书目与统计值。不含书评与封面。
 dev.sh: 使用指定 Rust 工具链运行本地应用。
-install-local.sh: 本地 macOS 交付门禁脚本，打包前自动清理陈旧 `target/runner/` 与 `.built` 缓存、执行 `nsh package --target macos`、强制核验产物与最新 runner 的 SHA-256 及可选 `--verify-symbol`、构建并内嵌 `sip-cli`（`--target-dir ext/sip-cli/target`）及软链 `~/.local/bin/sip`、覆盖安装到 `/Applications/Sip.app` 并刷新启动。
+install-local.sh: 本机安装先清理旧缓存。打包后核对 runner 摘要和 `--verify-symbol`。嵌入 CLI 后再签名。覆盖安装前后复验签名和两个程序的摘要。刷新 `~/.local/bin/sip` 与启动服务。
 agent-startup-probe.rs: Windows CI 使用隔离程序记录助手是否被启动。只记动作类别和控制台状态。
 check-mcp.py: 从应用清单核对 MCP 初始化返回的版本。用隔离资料目录验证 480 次本机 MCP POST。覆盖长短连接、分段、分块、读写令牌和未鉴权请求。
 check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
