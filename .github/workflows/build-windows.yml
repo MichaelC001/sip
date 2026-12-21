@@ -1,6 +1,6 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
 # [OUTPUT]: 解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
-# [POS]: 检查与打包并行。用 Node 测试本机工具启动，在隔离资料目录验证 ZIP。候选包只传到 Actions。已带桌面包的发布不重复编译。
+# [POS]: 检查与打包并行。用 Node 测试本机工具启动，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
 
@@ -242,7 +242,7 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sha_path=$shaFile"
         id: pkg
 
-      - name: Launch the extracted Windows app and verify both Clipper handshakes
+      - name: Validate packaged Sip.exe, Clipper handshakes and 480 MCP requests
         if: matrix.task == 'package'
         shell: pwsh
         timeout-minutes: 3
@@ -275,6 +275,8 @@ jobs:
               if (!$reply.ok) { throw "Handshake failed for $name" }
               Write-Host "$name OK"
             }
+            python -B scripts/check-mcp.py "$config"
+            if ($LASTEXITCODE -ne 0) { throw "MCP transport check failed" }
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding) { throw "Sip is not responding" }
             Write-Host "Extracted Sip.exe is running and responding"

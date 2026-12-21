@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SettingsJump 接收设置卡片位置。sipApi 的本地 MCP 状态、能力测试与 Sip Doctor 诊断接口，NSH 语言和剪贴板。
+ * [INPUT]: SettingsJump 接收设置卡片位置。sipApi 的本地 MCP 状态、实际握手和分块工具查询与 Sip Doctor 诊断接口，NSH 语言和剪贴板。
  * [OUTPUT]: SettingsBrainMcpSection 提供读写双令牌安装指引、可展开的 MCP 能力提问示例与 Sip Doctor 脱敏诊断自检卡片。
  * [POS]: 按工具 ID 匹配界面文案，并承载只读/读写令牌隔离与本地健康自检。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -100,12 +100,14 @@ export function SettingsBrainMcpSection(){
     return copy(`请帮我在这台电脑上把 Sip 接入当前 Agent。先检查当前客户端是否支持连接本机的 Streamable HTTP MCP 和自定义 Authorization 请求头。不支持就说明原因，不要对外开放服务。读取本机配置文件「${path}」中的 url 和 authorization（如仅需只读权限，可改用 readOnlyAuthorization），确认地址只指向本机。按当前客户端的配置格式添加或更新名为 sip 的 MCP，Authorization 使用文件中的完整值。保留其他配置，不要在聊天或日志中展示密钥，不要提交到项目。完成后只列出工具名验证连接，不读取我的笔记。如需手动授权或重启，请告诉我。`);
   }
   async function test(){
+    if(testing())return;
     testing.set(true);
+    status.set("正在连接本机服务并读取工具列表…");
     try {
       const res=await sipApi.selfTestMcp();
       info.set(res.status);
-      status.set(res.ok?"连接正常，可使用 "+res.toolsCount+" 个工具。":"连接失败，请重新打开 Sip。");
-    }catch{status.set("暂时无法连接，请重新打开 Sip 后再试。");}
+      status.set(res.ok?`本机连接正常，已完成初始化并读取 ${res.toolsCount} 个工具。`:"未能读取工具列表，请重试。");
+    }catch{status.set("本机 MCP 测试失败，请检查服务地址并重试。");}
     finally{testing.set(false);}
   }
   async function runDoctor(){

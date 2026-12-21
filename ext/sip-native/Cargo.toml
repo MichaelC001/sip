@@ -28,7 +28,10 @@ notify = "6"
 once_cell = "1"
 parking_lot = "0.12"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "socks", "gzip", "brotli", "system-proxy"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "socks", "gzip", "brotli", "system-proxy"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 roxmltree = "0.20"
 html-escape = "0.2.15"
 rusqlite = { version = "0.32", features = ["bundled"] }
