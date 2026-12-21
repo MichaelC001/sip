@@ -1,5 +1,5 @@
 /**
- * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。study 的翻译覆盖、时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
+ * [INPUT]: companionPrefs 与 sipSettings 提供字幕中英文字体。activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。study 的翻译覆盖、时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
  * [OUTPUT]: StudyDialog 提供章节、校准、字幕来源、校订、导出和播放队列。
  * [POS]: MediaWorkspace 只挂载一个对话框。每次写入都核对单集和版本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,7 +8,7 @@ import {Clipboard,computed,signal,Scroll,Text,View,cleanup} from "nsh";
 import {Input} from "nsh/base";
 import {SipButton as Button} from "./SipButton";
 import {SipDialog} from "./SipDialog";
-import {activeEpisodeDetail,applyEpisodeStudyDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
+import {sipSettings,companionPrefs,activeEpisodeDetail,applyEpisodeStudyDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
 import {sipApi} from "../api/client";
 import {pane,editLine,playhead,playbackTime,upNext,enqueue,sleepUntil,stamps,missing,serialize,subtitleCoverage,subtitleExportSummary,type Chapter,type OutputFormat,type Display} from "../store/study";
 import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
@@ -204,7 +204,10 @@ export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(s
             <Button label={format()==="pdf"?"导出 A4 PDF":"保存到下载文件夹"} testID="study-export" variant="primary" disabled={()=>!canExport()} onPress={()=>run("导出",async()=>{
               if(format()==="pdf"){
                 const html=buildTranscriptPdfHtml(d(),language());
-                const result=await exportPdfWithActivity(pdfTitle(), html, `media:${id()}`);
+                const result=await exportPdfWithActivity(pdfTitle(), html, `media:${id()}`, {
+                  fontFamily: companionPrefs().subtitleFont,
+                  englishFontFamily: sipSettings().englishFontFamily,
+                });
                 message("已导出 PDF 到 "+result.path);
                 notifyFileSaved(pdfSavedMessage(result.path), result.path);
               }else{

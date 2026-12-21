@@ -2,8 +2,8 @@
 > L2 | Parent: ../AGENTS.md
 
 Member list
-types.ts: 定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
-api/client.ts: 发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
+types.ts: 区分音频和视频的字幕开关。PdfFonts 约定本次 A4 导出的字体。简报携带待补译数量。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
+api/client.ts: 简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
 utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
@@ -16,7 +16,7 @@ utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全�
 utils/globalShortcuts.ts: 统一系统级全局快捷键注册中心（5 项核心全局动作，默认仅绑定 `⌥⌘O` 静默剪藏以规避冲突、其余留空按需录制；规范化与平台键帽格式化、GPUI macOS Option 键逆映射录制器、冲突检测与互换补丁、录制期间自动挂起 OS 热键）。
 utils/articleContextMenu.ts: 统一文章右键菜单构建器（阅读状态 / 原文与文件 / 工具与偏好 / 底部独立危险删除 4 组最佳实践结构，含原生 SF Symbols 与场景感知推荐噪声过滤）。
 utils/bilingual.ts: translateArticleBatches 每次最多请求 48 段。切文后丢弃迟到结果并停止后续批次。导出 `bilingualToggleTick` 快捷键信号、`isPredominantlyForeignArticle` 全篇语种判定与标签感知的逐行/逐段非中文自然语言切分（严禁切破跨行 HTML 标签或混入 CSS/属性碎片），并提供降级双语 HTML 合成，供 `BilingualArticleBody`、`ArticleReader` 与 `SipShell` 共用。
-utils/fonts.ts: 统一管理 5 套中文字体（含按需缓存）、英文字体搭配与字号偏移（`ENGLISH_FONT_OPTIONS`/`resolveEnglishFontFamily`/`resolveEnglishFontSize`/`resolveEffectiveBookEnglishFont`/`clampEnglishSizeOffset`）、本机已安装字体扫描缓存（`systemFonts`/`loadSystemFonts`）、导入字体原生注册（`registerCustomFontNative`/`syncCustomFontsToNative`）以及原生与 WKWebView 双端中英字体解析（`resolveFontFamily`/`resolveBookWebFont`/`resolveBookEnglishWebFont`）。
+utils/fonts.ts: OPEN_FONTS 按内容编号识别目录字体。catalogFamily 将 macOS 预览和重启加载统一为 Core Text 字族名。统一管理 5 套中文字体（含按需缓存）、英文字体搭配与字号偏移（`ENGLISH_FONT_OPTIONS`/`resolveEnglishFontFamily`/`resolveEnglishFontSize`/`resolveEffectiveBookEnglishFont`/`clampEnglishSizeOffset`）、本机已安装字体扫描缓存（`systemFonts`/`loadSystemFonts`）、导入字体原生注册（`registerCustomFontNative`/`syncCustomFontsToNative`）以及原生与 WKWebView 双端中英字体解析（`resolveFontFamily`/`resolveBookWebFont`/`resolveBookEnglishWebFont`）。
 utils/tokens.ts: 导出五套四字界面主题 `SIP_THEMES`（默认「霜银琥珀」）、`applySipAppearance`（动态切换主题与浅色/深色/跟随系统）、响应式 `SIP_ACCENT` 与 `activeThemePalette`。Unified macOS layout geometry tokens (`TITLEBAR_SAFE_H: 36`, `TOP_BAR_H: 48`, `TRAFFIC_LIGHT_SAFE_LEFT: 84`, `COLLAPSED_RAIL_W: 80`, `TOOLBAR_BTN_H: 28`) and `NSVisualEffectView` vibrancy presets (`SIP_BACKDROP`).
 utils/i18n.ts: 基于 NSH 原生 `nsh/i18n`（`locales/{zh-CN,en,zh-TW,ja}.json` 编译期类型安全词典）的多语言界面管理模块，提供 `SipUiLanguage`/`ResolvedUiLocale`、`SIP_UI_LANGUAGE_OPTIONS`（含原生自称 autonym）、macOS/Windows BCP 47 系统语种匹配（`matchBcp47ToSupported`/`resolveSystemUiLocale`）、响应式 `currentUiLanguage`/`resolvedUiLocale`、`applySipUiLanguage` 与类型安全 `t`。
 utils/sidebarOrder.ts: 纯排序与侧栏拖拽命中计算模块，提供四维排序（`manual`/`unread`/`name`/`recent`）、分组与跨模态订阅成员桶排序、以及同组重排/跨组移入/移出分组的 `resolveSidebarDrop` 解析。
@@ -24,13 +24,14 @@ utils/sidebarVisibility.ts: 纯侧栏模块全量显隐规则（含 `linkImports
 utils/textHighlights.ts: 文档复用位置索引。只对相交范围上色。Pure TextViewDocument AST injector that paints saved user highlights directly inside article paragraphs with 4 palette colors and strips raw color tags for note cards.
 utils/difficultWords.ts: 100% 离线难词与生词本回显 AST 注入器（`applyDifficultWordsToDocument`）及 8 级英文水平配置（`ENGLISH_LEVEL_OPTIONS`）与 `knownWordsTick` 刷新信号，始终在用户手动划线之后注入以避免覆盖。
 utils/subtitleText.ts: 中文词边界（`Intl.Segmenter`）均衡折行与字幕标点清理（`tidyLine`、`splitCjk`、`pairBySentence`）。
+utils/audioCues.ts: 由校准后的句子和原始词时间生成随听字幕句对。按字幕偏好排列。
 utils/subtitlePieces.ts: 词级时间推进（`segmentProgress`）、字幕分片（`pieceAt`）、中文双行均衡折行（`wrapCjkLines`）、并发云转写空洞检测（`isLiveGap`）及直播/首映未开播识别（`isUpcomingOrLiveError`）。
 utils/subtitleColors.ts: 视频双语字幕颜色色板、三套观影场景预设（经典白/学英语/影院黄）与对比度校验。
 utils/shadowing.ts: 跟读模式词级比对（`compareShadowWords`）、通过阈值与智能停顿时长计算。
 utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`isLabEnabled`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关）。
 utils/desktopPlatform.ts: 统一 NSH 与 Node 系统名。独立于账户、书架和主题状态。
 utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
-utils/exportPdfHtml.ts: 生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
+utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
 utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
@@ -48,15 +49,15 @@ store/walk.ts: 随机漫步抽取四类内容。书摘先选书再选句。保�
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
 store/mediaReading.ts: 对齐设置和伴读栏的四标签上限。区分专注阅读与小画面。
-store/appStore.ts: 读取并保存伴读布局。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
-store/bookStore.ts: 书架与侧栏透传拖放地址。无地址文件与选择器共用字节入口。增加 `trackBookProgressSave` 退出/切书进度落盘串行门禁、WebDAV 状态、手动/防抖自动同步、按需下载与释放缓存。importLocalBookFolder 供书架和设置批量导入本地文件并按书名匹配划线。Dedicated ebook domain store managing local Bookshelf items, 12 reading themes, BookReader state, Picker & Finder drag-and-drop (`importDroppedBooks`) & custom-font importers, `sip://book/` deep-link navigation, Calibre/Kindle modals, and 20 custom AI prompts.
+store/appStore.ts: 读取并保存伴读布局。默认显示随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
+store/bookStore.ts: SHELF_NOTES_KEY 供书摘读写和字体移除共用。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。书架与侧栏透传拖放地址。无地址文件与选择器共用字节入口。增加 `trackBookProgressSave` 退出/切书进度落盘串行门禁、WebDAV 状态、手动/防抖自动同步、按需下载与释放缓存。importLocalBookFolder 供书架和设置批量导入本地文件并按书名匹配划线。Dedicated ebook domain store managing local Bookshelf items, 12 reading themes, BookReader state, Picker & Finder drag-and-drop (`importDroppedBooks`) & custom-font importers, `sip://book/` deep-link navigation, Calibre/Kindle modals, and 20 custom AI prompts.
 components/: 原生界面、空状态与动效。文件职责见 [组件地图](components/AGENTS.md)。
 
 store/walkTranslation.ts: 提供查词原文。切换原文、译文或对照。按需补齐标题和摘要。
 
 store/firstTouch.ts: 初见细品零配置体验状态与动作（全新用户离线零网络内置张小珺《商业访谈录》完整精读/导读/章节时间锚点/示范问答，一键直达精读、Lex Fridman 双语字幕与 48 款金句海报工坊，并持久化体验进度与目标伴读 Tab 切换信号）。
 store/xBookmarks.ts: X 书签响应式状态、文件夹/忽略列表、双选删除目标与本机同步心跳监听。
-store/briefingSession.ts: 保存期次、速览筛选和原位阅读前的滚动位置。
+store/briefingSession.ts: 原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
 store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排与跨页续播状态（去机械报数、绑定每段原文 `articleId`、支持离页不中断播报与声文同步定位）。
 store/updater.ts: 全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
 

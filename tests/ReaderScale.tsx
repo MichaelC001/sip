@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 模拟拖入地址并记录书架接到的原始字符串。读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 文章和单集分别保存收藏。可预置跨页播客、视频、独立 X 书签和剪藏计数。可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。模拟设置页中的 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [OUTPUT]: 可记录文章 PDF 传递的字体。文章和单集分别保存收藏。可预置跨页播客、视频、独立 X 书签和剪藏计数。可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。模拟设置页中的 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -77,6 +77,14 @@ sipApi.bootstrap = async () => {
     sipApi.getWeReadStatus = async () => ({ configured: false, books: [] } as unknown as WeReadStatus);
     sipApi.getWebDavStatus = async () => ({ configured: false, config: {} } as WebDavStatus);
     sipApi.saveBookProgress = async () => ({ ok: true });
+  }
+  if (await Storage.getItem("audit.pdf")) {
+    Object.assign(settings.sip, {fontFamily:"Noto Sans SC",englishFontFamily:"Charter"});
+    sipApi.exportPdf = async (_, html, fonts) => {
+      if (!html.includes("/*sip-pdf-fonts*/")) throw Error("缺少打印样式");
+      await Storage.setItem("audit.pdf.fonts", fonts.fontFamily + "/" + fonts.englishFontFamily);
+      return {path:"/tmp/article.pdf"};
+    };
   }
   const update = await Storage.getItem("audit.update");
   if (update) {

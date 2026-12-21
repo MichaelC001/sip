@@ -1,15 +1,58 @@
 /**
  * [INPUT]: RssDb 的 SQLite 连接。简报提供本期文章 ID 和换篇前的缓存。
- * [OUTPUT]: 按 ID 读取和原子写入已读状态。换篇时校验原版并同时记录偏好。
+ * [OUTPUT]: 批量读取缺译卡片的标题与有限正文。仅在原期未变时回填译文。 按 ID 读取和原子写入已读状态。换篇时校验原版并同时记录偏好。
  * [POS]: 简报包含未入库的公共通讯。直接查 read_state，避免受文章列表分页影响。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use super::RssDb;
-use anyhow::{ensure, Result};
+use super::{RssArticle, RssDb};
+use anyhow::{Result, ensure};
 use rusqlite::params;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 impl RssDb {
+    pub(crate) fn briefing_sources(&self, ids: &[&str]) -> Result<HashMap<String, RssArticle>> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        // 一期只读一批。正文前缀需容纳通讯的首图链接，不能先按卡片字数截断。
+        let mut query = self.conn.prepare_cached(
+            "SELECT id, title, title_zh, rewrite_title, substr(summary,1,8192),
+                    substr(rewrite_body,1,8192), substr(translation_md,1,8192),
+                    substr(content_html,1,8192)
+             FROM articles WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = query.query_map([serde_json::to_string(ids)?], |r| {
+            let id: String = r.get(0)?;
+            Ok((
+                id.clone(),
+                RssArticle {
+                    id,
+                    title: r.get(1)?,
+                    title_zh: r.get(2)?,
+                    rewrite_title: r.get(3)?,
+                    summary: r.get(4)?,
+                    rewrite_body: r.get(5)?,
+                    translation_md: r.get(6)?,
+                    content_html: r.get(7)?,
+                    ..RssArticle::default()
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn fill_briefing_if_unchanged(
+        &self,
+        key: &str,
+        original: &str,
+        translated: &str,
+    ) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE kv_settings SET value=?3 WHERE key=?1 AND value=?2",
+            params![key, original, translated],
+        )? == 1)
+    }
+
     pub(crate) fn briefing_read_ids(&self, ids: &[&str]) -> Result<HashSet<String>> {
         if ids.is_empty() {
             return Ok(HashSet::new());
@@ -95,9 +138,10 @@ mod tests {
             "CREATE TRIGGER fail_batch BEFORE INSERT ON read_state WHEN new.article_id='b'
              BEGIN SELECT RAISE(ABORT,'test'); END;",
         )?;
-        assert!(db
-            .mark_briefing_ids(&["a".into(), "b".into()], true)
-            .is_err());
+        assert!(
+            db.mark_briefing_ids(&["a".into(), "b".into()], true)
+                .is_err()
+        );
         assert!(db.briefing_read_ids(&["a", "b"])?.is_empty());
         Ok(())
     }

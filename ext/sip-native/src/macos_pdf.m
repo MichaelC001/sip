@@ -1,6 +1,6 @@
 /**
  * [INPUT]: macOS AppKit (NSWindow, NSPrintInfo, NSPrintOperation), WebKit (WKWebView, WKWebViewConfiguration, WKNavigationDelegate), and Foundation
- * [OUTPUT]: C ABI helper sip_render_html_to_pdf(html_utf8, title_utf8, dest_path_utf8) returning NULL on success or heap-allocated error string freed by sip_free_cstr
+ * [OUTPUT]: 在隔离环境等打印字体就绪。页面自身的脚本始终禁用。C ABI helper sip_render_html_to_pdf(html_utf8, title_utf8, dest_path_utf8) returning NULL on success or heap-allocated error string freed by sip_free_cstr
  * [POS]: Native macOS offscreen HTML-to-A4-PDF renderer for ext/sip-native mirroring SubCast pdf.rs threading guarantees
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -17,6 +17,7 @@
 @property (nonatomic, copy) NSString *titleStr;
 @property (nonatomic, copy) NSString *destPathStr;
 @property (nonatomic, assign) dispatch_semaphore_t sem;
+@property (nonatomic, assign) BOOL hasPrintFonts;
 @property (nonatomic, assign) BOOL printStarted;
 @property (nonatomic, assign) BOOL finished;
 @property (nonatomic, assign) char *errorOut;
@@ -81,6 +82,7 @@
     wv.navigationDelegate = self;
     [win setContentView:wv];
 
+    self.hasPrintFonts = [html containsString:@"font-family:SipPrint"];
     self.window = win;
     self.webView = wv;
     [wv loadHTMLString:(html ?: @"") baseURL:nil];
@@ -135,8 +137,23 @@
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
-    (void)webView;
     (void)navigation;
+    if (self.hasPrintFonts) {
+        if (@available(macOS 11.0, *)) {
+            // 仅执行固定的排版检查。页面无脚本权限，超时仍由本次导出统一控制。
+            NSString *check = @"void document.body.offsetHeight; await document.fonts.ready;"
+                @"return !Array.from(document.fonts).some(f => f.family.startsWith('SipPrint') && f.status === 'error');";
+            [webView callAsyncJavaScript:check arguments:nil inFrame:nil
+                inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id value, NSError *error) {
+                    if (error || ![value boolValue]) {
+                        [self finishWithError:@"无法载入所选字体，请重新选择或导入字体"];
+                    } else {
+                        [self startPrint];
+                    }
+                }];
+            return;
+        }
+    }
     [self startPrint];
 }
 

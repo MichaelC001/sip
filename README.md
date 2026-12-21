@@ -198,6 +198,12 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 | 查找当前列表或字幕 | 按 `⌘F`。在文章列表按回车可立即查找。 |
 | 查本地内容或在线来源 | 按 `⌘K`。用方向键选择，按回车打开。输入 `>` 可查命令。 |
 
+### 选择与管理阅读字体
+
+打开文章排版，在「中文字体」右侧点「管理字体」。在「已添加」移除常用字体只会取消 Sip 内的快捷项。如果正在使用它，当前阅读区域会切回默认字体。移除导入字体会删除 Sip 的副本，保留原文件和系统字体。
+
+「开源字体」提供源样明体、源样黑体和源泉圆体的离线字样。点「下载预览」后可输入自己的文字，确认效果后点「添加并使用」。样文留在本机。也可以打开 [OSFCC](https://drxie.github.io/OSFCC/) 查找更多字体，下载并解压后在 Sip 导入 TTF、OTF、WOFF 或 WOFF2 文件。
+
 ### 在 Windows 和 macOS 导出 A4 PDF
 
 打开文章，选择右上角「更多操作 → 导出为 A4 PDF」。文件保存在系统下载文件夹。同名文件会自动编号。精读和字幕也可以导出为 A4 PDF。
@@ -311,6 +317,8 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 **Episode reading.** Use the two-way arrow to swap the player and reading pane. Focus mode centers the text and keeps playback controls below it. Press `Esc` to hide the video preview, then leave focus mode. Use the arrow next to the tabs to choose up to two of Deep Read, Cards and Guide. Transcript and Q&A stay available.
 
 **Reading and search shortcuts.** Press `F` to focus on an article, `J` or `K` to move between articles, and `Esc` to restore the columns. Press `[` for navigation and `]` for notes or subtitles. Use `⌘F` to search the current list or transcript. Use `Ctrl` in place of `⌘` on Windows and Linux.
+
+**Manage reading fonts.** Open the article typography panel and choose **Manage fonts**. In **Open source**, compare specimens offline, then download a preview to try your own text locally. **Add and use** applies the font in Sip. Browse [OSFCC](https://drxie.github.io/OSFCC/) for more fonts to import. Removing a shortcut or an imported copy in **Added** leaves your system fonts and original files intact.
 
 **Download a video with bilingual subtitles.** Right-click a video and select **Download video…** or **Export video…** for a local file. Choose a resolution limit or leave it on **Auto**. For sharing, select **Burn in** → **Bilingual**. Use **Another line** to preview the episode’s captions and check the font and line order. Burned-in text stays on screen. Choose **Switchable** to turn subtitles on or off in a compatible player. Bilingual export requires an existing translation. Untranslated lines show only the original.
 

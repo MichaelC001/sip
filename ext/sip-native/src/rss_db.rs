@@ -1,6 +1,6 @@
 /**
  * [INPUT]: rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
- * [OUTPUT]: 简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
+ * [OUTPUT]: 音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
  * [POS]: 文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。提供本地订阅、文章、已读、标注与偏好存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -354,6 +354,8 @@ pub struct SipSettings {
     pub subtitle_font_size: i32,
     #[serde(default = "default_true")]
     pub video_subtitle_overlay: bool,
+    #[serde(default = "default_true")]
+    pub audio_subtitles: bool,
     // Customizable Resizable Pane Widths
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: i32,
@@ -504,6 +506,7 @@ impl Default for SipSettings {
             media_layout: default_media_layout(),
             subtitle_font_size: default_subtitle_font_size(),
             video_subtitle_overlay: true,
+            audio_subtitles: true,
             sidebar_width: default_sidebar_width(),
             stream_width: default_stream_width(),
             media_panel_width: default_media_panel_width(),
@@ -4764,6 +4767,20 @@ fn list_article_doc_notes_as_highlights_projects_non_empty_notes() -> Result<()>
     assert_eq!(q_hit.len(), 1);
 
     let _ = std::fs::remove_file(&dir);
+    Ok(())
+}
+
+#[test]
+fn audio_subtitles_are_independent_and_enabled_on_upgrade() -> Result<()> {
+    let mut settings = serde_json::to_value(SipSettings::default())?;
+    settings.as_object_mut().unwrap().remove("audioSubtitles");
+    settings["videoSubtitleOverlay"] = false.into();
+    let upgraded: SipSettings = serde_json::from_value(settings.clone())?;
+    assert!(upgraded.audio_subtitles);
+    assert!(!upgraded.video_subtitle_overlay);
+    settings["audioSubtitles"] = false.into();
+    let saved: SipSettings = serde_json::from_value(settings)?;
+    assert!(!saved.audio_subtitles);
     Ok(())
 }
 

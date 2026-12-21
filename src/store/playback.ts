@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 当前窗口、节目时间轴和播放器动作。
- * [OUTPUT]: 转发文稿搜索。索引字幕结束时间。注册唯一的播放器快捷键接收方，统一处理全屏、退出和画面点按。
+ * [OUTPUT]: 新句开始即结束前句的停留。转发文稿搜索。索引字幕结束时间。注册唯一的播放器快捷键接收方，统一处理全屏、退出和画面点按。
  * [POS]: SipShell 先判断焦点和弹窗。MediaWorkspace 挂载期间才响应。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -71,13 +71,18 @@ export function mediaSurface(handle:(action:PlayerAction)=>void, playing:()=>boo
 export function subtitleAt(lines: readonly {start:number;end:number}[]) {
   const ordered=lines.every((line,i)=>!i || (line.start>=lines[i-1].start && line.end>=lines[i-1].end));
   return (time:number)=>{
-    if(!ordered)return lines.findIndex(l=>l.start<=time && time<=l.end+0.35);
+    if (!ordered) {
+      const active = lines.findIndex(l => l.start <= time && time < l.end);
+      return active >= 0 ? active : lines.findIndex(l => l.start <= time && time <= l.end + 0.35);
+    }
     let lo=0,hi=lines.length;
     while(lo<hi){
       const mid=(lo+hi)>>>1;
       if(lines[mid].end+0.35<time)lo=mid+1;
       else hi=mid;
     }
+    // 只在空隙保留末句。点下一句开头时不能被上一句的 350ms 余量拦住。
+    while (lo + 1 < lines.length && lines[lo].end <= time && lines[lo + 1].start <= time) lo++;
     return lo<lines.length && lines[lo].start<=time ? lo : -1;
   };
 }

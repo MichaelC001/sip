@@ -3463,6 +3463,7 @@ dependencies = [
  "once_cell",
  "parking_lot",
  "qrcode",
+ "read-fonts 0.41.0",
  "regex",
  "reqwest",
  "rfd",

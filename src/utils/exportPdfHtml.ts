@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on ChatTurn, EpisodeDetail, RssArticle from ../types and timedLines, subtitleCoverage, subtitleExportSummary from ../store/study
- * [OUTPUT]: exports pdfSavedMessage, pdfErrorMessage, PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
+ * [OUTPUT]: 为原生 pdf_fonts 预留样式位置。仅允许内嵌字体。exports pdfSavedMessage, pdfErrorMessage, PdfFont, escapeHtml, markdownToPrintHtml, sanitizeArticleHtmlForPrint, buildPdfHtml, buildEpisodePdfHtml, buildTranscriptPdfHtml, buildChatPdfHtml, buildArticlePdfHtml
  * [POS]: Script-free editorial A4 PDF HTML builder for Sip articles, deep-reads, guides, transcripts, and Q&A exports
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -268,7 +268,7 @@ export function buildPdfHtml(opts: {
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src https: http: data:; style-src 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src https: http: data:; font-src data:; style-src 'unsafe-inline'">
   <title>${escapeHtml(title)}</title>
   <style>
     @page { size: A4; margin: 15.5mm; }
@@ -475,6 +475,7 @@ export function buildPdfHtml(opts: {
       white-space: nowrap;
       max-width: 72%;
     }
+    /*sip-pdf-fonts*/
   </style>
 </head>
 <body>

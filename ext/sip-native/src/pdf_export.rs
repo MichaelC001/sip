@@ -1,9 +1,13 @@
 /**
- * [INPUT]: 批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
- * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
+ * [INPUT]: pdf_fonts 将阅读字体写入打印页。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+#[path = "pdf_fonts.rs"]
+mod fonts;
+
+use crate::state::SipState;
 use anyhow::{Result, anyhow};
 use once_cell::sync::Lazy;
 use serde_json::{Value, json};
@@ -100,7 +104,7 @@ async fn render_html_to_path(_title: String, _html: String, _dest_path: PathBuf)
     Err(anyhow!("当前平台暂不支持原生 PDF 导出"))
 }
 
-pub async fn export_pdf_to_downloads(payload: &Value) -> Result<Value> {
+pub async fn export_pdf_to_downloads(state: &SipState, payload: &Value) -> Result<Value> {
     let title = payload["title"]
         .as_str()
         .map(str::trim)
@@ -110,8 +114,8 @@ pub async fn export_pdf_to_downloads(payload: &Value) -> Result<Value> {
     let html = payload["html"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| anyhow!("缺少可导出的 HTML 内容"))?
-        .to_string();
+        .ok_or_else(|| anyhow!("缺少可导出的 HTML 内容"))?;
+    let html = fonts::apply(state, html, &payload["pdfFonts"]).await?;
 
     let downloads = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
@@ -169,9 +173,9 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
-    #[tokio::test]
+    #[test]
     #[ignore = "需要 Windows WebView2 运行时，由 Windows 构建任务显式运行"]
-    async fn exports_long_a4_article_on_windows() -> Result<()> {
+    fn exports_long_a4_article_on_windows() -> Result<()> {
         use std::fs;
         let folder = tempfile::tempdir()?;
         let dir = folder.path().join("下载 Downloads");
@@ -181,22 +185,32 @@ mod tests {
         // 模拟含内嵌配图的长页面。超过 NavigateToString 容量后仍须导出末页。
         let html = format!(
             r#"<!doctype html><html><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
             <title>细品 · The Web Component</title>
-            <style>@page {{ size: A4; margin: 15.5mm; }} body {{ font: 11pt/1.7 "Microsoft YaHei", sans-serif }}
-            h2 {{ break-before: page }} h1 {{ color: #174685 }}</style></head>
+            <style>@page {{ size: A4; margin: 15.5mm; }} body {{ font-size: 11pt; line-height: 1.7 }}
+            h2 {{ break-before: page }} h1 {{ color: #174685 }} /*sip-pdf-fonts*/</style></head>
             <body><h1>The Web Component</h1><p>细品 · AI 改写</p>
             <p>SQLite 数据库可以在网页里运行。</p><!-- {} -->
             <h2>Page two</h2><p>第二页，中文与 English 正文。</p>
             <h2>End of article</h2><p>最后一页 · Sip A4</p></body></html>"#,
             "x".repeat(2_100_000)
         );
-        let reply = export_in(&dir, "细品: AI 改写".into(), html).await?;
+        let state = crate::test_state::make_test_state(&folder.path().join("profile"));
+        let html = state.rt.block_on(fonts::apply(
+            &state,
+            &html,
+            &json!({"fontFamily":"LXGW WenKai"}),
+        ))?;
+        let reply = state
+            .rt
+            .block_on(export_in(&dir, "细品: AI 改写".into(), html))?;
         let path = dir.join("细品 AI 改写 (2).pdf");
         assert_eq!(reply["path"], path.to_string_lossy().as_ref());
         assert_eq!(fs::read(&first)?, b"existing");
         let pdf = fs::read(&path)?;
         assert!(pdf.starts_with(b"%PDF-") && pdf.windows(5).any(|w| w == b"%%EOF"));
+        // 缺字体时 WebView2 仍会返回有效 PDF。核对成品引用的字体名。
+        assert!(regex::bytes::Regex::new(r"/BaseFont\s*/[A-Z+]*LXGWWenKai")?.is_match(&pdf));
         let pages = regex::bytes::Regex::new(r"/Type\s*/Page\b")?
             .find_iter(&pdf)
             .count();
