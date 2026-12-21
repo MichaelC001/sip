@@ -1,5 +1,5 @@
-//! [INPUT]: 诊断清单和 WebView2 共用随包的书页样式。独立数据库、临时文件、原生书籍服务。
-//! [OUTPUT]: 核对脚本、压缩副本与样式摘要。验证 14 种版面和 8 种滚动条设置。覆盖路径解析、格式、拖放入库与失效路径恢复。
+//! [INPUT]: WebView2 直接载入随包的阅读器。独立数据库、临时文件、原生书籍服务。
+//! [OUTPUT]: 核对脚本、压缩副本与样式摘要。检查五种文本的章节正文。验证 14 种版面和 8 种滚动条设置。覆盖路径解析、格式、拖放入库与失效路径恢复。
 //! [POS]: book_import 的跨平台回归测试。不接触用户的书库。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -335,5 +335,74 @@ fn windows_desktop_book_page_edges_are_reachable() -> Result<()> {
         })()"##, end)
     })?;
     assert_eq!(report, json!({"total": 112, "errors": []}));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Windows 打包任务在真实 WebView2 中打开随包文本阅读器"]
+fn windows_desktop_book_text_chapters_render() -> Result<()> {
+    use crate::windows_webview::{Config, on_sta, pump_until};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir()?;
+    let engine = dir.path().join("engine");
+    std::fs::create_dir(&engine)?;
+    std::fs::write(
+        engine.join("index.html"),
+        include_bytes!("../assets/book-engine/index.html"),
+    )?;
+    std::fs::write(
+        engine.join("book-engine.css"),
+        include_bytes!("../assets/book-engine/book-engine.css"),
+    )?;
+    let packed = include_bytes!("../assets/book-engine/book-engine.js.gz");
+    std::io::copy(
+        &mut flate2::read::GzDecoder::new(&packed[..]),
+        &mut std::fs::File::create(engine.join("book-engine.js"))?,
+    )?;
+
+    let end = Instant::now() + Duration::from_secs(45);
+    let mut config = Config::isolated(960, 700);
+    config.allow_script = true;
+    config.paint = true;
+    let report = on_sta(config, end, |page| {
+        page.load_local(dir.path(), "engine/index.html", end)?;
+        // ExecuteScript 不等待 Promise。让阅读器逐本换书，在 STA 继续分发事件。
+        page.eval(r##"
+          window.readResult = null;
+          (async () => {
+            const reader = window.__sipBookController;
+            const samples = [];
+            for (const ext of ["txt", "md", "markdown", "html", "htm"]) {
+              const marker = "书架正文 & Sip " + ext;
+              const source = ext === "txt" ? "第一章 读书\n\n" + marker
+                : ext.startsWith("ht") ? "<h1>读书</h1><p>" + marker + "</p>"
+                : "# 读书\n\n" + marker;
+              const url = URL.createObjectURL(new Blob([source]));
+              try {
+                await reader.openBook({url, fileName: "样书 # 100%." + ext, bookId: ext});
+                const doc = reader.foliateView?.renderer?.getContents()?.[0]?.doc;
+                if (!doc?.body?.innerText.includes(marker) || doc.querySelector("parsererror"))
+                  throw new Error(ext + " 正文未显示 " + document.querySelector("#sip-error").textContent);
+                samples.push(ext);
+              } finally {
+                URL.revokeObjectURL(url);
+              }
+            }
+            return samples;
+          })().then(result => window.readResult = result, e => window.readResult = String(e));
+          true
+        "##, end)?;
+        loop {
+            let result = page.eval("window.readResult", end)?;
+            if !result.is_null() {
+                return Ok(result);
+            }
+            ensure!(Instant::now() < end, "等待书籍正文超时");
+            pump_until(Instant::now() + Duration::from_millis(40))?;
+        }
+    })?;
+    assert_eq!(report, json!(["txt", "md", "markdown", "html", "htm"]));
     Ok(())
 }

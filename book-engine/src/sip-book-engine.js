@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 书页滚动范围由 book-engine.css 和系统滚动条确定。depends on foliate-js, pdfjs-dist/legacy, marked, qiaomu-reader PDF CMaps/WASM & text-book logic
- * [OUTPUT]: 换页前清除旧页水平和垂直偏移。videoChapterReady 只向视频任务返回当前章，独立于普通问答的长度预算。self-contained offline book canvas engine communicating with Sip NSH host via window.nsh.postMessage
+ * [OUTPUT]: 文本章节按受限 HTML 加载。换页前清除旧页水平和垂直偏移。videoChapterReady 只向视频任务返回当前章，独立于普通问答的长度预算。self-contained offline book canvas engine communicating with Sip NSH host via window.nsh.postMessage
  * [POS]: Embedded WKWebView rendering core supporting EPUB, PDF, MOBI, AZW3, FB2, CBZ, Markdown, TXT, and HTML
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -269,6 +269,16 @@ function escapeHtml(s) {
   })[c]);
 }
 
+// ---------- 本地文本章节 ----------
+// 只保留书内正文。标题和样式由阅读器重新生成。
+function parseBookHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const el of doc.querySelectorAll("script,style,link,meta,base,iframe,frame,object,embed,form,noscript")) {
+    el.remove();
+  }
+  return doc;
+}
+
 function makeTextBook(bytes, fileName) {
   const text = decodeBookText(bytes);
   const ext = String(fileName || "").split(".").pop().toLowerCase();
@@ -277,7 +287,9 @@ function makeTextBook(bytes, fileName) {
   const toc = [];
   const urls = [];
 
-  const wrapHtml = (title, bodyHtml) => `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+  const wrapHtml = (title, bodyHtml) => `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob: http: https:; style-src 'unsafe-inline' blob:; font-src data: blob: http: https:; base-uri 'none'; form-action 'none'">
+<title>${escapeHtml(title)}</title>
 <style>body{margin:0;padding:1.2em;overflow-wrap:anywhere;}p{margin:0 0 0.85em;}h1,h2,h3,h4{line-height:1.35;margin:1.1em 0 0.55em;}pre{padding:12px;border-radius:8px;overflow-x:auto;background:rgba(128,128,128,0.08);font-size:0.86em;}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}table{border-collapse:collapse;width:100%;font-size:0.88em;margin:1em 0;}th,td{border:1px solid rgba(128,128,128,0.28);padding:6px 8px;}</style>
 </head><body>${bodyHtml}</body></html>`;
 
@@ -315,10 +327,7 @@ function makeTextBook(bytes, fileName) {
       toc.push({ label: baseTitle, href: "section-0.xhtml", subitems: [] });
     }
   } else if (ext === "html" || ext === "htm") {
-    const parsed = new DOMParser().parseFromString(text, "text/html");
-    for (const bad of parsed.querySelectorAll("script,style,iframe,object,embed,form,noscript")) {
-      bad.remove();
-    }
+    const parsed = parseBookHtml(text);
     const headings = Array.from(parsed.querySelectorAll("h1,h2,h3"));
     headings.forEach((h, i) => {
       if (!h.id) h.id = `sip-h-${i}`;
@@ -331,8 +340,7 @@ function makeTextBook(bytes, fileName) {
     const stripped = text.replace(/^---\n[\s\S]*?\n(?:---|\.\.\.)\s*(?:\n|$)/, "");
     const parser = new Marked({ gfm: true, breaks: false });
     const rawHtml = parser.parse(stripped, { async: false });
-    const parsed = new DOMParser().parseFromString(rawHtml, "text/html");
-    for (const bad of parsed.querySelectorAll("script,style,iframe,object,embed,form")) bad.remove();
+    const parsed = parseBookHtml(rawHtml);
     // Render ```mermaid blocks offline via obsidianmd/pele
     for (const codeEl of Array.from(parsed.querySelectorAll("pre > code.language-mermaid"))) {
       const pre = codeEl.parentElement;
@@ -366,7 +374,8 @@ function makeTextBook(bytes, fileName) {
     size: sec.html.length,
     linear: "yes",
     load: () => {
-      const blob = new Blob([sec.html], { type: "application/xhtml+xml" });
+      // .xhtml 仅作旧目录的定位键。正文和检索必须使用同一个 HTML 解析器。
+      const blob = new Blob([sec.html], { type: "text/html;charset=utf-8" });
       const u = URL.createObjectURL(blob);
       urls.push(u);
       return u;
@@ -763,10 +772,14 @@ class SipBookController {
     const flow = this.appearance.readMode === "scroll" ? "scrolled" : "paginated";
     const maxInline = Math.max(320, Math.min(760, Math.floor((width - 48) / cols)));
     try {
-      view.renderer.setAttribute("flow", flow);
-      view.renderer.setAttribute("max-column-count", String(cols));
-      view.renderer.setAttribute("max-inline-size", `${maxInline}px`);
-      view.renderer.setAttribute("gap", cols === 2 ? "6%" : "4%");
+      // 分页器对重复写入同一属性也会重新排版。
+      const renderer = view.renderer;
+      for (const [name, value] of [
+        ["flow", flow], ["max-column-count", String(cols)],
+        ["max-inline-size", `${maxInline}px`], ["gap", cols === 2 ? "6%" : "4%"],
+      ]) {
+        if (renderer.getAttribute(name) !== value) renderer.setAttribute(name, value);
+      }
     } catch {}
   }
 

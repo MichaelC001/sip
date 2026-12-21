@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 相邻的 qiaomu-reader 源码、依赖和 Sip 阅读器入口。
- * [OUTPUT]: 离线阅读页面、脚本、样式和 Kindle 转换器。校验阅读脚本语法。
+ * [OUTPUT]: 构建时阻止 Foliate 在正文就绪前分页。离线阅读页面、脚本、样式和 Kindle 转换器。校验阅读脚本语法。
  * [POS]: 只在更新阅读引擎时运行。普通构建使用已提交的产物。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,6 +22,20 @@ const esbuild = requireFromQiaomu("esbuild");
 const outDir = path.join(repoRoot, "ext", "sip-native", "assets", "book-engine");
 fs.mkdirSync(outDir, { recursive: true });
 
+// ---------- Foliate 1.0.1 ----------
+// 章节切换时 ResizeObserver 早于 iframe 的正文到达。load 回调会完成首次排版。
+const foliateLayout = {
+  name: "sip-foliate-layout",
+  setup(build) {
+    build.onLoad({ filter: /[\\/]foliate-js[\\/]paginator\.js$/ }, ({ path: source }) => {
+      const code = fs.readFileSync(source, "utf8");
+      const before = /if \(!this\.#view\) return(?=\s+this\.#view\.render\()/;
+      if (!before.test(code)) throw new Error("Foliate 分页器已变更，请复核首次排版时机");
+      return { contents: code.replace(before, "if (!this.#view?.document?.body) return"), loader: "js" };
+    });
+  },
+};
+
 // Build main offline Book Engine bundle (Foliate + PDF.js + CMaps/WASM + Marked + Bridge)
 await esbuild.build({
   entryPoints: [path.join(__dirname, "src", "sip-book-engine.js")],
@@ -32,7 +46,7 @@ await esbuild.build({
   minify: true,
   outfile: path.join(outDir, "book-engine.js"),
   nodePaths: [qiaomuNodeModules],
-  plugins: [createPdfjsPatchPlugin()],
+  plugins: [foliateLayout, createPdfjsPatchPlugin()],
   define: {
     "process.env.NODE_ENV": '"production"',
   },
