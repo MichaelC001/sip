@@ -66,7 +66,7 @@ src/macos_video_render.m: WKWebView 等待换镜图片解码。按进帧判断�
 src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰值。`deliver` 将单片 DESIGN.md、script.md、封面、字幕、旁白、分镜、来源、文案和检查结果写入 `kit/`。
 src/desktop_release.rs: 核对 GitHub 最近正式版的 Windows 文件名、地址、上传状态和大小。
 src/desktop_process.rs: 在 Windows 关闭后台工具的控制台弹窗。保留同步和异步管道。
-src/desktop_files.rs: 按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。经文章删除路由核对源文件和列表记录。
+src/desktop_files.rs: 设置和保存共用同一个系统下载目录。按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。经文章删除路由核对源文件和列表记录。
 src/pdf_export.rs: 串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
 src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
@@ -101,7 +101,7 @@ src/discovery.rs: Offline/online discovery catalog unifying Qiaomu featured feed
 src/english_study.rs: 英语学习后端引擎（`/study/scan-words` 100% 离线 SQLite 词典 8 级考试标签+词频+FSRS 生词本回显扫描、`/study/known-words/*` 已认识词表维护、`/study/analyze-sentence` 长难句主干/意群/从句/阅读难点结构化剖析、`/study/word-tips` 去幻觉 AI 词根/辨析/CEFR 记忆技巧）。
 src/knowledge.rs: 汇总文章、书籍和媒体划线。内嵌预编译 SQLite 只读词典索引 `assets/dict/en.sqlite.gz`（零 JSON 启动解析、mmap 亚毫秒查词）。生词与原句出处一起保存。
 src/card_ai.rs: 小红书知识卡片统一 AI 提炼引擎（`cardsProvider`/`cardsModel` 场景路由、固定系统提示词复用 Claude 温进程、本机 CLI Agent 180s 协作式超时取消、容错流式 JSON 解析与历史机械切片缓存自动识别自愈）。
-src/cards.rs: 将文章、社交动态、预览剪藏、电子书和播客分页绘制为小红书 3:4 知识卡片（委托 `card_ai` 执行 AI 提炼并杜绝机械回退切片污染持久化缓存，支持结构化社交引用/外链/多图提取与防盗链 Referer 下载）。复用 card_art 字体与绘图函数。
+src/cards.rs: 复用系统下载目录。清理保留文件名。防止覆盖同名导出。将文章、社交动态、预览剪藏、电子书和播客分页绘制为小红书 3:4 知识卡片（委托 `card_ai` 执行 AI 提炼并杜绝机械回退切片污染持久化缓存，支持结构化社交引用/外链/多图提取与防盗链 Referer 下载）。复用 card_art 字体与绘图函数。
 src/models_catalog.rs: Remote LLM catalog fetcher (`/settings/fetch-models`) querying Google Gemini native `/v1beta/models` (with `models/` normalization, pagination, filtering & Gemini 4 newest-first ranking), OpenRouter, OpenAI-compatible gateways, Anthropic, and Ollama `/api/tags`.
 src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/WeChat/894 Independent Blogs, 62 SubCast Video/Podcast picks, and embedded Hacker Books rankings) backing infinite "换一批" rotation.
 src/daily_briefing.rs: 维护去重刊头与当期进度。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
@@ -110,7 +110,7 @@ src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏�
 src/transcription.rs: 约束单集任务并发。按阶段上报进度与剩余时间。转发停止和分段暂停。
 src/episode_query.rs: 分页前筛选音视频收藏。按保存时间和编号续查。统计有效单集。批量回填预览收藏。按末集 ID 续查。按频道、分组、平台、标题和播放状态筛选后再分页。频道别名不覆盖单集标题。
 src/media.rs: 读取详情和预览时核对单集收藏。写操作交给 ops。保留 CLI 列表入口。返回字幕版本和离线路径，并在单集迁移后经 `resolve_episode_id` 自动跟随规范 ID 防止孤儿写入。补译时只合并同版目标行。 单集详情返回上一版标识。同一单集共用转写任务。重新识别跳过共享字幕。按发布时间混排节目。分开本地模型与云端配置。精读长文按 articleProvider 路由并归一化 Gemini 设置，支持本地 Agent 模型拉取、真实对话级连通性测试（`test_llm_provider`）、`resolve_scenario_provider` 未就绪服务商自动降级默认引擎、`translate_titles` 支持 `titleTranslateMode`/`titleProvider` 可配置 AI 批量标题翻译与谷歌回退、池状态/重置与任务取消；`ask_article` 自动注入 `hn_discussions` 社区讨论与精选评论上下文；`resolve_video_stream` 支持 `native-hls`/`proxy-hls`/`mp4` 分级解析。 SubCast bridge for live YouTube/Apple Podcasts search, show preview (keep_preview), two-way community shared transcripts/translations/deep-read articles/guides, progressive batch subtitle translation & single-line retranslate, cached bilingual list titles, multi-engine ASR (with qwen3-asr default + CrispASR prewarm), AI deep-read/guide/Q&A, local CLI agents, TTS preview, and unified settings (merging user-added custom provider models + crispasrInstalled).
-src/book_db.rs: 新增 `english_font_family` / `english_font_size_offset`、WebDAV 同步字段、同步墓碑表与释放本地缓存。Local SQLite persistence (`sip-books.db`) for Bookshelf items (including rich metadata & attached audio paths), reading progress/timer, named bookmarks, per-book AI chat sessions & drafts, 20 custom quick prompts, appearance/watch-folder preferences KV, and 6 bundled public-domain starter EPUB seeding with deletion guard.
+src/book_db.rs: 自定义目录支持本地 file URL 和用户目录缩写。新增 `english_font_family` / `english_font_size_offset`、WebDAV 同步字段、同步墓碑表与释放本地缓存。Local SQLite persistence (`sip-books.db`) for Bookshelf items (including rich metadata & attached audio paths), reading progress/timer, named bookmarks, per-book AI chat sessions & drafts, 20 custom quick prompts, appearance/watch-folder preferences KV, and 6 bundled public-domain starter EPUB seeding with deletion guard.
 src/webdav_client.rs: 统一同步传输层（SyncTransport），封装纯 Rust RFC 4918 WebDAV 客户端（含并发限流与坚果云 429 退避）、零配置本机云盘文件夹驱动（LocalSyncClient 原子写入）与 macOS / Windows 跨平台云盘目录自动探测（iCloud/坚果云本地盘/OneDrive/Dropbox/Google Drive）。
 src/app_sync.rs: 同步退订以本机源 ID 记录远端删除时间。全站多端数据同步引擎（`_sip/sync/*.json`），基于 `SyncTransport` 实现订阅源与分组、播客/视频节目（`subcast-core`）、文章已读/收藏/元数据、跨模态金句划线、生词本 FSRS + 已认识词、AI 阅读记忆（`MEMORY.md`）与白名单安全设置（`settings.json`）的语义级无冲突合并、墓碑防复活与每域 ETag 快路径。
 src/book_webdav.rs: 全站与书籍云同步统一编排引擎（同时支持本机云盘文件夹与 WebDAV 且数据格式 100% 互通），按 `AppSyncScopes` 调度书籍原件/进度/书签/划线/伴读与 `app_sync` 六大域同步，并以 `index.json` 的 `app_revision` 保持闲置态 1 次 `HEAD` 请求零传输快路径；状态查询默认关闭本机云盘目录探测（仅在用户打开云同步设置页时按需探测），避免启动阶段触发 macOS TCC 权限弹窗。
@@ -132,7 +132,7 @@ src/stream_ranker.rs: Local-first personalized stream ranker powering `/rss/arti
 src/weread_policy.rs: 按书记录暂停或隐藏。恢复时保留旧笔记。
 src/walk_translation.rs: 漫步、标题、文章和 HN 评论共用翻译缓存。按 bilingualProvider 与 bilingualModel 选择模型。按句切分超长段落，缺片时保留空位。免费引擎补译失败项。
 src/card_art.rs: 为视频字幕核实字族与行宽。共用字体、颜色、文字度量、绘图与 PNG 编码。
-src/quote_poster.rs: 为无浏览器测试提供原生图片渲染。独立保存接口按用户选择写入图片。
+src/quote_poster.rs: 桌面文件层保存 PNG 和 HTML。同名文件依次编号。为无浏览器测试提供原生图片渲染。独立保存接口按用户选择写入图片。
 
 src/cohere.rs: 复用音频缓存。按语音段暂停和继续。按需下载并 SHA-256 校验运行库及权重。获取音频，启动识别并写入字幕。
 

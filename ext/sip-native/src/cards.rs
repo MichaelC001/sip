@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 统一系统文件操作。depends on card_ai, card_art, tiny_skia, image, reqwest, regex, base64, dirs, book_server::allowed_proxy_referer, social::{build_article_ai_material, SocialPostMeta}, bundled CJK fonts (LXGW WenKai, Noto Serif SC, Noto Sans CJK SC, Smiley Sans), subcast_core::{ai, db, ops, shared}, state::SipState
+ * [INPUT]: desktop_files 统一导出路径、文件名和防覆盖写入。depends on card_ai, card_art, tiny_skia, image, reqwest, regex, base64, dirs, book_server::allowed_proxy_referer, social::{build_article_ai_material, SocialPostMeta}, bundled CJK fonts (LXGW WenKai, Noto Serif SC, Noto Sans CJK SC, Smiley Sans), subcast_core::{ai, db, ops, shared}, state::SipState
  * [OUTPUT]: exports blazing-fast Joka-grade 3:4 Xiaohongshu unlimited multi-slide deck generator for Episodes, RSS Articles, Social Posts, Books, and Preview Clips (with card_ai scenario routing, anti-cache-poisoning, social metadata, embedded photos, and anti-hotlink Referer fetching), cached-stage 1080×1440 renderer, parallel batch exporter, and Finder opener
  * [POS]: Native visual card deck engine inside ext/sip-native powering MediaCompanionPanel, ArticleReader, and BookReaderInspector "卡片" tabs + full-screen Lightbox
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use subcast_core::{ai, db, ops, shared};
@@ -1824,20 +1823,7 @@ pub async fn render_xhs_slides(payload: &Value) -> Result<Value> {
 }
 
 fn sanitize_folder_name(name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\n' | '\r' => ' ',
-            _ => c,
-        })
-        .collect();
-    let trimmed = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    let out: String = trimmed.chars().take(48).collect();
-    if out.is_empty() {
-        format!("Sip卡片-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"))
-    } else {
-        out
-    }
+    crate::desktop_files::safe_stem(name, "Sip卡片", 48)
 }
 
 pub async fn export_xhs_slides(state: &SipState, payload: &Value) -> Result<Value> {
@@ -1895,21 +1881,8 @@ pub async fn export_xhs_slides(state: &SipState, payload: &Value) -> Result<Valu
             }
         });
 
-    let base_dir = match raw_base {
-        Some(p) if p.starts_with("~/") => {
-            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-            home.join(p.trim_start_matches("~/"))
-        }
-        Some(p) => PathBuf::from(p),
-        None => dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Sip卡片"),
-    };
-
+    let base_dir = crate::desktop_files::export_folder(raw_base.as_deref().unwrap_or(""), "Sip卡片")?;
     let folder = base_dir.join(sanitize_folder_name(episode_title));
-    std::fs::create_dir_all(&folder)?;
-
     let theme = theme_by_id(theme_id);
     let total = slides.len();
     let mut rendered = Vec::with_capacity(total);
@@ -1926,19 +1899,19 @@ pub async fn export_xhs_slides(state: &SipState, payload: &Value) -> Result<Valu
             brand_text,
         )?;
         let suffix = sanitize_folder_name(&slide.title);
-        let fname = format!("{:02}-{}.png", i + 1, suffix.chars().take(20).collect::<String>());
-        let fpath = folder.join(&fname);
-        rendered.push((pm, fpath));
+        let stem = format!("{:02}-{}", i + 1, suffix.chars().take(20).collect::<String>());
+        rendered.push((pm, stem));
     }
 
     // Parallel lossless PNG encoding + write to disk across CPU cores
     let files: Result<Vec<String>> = std::thread::scope(|s| {
         let handles: Vec<_> = rendered
             .iter()
-            .map(|(pm, fpath)| {
+            .map(|(pm, stem)| {
+                let folder = &folder;
                 s.spawn(move || {
                     let png = encode_pixmap_png_fast(pm)?;
-                    std::fs::write(fpath, png)?;
+                    let fpath = crate::desktop_files::save_named(png.as_slice(), folder, stem, "png")?;
                     Ok::<String, anyhow::Error>(fpath.to_string_lossy().to_string())
                 })
             })

@@ -107,7 +107,7 @@ export function SettingsBooksSection() {
                         const v = e.value;
                         customDir.set(v);
                       }}
-                      placeholder="~/Library/Application Support/ai.qiaomu.sip/books"
+                      placeholder="选择文件夹或输入完整路径"
                       class="h-9 rounded-lg border border-border bg-sidebar px-3 text-[12.5px]"
                     />
                   </View>

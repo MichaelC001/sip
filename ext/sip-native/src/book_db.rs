@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
+ * [INPUT]: desktop_files 解析用户指定的书库位置。depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
  * [OUTPUT]: exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
  * [POS]: Local SQLite persistence layer for Sip Ebook Bookshelf, reading continuity, bookmarks, AI reading chats/drafts/prompts, and book settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -444,11 +444,10 @@ impl BookDb {
     pub fn books_dir(&self) -> PathBuf {
         let app = self.get_appearance();
         let custom = app.custom_library_dir.trim();
-        if !custom.is_empty() {
-            let p = PathBuf::from(custom);
-            if std::fs::create_dir_all(&p).is_ok() {
-                return p;
-            }
+        if let Ok(p) = crate::desktop_files::local_path(custom)
+            && std::fs::create_dir_all(&p).is_ok()
+        {
+            return p;
         }
         self.default_books_dir.clone()
     }

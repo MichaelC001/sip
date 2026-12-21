@@ -108,7 +108,7 @@ export function CalibreImportModal() {
                 <Input
                   value={libPath()}
                   onChange={(e) => { const v = e.value; libPath.set(v) }}
-                  placeholder="Calibre 书库路径（如 ~/Calibre Library）"
+                  placeholder="包含 metadata.db 的 Calibre 书库路径"
                   class="h-8 rounded-lg border border-border bg-card px-3 text-[12px] text-foreground"
                 />
               </View>

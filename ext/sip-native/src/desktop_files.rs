@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收应用内绝对路径、拖入的 file URL 和订阅根目录。
- * [OUTPUT]: 为 Kindle 列出可移动卷。提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
+ * [OUTPUT]: 按系统下载位置解析导出目录。为 Kindle 列出可移动卷。提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
  * [POS]: 从文章删除路由验证文件与记录的一致性。统一桌面文件边界。只对校验过的订阅文件执行回收，失败时不调用永久删除。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -71,6 +71,15 @@ pub(crate) fn local_path(raw: &str) -> Result<PathBuf> {
             .context("无法识别本地文件地址");
     }
     // 原生路径中的 #、% 和 ? 是文件名字符。只对 URL 解码一次。
+    #[cfg(windows)]
+    let normalized;
+    #[cfg(windows)]
+    let raw = if raw.starts_with("~\\") || raw.starts_with("~/") {
+        normalized = raw.replace('\\', "/");
+        normalized.as_str()
+    } else {
+        raw
+    };
     if let Some(rest) = raw.strip_prefix("~/") {
         #[cfg(windows)]
         if rest == "Downloads" || rest.starts_with("Downloads/") {
@@ -81,6 +90,26 @@ pub(crate) fn local_path(raw: &str) -> Result<PathBuf> {
         return Ok(dirs::home_dir().context("无法定位用户文件夹")?.join(rest));
     }
     Ok(PathBuf::from(raw))
+}
+
+// 设置面板和实际保存必须指向同一位置。Windows 的下载目录可以迁移到其他卷。
+pub(crate) fn export_folder(raw: &str, default_subdir: &str) -> Result<PathBuf> {
+    let folder = if raw.trim().is_empty() {
+        let mut path = dirs::download_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+            .context("未找到下载目录，请选择保存位置")?;
+        if !default_subdir.is_empty() {
+            path.push(default_subdir);
+        }
+        path
+    } else {
+        local_path(raw)?
+    };
+    ensure!(
+        folder.is_absolute(),
+        "请浏览并选择保存位置，或输入完整的文件夹路径"
+    );
+    Ok(folder)
 }
 
 pub(crate) fn file_url(path: &Path) -> String {
@@ -365,6 +394,24 @@ mod tests {
         for name in ["Content", "COM10", "LPT", "Computer", "AUX 文件"] {
             assert!(!windows_device_name(name));
         }
+    }
+
+    #[test]
+    fn export_location_matches_the_folder_opened_from_settings() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("新建 目录 #1");
+        assert_eq!(export_folder(&file_url(&path), "Sip卡片")?, path);
+        assert!(export_folder("..", "").is_err());
+        #[cfg(windows)]
+        {
+            assert_eq!(export_folder("", "")?, local_path("~/Downloads")?);
+            assert_eq!(
+                export_folder("", "Sip卡片")?,
+                local_path(r"~\Downloads\Sip卡片")?
+            );
+            assert_eq!(safe_stem("CON.", "卡片", 48), "_CON");
+        }
+        Ok(())
     }
 
     #[test]

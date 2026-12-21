@@ -195,7 +195,7 @@ export function AiArtifactModal() {
       });
       notifyFileSaved(
         toOpenArtifacts
-          ? "已保存到 ~/OpenArtifacts：" + res.filePath
+          ? "已保存到 OpenArtifacts：" + res.filePath
           : "HTML 图解已保存至 " + res.filePath,
         res.filePath
       );
@@ -351,7 +351,7 @@ export function AiArtifactModal() {
             icon={Code2}
             size="sm"
             variant="secondary"
-            tooltip="保存到 ~/OpenArtifacts 目录，供 Open Artifacts 协作与发布"
+            tooltip="保存到用户目录下的 OpenArtifacts 文件夹，供 Open Artifacts 协作与发布"
             disabled={() => savingHtml() || savingOpenArt()}
             onPress={() => void exportHtmlFile(true)}
           />

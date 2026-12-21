@@ -1,5 +1,5 @@
 /**
- * [INPUT]: card_art 画布、Sip 品牌图、金句与来源。保存目录来自 SipSettings。
+ * [INPUT]: card_art 画布、Sip 品牌图、金句与来源。desktop_files 解析 SipSettings 的保存目录并保护已有文件。
  * [OUTPUT]: preview 只返回内存 PNG。save 把指定预览写入独立文件。
  * [POS]: 书摘、文章、播客共用。卡片与金句分别编排内容，复用字体与主题。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,7 +10,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use cosmic_text::Align;
 use once_cell::sync::Lazy;
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 const WHITE: Rgba = Rgba(255, 253, 245, 255);
@@ -472,25 +472,9 @@ fn write_png(dir: &str, uri: &str) -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("需要 PNG 图片"))?;
     let png = B64.decode(encoded)?;
     ensure!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "无效的 PNG 图片");
-    let folder = match dir.trim() {
-        "" => dirs::download_dir().ok_or_else(|| anyhow!("未找到下载目录"))?,
-        s if s.starts_with("~/") => dirs::home_dir()
-            .ok_or_else(|| anyhow!("未找到用户目录"))?
-            .join(&s[2..]),
-        s => PathBuf::from(s),
-    };
-    ensure!(folder.is_absolute(), "请设置绝对路径或以 ~/ 开头的目录");
-    fs::create_dir_all(&folder)?;
-    let file = folder.join(format!(
-        "Sip-{}.png",
-        chrono::Local::now().format("%Y%m%d-%H%M%S-%f")
-    ));
-    let mut f = fs::File::create_new(&file)?;
-    if let Err(err) = f.write_all(&png) {
-        let _ = fs::remove_file(&file);
-        return Err(err.into());
-    }
-    Ok(file)
+    let folder = crate::desktop_files::export_folder(dir, "")?;
+    let stem = format!("Sip-{}", chrono::Local::now().format("%Y%m%d-%H%M%S-%f"));
+    crate::desktop_files::save_named(png.as_slice(), &folder, &stem, "png")
 }
 
 pub fn save(state: &SipState, p: &Value) -> Result<Value> {
@@ -504,42 +488,24 @@ pub fn save_artifact_html(state: &SipState, p: &Value) -> Result<Value> {
     ensure!(!html.trim().is_empty(), "缺少 HTML 内容");
     let to_open_artifacts = p["toOpenArtifacts"].as_bool().unwrap_or(false);
     let raw_title = p["title"].as_str().unwrap_or("artifact").trim();
-    let slug: String = raw_title
-        .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-        .take(36)
-        .collect::<String>()
-        .trim()
-        .to_string();
-    let safe_slug = if slug.is_empty() { "artifact" } else { slug.as_str() };
+    let safe_slug = crate::desktop_files::safe_stem(raw_title, "artifact", 36);
     let folder = if to_open_artifacts {
         dirs::home_dir()
             .ok_or_else(|| anyhow!("未找到用户目录"))?
             .join("OpenArtifacts")
     } else {
         let dir = state.rss_db.lock().get_sip_settings().poster_directory;
-        match dir.trim() {
-            "" => dirs::download_dir().ok_or_else(|| anyhow!("未找到下载目录"))?,
-            s if s.starts_with("~/") => dirs::home_dir()
-                .ok_or_else(|| anyhow!("未找到用户目录"))?
-                .join(&s[2..]),
-            s => PathBuf::from(s),
-        }
+        crate::desktop_files::export_folder(&dir, "")?
     };
-    ensure!(folder.is_absolute(), "请设置绝对路径或以 ~/ 开头的目录");
-    fs::create_dir_all(&folder)?;
-    let file = folder.join(format!(
-        "Sip-{}-{}.html",
-        safe_slug,
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
-    ));
-    fs::write(&file, html.as_bytes())?;
+    let stem = format!("Sip-{}-{}", safe_slug, chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let file = crate::desktop_files::save_named(html.as_bytes(), &folder, &stem, "html")?;
     Ok(json!({"filePath": file}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn preview_and_save() {
         let dir = std::env::temp_dir().join(format!("sip-art-{}", std::process::id()));

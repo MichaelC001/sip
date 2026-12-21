@@ -991,7 +991,7 @@ export function SettingsReadingSection() {
                 <Input
                   testID="reading-poster-dir-input"
                   value={folder()}
-                  placeholder="~/Downloads"
+                  placeholder="系统下载文件夹"
                   onChange={(e) => folder.set(e.value)}
                   class="text-[12.5px] text-foreground"
                 />
@@ -1036,7 +1036,7 @@ export function SettingsReadingSection() {
                 <Input
                   testID="reading-card-dir-input"
                   value={cardDirInput()}
-                  placeholder="~/Downloads/Sip卡片"
+                  placeholder="下载文件夹中的「Sip卡片」"
                   onChange={(e) => cardDirInput.set(e.value)}
                   class="text-[12.5px] text-foreground"
                 />
