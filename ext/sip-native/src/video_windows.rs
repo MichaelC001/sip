@@ -85,6 +85,13 @@ fn with_stage<T: Send>(
             json!({"width":width,"height":height,"deviceScaleFactor":1,"mobile":false}),
             end,
         )?;
+        // 内联画布的基线空隙也会触发系统滚动条，预检和录制统一隐藏。
+        call(
+            &page,
+            "Emulation.setScrollbarsHidden",
+            json!({"hidden": true}),
+            end,
+        )?;
         page.load_local(files.path(), "stage.html", end)?;
         let loaded = call(
             &page,
@@ -310,6 +317,48 @@ mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
 
+    #[test]
+    #[ignore = "需要 WebView2，验证全高清输出和离线素材隔离"]
+    fn windows_desktop_full_hd_stays_offline_and_fills_viewport() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let html = dir.path().join("stage.html");
+        fs::create_dir(dir.path().join("assets"))?;
+        image::RgbImage::from_pixel(2, 2, image::Rgb([16, 204, 96]))
+            .save(dir.path().join("assets/test.png"))?;
+        fs::write(dir.path().join("private.txt"), "private")?;
+        fs::write(
+            &html,
+            r#"<!doctype html><html><body style="margin:0">
+        <img src="./assets/test.png" style="width:100vw;height:100vh">
+        <div style="position:absolute;top:1072px;left:1912px;width:8px;height:8px;background:rgb(240,32,16)"></div>
+        <script>window.__sipVideoSeek=()=>false</script></body></html>"#,
+        )?;
+        with_stage(&html, dir.path(), 1920, 1080, |stage| {
+            let end = Instant::now() + Duration::from_secs(15);
+            let info = stage.page.eval(
+                "[innerWidth,innerHeight,devicePixelRatio,document.images[0].naturalWidth]",
+                end,
+            )?;
+            assert_eq!(info, json!([1920, 1080, 1, 2]));
+            let blocked = call(
+                &stage.page,
+                "Runtime.evaluate",
+                json!({
+                    "expression":"fetch('./private.txt').then(()=>false,()=>true)",
+                    "awaitPromise":true, "returnByValue":true
+                }),
+                end,
+            )?;
+            assert_eq!(blocked["result"]["value"], true);
+            let (png, _) = stage.frame(0, 24, 1)?;
+            let frame = image::load_from_memory(&png)?.to_rgb8();
+            assert_eq!(frame.dimensions(), (1920, 1080));
+            assert!(frame.get_pixel(0, 0)[1] > 180 && frame.get_pixel(1900, 1079)[1] > 180);
+            assert!(frame.get_pixel(1919, 1079)[0] > 210);
+            Ok(())
+        })
+    }
+
     #[tokio::test]
     #[ignore = "需要安装 WebView2，运行 FFmpeg 并复验编码后的音画"]
     async fn windows_desktop_renders_real_frames_poster_and_audio() -> Result<()> {
@@ -395,20 +444,25 @@ mod tests {
             .output()?;
         let size = 320 * 180 * 3;
         assert_eq!(decoded.stdout.len(), 8 * size);
-        for (i, pixel) in decoded.stdout.chunks_exact(size).enumerate() {
-            assert!(
-                if i < 4 {
+        for (i, frame) in decoded.stdout.chunks_exact(size).enumerate() {
+            // 画面中央有文字。四条边与四角必须绘满，避免录进滚动条或白边。
+            for (idx, pixel) in frame.chunks_exact(3).enumerate() {
+                let (x, y) = (idx % 320, idx / 320);
+                if (3..317).contains(&x) && (3..177).contains(&y) {
+                    continue;
+                }
+                let good = if i < 4 {
                     pixel[0] > 190 && pixel[2] < 60
                 } else {
                     pixel[2] > 190 && pixel[0] < 60
-                },
-                "第 {i} 帧颜色错误 {:?}",
-                &pixel[..3]
-            );
+                };
+                assert!(good, "第 {i} 帧边缘 ({x},{y}) 颜色错误 {pixel:?}");
+            }
         }
         let still = image::open(&poster)?.to_rgb8();
         assert_eq!(still.dimensions(), (320, 180));
         assert!(still.get_pixel(0, 0)[2] > 190);
+        assert!(still.get_pixel(319, 179)[2] > 190);
         let sound = run()
             .arg("-i")
             .arg(&mp4)

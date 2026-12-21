@@ -1,5 +1,5 @@
 //! [INPUT]: 用临时目录、模拟地址和独立任务测试下载。
-//! [OUTPUT]: 验证下载样本、烧录顺序、媒体地址、命名、格式与取消。
+//! [OUTPUT]: Windows 实际解码验证可开关字幕和烧录后双行像素。验证下载样本、烧录顺序、媒体地址、命名、格式与取消。
 //! [POS]: media_save 子模块的本机回归用例。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -488,5 +488,111 @@ fn drawing_and_encoding_do_not_reuse_download_percent() -> Result<()> {
     assert_eq!(status.stage, "burning");
     assert_eq!(status.progress, 0.05);
     assert_eq!(status.download.unwrap().caption_progress, None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 FFmpeg，由 Windows 桌面构建显式运行"]
+fn windows_desktop_downloads_bilingual_video() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("下载 100% #1");
+    std::fs::create_dir(&root)?;
+    let state = Arc::new(make_test_state(&root));
+    let ffmpeg = state.rt.block_on(subcast_core::videoclip::ensure_ffmpeg(
+        &state.subcast.data,
+        &AtomicBool::new(false),
+        |_, _| {},
+    ))?;
+    let run = || {
+        let mut cmd = crate::desktop_process::command(&ffmpeg);
+        cmd.args(["-nostdin", "-loglevel", "error"]);
+        cmd
+    };
+    let input = root.join("海岸 #1.mp4");
+    let source = run()
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x152130:size=960x540:rate=12:duration=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=5",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&input)
+        .output()?;
+    assert!(
+        source.status.success(),
+        "{}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    let original = std::fs::read(&input)?;
+    sample(&state, &input, "caption-test")?;
+    for mode in ["soft", "burn"] {
+        let request = json!({
+            "episodeId":"caption-test", "subtitleMode":mode,
+            "subtitleContent":"bilingual","subtitleFont":"wenkai"
+        });
+        assert_eq!(start_episode_download(&state, &request)?["started"], true);
+        let saved = wait_for_file(&state, "caption-test")?;
+        let result = run()
+            .arg("-i")
+            .arg(&saved)
+            .args(["-map", "0:s:0", "-f", "srt", "pipe:1"])
+            .output()?;
+        if mode == "soft" {
+            assert!(result.status.success());
+            let srt = String::from_utf8(result.stdout)?.replace("\r\n", "\n");
+            assert!(
+                srt.contains("00:00:00,750 --> 00:00:02,250\n潮水又回来了。\nThe waves return.")
+            );
+            assert!(
+                srt.contains("00:00:03,250 --> 00:00:04,750\n我们等待黎明。\nWe wait for dawn.")
+            );
+            continue;
+        }
+        assert!(!result.status.success());
+        // 背景为深色，按亮色文字行的连续区间计数。对比字幕前、句中和两句之间。
+        for (time, visible) in [("0.2", false), ("1.4", true), ("2.7", false), ("3.8", true)] {
+            let shot = run()
+                .args(["-ss", time, "-i"])
+                .arg(&saved)
+                .args([
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "gray",
+                    "pipe:1",
+                ])
+                .output()?;
+            assert_eq!(shot.stdout.len(), 960 * 540);
+            let mut bands = 0;
+            let mut last = 0;
+            for (y, row) in shot.stdout.chunks_exact(960).enumerate() {
+                if row.iter().filter(|p| **p > 135).count() >= 4 {
+                    if y > last + 5 {
+                        bands += 1;
+                    }
+                    last = y;
+                }
+            }
+            assert_eq!(bands, if visible { 2 } else { 0 }, "字幕行数异常 {time}s");
+        }
+        if let Some(out) = std::env::var_os("SIP_CAPTION_TEST_OUTPUT") {
+            std::fs::copy(&saved, out)?;
+        }
+    }
+    assert_eq!(std::fs::read(input)?, original);
     Ok(())
 }
