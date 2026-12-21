@@ -1,11 +1,10 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
- * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBookUris`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [INPUT]: 拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
+ * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { localFilePath } from "../utils/desktopFiles";
-import { computed, Picker, signal } from "nsh";
+import { computed, Picker, signal, type PickedFile } from "nsh";
 import { sipApi } from "../api/client";
 import type {
   BookAppearance,
@@ -407,57 +406,47 @@ export const SUPPORTED_BOOK_EXTENSIONS = new Set([
   "htm",
 ]);
 
-export async function importDroppedBookUris(uris: string[]): Promise<{
-  added: number;
-  skipped: number;
-  firstBook: BookItem | null;
-}> {
+export interface BookDrop {
+  uris: string[];
+  files?: Pick<PickedFile, "file" | "name" | "status">[];
+  links?: string[];
+}
+
+// 桌面系统交给 Rust 解码一次。只有无路径的附件才从 JS 传输内容。
+export async function importDroppedBooks(drop: BookDrop) {
   const linkOnly = bookAppearance().importMode === "link";
-  let added = 0;
-  let skipped = 0;
-  let unsupported = 0;
-  let firstError = "";
+  const ids = new Set<string>();
   let firstBook: BookItem | null = null;
-  for (const uri of uris) {
-    const localPath = localFilePath(uri.trim());
-    const isFileRef = localPath.includes("/.file/id=");
-    if (!isFileRef) {
-      const baseName = localPath.split(/[\\/]/).pop() ?? "";
-      const dotIdx = baseName.lastIndexOf(".");
-      // Only pre-skip when there is an explicit non-book extension (e.g. .png/.mp4);
-      // extensionless files (e.g. WeChat temp files) pass through to Rust magic-byte detection.
-      if (dotIdx > 0) {
-        const ext = baseName.slice(dotIdx + 1).toLowerCase();
-        if (!SUPPORTED_BOOK_EXTENSIONS.has(ext)) {
-          skipped++;
-          unsupported++;
-          continue;
-        }
-      }
-    }
+  let skipped = drop.links?.length ?? 0;
+  let firstError = skipped ? "请先把链接中的文件保存到本机" : "";
+  const items = drop.uris.length ? drop.uris : drop.files ?? [];
+  for (const item of items) {
     try {
-      const res = await sipApi.importBookPath(localPath, linkOnly);
-      added++;
-      if (!firstBook) firstBook = res.book;
+      let book: BookItem;
+      if (typeof item === "string") {
+        book = (await sipApi.importBookPath(item, linkOnly)).book;
+      } else {
+        if (item.status !== "read" || !item.file) {
+          throw new Error(`“${item.name}”过大，请从文件管理器直接拖入原文件`);
+        }
+        const bytes = new Uint8Array(await item.file.arrayBuffer());
+        book = (await sipApi.importBookBase64(item.name, uint8ToBase64(bytes))).book;
+      }
+      ids.add(book.id);
+      firstBook ??= book;
     } catch (e) {
       skipped++;
-      if (!firstError) {
-        firstError = String(e instanceof Error ? e.message : e).replace(/^Error:\s*/i, "");
-      }
+      firstError ||= String(e instanceof Error ? e.message : e).replace(/^Error:\s*/i, "");
     }
   }
-  if (added > 0) {
+  const added = ids.size;
+  if (firstBook) {
     await reloadBooks();
     scheduleWebDavAutoSync();
-    notify(
-      added === 1 && firstBook
-        ? `已加入 Sip 本地书架：《${firstBook.title}》`
-        : `已拖入 ${added} 本书到 Sip 本地书架${skipped > 0 ? `（跳过 ${skipped} 个文件）` : ""}`
-    );
-  } else if (firstError) {
-    notify(`导入失败：${firstError}`, "error");
-  } else if (unsupported > 0 || skipped > 0) {
-    notify("拖入的文件不是支持的电子书格式（EPUB / PDF / MOBI / AZW3 / FB2 / CBZ / MD / TXT / HTML）", "error");
+    const message = added === 1 ? `已加入本地书架：《${firstBook.title}》` : `已加入本地书架 ${added} 本`;
+    notify(skipped ? `${message}。跳过 ${skipped} 个，${firstError}` : message);
+  } else {
+    notify(firstError || "未收到文件，请从文件管理器拖入或选择本地文件", "error");
   }
   return { added, skipped, firstBook };
 }
@@ -487,28 +476,12 @@ export async function importBooksViaPicker(): Promise<number> {
       filters: [
         {
           name: "电子书与文稿",
-          extensions: ["epub", "pdf", "mobi", "azw3", "azw", "fb2", "fbz", "cbz", "md", "markdown", "txt", "html", "htm"],
+          extensions: [...SUPPORTED_BOOK_EXTENSIONS],
         },
       ],
     });
     if (!picked.length) return 0;
-    let added = 0;
-    for (const item of picked) {
-      if (item.status !== "read" || !item.file) {
-        notify(`跳过过大文件：${item.name}`, "error");
-        continue;
-      }
-      const buf = await item.file.arrayBuffer();
-      const b64 = uint8ToBase64(new Uint8Array(buf));
-      await sipApi.importBookBase64(item.name, b64);
-      added++;
-    }
-    if (added > 0) {
-      await reloadBooks();
-      scheduleWebDavAutoSync();
-      notify(`已成功导入 ${added} 本书到 Sip 本地书架`);
-    }
-    return added;
+    return (await importDroppedBooks({ uris: [], files: picked })).added;
   } catch (e) {
     notify(`导入书籍失败：${String(e)}`, "error");
     return 0;

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
+ * [INPUT]: ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
  * [OUTPUT]: 验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -324,4 +324,34 @@ test("书架查找、搜索进入阅读器、原路返回和分层退出", async
   await app.keyboard.press("escape");
   expect(app.shows(input)).toBe(false);
   expect(app.accessibility("id:shelf-status-reading")?.selected).toBe(true);
+});
+
+test("Windows 书架透传文件地址，部分失败仍定位首本，侧栏单本直接读", async () => {
+  using app = await open("./ReaderScale.tsx", {
+    platform: "windows", locale: "zh-CN", width: 1240, height: 840,
+    storage: { "audit.books": "1", "audit.size": "12" },
+  });
+  const sidebar = "id:sidebar-bookshelf-drop";
+  await app.waitFor(sidebar);
+  await app.press("id:sidebar-bookshelf-btn");
+  await app.waitFor("id:shelf-status-reading");
+  await app.press("id:shelf-status-reading");
+  await app.keyboard.press("mod+f");
+  await app.waitFor("id:shelf-search-input");
+  await app.type("id:shelf-search-input", "林波 217");
+  await app.waitFor("id:shelf-open-b217");
+  const paths = ["file:///D:/%E8%AF%BB%E4%B9%A6/%23%20%2520.PDF", "file:///D:/video.mp4"];
+  await app.dropFiles("id:bookshelf-view", paths);
+  await app.waitFor("id:shelf-open-drop1");
+  expect(app.storage()["audit.drop.paths"]).toBe(JSON.stringify(paths));
+  expect(app.texts().some((s) => s.includes("跳过 1 个"))).toBe(true);
+  expect(app.accessibility("id:shelf-status-reading")?.selected).toBe(false);
+  const more = ["file:///D:/1.tmp", "file:///D:/2.epub"];
+  await app.dropFiles(sidebar, more);
+  await app.waitFor("id:shelf-open-drop3");
+  await app.waitFor("id:shelf-open-drop4");
+  const solo = "file:///D:/3%20+%23.pdf";
+  await app.dropFiles(sidebar, [solo]);
+  await app.waitFor("id:book-return-shelf");
+  expect(app.storage()["audit.drop.paths"]).toBe(JSON.stringify([...paths, ...more, solo]));
 });

@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on state::SipState, book_db, roxmltree, reqwest, serde_json, sha2
+ * [INPUT]: book_import 负责下载后的入库。depends on state::SipState, book_db, roxmltree, reqwest, serde_json, sha2
  * [OUTPUT]: exports Hacker Books personal lists, Project Gutenberg OPDS search & download, and Qiaomu Ebook Library (ebook-mcp.qiaomu.ai) activate/search/covers/download flows
  * [POS]: Three-source book discovery backend seamlessly integrated into Sip DiscoverView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use crate::book_db::{sha256_bytes, supported_book_format, BookItem};
+use crate::book_db::sha256_bytes;
 use crate::state::SipState;
 use anyhow::{anyhow, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -578,119 +578,7 @@ pub async fn qiaomu_ebook_download(state: &SipState, payload: &Value) -> Result<
     Ok(json!({ "book": book }))
 }
 
-// ── Shared Importer Helper for Downloaded Books ──────────────────────────────
-pub fn import_downloaded_book(
-    state: &SipState,
-    bytes: &[u8],
-    file_name: &str,
-    title: &str,
-    author: &str,
-    source_tag: &str,
-    cover_path: Option<String>,
-) -> Result<BookItem> {
-    let ext = std::path::Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("epub");
-    let format = supported_book_format(ext)
-        .ok_or_else(|| anyhow!("暂不支持该电子书格式：.{ext}"))?;
-    let hash = sha256_bytes(bytes);
-
-    let db = state.book_db.lock();
-    if let Some(existing) = db.find_by_hash(&hash)? {
-        return Ok(existing);
-    }
-
-    let books_dir = db.books_dir();
-    std::fs::create_dir_all(&books_dir)?;
-    let safe_name: String = file_name
-        .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
-        .take(120)
-        .collect();
-    let mut target = books_dir.join(&safe_name);
-    if target.exists() {
-        let stem = target
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("book");
-        target = books_dir.join(format!("{stem}-{}.{format}", &hash[..6]));
-    }
-    std::fs::write(&target, bytes)?;
-
-    let embedded = crate::book_extract::extract_embedded_book_meta(bytes, format);
-
-    let clean_title = if !title.trim().is_empty() {
-        title.trim().to_string()
-    } else if let Some(t) = embedded.title.filter(|s| !s.trim().is_empty()) {
-        t
-    } else {
-        target
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("未命名书籍")
-            .to_string()
-    };
-
-    let clean_author = if !author.trim().is_empty() {
-        author.trim().to_string()
-    } else {
-        embedded.author.unwrap_or_default()
-    };
-
-    let now = chrono::Utc::now().timestamp_millis();
-    let book_id = format!("book:{}:{}", now, &hash[..8]);
-    let final_cover_path = cover_path.or_else(|| {
-        match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
-            (Some(cb), Some(ext)) => {
-                crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
-            }
-            _ => None,
-        }
-    });
-
-    let book = BookItem {
-        id: book_id,
-        file_path: target.to_string_lossy().to_string(),
-        file_name: target
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&safe_name)
-            .to_string(),
-        format: format.to_string(),
-        file_size: bytes.len() as i64,
-        file_hash: hash,
-        title: clean_title,
-        author: clean_author,
-        language: embedded.language.unwrap_or_default(),
-        cover_path: final_cover_path,
-        status: "unread".to_string(),
-        progress_fraction: 0.0,
-        last_cfi: String::new(),
-        last_page: 1,
-        total_pages: 0,
-        current_chapter: String::new(),
-        reading_seconds: 0,
-        is_starter: false,
-        starter_id: None,
-        linked_only: false,
-        source_tag: source_tag.to_string(),
-        added_at: now,
-        last_read_at: 0,
-        highlight_count: 0,
-        description: embedded.description.unwrap_or_default(),
-        tags: String::new(),
-        publisher: embedded.publisher.unwrap_or_default(),
-        isbn: String::new(),
-        rating: 0.0,
-        audio_path: String::new(),
-        sync_status: "local".to_string(),
-        remote_path: String::new(),
-        meta_updated_at: now,
-    };
-    db.upsert_book(&book)?;
-    Ok(book)
-}
+pub use crate::book_import::import_downloaded_book;
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on expect, open, test from "nsh/test"
+ * [INPUT]: 用旧版自动检查偏好验证新版本只接受手动操作。depends on expect, open, test from "nsh/test"
  * [OUTPUT]: 校验窄窗设置搜索的键盘路径和落点可见性。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
  * [POS]: Regression suite for redesigned Sip Settings architecture & large model catalog UX
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -259,4 +259,31 @@ test("设置 · 编辑侧栏时保持原位，完成和 Esc 都能返回设置",
       expect(app.shows(edit)).toBe(true);
     }
   }
+});
+
+test("Windows 启动与进入设置都不检查 CLI 更新，用户操作只在原位反馈", async () => {
+  using app = await open("./SettingsRedesign.tsx", {
+    locale: "zh-CN", platform: "windows", width: 1380, height: 860, clock: {},
+    storage: { "sip.agentCliUpdates.prefs.v1": JSON.stringify({ enabled: true }) },
+  });
+  await app.wait(5000);
+  await app.keyboard.press("mod+,");
+  await app.waitFor("id:agent-manual-check");
+  await app.waitFor("text:Claude Code");
+  await app.wait(3000);
+  expect(app.storage()["fixture.scan"]).toBe("background");
+  expect(app.storage()["fixture.checked"]).toBe(undefined);
+  expect(app.shows("text:自动检查更新")).toBe(false);
+  await app.press("id:agent-manual-check");
+  await app.waitFor("id:agent-update-claude");
+  expect(app.storage()["fixture.checked"]).toBe("1");
+  expect(app.storage()["fixture.executed"]).toBe(undefined);
+  expect(app.shows("id:cli-update-toast")).toBe(false);
+  await app.press("id:agent-update-claude");
+  await app.waitFor("text:已更新");
+  expect(app.storage()["fixture.executed"]).toBe("claude");
+  expect(app.shows("id:cli-update-toast")).toBe(false);
+  await app.press("id:agent-manual-check");
+  await app.waitFor("text:未发现可用更新");
+  expect(app.storage()["fixture.checked"]).toBe("2");
 });

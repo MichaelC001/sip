@@ -1,6 +1,6 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
 # [OUTPUT]: 解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
-# [POS]: 检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
+# [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
 
@@ -187,7 +187,7 @@ jobs:
             $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
             if ($install.ExitCode -ne 0) { throw "WebView2 install failed: $($install.ExitCode)" }
           }
-          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
+          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- book_import:: pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $env:SIP_PDF_TEST_OUTPUT) -or !(Test-Path $env:SIP_VIDEO_TEST_OUTPUT) -or !(Test-Path $env:SIP_CAPTION_TEST_OUTPUT)) { throw "Windows desktop tests failed" }
 
       - name: Keep the synthetic PDF separate from the release
@@ -242,7 +242,7 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sha_path=$shaFile"
         id: pkg
 
-      - name: Validate packaged Sip.exe, Clipper handshakes and 480 MCP requests
+      - name: Verify cold start, restart, Clipper handshakes and 480 MCP requests
         if: matrix.task == 'package'
         shell: pwsh
         timeout-minutes: 3
@@ -257,6 +257,24 @@ jobs:
           $env:SIP_USE_KEYCHAIN = 'false'
           $exe = Join-Path $stage 'Sip\Sip.exe'
           $config = Join-Path $env:SIP_DATA_DIR 'mcp-server.json'
+          $probe = Join-Path $stage '本机助手'
+          New-Item -ItemType Directory -Path $probe | Out-Null
+          rustc --edition 2024 scripts/agent-startup-probe.rs -o "$probe\claude.exe"
+          if ($LASTEXITCODE) { throw 'Failed to compile startup probe' }
+          $env:PATH = "$probe;$env:PATH"
+          foreach ($name in 'claude','codex','dsh') {
+            if ($name -ne 'claude') { Copy-Item -LiteralPath "$probe\claude.exe" -Destination "$probe\$name.exe" }
+            & "$name.exe" --version
+            $log = "$probe\$name.events"
+            if (!(Test-Path -LiteralPath $log)) { throw "Missing positive control for $name" }
+            Remove-Item -LiteralPath $log
+          }
+          function Assert-NoCliStartup([string]$phase) {
+            $events = @(Get-ChildItem -LiteralPath $probe -Filter '*.events')
+            foreach ($log in $events) { Write-Host $log.Name (Get-Content -LiteralPath $log.FullName) }
+            if ($events.Count) { throw "Unexpected CLI launch during $phase" }
+            Write-Host "$phase OK, claude=0 codex=0 dsh=0"
+          }
           $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
           try {
             $deadline = (Get-Date).AddSeconds(90)
@@ -280,6 +298,21 @@ jobs:
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding) { throw "Sip is not responding" }
             Write-Host "Extracted Sip.exe is running and responding"
+            Assert-NoCliStartup 'cold start'
+          } finally {
+            if (!$app.HasExited) { Stop-Process -InputObject $app; $app.WaitForExit(5000) | Out-Null }
+          }
+          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 300
+              $app.Refresh()
+            }
+            Start-Sleep -Seconds 8
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle) { throw "Sip did not reopen" }
+            Assert-NoCliStartup 'restart'
           } finally {
             if (!$app.HasExited) { Stop-Process -InputObject $app; $app.WaitForExit(5000) | Out-Null }
           }

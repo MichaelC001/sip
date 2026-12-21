@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 解析用户指定的书库位置。depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
+ * [INPUT]: book_import 通过 restore_book_file 修复遗失的原件。desktop_files 解析用户指定的书库位置。depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
  * [OUTPUT]: exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
  * [POS]: Local SQLite persistence layer for Sip Ebook Bookshelf, reading continuity, bookmarks, AI reading chats/drafts/prompts, and book settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -688,6 +688,19 @@ impl BookDb {
             )
             .optional()
             .map_err(Into::into)
+    }
+
+    // 同一内容的本地副本失效时，仅替换文件定位信息，保留书签、进度与云端标识。
+    pub(crate) fn restore_book_file(&self, book: &BookItem) -> Result<()> {
+        let updated = self.conn.execute(
+            "UPDATE books SET file_path=?1, file_name=?2, file_size=?3, format=?4,
+                    linked_only=?5, source_tag=?6, sync_status=?7
+             WHERE id=?8 AND file_hash=?9",
+            params![book.file_path, book.file_name, book.file_size, book.format,
+                book.linked_only, book.source_tag, book.sync_status, book.id, book.file_hash],
+        )?;
+        anyhow::ensure!(updated == 1, "书籍记录已变化，请重新导入");
+        Ok(())
     }
 
     pub fn find_by_remote_path(&self, remote_path: &str) -> Result<Option<BookItem>> {

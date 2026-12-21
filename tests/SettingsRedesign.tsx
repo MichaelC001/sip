@@ -1,10 +1,10 @@
 /**
- * [INPUT]: 真实启动接口与内存中模拟的本机 Agent（Claude Code 3 档 / OpenCode 30 档）及设置持久化。
+ * [INPUT]: 记录本机工具调用次数，不运行任何 CLI。真实启动接口与内存中模拟的本机 Agent（Claude Code 3 档 / OpenCode 30 档）及设置持久化。
  * [OUTPUT]: 为 SettingsRedesign.test.tsx 提供隔离的设置中心测试窗口。
  * [POS]: 验证大量模型折叠搜索、场景路由搜索与设置左栏全局搜索跳转。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { mount } from "nsh";
+import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
@@ -113,7 +113,22 @@ sipApi.saveSettings = async (payload) => {
   };
   return memSettings;
 };
-sipApi.detectAgents = async () => ({ agents: MOCK_AGENTS });
+sipApi.detectAgents = async (background) => {
+  await Storage.setItem("fixture.scan", background ? "background" : "manual");
+  return { agents: MOCK_AGENTS };
+};
+let checks = 0;
+sipApi.checkAgentUpdates = async () => {
+  await Storage.setItem("fixture.checked", String(++checks));
+  return { checkedAt: 1, updates: checks > 1 ? [] : [{
+    kind: "claude", id: "cli-claude", name: "Claude Code", installedVersion: "2.1.0",
+    latestVersion: "2.2.0", command: "模拟", binaryPath: "mock", realPath: "mock", runnable: true,
+  }] };
+};
+sipApi.runAgentUpdate = async (kind) => {
+  await Storage.setItem("fixture.executed", kind);
+  return { kind, ok: true, installedVersion: "2.2.0", command: "模拟", output: "" };
+};
 sipApi.getAgentPoolStatus = async () => ({ pools: [], maxConcurrency: 3 });
 
 mount(() => (

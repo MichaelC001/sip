@@ -19,7 +19,7 @@ SipTooltip.tsx: 按系统转换组合键和旧式 Mac 符号。isMacPlatform 按
 SipDialog.tsx: autoFocus 默认聚焦首个控件。SipToastLayer 在最上层弹窗显示反馈与撤销入口。activeDialogToastSlot 连接 SipShell。统一弹窗容器。导出 SipDialog、SipDialogCloseButton、SipDialogFooter、SipDialogSize、openSipDialogCount 与 dismissTopSipDialog；内置遮罩点击关闭、Esc 分层退出、进行态关闭锁定、顶部图标关闭和底栏左辅右主动作层级。
 Splitter.tsx: 单击不保存窄窗下的临时列宽。Reusable PanResponder-driven vertical column splitter supporting reactive max bounds, col-resize cursor, and double-click width reset.
 SidebarHeader.tsx: 字标、搜索与命令、后退和前进。按钮与键盘共用 SipShell 路由。
-Sidebar.tsx: 站内收藏显示文章与单集合计。剪藏与导入汇总文件、链接和本地媒体。在临时侧栏选择完成后关闭抽屉。公开导航选中状态。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅虚拟列表的滚动视口。三抽屉左栏导航壳（组1高频阅读：今日细品/全部订阅/随机漫步/探索发现；组2书房：电子书架/剪藏与导入/收藏/知识本；组3订阅区委托），移除重复「精选栏目」，底栏提供全局「编辑侧栏」图标按钮（`sidebar-edit-btn`），编辑态顶栏仅保留单处轻文字 `完成`/Esc、底栏「恢复默认」与「已显示 X / Y」，折叠态图标栏 100% 同步显隐、空分区自动消失。
+Sidebar.tsx: 书架接受拖放。单本打开，多本定位本地书架。站内收藏显示文章与单集合计。剪藏与导入汇总文件、链接和本地媒体。在临时侧栏选择完成后关闭抽屉。公开导航选中状态。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅虚拟列表的滚动视口。三抽屉左栏导航壳（组1高频阅读：今日细品/全部订阅/随机漫步/探索发现；组2书房：电子书架/剪藏与导入/收藏/知识本；组3订阅区委托），移除重复「精选栏目」，底栏提供全局「编辑侧栏」图标按钮（`sidebar-edit-btn`），编辑态顶栏仅保留单处轻文字 `完成`/Esc、底栏「恢复默认」与「已显示 X / Y」，折叠态图标栏 100% 同步显隐、空分区自动消失。
 SidebarEditRow.tsx: 向辅助功能提供勾选状态。侧栏原地编辑模式共用勾选行组件（保留左侧原图标，右侧 16×16 轻量圆形勾选指示器，零布局抖动与零左竖线）。
 SidebarSubscriptions.tsx: 单条退订先确认。订阅行按 28 pt 估算并用主题色显示选中状态。复用侧栏视口，按订阅键渲染可见的订阅行和编辑行。拖拽仅测量挂载行。侧栏纯粹「订阅」区块（不再混入全部订阅/链接导入/本地文件与未分组本地剪藏目录），极简 2 按钮顶栏（`+` 新增菜单 / `···` 含排序与 `flat`/`kind` 按形态分组二级子菜单及统一「管理订阅与分组…」，编辑态自动隐藏），极简右键菜单（频道收敛为 7 项含 `移至分组`/`更多` 二级子菜单与 SF Symbols，分组收敛为 5 项，移除上移/下移与批量管理冗余项），支持 `sidebarHiddenKeys` 单项与分组从侧栏隐藏（不退订）、原地编辑态全量勾选与按类型快切、星标置顶、自定义分组与跨组拖拽，并在「更多」子菜单为 YouTube 订阅提供「加载更早的历史视频」「拉取全部历史视频…」。
 KnowledgeHub.tsx: 「知识本」统一工作台壳，顶部单行分段 Tab 栏切换金句（`HighlightsView`）、生词本（`VocabView`）与学习统计（`StatsView`），仅开启单项时自动隐藏 Tab 栏。
@@ -31,8 +31,8 @@ SelectionTools.tsx: SelectionBar 渲染常用工具（含英文长句自动浮�
 SentenceAnalysisDialog.tsx: 全局挂载于 SipShell 的长难句语法剖析弹窗，提供「只看主干」与「意群断句 /」即时切换、核心主干与结构抓手卡、倒装/省略/插入等阅读难点与语序还原、意群结构拆解及一键收进金句笔记。
 WordCard.tsx: 使用 SipDialog。限定候选词范围。保留完整原句。词典发音与原声共用一个播放器槽。原声支持循环。PronounceButton 支持词光英美/例句真人音频、macOS TTS 兜底与加载态反馈，切换时停止。fetchWordAtlasCached 提供会话级词光缓存。LookupSentence 把例句中的英文词映射到原文位置，支持自定义字号、行高、字重、颜色、对齐、阴影与选区开关，供字幕、视频叠加字幕与随机漫步共用。接收选词与出处，查询 SubCast 词典并异步水合词光插画、搭配、例句与辨析提示，支持一键「已认识」（不再标为难词）与按需「AI 语境记忆技巧（词根/辨析/CEFR）」。确认后保存到同一生词本。书籍可直接发送到 Anki。
 ShelfFields.tsx: 复用书源切换、同步和查找。输入框按窗口宽度在顶栏与第二行切换。
-shelfSession.ts: 按书源保存检索、首行与选中书。按书籍对象缓存检索文本，网格和列表按首行对齐。
-BookshelfView.tsx: 接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放。书架内的发现页保留原书架，支持返回和 Esc。
+shelfSession.ts: 成功导入后清空本地筛选并定位。按书源保存检索、首行与选中书。按书籍对象缓存检索文本，网格和列表按首行对齐。
+BookshelfView.tsx: 逐批导入拖放的文件。成功后定位首本。接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放。书架内的发现页保留原书架，支持返回和 Esc。
 LocalShelfPanel.tsx: 键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
 ShelfJacket.tsx: 缺图书籍按标识选择版画，按标题长度排印。Canvas 随可见书格挂载。
 ShelfGrid.tsx: 按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面和缺图版式。
@@ -117,9 +117,8 @@ VideoGenSetupDialog.tsx: 新建讲解视频。小窗口滚动设置区，确认�
 ProviderModelCatalog.tsx: Inline saved-model chip manager (collapses >8 saved chips with inline filter), Gemini model ID normalization (`normalizeModelId`), and remote model catalog fetcher (OpenRouter / OpenAI-compatible / Anthropic / Ollama) with real-time search, vendor/free quick filters, one-click pin/remove, and instant selection.
 SettingsPrimitives.tsx: Shared zero-jitter SettingsSegmentedTabs, SettingsSwitchRow, SettingsSecretField (masked saved-key state + replace toggle), and splitModelId namespace/short-name formatter for Settings panels.
 AgentModelSelector.tsx: 基于 `MagpieModelPickerPanel` 与 `MagpieEffortPicker` 的本机 CLI Agent 紧凑双胶囊模型与推理档选择器（带品牌图标、左侧厂商纵栏、收藏、搜索与自定义模型 ID 直选）。
-AgentCliUpdateToast.tsx: 专注和全屏时只显示已发起的更新。吸收 Orca 交互的非模态右下角本机 CLI 更新浮卡（`offer`/`updating`/`failed`/`done` 四态机、展开列表、一键批量更新、单行复制命令/打开/查看详情，让位于 `UpdateWhatsNewCard`）。
-AgentCliUpdateFailedDialog.tsx: 吸收 Orca 失败诊断的 `SipDialog` 弹窗（展示升级版本差、完整执行命令、去 ANSI 清洗输出日志、一键复制日志/命令及重试更新）。
-SettingsAiAgents.tsx: Local CLI Agent discovery (23 CLIs from Orca's setup/ACP registry) with brand icons, concurrency cap (1..6), live pool status & reset, smart release-feed update check & inline upgrade/copy/open controls, clickable login-command quick copy, native executable path override (`/agents/pick-executable`), collapsible supported CLI catalog, deduplicated model + native `modelEfforts` fetching, and Magpie-style AgentModelSelector.
+AgentCliUpdateFailedDialog.tsx: 仅从设置页主动查看。吸收 Orca 失败诊断的 `SipDialog` 弹窗（展示升级版本差、完整执行命令、去 ANSI 清洗输出日志、一键复制日志/命令及重试更新）。
+SettingsAiAgents.tsx: 手动检查与执行升级，行内显示结果。Local CLI Agent discovery (23 CLIs from Orca's setup/ACP registry) with brand icons, concurrency cap (1..6), live pool status & reset, smart release-feed update check & inline upgrade/copy/open controls, clickable login-command quick copy, native executable path override (`/agents/pick-executable`), collapsible supported CLI catalog, deduplicated model + native `modelEfforts` fetching, and Magpie-style AgentModelSelector.
 SettingsAiScenarios.tsx: Per-scenario Provider, Model & conditional native reasoning-effort routing card covering all 9 AI workflows (including configurable List Title Translation defaulting to free Google Translate) plus `SettingsImageGenCard` and `SettingsVideoGenCard`.
 SettingsAiPanel.tsx: Standalone Settings › AI 模型与路由 panel with compact default dialogue + image-gen overview bar (with brand icons), 1-click DeepSeek shortcut, clean account-only OAuth login UX for ChatGPT (SIWC) plus TokenDance / OpenRouter, Magpie-style effort pill, embedded `SettingsImageGenCard`, and 3 segmented sub-tabs (模型与 Agent / 按场景分配 / 自动生成).
 SettingsAppearancePanel.tsx: 通过 SipShell 就地编辑侧栏。注册搜索定位点 language、sidebar、density。Standalone Settings › 外观与界面 panel managing 5 four-character themes (5-column mini-window gallery with hover/active inspector strip), Light/Dark/System mode, 界面语言即时切换（跟随系统 / 简体中文 / English / 繁體中文 / 日本語，原生自称防迷路）, 书房与侧栏栏目开关（收藏内 X 书签 Tab、知识本金句/生词本/学习统计 Tab 与动态开关）, and stream list density/thumbnail/summary options.
@@ -154,7 +153,7 @@ OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位
 OnboardingOverlay.tsx: 关于页手动打开四季指南。提供播客试听、海外资讯双语试读、AI 伴读与主题对照。仅点击下载时获取离线模型。
 SettingsJump.ts: 注册当前设置卡片。取消过期定位。在布局提交后显示目标卡片或页首。
 SettingsView.tsx: Mod+F 查找，方向键浏览，回车定位到卡片。Esc 先清空查询。窄窗用临时侧栏。返回按钮展示原文、节目或原栏目的标题。搜索框回车直达首项。4 组 12 项全屏设置中心（外观与阅读 / 内容与书库 / AI 与连接 / 系统，含独立「快捷键」分页），顶部内置全局设置搜索索引与一键跳转。
-SipShell.tsx: 全局挂载视频下载窗口。书架接管本页查找与退出。承载侧栏与发现页的退订确认。发现页优先处理本地查找与清空。侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。设置期间推迟更新建议。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
+SipShell.tsx: 全局不展示本机工具升级提示。全局挂载视频下载窗口。书架接管本页查找与退出。承载侧栏与发现页的退订确认。发现页优先处理本地查找与清空。侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
 
 WatchFolders.tsx: 浏览并选择多个目录（支持递归扫描子文件夹）。SipShell 启动定时检查，手动扫描共用去重逻辑。
 WebDavSettings.tsx: 全站多端云同步配置卡片与后台静默同步钩子（useWebDavSync），在设置与书架弹窗复用，支持「云盘文件夹（iCloud / OneDrive / 坚果云本地盘，免密码一键开启）」与「WebDAV（坚果云安全页直达 + 剪贴板填密）」，提供 7 项同步内容范围开关（电子书/订阅分组/播客视频节目/已读收藏/跨模态金句/生词本/AI 阅读记忆）、子文件夹扫描开关与浏览目录入口，已配置时默认收起表单只呈摘要。

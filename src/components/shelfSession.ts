@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 两个书架提供完整书目、筛选后的行和打开动作。NSH List 提供偏移。
+ * [INPUT]: 导入成功时按书籍下标定位。两个书架提供完整书目、筛选后的行和打开动作。NSH List 提供偏移。
  * [OUTPUT]: 各书源分别记住搜索、书摘与首行。筛选只在首次输入后生成检索文本。
  * [POS]: 同一窗口中的书架往返。只记录标识与位置，不持有虚拟列表或书籍详情。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -31,6 +31,16 @@ export function clearPosition(shelf: Shelf) {
   shelf.first = "";
   shelf.offset = 0;
   shelf.cursor.set(-1);
+}
+
+// 新导入的书必须可见。仅清除本地筛选，保留另一个书源的搜索与阅读位置。
+export function showImportedBook(index: number) {
+  clearPosition(shelves.local);
+  shelves.local.query.set("");
+  shelves.local.notes.set("");
+  localFormat.set("all");
+  shelfSource.set("local");
+  shelves.local.cursor.set(index);
 }
 
 export function updateQuery(shelf: Shelf, text: string) {

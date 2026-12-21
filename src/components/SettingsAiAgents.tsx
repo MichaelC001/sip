@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (cleanup, Clipboard, computed, openUrl, Picker, signal, Text, View), sipApi, appStore, agentUpdates store, AgentPoolStatus, Icons, SipButton, SipTooltip
+ * [INPUT]: 本机工具更新仅由设置页手动发起。SIP_ACCENT 提供品牌橙。depends on nsh primitives (cleanup, Clipboard, computed, openUrl, Picker, signal, Text, View), sipApi, appStore, agentUpdates store, AgentPoolStatus, Icons, SipButton, SipTooltip
  * [OUTPUT]: exports SettingsAiAgents local CLI Agent discovery (23 CLIs), concurrency cap (1..6), live pool status & reset, smart release-feed update check & inline upgrade controls, Picker-First custom executable path overrides, login-command quick copy, and collapsible supported CLI catalog
  * [POS]: Mounted as Section 1 inside SettingsAiPanel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,7 +10,8 @@ import { sipApi } from "../api/client";
 import {
   checkAgentCliUpdates,
   cliRunnableUpdates,
-  cliUpdateCheckEnabled,
+  cliCheckNote,
+  cliRunning,
   cliUpdateRuns,
   cliUpdatesChecking,
   cliUpdatesMap,
@@ -18,7 +19,6 @@ import {
   openCliUpdateFailureDialog,
   runAgentCliUpdate,
   runAllAgentCliUpdates,
-  setCliUpdateCheckEnabled,
 } from "../store/agentUpdates";
 import {
   agentsScanning,
@@ -106,7 +106,7 @@ export function SettingsAiAgents() {
     setTimeout(() => {
       if (copiedKey() === key) copiedKey.set(null);
     }, 2400);
-    notify(label);
+    if (!key.startsWith("upd:")) notify(label);
   }
 
   async function copyCmd(key: string, cmd: string, msg = "已复制命令") {
@@ -116,7 +116,8 @@ export function SettingsAiAgents() {
       if (res === "failed") throw new Error("copy failed");
       markCopied(key, msg);
     } catch {
-      notify("复制失败", "error");
+      if (key.startsWith("upd:")) cliCheckNote.set("复制失败，请重试");
+      else notify("复制失败", "error");
     }
   }
 
@@ -310,50 +311,28 @@ export function SettingsAiAgents() {
           </View>
         </View>
         <View class="flex-row flex-wrap items-center gap-1.5" style={{ flexShrink: 0 }}>
-          <View
-            role="button"
-            onPress={() => void setCliUpdateCheckEnabled(!cliUpdateCheckEnabled())}
-            tooltip={
-              <SipTooltip
-                label={cliUpdateCheckEnabled() ? "启动后静默检查本机 CLI 更新" : "已关闭启动自动检查更新"}
-                placement="top"
-              />
-            }
-            style={{ cursor: "pointer" }}
-            class={
-              cliUpdateCheckEnabled()
-                ? "rounded-lg border border-border bg-sidebar hover:bg-accent px-2.5 py-1 flex-row items-center gap-1.5 active:opacity-75"
-                : "rounded-lg border border-dashed border-border bg-transparent hover:bg-accent px-2.5 py-1 flex-row items-center gap-1.5 active:opacity-75"
-            }
-          >
-            <View
-              class={
-                cliUpdateCheckEnabled()
-                  ? "w-1.5 h-1.5 rounded-full bg-emerald-500"
-                  : "w-1.5 h-1.5 rounded-full bg-slate-400"
-              }
-            />
-            <Text class="text-[11px] font-medium text-muted-foreground">
-              自动检查更新
-            </Text>
-          </View>
-          <If when={cliRunnableUpdates().length > 0}>
+          <If when={Boolean(cliCheckNote())}>
+            <Text testID="agent-check-result" class="text-[12px] text-muted-foreground">{cliCheckNote()}</Text>
+          </If>
+          <If when={cliRunnableUpdates().length > 1 && !cliRunning() && !cliUpdatesChecking()}>
             <SipButton
               label={() => `一键更新 ${cliRunnableUpdates().length} 个`}
               icon={Download}
               size="xs"
-              variant="primary"
+              variant="secondary"
               onPress={() => runAllAgentCliUpdates()}
             />
           </If>
           <SipButton
+            testID="agent-manual-check"
             label="检查更新"
             loadingLabel="检查中…"
             icon={Download}
             size="xs"
             variant="secondary"
             loading={cliUpdatesChecking}
-            onPress={() => void checkAgentCliUpdates(false, true)}
+            disabled={cliRunning}
+            onPress={() => void checkAgentCliUpdates()}
           />
           <SipButton
             label="重新扫描"
@@ -435,7 +414,7 @@ export function SettingsAiAgents() {
               const isFailed = () => run()?.phase === "failed";
               const pathOpen = () => Boolean(expandedPaths()[ag().id]);
               const cleanVer = () =>
-                (ag().version || "")
+                (run()?.installedVersion || upd()?.installedVersion || ag().version || "")
                   .replace(/\([^)]*\)/g, "")
                   .replace(/^[a-zA-Z0-9_-]+\s+/, "")
                   .trim();
@@ -504,8 +483,10 @@ export function SettingsAiAgents() {
                     </View>
 
                     <View class="flex-row flex-wrap items-center gap-1.5" style={{ flexShrink: 0 }}>
-                      {/* Inline Orca-Style Update Control */}
-                      <If when={Boolean(upd())}>
+                      <If when={run()?.phase === "done"}>
+                      <Text class="text-[11px] text-muted-foreground">已更新</Text>
+                    </If>
+                      <If when={Boolean(upd()) && !cliUpdatesChecking()}>
                         <If
                           when={isFailed()}
                           else={
@@ -518,14 +499,7 @@ export function SettingsAiAgents() {
                                     <If
                                       when={Boolean(upd()!.message)}
                                       else={
-                                        <View
-                                          tooltip={
-                                            <SipTooltip
-                                              label={`${upd()!.installedVersion} → ${upd()!.latestVersion} · ${upd()!.command}`}
-                                              placement="top"
-                                            />
-                                          }
-                                        >
+                                        <View>
                                           <SipButton
                                             label={copiedKey() === copyUpdKey() ? "已复制" : "复制升级命令"}
                                             icon={copiedKey() === copyUpdKey() ? Check : Copy}
@@ -539,7 +513,7 @@ export function SettingsAiAgents() {
                                       }
                                     >
                                       <View
-                                        tooltip={<SipTooltip label={upd()!.message!} placement="top" />}
+                                        accessibilityLabel={upd()!.message!}
                                         class="rounded-md bg-card border border-border px-2 py-1"
                                       >
                                         <Text class="text-[10.5px] text-muted-foreground">需手动更新</Text>
@@ -557,16 +531,10 @@ export function SettingsAiAgents() {
                                 </If>
                               }
                             >
-                              <View
-                                tooltip={
-                                  <SipTooltip
-                                    label={`${upd()!.installedVersion} → ${upd()!.latestVersion} · ${upd()!.command}`}
-                                    placement="top"
-                                  />
-                                }
-                              >
+                              <View>
                                 <SipButton
-                                  label={`更新 → v${upd()!.latestVersion}`}
+                                  testID={`agent-update-${ag().kind}`}
+                                  label={`更新到 v${upd()!.latestVersion}`}
                                   loadingLabel="更新中…"
                                   icon={Download}
                                   size="xs"

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktopFiles 提供本机文件操作文案。ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
+ * [INPUT]: 拖放传入完整事件。入库成功后定位本地书籍。desktopFiles 提供本机文件操作文案。ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
  * [OUTPUT]: BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
  * [POS]: Dedicated Studio View rendered inside SipShell when activeChannel().mode === "books"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,13 +8,14 @@ import { desktopFiles } from "../utils/desktopFiles";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { ShelfSync, ShelfSearch, ShelfSearchButton, ShelfTabs, createShelfFinder } from "./ShelfFields";
-import { localFormat as formatFilter, localView as viewMode, shelfSource, shelves, updateQuery, type ShelfFinder } from "./shelfSession";
+import { localFormat as formatFilter, localView as viewMode, shelfSource, shelves, showImportedBook, updateQuery, type ShelfFinder } from "./shelfSession";
 import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View } from "nsh";
 import { WeReadSettings } from "./WeReadSettings";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { sipApi } from "../api/client";
 import {
+  activeChannel,
   notify,
   escapeDismissTick,
   sidebarVisible,
@@ -26,7 +27,8 @@ import {
   downloadWebDavBookNow,
   importBooksViaPicker,
   importLocalBookFolder,
-  importDroppedBookUris,
+  importDroppedBooks,
+  type BookDrop,
   kindleModalBookId,
   metaScraperBookId,
   openBookReader,
@@ -188,15 +190,23 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
     }
   }
 
-  async function handleFileDrop(uris: string[]) {
+  let drops = Promise.resolve();
+  function handleFileDrop(drop: BookDrop) {
     dragOver.set(false);
-    if (!uris.length || importing()) return;
-    importing.set(true);
-    try {
-      await importDroppedBookUris(uris);
-    } finally {
-      importing.set(false);
-    }
+    drops = drops.then(async () => {
+      importing.set(true);
+      try {
+        const { firstBook } = await importDroppedBooks(drop);
+        if (!firstBook) return;
+        const channel = activeChannel();
+        if (channel.mode === "books" && channel.filter && channel.filter !== "all") {
+          activeChannel.set({ mode: "books", filter: "all", label: "电子书架" });
+        }
+        showImportedBook(books().findIndex((b) => b.id === firstBook.id));
+      } finally {
+        importing.set(false);
+      }
+    }).catch((e) => notify(`导入失败：${String(e)}`, "error"));
   }
 
   async function handleImportLocalPath() {
@@ -308,7 +318,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
       onLayout={e=>{if(e.bounds.size.width>0)width.set(e.bounds.size.width)}}
       onFileDragEnter={() => dragOver.set(true)}
       onFileDragLeave={() => dragOver.set(false)}
-      onFileDrop={(e) => void handleFileDrop(e.uris)}
+      onFileDrop={(e) => void handleFileDrop(e)}
       class="flex-1 bg-background flex-col overflow-hidden relative"
     >
       {/* Unified 48px Calm Bookshelf Header (Apple Books / Things 3 density) */}
@@ -673,7 +683,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             松开即可导入到 Sip 本地书架
           </Text>
           <Text class="text-[12.5px] text-muted-foreground">
-            支持 EPUB · PDF · MOBI · AZW3 · FB2 · CBZ · MD · TXT · HTML
+            可同时拖入多本 · EPUB、PDF、Kindle、FB2、CBZ、Markdown、TXT、HTML
           </Text>
         </View>
       </If>

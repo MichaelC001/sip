@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 接收应用内绝对路径、拖入的 file URL 和订阅根目录。
+ * [INPUT]: 旧版拖放可带 /C:/ 盘符前缀。接收应用内绝对路径、拖入的 file URL 和订阅根目录。
  * [OUTPUT]: 按系统下载位置解析导出目录。为 Kindle 列出可移动卷。提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
  * [POS]: 从文章删除路由验证文件与记录的一致性。统一桌面文件边界。只对校验过的订阅文件执行回收，失败时不调用永久删除。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -70,6 +70,12 @@ pub(crate) fn local_path(raw: &str) -> Result<PathBuf> {
             .ok()
             .context("无法识别本地文件地址");
     }
+    // 旧版客户端将 file:///C:/... 解码为 /C:/...。只剥离盘符前多余的一层。
+    #[cfg(windows)]
+    let raw = match raw.as_bytes() {
+        [b'/' | b'\\', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => &raw[1..],
+        _ => raw,
+    };
     // 原生路径中的 #、% 和 ? 是文件名字符。只对 URL 解码一次。
     #[cfg(windows)]
     let normalized;

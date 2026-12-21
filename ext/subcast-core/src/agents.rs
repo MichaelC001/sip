@@ -1,5 +1,5 @@
 //! [INPUT]: 读取用户指定的程序路径、系统代理、语言和并发设置。
-//! [OUTPUT]: 提供本机工具目录、登录状态、模型查询、流式问答、独立生图和退出清理。
+//! [OUTPUT]: installed 只查安装路径，detect 另查版本与登录状态。提供本机工具目录、登录状态、模型查询、流式问答、独立生图和退出清理。
 //! [POS]: 桌面端与命令行共用此入口。OAR 负责进程池和协议。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -302,30 +302,41 @@ fn login_label(login: Login) -> &'static str {
     }
 }
 
+// 启动阶段只枚举安装位置，避免版本和登录探测启动可执行文件或登录窗口。
+fn installed_in(paths: &SearchPath) -> Vec<Found> {
+    Kind::ALL.into_iter().filter_map(|kind| {
+        let (path, custom_path) = locate(paths, kind)?;
+        let meta = catalog_meta(kind);
+        Some(Found {
+            kind,
+            path: path.to_string_lossy().into_owned(),
+            version: String::new(),
+            login: "unknown",
+            custom_path,
+            login_command: meta.login_command,
+            install_command: meta.install_command,
+            docs_url: meta.docs_url,
+        })
+    }).collect()
+}
+
+pub fn installed() -> Vec<Found> {
+    installed_in(&search_path())
+}
+
 pub async fn detect() -> Vec<Found> {
     let paths = search_path();
     let env = environment(&paths);
-    let jobs = Kind::ALL.into_iter().filter_map(|kind| {
-        let (path, custom_path) = locate(&paths, kind)?;
-        let mut target = Target::new(kind.into(), &path);
+    let jobs = installed_in(&paths).into_iter().map(|mut found| {
+        let mut target = Target::new(found.kind.into(), Path::new(&found.path));
         target.env.clone_from(&env);
-        Some(async move {
-            let (version, login) = match POOL.inspect(&target).await {
-                Ok(info) => (info.version, login_label(info.login)),
-                Err(_) => (String::new(), "unknown"),
-            };
-            let meta = catalog_meta(kind);
-            Found {
-                kind,
-                path: path.to_string_lossy().into(),
-                version,
-                login,
-                custom_path,
-                login_command: meta.login_command,
-                install_command: meta.install_command,
-                docs_url: meta.docs_url,
+        async move {
+            if let Ok(info) = POOL.inspect(&target).await {
+                found.version = info.version;
+                found.login = login_label(info.login);
             }
-        })
+            found
+        }
     });
     futures_util::future::join_all(jobs).await
 }

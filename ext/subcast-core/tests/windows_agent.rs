@@ -1,5 +1,5 @@
-//! [INPUT]: 用 npm 启动实际 Node。Python 观察窗口并模拟两种协议。
-//! [OUTPUT]: 验证 Windows 路径、参数和 Codex、dsh 预热与重启时的窗口。
+//! [INPUT]: Claude 模拟版本与登录查询。用 npm 启动实际 Node。Python 观察窗口并模拟两种协议。
+//! [OUTPUT]: 只枚举安装位置不启动助手。手动查询也不显示终端。验证 Windows 路径、参数和 Codex、dsh 预热与重启时的窗口。
 //! [POS]: 在独立进程中覆盖 Sip 与 OAR 在 Windows 上的调用边界。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 #![cfg(windows)]
@@ -72,15 +72,12 @@ function run(file, params, stdio) {
     if (p.status !== 0) process.exit(p.status || 1);
 }
 run("observe.py", [String(process.pid), process.execPath, ...args], "ignore");
-run("agent.py", args, "inherit");
+if (args.join(" ") === "--version") console.log("2.0.1");
+else if (args.join(" ") === "auth status --json") console.log('{"loggedIn":true}');
+else run("agent.py", args, "inherit");
 "#;
 
-#[tokio::test]
-#[ignore = "需要 Windows、Node.js 和 Python，在隔离的 Windows 验收任务中运行"]
-async fn codex_and_dsh_start_and_restart_without_a_visible_node_console() {
-    use serde_json::{Value, json};
-    use std::time::Duration;
-
+fn detach_console() {
     // 只影响这个测试进程。CI 的控制台不能替代桌面程序的启动环境。
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -88,7 +85,59 @@ async fn codex_and_dsh_start_and_restart_without_a_visible_node_console() {
     }
     // SAFETY: FreeConsole 不接收指针。已无控制台时调用无副作用。
     unsafe { FreeConsole() };
+}
 
+#[tokio::test]
+#[ignore = "需要 Windows、Node.js 和 Python，在隔离的 Windows 验收任务中运行"]
+async fn passive_discovery_never_launches_claude_and_explicit_queries_stay_hidden() {
+    use serde_json::{Value, json};
+    detach_console();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("本机助手 claude");
+    fs::create_dir(&bin).unwrap();
+    let shim = bin.join("claude.cmd");
+    fs::write(&shim, "@node \"%~dp0cli.js\" %*\r\n").unwrap();
+    fs::write(bin.join("cli.js"), NODE_PEER).unwrap();
+    fs::write(bin.join("observe.py"), OBSERVE).unwrap();
+    let log = bin.join("windows.jsonl");
+    let prior = agents::path_overrides();
+    agents::set_path_overrides([(Kind::Claude, shim.clone())].into());
+    for _ in 0..2 {
+        let found = agents::installed()
+            .into_iter()
+            .find(|a| a.kind == Kind::Claude)
+            .unwrap();
+        assert_eq!(std::path::Path::new(&found.path), shim.as_path());
+        assert!(found.version.is_empty());
+        assert_eq!(found.login, "unknown");
+        assert!(!log.exists());
+    }
+    let (ok, version) = agents::run_cli(&shim, &["--version"], 10).await.unwrap();
+    assert!(ok && version.contains("2.0.1"));
+    assert_eq!(agents::probe(Kind::Claude, &shim).await.unwrap(), "ready");
+    agents::set_path_overrides(prior);
+    let launches: Vec<Value> = fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(launches.len(), 2);
+    assert_eq!(launches[0]["args"], json!(["--version"]));
+    assert_eq!(launches[1]["args"], json!(["auth", "status", "--json"]));
+    for event in launches {
+        println!("claude {event}");
+        assert!(matches!(event["error"].as_i64(), Some(0 | 6)));
+        assert_eq!(event["visible"], false);
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 Windows、Node.js 和 Python，在隔离的 Windows 验收任务中运行"]
+async fn codex_and_dsh_start_and_restart_without_a_visible_node_console() {
+    use serde_json::{Value, json};
+    use std::time::Duration;
+
+    detach_console();
     let dir = tempfile::tempdir().unwrap();
     let mut visible = Vec::new();
     for (kind, name, entry, expected) in [

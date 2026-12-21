@@ -1,11 +1,12 @@
 /**
- * [INPUT]: depends on expect, test from "nsh/test" and offerKeyForUpdate, shouldShowCliUpdateToast from ../src/store/agentUpdates
- * [OUTPUT]: verifies Orca-style daily cooldown and per-release dismissal memory for the floating CLI update toast
- * [POS]: Automated regression suite for local CLI Agent update toast visibility logic
+ * [INPUT]: 用模拟版本信息与执行器测试手动检查。
+ * [OUTPUT]: 断言无后台检查、显式更新、并发保护与失败重试。
+ * [POS]: 本机工具状态回归，不访问真实工具及网络。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, test } from "nsh/test";
-import { offerKeyForUpdate, shouldShowCliUpdateToast } from "../src/store/agentUpdates";
+import { sipApi } from "../src/api/client";
+import { checkAgentCliUpdates, cliCheckNote, cliUpdateRuns, cliUpdatesMap, runAgentCliUpdate } from "../src/store/agentUpdates";
 import type { AgentCliUpdateInfo } from "../src/types";
 
 function makeUpdate(overrides: Partial<AgentCliUpdateInfo> = {}): AgentCliUpdateInfo {
@@ -23,35 +24,42 @@ function makeUpdate(overrides: Partial<AgentCliUpdateInfo> = {}): AgentCliUpdate
   };
 }
 
-test("offerKeyForUpdate combines kind and latestVersion", () => {
-  expect(offerKeyForUpdate({ kind: "codex", latestVersion: "0.130.0" })).toBe("codex@0.130.0");
-});
-
-test("shouldShowCliUpdateToast hides when empty or message-only", () => {
-  expect(shouldShowCliUpdateToast([], { closedAt: 0, seen: [] }, 1000)).toBe(false);
-  expect(
-    shouldShowCliUpdateToast(
-      [makeUpdate({ runnable: false, message: "no write permission" })],
-      { closedAt: 0, seen: [] },
-      1000
-    )
-  ).toBe(false);
-});
-
-test("shouldShowCliUpdateToast respects 24h cooldown for seen releases", () => {
-  const now = 10_000_000;
-  const u = makeUpdate();
-  const seen = [offerKeyForUpdate(u)];
-  // Dismissed 1 hour ago -> stay hidden
-  expect(shouldShowCliUpdateToast([u], { closedAt: now - 3_600_000, seen }, now)).toBe(false);
-  // Dismissed 25 hours ago -> re-remind
-  expect(shouldShowCliUpdateToast([u], { closedAt: now - 25 * 3_600_000, seen }, now)).toBe(true);
-});
-
-test("shouldShowCliUpdateToast reappears immediately when a newer release arrives", () => {
-  const now = 10_000_000;
-  const oldSeen = [offerKeyForUpdate(makeUpdate({ latestVersion: "1.1.0" }))];
-  const newer = makeUpdate({ latestVersion: "1.2.0" });
-  // Even 10 seconds after dismissing 1.1.0, 1.2.0 shows right away
-  expect(shouldShowCliUpdateToast([newer], { closedAt: now - 10_000, seen: oldSeen }, now)).toBe(true);
+test("检查与执行分离，手动选择后才更新且不能重复点击", async () => {
+  let checks = 0, runs = 0;
+  const check = sipApi.checkAgentUpdates, run = sipApi.runAgentUpdate;
+  const before = cliUpdatesMap(), history = cliUpdateRuns();
+  try {
+    sipApi.checkAgentUpdates = async (force) => {
+      expect(force).toBe(true);
+      checks++;
+      return { updates: [makeUpdate(), makeUpdate({ kind: "custom", runnable: false })], checkedAt: 1 };
+    };
+    sipApi.runAgentUpdate = async (kind) => {
+      runs++;
+      return { kind, ok: runs > 1, command: "模拟", output: "记录", installedVersion: "1.1.0" };
+    };
+    expect(checks).toBe(0);
+    expect(await runAgentCliUpdate("claude")).toBe(false);
+    await Promise.all([checkAgentCliUpdates(), checkAgentCliUpdates()]);
+    expect(checks).toBe(1);
+    expect(await runAgentCliUpdate("custom")).toBe(false);
+    expect(runs).toBe(0);
+    await Promise.all([runAgentCliUpdate("claude"), runAgentCliUpdate("claude")]);
+    expect(runs).toBe(1);
+    expect(cliUpdateRuns().claude.phase).toBe("failed");
+    expect(await runAgentCliUpdate("claude")).toBe(true);
+    expect(cliUpdateRuns().claude.phase).toBe("done");
+    expect(cliUpdatesMap().claude).toBe(undefined);
+    expect(await runAgentCliUpdate("claude")).toBe(false);
+    expect(runs).toBe(2);
+    sipApi.checkAgentUpdates = async () => { throw new Error("已离线"); };
+    await checkAgentCliUpdates();
+    expect(cliCheckNote().includes("已离线")).toBe(true);
+  } finally {
+    sipApi.checkAgentUpdates = check;
+    sipApi.runAgentUpdate = run;
+    cliUpdatesMap.set(before);
+    cliUpdateRuns.set(history);
+    cliCheckNote.set("");
+  }
 });

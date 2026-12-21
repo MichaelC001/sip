@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on nsh (Clipboard, Scroll, signal, Text, View), agentUpdates store, appStore (notify), SipDialog, SipDialogFooter, SipButton, Icons (AlertCircle, Check, Copy, Ico, RefreshCw)
+ * [INPUT]: depends on nsh (Clipboard, Scroll, signal, Text, View), agentUpdates store, SipDialog, SipDialogFooter, SipButton, Icons (AlertCircle, Check, Copy, Ico, RefreshCw)
  * [OUTPUT]: exports AgentCliUpdateFailedDialog showing exact executed command, version gap, ANSI-cleaned output log, and one-click retry/copy actions
- * [POS]: Mounted globally in SipShell alongside UpdateWhatsNewCard; triggered from AgentCliUpdateToast or SettingsAiAgents failure chips
+ * [POS]: Mounted globally in SipShell alongside UpdateWhatsNewCard; triggered from SettingsAiAgents failure chips
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, Scroll, signal, Text, View } from "nsh";
@@ -12,7 +12,6 @@ import {
   closeCliUpdateFailureDialog,
   runAgentCliUpdate,
 } from "../store/agentUpdates";
-import { notify } from "../store/appStore";
 import { AlertCircle, Check, Copy, Ico, RefreshCw } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SipDialog, SipDialogFooter } from "./SipDialog";
@@ -20,8 +19,10 @@ import { SipDialog, SipDialogFooter } from "./SipDialog";
 export function AgentCliUpdateFailedDialog() {
   const copiedCmd = signal(false);
   const copiedLog = signal(false);
+  const copyFailed = signal(false);
 
   async function copyText(text: string, which: "cmd" | "log") {
+    copyFailed.set(false);
     try {
       const res = await Clipboard.write({ text });
       if (res === "failed") throw new Error("copy failed");
@@ -32,9 +33,8 @@ export function AgentCliUpdateFailedDialog() {
         copiedLog.set(true);
         setTimeout(() => copiedLog.set(false), 2000);
       }
-      notify(which === "cmd" ? "已复制升级命令" : "已复制更新日志");
     } catch {
-      notify("复制失败", "error");
+      copyFailed.set(true);
     }
   }
 
@@ -106,6 +106,9 @@ export function AgentCliUpdateFailedDialog() {
               </View>
             </View>
 
+            <If when={copyFailed()}>
+              <Text class="text-[12px] text-muted-foreground">复制失败，请重试</Text>
+            </If>
             <SipDialogFooter
               left={
                 <View class="flex-row items-center gap-1.5">

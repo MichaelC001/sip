@@ -1,10 +1,10 @@
 /**
- * [INPUT]: desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
+ * [INPUT]: book_import 接收本地书籍。desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
  * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use crate::book_db::{sha256_bytes, supported_book_format, BookItem, CustomFontEntry};
+use crate::book_db::{sha256_bytes, CustomFontEntry};
 use crate::book_discovery::import_downloaded_book;
 use crate::state::SipState;
 use anyhow::{anyhow, Result};
@@ -15,214 +15,7 @@ use std::path::{Path, PathBuf};
 
 const KINDLE_CONVERTER_CJS_GZ: &[u8] = include_bytes!("../assets/book-engine/kindle-converter.cjs.gz");
 
-// ── 1. Local Book / Cover / Font Import ──────────────────────────────────────
-pub fn import_book_base64(state: &SipState, payload: &Value) -> Result<Value> {
-    let file_name = payload
-        .get("fileName")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("缺少文件名"))?;
-    let data_b64 = payload
-        .get("base64")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("缺少文件数据"))?;
-    let bytes = B64
-        .decode(data_b64)
-        .map_err(|e| anyhow!("文件数据解码失败：{e}"))?;
-    let book = import_downloaded_book(state, &bytes, file_name, "", "", "local", None)?;
-    Ok(json!({ "book": book }))
-}
-
-#[cfg(target_os = "macos")]
-fn resolve_macos_file_reference_url(file_url: &str) -> Option<String> {
-    let script = r#"ObjC.import('Foundation');
-function run(argv) {
-  var u = $.NSURL.URLWithString(argv[0]);
-  if (!u || !u.filePathURL) return '';
-  var p = u.filePathURL.path;
-  return p ? ObjC.unwrap(p) : '';
-}"#;
-    let output = crate::desktop_process::command("osascript")
-        .args(["-l", "JavaScript", "-e", script, "--", file_url])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let resolved = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if resolved.is_empty() {
-        None
-    } else {
-        Some(resolved)
-    }
-}
-
-fn resolve_dropped_book_path(raw: &str) -> Result<PathBuf> {
-    let trimmed = raw.trim().trim_matches('"').trim_matches('\'');
-    if trimmed.is_empty() {
-        return Err(anyhow!("拖入的文件路径为空"));
-    }
-
-    // Handle macOS AppKit / WeChat File Reference URLs: file:///.file/id=...
-    if trimmed.contains("/.file/id=") {
-        #[cfg(target_os = "macos")]
-        {
-            let full_url = if trimmed.starts_with("file://") {
-                trimmed.to_string()
-            } else {
-                format!("file://{trimmed}")
-            };
-            if let Some(posix) = resolve_macos_file_reference_url(&full_url) {
-                return Ok(PathBuf::from(posix));
-            }
-        }
-        return Err(anyhow!(
-            "无法解析系统文件引用（若从微信拖入，请先在微信中打开/下载文件，或先拖到桌面再导入）"
-        ));
-    }
-
-    crate::desktop_files::local_path(trimmed)
-}
-
-fn detect_book_format_from_bytes(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() >= 5 && bytes.starts_with(b"%PDF-") {
-        return Some("pdf");
-    }
-    if bytes.len() >= 68 && &bytes[60..68] == b"BOOKMOBI" {
-        return Some("mobi");
-    }
-    // ZIP container: inspect for EPUB signature
-    if bytes.len() >= 4 && bytes.starts_with(b"PK\x03\x04") {
-        let head_len = bytes.len().min(4096);
-        let head = &bytes[..head_len];
-        if head.windows(20).any(|w| w == b"application/epub+zip")
-            || head.windows(22).any(|w| w == b"META-INF/container.xml")
-        {
-            return Some("epub");
-        }
-    }
-    None
-}
-
-fn is_transient_app_cache_path(p: &Path) -> bool {
-    let s = p.to_string_lossy();
-    s.contains("com.tencent.xinWeChat")
-        || s.contains("/WeChat/")
-        || s.starts_with("/var/folders/")
-        || s.starts_with("/private/var/folders/")
-        || s.starts_with("/tmp/")
-        || s.starts_with("/private/tmp/")
-}
-
-pub fn import_book_from_path(state: &SipState, path_str: &str, link_only: bool) -> Result<Value> {
-    let src = resolve_dropped_book_path(path_str)?;
-    let clean = src.to_string_lossy().to_string();
-    if !src.is_file() {
-        if clean.contains("xinWeChat") || clean.contains("WeChat") {
-            return Err(anyhow!(
-                "找不到该微信文件（请先在微信中点击下载完成，或先拖到桌面/下载目录后再导入）"
-            ));
-        }
-        return Err(anyhow!("找不到本地书籍文件：{clean}"));
-    }
-    let bytes = std::fs::read(&src).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
-            anyhow!("无权读取该文件（请先保存到桌面或下载目录后再拖入）")
-        } else {
-            anyhow!("读取书籍文件失败：{e}")
-        }
-    })?;
-
-    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let format = supported_book_format(ext)
-        .or_else(|| detect_book_format_from_bytes(&bytes))
-        .ok_or_else(|| {
-            if ext.is_empty() {
-                anyhow!("无法识别该文件格式（支持 EPUB / PDF / MOBI / AZW3 / FB2 / CBZ / MD / TXT / HTML）")
-            } else {
-                anyhow!("暂不支持该格式：.{ext}")
-            }
-        })?;
-
-    let raw_name = src
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("book");
-    let file_name = if src.extension().is_none() {
-        format!("{raw_name}.{format}")
-    } else {
-        raw_name.to_string()
-    };
-
-    // Never leave a link-only reference pointing inside transient WeChat / system temp caches
-    let effective_link_only = link_only && !is_transient_app_cache_path(&src);
-
-    if !effective_link_only {
-        let book = import_downloaded_book(state, &bytes, &file_name, "", "", "local", None)?;
-        return Ok(json!({ "book": book }));
-    }
-
-    // Link-only mode: reference original file path without copying
-    let hash = sha256_bytes(&bytes);
-    let db = state.book_db.lock();
-    if let Some(existing) = db.find_by_hash(&hash)? {
-        return Ok(json!({ "book": existing }));
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    let book_id = format!("book:{}:{}", now, &hash[..8]);
-    let embedded = crate::book_extract::extract_embedded_book_meta(&bytes, format);
-    let title = embedded
-        .title
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            src.file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("未命名书籍")
-                .to_string()
-        });
-    let cover_path = match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
-        (Some(cb), Some(ext)) => {
-            crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
-        }
-        _ => None,
-    };
-    let book = BookItem {
-        id: book_id,
-        file_path: src.canonicalize().unwrap_or_else(|_| src.to_path_buf()).to_string_lossy().to_string(),
-        file_name: file_name.to_string(),
-        format: format.to_string(),
-        file_size: bytes.len() as i64,
-        file_hash: hash,
-        title,
-        author: embedded.author.unwrap_or_default(),
-        language: embedded.language.unwrap_or_default(),
-        cover_path,
-        status: "unread".to_string(),
-        progress_fraction: 0.0,
-        last_cfi: String::new(),
-        last_page: 1,
-        total_pages: 0,
-        current_chapter: String::new(),
-        reading_seconds: 0,
-        is_starter: false,
-        starter_id: None,
-        linked_only: true,
-        source_tag: "local-link".to_string(),
-        added_at: now,
-        last_read_at: 0,
-        highlight_count: 0,
-        description: embedded.description.unwrap_or_default(),
-        tags: String::new(),
-        publisher: embedded.publisher.unwrap_or_default(),
-        isbn: String::new(),
-        rating: 0.0,
-        audio_path: String::new(),
-        sync_status: "local".to_string(),
-        remote_path: String::new(),
-        meta_updated_at: now,
-    };
-    db.upsert_book(&book)?;
-    Ok(json!({ "book": book }))
-}
+pub use crate::book_import::{import_book_base64, import_book_from_path};
 
 pub fn save_book_cover_data_url(state: &SipState, book_id: &str, data_url: &str) -> Result<Value> {
     let Some((header, b64)) = data_url.split_once(',') else {
@@ -963,6 +756,7 @@ mod tests {
         assert_eq!(super::kindle_on_volumes("koreader", roots)["devices"][0]["hasKoreader"], true);
     }
 
+    #[cfg(windows)]
     use super::*;
 
     #[cfg(windows)]
@@ -983,55 +777,5 @@ mod tests {
         assert!(wav.starts_with(b"RIFF") && wav.len() > 1000);
         println!("Windows SAPI: {} voices, {} audio bytes", voices.len(), wav.len());
         Ok(())
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_desktop_dropped_book_paths() {
-        let raw = r"D:\笔记 #100%20\测试.pdf";
-        assert_eq!(resolve_dropped_book_path(raw).unwrap(), Path::new(raw));
-        let url = "file://localhost/D:/Book%20s/100%25%23.epub?session=1";
-        assert_eq!(resolve_dropped_book_path(url).unwrap(), Path::new(r"D:\Book s\100%#.epub"));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn resolve_dropped_path_handles_localhost_and_percent_encoding() {
-        let p = resolve_dropped_book_path(
-            "file://localhost/Users/joe/Downloads/Impro%20-%20Keith%20Johnstone.pdf",
-        )
-        .unwrap();
-        assert_eq!(
-            p.to_string_lossy(),
-            "/Users/joe/Downloads/Impro - Keith Johnstone.pdf"
-        );
-
-        let p2 = resolve_dropped_book_path(
-            "file:///Users/joe/Downloads/Impro%20-%20Keith%20Johnstone.epub?foo=1",
-        )
-        .unwrap();
-        assert_eq!(
-            p2.to_string_lossy(),
-            "/Users/joe/Downloads/Impro - Keith Johnstone.epub"
-        );
-    }
-
-    #[test]
-    fn magic_bytes_detect_pdf_and_epub_without_extension() {
-        assert_eq!(detect_book_format_from_bytes(b"%PDF-1.4\n..."), Some("pdf"));
-        let mut fake_epub = b"PK\x03\x04\x14\x00\x00\x00mimetypeapplication/epub+zip".to_vec();
-        fake_epub.extend_from_slice(b"extra");
-        assert_eq!(detect_book_format_from_bytes(&fake_epub), Some("epub"));
-        assert_eq!(detect_book_format_from_bytes(b"random text"), None);
-    }
-
-    #[test]
-    fn transient_wechat_cache_forces_copy_not_link() {
-        assert!(is_transient_app_cache_path(Path::new(
-            "/Users/joe/Library/Containers/com.tencent.xinWeChat/Data/Library/Application Support/com.tencent.xinWeChat/2.0/Message/MessageTemp/abc/File/Impro.pdf"
-        )));
-        assert!(!is_transient_app_cache_path(Path::new(
-            "/Users/joe/Downloads/Impro - Keith Johnstone.pdf"
-        )));
     }
 }
