@@ -1,6 +1,6 @@
 //! [INPUT]: macOS 通过 pdf_cff 保留思源字形与文本的对应关系。SipState 的字体缓存和书库导入记录。exportPdfHtml 提供样式插槽。
 //! [OUTPUT]: apply 将本次阅读选中的字体写入离线打印页。英文覆盖范围限于拉丁字符。
-//! [POS]: 文章和四类媒体 PDF 共用。页面不接触书库路径、回环令牌或远程字体地址。
+//! [POS]: 文章和四类媒体 PDF 共用。拒绝重定向到目录外的路径。页面不接触书库路径、回环令牌或远程字体地址。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 #[cfg(target_os = "macos")]
 #[path = "pdf_cff.rs"]
@@ -50,6 +50,10 @@ fn system_names(family: &str) -> Vec<String> {
 }
 
 fn read_font(dir: &Path, file: &Path) -> Result<(&'static str, Vec<u8>)> {
+    ensure!(
+        !file.is_symlink() && !dir.is_symlink(),
+        "字体文件不在 Sip 字体目录内"
+    );
     let file = file
         .canonicalize()
         .context("找不到所选字体，请重新选择或导入")?;
@@ -230,25 +234,46 @@ mod tests {
     fn custom_names_and_paths_only_resolve_registered_imports() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let state = make_test_state(dir.path());
-        let bytes = STANDARD.encode(font_assets::wenkai_ttf_bytes());
-        let imported =
-            crate::book_tools::import_custom_font(&state, "我的字体.ttf", &bytes, false)?;
-        let entry = &imported["font"];
-        for name in [&entry["id"], &entry["name"]] {
+        let font = font_assets::wenkai_ttf_bytes();
+        let id = format!("cf-{}", &crate::book_db::sha256_bytes(font)[..10]);
+        let path = state
+            .book_db
+            .lock()
+            .custom_fonts_dir()
+            .join(format!("{id}.ttf"));
+        std::fs::write(&path, font)?;
+        let entry = crate::book_db::CustomFontEntry {
+            id,
+            name: "我的字体".to_owned(),
+            file_path: path.to_string_lossy().into_owned(),
+        };
+        {
+            let db = state.book_db.lock();
+            let mut appearance = db.get_appearance();
+            appearance.custom_fonts.push(entry.clone());
+            db.save_appearance(&appearance)?;
+        }
+        for name in [&entry.id, &entry.name] {
             let html = state
                 .rt
                 .block_on(apply(&state, DOC, &json!({"fontFamily":name})))?;
-            assert!(html.contains(&bytes));
-            assert!(!html.contains(entry["filePath"].as_str().unwrap()));
+            assert!(html.contains(&STANDARD.encode(font)));
+            assert!(!html.contains(&entry.file_path));
         }
-        let html =
-            state
-                .rt
-                .block_on(apply(&state, DOC, &json!({"fontFamily":entry["filePath"]})))?;
+        let html = state
+            .rt
+            .block_on(apply(&state, DOC, &json!({"fontFamily":entry.file_path})))?;
         assert!(!html.contains("data:font"));
         let rogue = dir.path().join("unregistered.ttf");
         std::fs::write(&rogue, font_assets::wenkai_ttf_bytes())?;
-        assert!(read_font(&state.book_db.lock().custom_fonts_dir(), &rogue).is_err());
+        let managed = state.book_db.lock().custom_fonts_dir();
+        assert!(read_font(&managed, &rogue).is_err());
+        #[cfg(unix)]
+        {
+            let alias = managed.join("alias.ttf");
+            std::os::unix::fs::symlink(&path, &alias)?;
+            assert!(read_font(&managed, &alias).is_err());
+        }
         Ok(())
     }
 }
