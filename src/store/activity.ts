@@ -1,9 +1,10 @@
 /**
- * [INPUT]: downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
+ * [INPUT]: desktopFiles 提供本机文件操作文案。downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
  * [OUTPUT]: exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
  * [POS]: Unified background task and "生成产出" deliverable store aggregating live Rust backend tasks, frontend async jobs, and SQLite-persisted cross-restart task/artifact history with disk-enriched preview/duration/size metadata, smart tab routing, single-item dismiss, and scoped task clearing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { computed, signal } from "nsh";
 import { formatDownloadStageLabel } from "../utils/downloadProgress";
 import { sipApi } from "../api/client";
@@ -531,7 +532,7 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
       source: "backend",
       targetKey,
       artifactPath: t.artifactPath ?? undefined,
-      revealLabel: t.artifactPath ? "在访达中显示" : undefined,
+      revealLabel: t.artifactPath ? desktopFiles.reveal : undefined,
       onOpen,
       onReveal: resolveArtifactReveal(t.artifactPath),
       onCancel,
@@ -568,7 +569,7 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
       targetKey: rec.targetKey ?? undefined,
       artifactPath: rec.artifactPath ?? undefined,
       openLabel: fallback.openLabel,
-      revealLabel: rec.revealLabel ?? undefined,
+      revealLabel: rec.revealLabel === "在访达中显示" ? desktopFiles.reveal : rec.revealLabel ?? undefined,
       previewUrl: rec.previewUrl ?? undefined,
       fileSizeBytes: rec.fileSizeBytes ?? undefined,
       durationSec: rec.durationSec ?? undefined,

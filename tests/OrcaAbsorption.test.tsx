@@ -43,6 +43,10 @@ test("SipTooltip 跨平台快捷键格式化在 macOS 与非 macOS 间输出准�
   expect(formatPlatformShortcut("Mod+Shift+A", false)).toEqual(["Ctrl", "Shift", "A"]);
   expect(formatPlatformShortcut("Alt+Enter", true)).toEqual(["⌥", "↵"]);
   expect(formatPlatformShortcut("⌘K", true)).toEqual(["⌘K"]);
+  expect(formatPlatformShortcut("⌘K", false)).toEqual(["Ctrl", "K"]);
+  expect(formatPlatformShortcut("⌥⌘O", false)).toEqual(["Ctrl", "Alt", "O"]);
+  expect(formatPlatformShortcut("⌘⇧A", false)).toEqual(["Ctrl", "Shift", "A"]);
+  expect(formatPlatformShortcut("⌘,", false)).toEqual(["Ctrl", ","]);
 });
 
 test("透明 AI 阅读记忆 MEMORY.md 为空时不注入，非空时输出规范前缀并支持正负偏好打分", () => {

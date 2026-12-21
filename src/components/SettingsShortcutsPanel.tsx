@@ -257,7 +257,7 @@ export function SettingsShortcutsPanel() {
             </View>
           </View>
           <Text class="text-[12px] leading-[18px] text-muted-foreground">
-            默认仅启用「静默剪藏剪贴板」（⌥⌘O），其余动作默认留空避免与系统或其他软件冲突，按需点击按键框录制即可。按 ⌫ 清空，Esc 取消。
+            默认仅启用「静默剪藏剪贴板」（{formatGlobalShortcutLabel("alt+mod+o")}）。点击按键框录制组合键，按退格键清空，Esc 取消。
           </Text>
         </View>
 

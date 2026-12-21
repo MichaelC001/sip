@@ -1,9 +1,10 @@
 /**
- * [INPUT]: videoDownload 统一视频选择。播放时间和 sipSettings 提供字幕预览起点与双语初值。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
+ * [INPUT]: revealFileLabel 按系统显示文件位置。videoDownload 统一视频选择。播放时间和 sipSettings 提供字幕预览起点与双语初值。depends on nsh (Clipboard, openUrl), nsh/desktop (Menu, MenuItem), sipApi from ../api/client, notify/notifyFileSaved from ../store/appStore, LocalMediaMeta/MediaEpisode from ../types, and isMacPlatform/unwrapSocialProxyUrl from ./socialMeta
  * [OUTPUT]: exports resolveCleanPublicMediaUrl, copyImageToClipboard, downloadMediaAsset, downloadEpisodeMedia, buildImageContextMenu, showImageContextMenu, buildVideoContextMenu, showVideoContextMenu, buildEpisodeMediaContextMenu, and showEpisodeMediaContextMenu
  * [POS]: Single zero-clutter native context-menu & media action hub powering images, inline social videos/GIFs, lightbox media, and MediaWorkspace audio/video players with SF Symbols and 120ms deduplication
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { revealFileLabel } from "./desktopFiles";
 import { Clipboard, openUrl } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { requestVideoDownload } from "../store/videoDownload";
@@ -412,7 +413,7 @@ export function buildEpisodeMediaContextMenu(
     }
     if (opts.onRevealLocal) {
       items.push({
-        label: mac ? "在访达中显示文件" : "在文件管理器中显示",
+        label: revealFileLabel(mac),
         symbol: "folder",
         onSelect: opts.onRevealLocal,
       });

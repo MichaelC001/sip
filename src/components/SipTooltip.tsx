@@ -29,6 +29,15 @@ export function formatPlatformShortcut(shortcut: string, mac = isMacPlatform()):
   const raw = shortcut.trim();
   if (!raw) return [];
   if (!raw.includes("+")) {
+    if (!mac && /^[⌘⌥⌃⇧]/.test(raw)) {
+      const keys = raw.replace(/^[⌘⌥⌃⇧]+/, "").trim();
+      return [
+        raw.includes("⌘") || raw.includes("⌃") ? "Ctrl" : "",
+        raw.includes("⌥") ? "Alt" : "",
+        raw.includes("⇧") ? "Shift" : "",
+        keys,
+      ].filter(Boolean);
+    }
     return [raw];
   }
   const mapToken = (tok: string): string => {

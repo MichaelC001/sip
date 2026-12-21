@@ -1,9 +1,10 @@
 /**
- * [INPUT]: ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
+ * [INPUT]: desktopFiles 提供本机文件操作文案。ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
  * [OUTPUT]: BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
  * [POS]: Dedicated Studio View rendered inside SipShell when activeChannel().mode === "books"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { desktopFiles } from "../utils/desktopFiles";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { ShelfSync, ShelfSearch, ShelfSearchButton, ShelfTabs, createShelfFinder } from "./ShelfFields";
@@ -283,7 +284,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             ...(book.filePath
               ? [
                   {
-                    label: "在 Finder 中显示原件",
+                    label: `${desktopFiles.reveal}原件`,
                     onSelect: () => void sipApi.openSystemPath(book.filePath),
                   },
                 ]

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: os 提供实际平台。url 按本机规则编码盘符、网络共享和保留字符。
- * [OUTPUT]: desktopFiles 提供文件操作文案。toFileUrl 和 localFilePath 在媒体地址和文件路径间转换。
+ * [OUTPUT]: revealFileLabel 供文件菜单使用。desktopFiles 提供文件操作文案。toFileUrl 和 localFilePath 在媒体地址和文件路径间转换。
  * [POS]: 书架拖放、语音播放和导出共用。保留原生文件引用交给后端解析。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -16,6 +16,11 @@ export function desktopFileLabels(system: string) {
 }
 
 export const desktopFiles = desktopFileLabels(platform());
+
+export function revealFileLabel(mac: boolean): string {
+  if (mac) return "在访达中显示文件";
+  return desktopFiles.manager === "资源管理器" ? "在资源管理器中显示文件" : "在文件管理器中显示";
+}
 
 export function toFileUrl(path: string): string {
   if (!path || /^(?:https?|file|data|blob):/i.test(path)) return path;

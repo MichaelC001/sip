@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (signal, Text, View), nsh/base (Input), nsh/desktop (Menu), sipApi, SocialConfigStatus, PlatformIcon, SipButton, SocialPlatformSubsCard, and Icons
+ * [INPUT]: globalShortcuts 显示本机组合键。depends on nsh primitives (signal, Text, View), nsh/base (Input), nsh/desktop (Menu), sipApi, SocialConfigStatus, PlatformIcon, SipButton, SocialPlatformSubsCard, and Icons
  * [OUTPUT]: exports SocialPlatformTab unified per-platform workspace for Weibo, Jike, Zhihu, Xiaohongshu, and Reddit (friendly account status, one-click login, follow import, inline subscription list, and collapsed manual credential drawer)
  * [POS]: Platform tab component mounted inside SettingsSocialPanel for Weibo / Jike / Zhihu / Xiaohongshu / Reddit
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
@@ -88,7 +89,7 @@ const PLATFORM_COPY: Record<ManagedSocialPlatform, PlatformSpecCopy> = {
     supportsImport: false,
     subsTitle: "已订阅的小红书主页",
     addPlaceholder: "粘贴小红书主页或单篇笔记链接",
-    addHint: "提示：如需直接在首页阅读单篇笔记，也可按 Cmd+K 粘贴笔记链接一键精读。",
+    addHint: `按 ${formatGlobalShortcutLabel("mod+k")}，粘贴笔记链接即可精读。`,
     emptyTitle: "还没有订阅小红书主页",
     emptyHint: "当前最顺手的用法是复制单篇小红书笔记链接到 Sip 直接精读图文与视频。",
     manualLabel: "手动填入小红书登录凭证",

@@ -55,6 +55,9 @@ test("formatGlobalShortcutParts and Label adapt to macOS vs non-macOS", () => {
   // Apple HIG modifier order on macOS: ⌃ ⌥ ⇧ ⌘
   expect(formatGlobalShortcutParts("mod+alt+o", true)).toEqual(["⌥", "⌘", "O"]);
   expect(formatGlobalShortcutLabel("mod+alt+o", true)).toBe("⌥⌘O");
+  expect(formatGlobalShortcutLabel("mod+,", false)).toBe("Ctrl+,");
+  expect(formatGlobalShortcutLabel("mod+shift+a", false)).toBe("Ctrl+Shift+A");
+  expect(formatGlobalShortcutLabel("mod+k", false)).toBe("Ctrl+K");
   // Standard Ctrl+Alt+Shift order on Windows / Linux
   expect(formatGlobalShortcutParts("mod+alt+o", false)).toEqual(["Ctrl", "Alt", "O"]);
   expect(formatGlobalShortcutLabel("mod+alt+o", false)).toBe("Ctrl+Alt+O");

@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on MenuItem from "nsh/desktop", ChannelSelection and RssArticle from "../types"
+ * [INPUT]: revealFileLabel 按系统显示文件位置。depends on MenuItem from "nsh/desktop", ChannelSelection and RssArticle from "../types"
  * [OUTPUT]: exports shouldShowRecommendationMenu and buildArticleContextMenu (4-group best-practice article context menu with native SF Symbols, clean separators, origin-aware options, and bottom-isolated destructive delete)
  * [POS]: Single source of truth for article right-click context menus across StreamList and SocialStreamView
- * [PROTOCOL]: Update this header on change, then check ../GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { revealFileLabel } from "./desktopFiles";
 import type { MenuItem } from "nsh/desktop";
 import type { ChannelSelection, RssArticle } from "../types";
 
@@ -85,7 +86,7 @@ export function buildArticleContextMenu(
   }
   if (isLocalFile) {
     locationGroup.push({
-      label: opts.isMac ? "在访达中显示文件" : "在文件管理器中显示",
+      label: revealFileLabel(opts.isMac),
       symbol: "folder",
       onSelect: opts.onRevealFile,
     });

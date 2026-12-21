@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on Image/keymap/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", copyImageToClipboard/downloadMediaAsset/showImageContextMenu/showVideoContextMenu from "../utils/mediaContextMenu", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
+ * [INPUT]: globalShortcuts 显示本机组合键。depends on Image/keymap/openUrl/signal/effect/Text/Video/View/WebView from "nsh", Dialog from "nsh/base", Icons (ChevronLeft, ChevronRight, ExternalLink, Globe, Ico, X), SocialVideoMeta from "../types", escapeDismissTick/lightboxNavTick/lightboxActionTick from "../store/appStore", copyImageToClipboard/downloadMediaAsset/showImageContextMenu/showVideoContextMenu from "../utils/mediaContextMenu", and MAC_SAFARI_UA/resolveSocialMediaUrl/unwrapSocialProxyUrl from "../utils/socialMeta"
  * [OUTPUT]: exports MediaLightbox component for full-screen image gallery zoom (←/→/H/L/Home/End + =/-/0 zoom + ⌘C copy + ⌘S download + O open external + native right-click copy/download menus + optional captions + click blank to close) and full-screen video playback with Safari WKWebView fallback
  * [POS]: Shared full-screen Dialog lightbox mounted globally in SipShell and for video playback in SocialVideoPlayer
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
 import { effect, Image, keymap, openUrl, signal, Text, Video, View, WebView } from "nsh";
 import { Dialog } from "nsh/base";
 import { escapeDismissTick, lightboxActionTick, lightboxNavTick } from "../store/appStore";
@@ -550,10 +551,10 @@ export function MediaLightbox(props: MediaLightboxProps) {
           </If>
           <Text class="text-[11px] text-white/55" style={{ pointerEvents: "none" }}>
             {activeVideo()
-              ? "⌘S 下载 · 点击空白处或 Esc 退出"
+              ? `${formatGlobalShortcutLabel("mod+s")} 下载 · 点击空白处或 Esc 退出`
               : totalImages() > 1
-                ? "← / → 或 H / L 切换 · + / - / 0 缩放 · ⌘C 复制 · ⌘S 下载 · 点击空白处或 Esc 退出"
-                : "+ / - / 0 缩放 · ⌘C 复制 · ⌘S 下载 · 点击空白处或 Esc 退出"}
+                ? `← / → 或 H / L 切换 · + / - / 0 缩放 · ${formatGlobalShortcutLabel("mod+c")} 复制 · ${formatGlobalShortcutLabel("mod+s")} 下载 · 点击空白处或 Esc 退出`
+                : `+ / - / 0 缩放 · ${formatGlobalShortcutLabel("mod+c")} 复制 · ${formatGlobalShortcutLabel("mod+s")} 下载 · 点击空白处或 Esc 退出`}
           </Text>
         </View>
       </View>

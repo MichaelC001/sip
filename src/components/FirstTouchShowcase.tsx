@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh (View, Text, If), appStore (commandOpen, selectChannel), featureTips (isFeatureTipDismissed, dismissFeatureTip), firstTouch (openShowcasePodcast, openShowcasePoster, markShowcaseDone, isShowcaseDone, completedShowcaseCount, showcaseLoadingId), tokens (SIP_ACCENT), Icons, SipArt (SipSpinner), SipTooltip
+ * [INPUT]: globalShortcuts 显示本机组合键。depends on nsh (View, Text, If), appStore (commandOpen, selectChannel), featureTips (isFeatureTipDismissed, dismissFeatureTip), firstTouch (openShowcasePodcast, openShowcasePoster, markShowcaseDone, isShowcaseDone, completedShowcaseCount, showcaseLoadingId), tokens (SIP_ACCENT), Icons, SipArt (SipSpinner), SipTooltip
  * [OUTPUT]: 简报有内容时只展示一行体验入口。exports FirstTouchShowcase (4-card zero-setup value showcase for DailyBriefingPanel) and FirstTouchQuickBar (compact single-line entry bar for default stream reader)
  * [POS]: High-leverage first-touch experience surfaces letting new users experience Sip's signature capabilities in 30 seconds with zero API key setup
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
 import { Text, View } from "nsh";
 import { commandOpen, selectChannel } from "../store/appStore";
 import { dismissFeatureTip, isFeatureTipDismissed } from "../store/featureTips";
@@ -247,7 +248,7 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
           >
             <Ico icon={CommandIcon} size={11.5} class="text-muted-foreground" />
             <Text class="text-[11.5px] text-muted-foreground">
-              按 ⌘K 粘贴任意链接即可精读
+              按 {formatGlobalShortcutLabel("mod+k")}，粘贴链接即可精读
             </Text>
           </View>
         </View>
