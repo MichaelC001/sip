@@ -1,6 +1,6 @@
 /**
- * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。video_stage_particles 和 video_stage_materials 提供点群、透镜和印版。预检给出本稿的标注、投影与标牌规则。
- * [OUTPUT]: 注入跨镜轨迹、点群、透镜、印版、配音时钟、完整取景、画布文字校正、字幕和单帧恢复。illustrate 记录补画镜号。
+ * [INPUT]: video_prompt 提供素材绑定和取景要求。video_captions 提供双语时间窗。video_stage_particles 和 video_stage_materials 提供点群、透镜和印版。video_stage_trace 核对同轴曲线。预检给出本稿的标注、投影与标牌规则。
+ * [OUTPUT]: 注入跨镜轨迹、点群、透镜、印版、配音时钟、完整取景、曲线对读、画布文字校正、字幕和单帧恢复。illustrate 记录补画镜号。
  * [POS]: video_storyboard.js 补画指定镜头。未选中的镜头仍调用原作者时间轴。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -143,7 +143,6 @@ pub fn wrap_stage_html_with_runtime(
     } else {
         ""
     };
-
     let sub_bottom = (height as f64 * if is_portrait { 0.064 } else { 0.035 }) as u32;
     let max_height =
         bottom_safe_px(width, height, show_subtitles, bilingual).saturating_sub(sub_bottom + 2);
@@ -656,13 +655,12 @@ img[data-sip-frame] {{
 <script id="sip-video-runtime-script">
 (function() {{
   const CUES = JSON.parse(document.getElementById('sip-video-cues').textContent);
-  const TOTAL = {total_duration:.4};
-  const SHOW_SUBS = {show_subtitles};
+  const TOTAL = {total_duration:.4}, SHOW_SUBS = {show_subtitles}, maxHeight = {max_height};
   const fitImages = ({image_script})({full_images});
+  const rules = {label_inks}, trace = ({trace_script})(CUES, rules);
   const fitText = ({text_script});
-  const userSeek = typeof window.__sipVideoSeek === 'function' ? ({seek_script})(fitText(window.__sipVideoSeek, CUES, {label_inks}), CUES) : null;
+  const userSeek = typeof window.__sipVideoSeek === 'function' ? ({seek_script})(trace.wrap(fitText(window.__sipVideoSeek, CUES, rules)), CUES) : null;
   window.__sipStageMissingSeek = !userSeek;
-  const maxHeight = {max_height};
   {caption_script}
   let lastAutoFitScene = -1;
   if (fitImages) window.__sipRefitImages = () => fitImages(lastAutoFitScene);
@@ -686,11 +684,13 @@ img[data-sip-frame] {{
     }}
     return adjusted;
   }};
+  window.__sipVideoSeek.inspectTraces = trace.inspect;
   window.__sipVideoSeek(0);
 }})();
 </script>"#,
         image_script = include_str!("video_stage_media.js"),
         text_script = include_str!("video_stage_text.js"),
+        trace_script = include_str!("video_stage_trace.js"),
         seek_script = include_str!("video_stage_seek.js"),
         caption_script = include_str!("video_caption_hud.js"),
     );

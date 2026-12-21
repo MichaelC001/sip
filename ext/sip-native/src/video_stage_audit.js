@@ -1,6 +1,6 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复核跨镜图注与成组彩色图例。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复查图注。video_stage_trace 复查静止对照曲线。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按口播核对行名。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
  * [POS]: 顶角优先借用原片字色。图注共用剩余取色次数。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -713,7 +713,7 @@
             findCollision(el,i,marks);
             if (marks.length >= 2 && marks.length <= 24 && cues[i].endSec-cues[i].startSec >= 2) {
               const rows = marks.filter(b => b.slot && b.alpha === 1 && !strokes.get(el)?.has(b.text));
-              if (rows.length >= 2) legends.push({canvas:el, shot:i, rows});
+              if (rows.length >= 2) legends.push({canvas:el, shot:i, rows, marks});
             }
             if (subtitle && marks.length<=12 && marks.some(b =>
                 b.lowOrigin && b.y>el.height*.66 && b.x+b.w/2>subtitle.left*el.width/width &&
@@ -776,6 +776,10 @@
       try {
         inks.push(...contrast({corners, legends, cues, inks, frame, light, ratio, remaining:maxSamples-samples}));
       } catch {} // 无法读取底色时保留已有规则。
+    }
+    if (!fatal && legends.length && samples+2<=maxSamples && window.__sipVideoSeek.inspectTraces) {
+      try { inks.push(...window.__sipVideoSeek.inspectTraces(legends, safeTop, inks, maxSamples-samples)); }
+      catch {} // 读线失败保留原画和已核对的所有规则。
     }
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
