@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 分块读取 RSS 与 Atom，限制解压后体积。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [INPUT]: rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。分块读取 RSS 与 Atom，限制解压后体积。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: 精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
  * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -621,24 +621,6 @@ pub async fn fetch_qiaomu_article_detail(state: &SipState, article_id: &str) -> 
     }
 }
 
-fn clean_feed_noise(xml: &str) -> Option<String> {
-    let mut end = xml.len();
-    for tag in ["</rss>", "</feed>", "</rdf:RDF>"] {
-        if let Some((before, tail)) = xml.rsplit_once(tag) {
-            let suffix = tail.trim_start();
-            if suffix.starts_with("<script>") || suffix.starts_with("<script ") {
-                end = before.len() + tag.len();
-                break;
-            }
-        }
-    }
-    let invalid = |c: char| c < ' ' && !matches!(c, '\n' | '\r' | '\t');
-    if end == xml.len() && !xml.contains(invalid) {
-        return None;
-    }
-    Some(xml[..end].replace(invalid, ""))
-}
-
 /// Parses RSS 2.0, Atom 1.0, or RSS 1.0/RDF XML into feed metadata and normalized articles.
 pub fn parse_feed_xml(
     feed_id: &str,
@@ -647,20 +629,13 @@ pub fn parse_feed_xml(
     xml_text: &str,
 ) -> Result<(String, Option<String>, Vec<RssArticle>)> {
     let trimmed = xml_text.trim_start_matches('\u{feff}').trim_start();
-    let xml = if trimmed.contains("<!DOCTYPE") {
-        let re = Regex::new(r"(?is)<!DOCTYPE[^>]*>").unwrap();
-        re.replace_all(trimmed, "")
-    } else {
-        std::borrow::Cow::Borrowed(trimmed)
-    };
-    // 正常订阅直接借用原文。部分站点混入 NUL，或在完整订阅结束后追加网页脚本。
-    // 保留正文内的 CDATA，不解释外部实体，不补齐截断的文章。
+    // 正常订阅直接借用原文。首次失败后，仅对明确的排版与格式问题重试一次。
     let retry;
-    let (cleaned, doc) = match roxmltree::Document::parse(&xml) {
-        Ok(doc) => (xml.as_ref(), doc),
+    let (cleaned, doc) = match roxmltree::Document::parse(trimmed) {
+        Ok(doc) => (trimmed, doc),
         Err(e) => {
             let fail = || anyhow!("RSS/Atom XML 解析失败：{e}");
-            retry = clean_feed_noise(&xml).ok_or_else(fail)?;
+            retry = crate::rss_xml::clean_feed_noise(trimmed).ok_or_else(fail)?;
             let doc = roxmltree::Document::parse(&retry).map_err(|_| fail())?;
             (retry.as_str(), doc)
         }

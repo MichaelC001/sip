@@ -30,6 +30,7 @@ parking_lot = "0.12"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "socks", "gzip", "brotli", "system-proxy"] }
 roxmltree = "0.20"
+html-escape = "0.2.15"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
