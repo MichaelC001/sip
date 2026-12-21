@@ -1,6 +1,6 @@
 /**
- * [INPUT]: rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅和刷新共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
- * [OUTPUT]: 精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
+ * [INPUT]: wechat_mp 统一公众号链接。rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅和刷新共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [OUTPUT]: RSS 和 Atom 保留独立条目编号。精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
  * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -703,21 +703,22 @@ pub fn parse_feed_xml(
             .take(ITEM_LIMIT)
         {
             let title = child_text(entry, &["title"]).unwrap_or_else(|| "无标题".to_string());
-            let link = entry
-                .children()
-                .find(|c| {
-                    c.is_element()
-                        && c.tag_name().name().eq_ignore_ascii_case("link")
-                        && c.attribute("rel").unwrap_or("alternate") == "alternate"
-                })
-                .or_else(|| {
-                    entry
-                        .children()
-                        .find(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case("link"))
-                })
-                .and_then(|c| c.attribute("href"))
-                .unwrap_or("")
-                .to_string();
+            let link = crate::wechat_mp::canonicalize_wechat_article_url(
+                entry
+                    .children()
+                    .find(|c| {
+                        c.is_element()
+                            && c.tag_name().name().eq_ignore_ascii_case("link")
+                            && c.attribute("rel").unwrap_or("alternate") == "alternate"
+                    })
+                    .or_else(|| {
+                        entry
+                            .children()
+                            .find(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case("link"))
+                    })
+                    .and_then(|c| c.attribute("href"))
+                    .unwrap_or(""),
+            );
             let audio_url = entry
                 .children()
                 .find(|c| {
@@ -729,8 +730,9 @@ pub fn parse_feed_xml(
                 })
                 .and_then(|c| c.attribute("href"))
                 .map(String::from);
-            let guid = child_text(entry, &["id"])
+            let raw_guid = child_text(entry, &["id"])
                 .unwrap_or_else(|| if !link.is_empty() { link.clone() } else { title.clone() });
+            let guid = crate::wechat_mp::canonicalize_wechat_article_url(&raw_guid);
             let published = child_text(entry, &["published", "updated"]);
             let published_ts = parse_timestamp_ms(published.as_deref());
             let content_raw = child_text(entry, &["content"]);
@@ -802,9 +804,12 @@ pub fn parse_feed_xml(
 
         for item in items {
             let title = child_text(item, &["title"]).unwrap_or_else(|| "无标题".to_string());
-            let link = child_text(item, &["link"]).unwrap_or_default();
-            let guid = child_text(item, &["guid"])
+            let link = crate::wechat_mp::canonicalize_wechat_article_url(
+                &child_text(item, &["link"]).unwrap_or_default(),
+            );
+            let raw_guid = child_text(item, &["guid"])
                 .unwrap_or_else(|| if !link.is_empty() { link.clone() } else { title.clone() });
+            let guid = crate::wechat_mp::canonicalize_wechat_article_url(&raw_guid);
             let published = child_text(item, &["pubDate", "date", "published"]);
             let published_ts = parse_timestamp_ms(published.as_deref());
             let content_encoded = child_text(item, &["encoded", "content"]);
@@ -1297,5 +1302,43 @@ Convenience food rarely invites a second look once it leaves the freezer aisle.<
         let html = items[0].content_html.as_deref().unwrap_or("");
         assert!(html.contains("full-length article body"));
         assert!(!html.contains("Short excerpt only."));
+    }
+
+    #[test]
+    fn parse_feed_xml_canonicalizes_wechat_links_without_churning_opaque_guids() {
+        let base = "https://mp.weixin.qq.com/s?__biz=MzkzNDQxOTU2MQ==&mid=2247520812&idx=1&sn=502fb89a944d2a89c06bfc9da539a249";
+        let xml_v1 = format!(
+            r#"<rss version="2.0"><channel><title>WeChat</title><item><title>A</title><link>{base}&amp;chksm=aaa&amp;sessionid=1#rd</link><guid>{base}&amp;chksm=aaa&amp;sessionid=1#rd</guid></item></channel></rss>"#
+        );
+        let xml_v2 = format!(
+            r#"<rss version="2.0"><channel><title>WeChat</title><item><title>A</title><link>{base}&amp;chksm=bbb&amp;sessionid=2</link><guid>{base}&amp;chksm=bbb&amp;sessionid=2</guid></item></channel></rss>"#
+        );
+        let i1 = parse_feed_xml("feed:wx", "https://bridge.example/wx.xml", "WeChat", &xml_v1)
+            .unwrap()
+            .2
+            .remove(0);
+        let i2 = parse_feed_xml("feed:wx", "https://bridge.example/wx.xml", "WeChat", &xml_v2)
+            .unwrap()
+            .2
+            .remove(0);
+        assert_eq!(i1.link, base);
+        assert_eq!(i2.link, base);
+        assert_eq!(i1.id, i2.id);
+
+        // Opaque non-URL guid stays untouched so existing BestBlogs/t5t6 article IDs don't churn
+        let opaque_guid = "bestblogs-opaque-12345";
+        let feed_url = "https://wechat2rss.bestblogs.dev/feed/demo.xml";
+        let xml_opaque = format!(
+            r#"<rss version="2.0"><channel><title>BB</title><item><title>B</title><link>{base}&amp;chksm=ccc#rd</link><guid>{opaque_guid}</guid></item></channel></rss>"#
+        );
+        let item_opaque = parse_feed_xml("feed:bb", feed_url, "BB", &xml_opaque)
+            .unwrap()
+            .2
+            .remove(0);
+        assert_eq!(item_opaque.link, base);
+        assert_eq!(
+            item_opaque.id,
+            format!("local:{}", sha256_short(&format!("{feed_url}|{opaque_guid}")))
+        );
     }
 }

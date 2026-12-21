@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, rss_api::{fetch_feed_text, parse_feed_xml, sha256_short}, rss_db::{PersonalFeed, RssArticle}, social::DESKTOP_UA, base64, chrono, once_cell, regex, serde_json, tokio
- * [OUTPUT]: exports KEY_WECHAT_MP_COOKIE, KEY_WECHAT_MP_TOKEN, WechatAccountMeta, is_wechat_article_url, is_wechat_mp_feed_url, parse_wechat_feed_biz, decode_biz_to_numeric_id, extract_wechat_account_meta, subscribe_wechat_url, refresh_wechat_feed, test_wechat_mp_connection, reset_wechat_circuit, and wechat_circuit_status
+ * [OUTPUT]: canonicalize_wechat_article_url 去除公众号临时参数。订阅和入库共用稳定链接。exports KEY_WECHAT_MP_COOKIE, KEY_WECHAT_MP_TOKEN, WechatAccountMeta, is_wechat_article_url, is_wechat_mp_feed_url, parse_wechat_feed_biz, decode_biz_to_numeric_id, canonicalize_wechat_article_url, extract_wechat_account_meta, subscribe_wechat_url, refresh_wechat_feed, test_wechat_mp_connection, reset_wechat_circuit, and wechat_circuit_status
  * [POS]: Dual-track WeChat Official Account subscription engine in ext/sip-native (Track 1: free bridge/RSS auto-probe; Track 2: native mp.weixin.qq.com WKWebView Cookie+Token appmsgpublish/appmsg direct fetcher with rate-limit pacing)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -184,6 +184,64 @@ fn upgrade_https(url: &str) -> String {
     } else {
         t.to_string()
     }
+}
+
+/// Normalizes `mp.weixin.qq.com` article URLs by stripping volatile tracking/session params
+/// (`chksm`, `sessionid`, `scene`, `click_id`, `#rd`, etc.) while keeping non-WeChat strings untouched.
+pub fn canonicalize_wechat_article_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let candidate = upgrade_https(&html_unescape_basic(trimmed));
+    let Ok(mut parsed) = reqwest::Url::parse(&candidate) else {
+        return trimmed.to_string();
+    };
+    let is_mp = parsed
+        .host_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case("mp.weixin.qq.com"));
+    if !is_mp {
+        return trimmed.to_string();
+    }
+
+    let mut biz: Option<String> = None;
+    let mut mid: Option<String> = None;
+    let mut idx: Option<String> = None;
+    let mut sn: Option<String> = None;
+    for (k, v) in parsed.query_pairs() {
+        let val = v.trim();
+        if val.is_empty() {
+            continue;
+        }
+        match k.as_ref() {
+            "__biz" if biz.is_none() => biz = Some(val.to_string()),
+            "mid" if mid.is_none() => mid = Some(val.to_string()),
+            "idx" if idx.is_none() => idx = Some(val.to_string()),
+            "sn" if sn.is_none() => sn = Some(val.to_string()),
+            _ => {}
+        }
+    }
+    if let (Some(biz), Some(mid)) = (biz, mid) {
+        let mut out = format!("https://mp.weixin.qq.com/s?__biz={biz}&mid={mid}");
+        if let Some(idx) = idx {
+            out.push_str(&format!("&idx={idx}"));
+        }
+        if let Some(sn) = sn {
+            out.push_str(&format!("&sn={sn}"));
+        }
+        return out;
+    }
+
+    if let Some(rest) = parsed.path().strip_prefix("/s/") {
+        let slug = rest.trim_end_matches('/');
+        if !slug.is_empty() && !slug.contains('/') {
+            return format!("https://mp.weixin.qq.com/s/{slug}");
+        }
+    }
+
+    let _ = parsed.set_scheme("https");
+    parsed.set_fragment(None);
+    parsed.to_string()
 }
 
 pub fn extract_wechat_account_meta(html: &str, article_url: &str) -> Option<WechatAccountMeta> {
@@ -503,7 +561,7 @@ fn parse_appmsgpublish_items(v: &Value) -> Vec<MpRawArticle> {
                 .unwrap_or(sent_ts);
             out.push(MpRawArticle {
                 title,
-                link: upgrade_https(&link),
+                link: canonicalize_wechat_article_url(&link),
                 digest,
                 cover,
                 published_ts: ts_sec.saturating_mul(1000),
@@ -549,7 +607,7 @@ fn parse_appmsg_list_ex_items(v: &Value) -> Vec<MpRawArticle> {
             .unwrap_or(0);
         out.push(MpRawArticle {
             title,
-            link: upgrade_https(&link),
+            link: canonicalize_wechat_article_url(&link),
             digest,
             cover,
             published_ts: ts_sec.saturating_mul(1000),
@@ -596,7 +654,7 @@ fn parse_dajiala_history_items(v: &Value) -> Vec<MpRawArticle> {
             .unwrap_or(0);
         out.push(MpRawArticle {
             title,
-            link: upgrade_https(&link),
+            link: canonicalize_wechat_article_url(&link),
             digest,
             cover,
             published_ts: ts_sec.saturating_mul(1000),
@@ -1211,6 +1269,7 @@ pub async fn subscribe_wechat_by_name(
     let feed_id = format!("feed:{}", sha256_short(&canonical_url.to_lowercase()));
     for a in &mut articles {
         a.source_id = feed_id.clone();
+        a.link = canonicalize_wechat_article_url(&a.link);
         a.id = format!("art:{}", sha256_short(&format!("{feed_id}::{}", a.link)));
     }
     let first_article_url = articles.first().map(|a| a.link.clone());
@@ -1254,7 +1313,8 @@ fn build_rss_articles_from_mp(
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for item in items {
-        if !seen.insert(item.link.clone()) {
+        let canonical_link = canonicalize_wechat_article_url(&item.link);
+        if !seen.insert(canonical_link.clone()) {
             continue;
         }
         let pub_ts = if item.published_ts > 0 {
@@ -1265,7 +1325,7 @@ fn build_rss_articles_from_mp(
         let pub_str = chrono::DateTime::from_timestamp_millis(pub_ts)
             .map(|dt| dt.to_rfc3339())
             .unwrap_or_default();
-        let id = format!("art:{}", sha256_short(&format!("{feed_id}::{}", item.link)));
+        let id = format!("art:{}", sha256_short(&format!("{feed_id}::{canonical_link}")));
         let summary = if item.digest.is_empty() {
             item.title.clone()
         } else {
@@ -1283,7 +1343,7 @@ fn build_rss_articles_from_mp(
             origin: "personal".to_string(),
             title: item.title,
             summary,
-            link: item.link,
+            link: canonical_link,
             image: item.cover,
             published: if pub_str.is_empty() { None } else { Some(pub_str) },
             published_ts: pub_ts,
@@ -1914,5 +1974,58 @@ mod tests {
         assert_eq!(dj_list.len(), 1);
         assert_eq!(dj_list[0].intro, "分享 AI 工具实测");
         assert_eq!(dj_list[0].source, "dajiala");
+    }
+
+    #[test]
+    fn canonicalizes_wechat_article_urls_and_strips_volatile_params() {
+        let base = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499150&idx=1&sn=fc72b15a66d47380dfca5b4273278297";
+        let v1 = format!("{base}&chksm=c060ca23&scene=126&sessionid=1797859578#rd");
+        let v2 = "http://mp.weixin.qq.com/s?sn=fc72b15a66d47380dfca5b4273278297&amp;idx=1&amp;mid=2247499150&amp;__biz=MzkxNjY0MzM1MA%3D%3D&amp;chksm=deadbeef&amp;sessionid=1797723785";
+        assert_eq!(canonicalize_wechat_article_url(&v1), base);
+        assert_eq!(canonicalize_wechat_article_url(v2), base);
+
+        let short = "http://mp.weixin.qq.com/s/YOWslIRykThfGGwx-71RHA?click_id=1902440705#rd";
+        assert_eq!(
+            canonicalize_wechat_article_url(short),
+            "https://mp.weixin.qq.com/s/YOWslIRykThfGGwx-71RHA"
+        );
+
+        // Temporary Sogou/wechat link without __biz + mid preserves query params, strips fragment
+        let sogou = "http://mp.weixin.qq.com/s?src=11&timestamp=1700000000&signature=abc#rd";
+        assert_eq!(
+            canonicalize_wechat_article_url(sogou),
+            "https://mp.weixin.qq.com/s?src=11&timestamp=1700000000&signature=abc"
+        );
+
+        // Non-WeChat URL or opaque GUID stays untouched
+        let blog = "https://example.com/post?utm_source=test&a=1#sec";
+        assert_eq!(canonicalize_wechat_article_url(blog), blog);
+        let guid = "urn:uuid:12345678-90ab-cdef-1234-567890abcdef";
+        assert_eq!(canonicalize_wechat_article_url(guid), guid);
+    }
+
+    #[test]
+    fn build_rss_articles_from_mp_dedups_volatile_wechat_links_with_stable_id() {
+        let base = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499150&idx=1&sn=fc72b15a66d47380dfca5b4273278297";
+        let item_a = MpRawArticle {
+            title: "WorkBuddy 年终复盘直播，速来！".to_string(),
+            link: format!("{base}&chksm=aaa111&scene=126&sessionid=1001"),
+            digest: "workbuddy年终揭秘！".to_string(),
+            cover: None,
+            published_ts: 1797693774000,
+        };
+        let item_b = MpRawArticle {
+            link: format!("{base}&chksm=bbb222&scene=126&sessionid=2002#rd"),
+            ..item_a.clone()
+        };
+
+        let first = build_rss_articles_from_mp("feed:abc", "甲木未来派", vec![item_a.clone(), item_b.clone()]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].link, base);
+
+        let second = build_rss_articles_from_mp("feed:abc", "甲木未来派", vec![item_b]);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].id, first[0].id);
+        assert_eq!(second[0].link, first[0].link);
     }
 }

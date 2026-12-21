@@ -1,6 +1,6 @@
 /**
- * [INPUT]: rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
- * [OUTPUT]: 音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
+ * [INPUT]: wechat_mp 统一公众号链接。rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
+ * [OUTPUT]: 迁移合并公众号重复文章和阅读记录。摘要刷新保留全文。音频随听字幕单独保存，旧设置默认开启。简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
  * [POS]: 文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。提供本地订阅、文章、已读、标注与偏好存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -874,11 +874,17 @@ impl RssDb {
             "CREATE INDEX IF NOT EXISTS idx_highlights_active_kind_source ON highlights(source_kind, source_id) WHERE deleted_at IS NULL",
             [],
         );
-        let db = Self { conn };
+        let mut db = Self { conn };
         crate::rss_fts::install(&db.conn)?;
         let _ = db.migrate_clean_highlight_colors();
         let _ = db.migrate_qiaomu_wechat_opt_in();
         let _ = db.migrate_legacy_t5t6_wechat_feeds();
+        const WECHAT_DEDUP: &str = "wechat_article_dedup_v1";
+        if db.get_kv(WECHAT_DEDUP).as_deref() != Some("1")
+            && db.migrate_dedup_wechat_articles().is_ok()
+        {
+            let _ = db.set_kv(WECHAT_DEDUP, "1");
+        }
         // 旧版抓取器才会写入二进制正文。修复成功后，启动时跳过全库正文扫描。
         const BODY_REPAIR: &str = "readability_binary_repair_v1";
         if db.get_kv(BODY_REPAIR).as_deref() != Some("1") && db.repair_corrupted_readability_html().is_ok() {
@@ -970,6 +976,399 @@ impl RssDb {
                 params![id, bestblogs_url],
             );
         }
+        Ok(())
+    }
+
+    /// One-time idempotent migration: merges duplicate WeChat articles caused by volatile
+    /// URL params (`chksm`, `sessionid`, `scene`, `click_id`, `#rd`), re-keys `art:%` rows
+    /// (and URL-hashed `local:%` rows) to canonical IDs, and migrates all side-table refs.
+    fn migrate_dedup_wechat_articles(&mut self) -> Result<()> {
+        struct Row {
+            id: String,
+            source_id: String,
+            source_name: String,
+            origin: String,
+            title: String,
+            title_zh: Option<String>,
+            summary: String,
+            link: String,
+            image: Option<String>,
+            audio_url: Option<String>,
+            video_url: Option<String>,
+            published: Option<String>,
+            published_ts: i64,
+            content_html: Option<String>,
+            rewrite_title: Option<String>,
+            rewrite_body: Option<String>,
+            translation_md: Option<String>,
+            fetched_at: i64,
+            social_meta_json: Option<String>,
+            is_read: bool,
+            is_bookmarked: bool,
+            has_meta: bool,
+            highlight_cnt: i64,
+        }
+
+        let tx = self.conn.transaction()?;
+        let has_later_state: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='later_state')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            != 0;
+
+        let mut feed_urls: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt = tx.prepare("SELECT id, url FROM personal_feeds")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows.flatten() {
+                feed_urls.insert(row.0, row.1);
+            }
+        }
+
+        let mut groups: BTreeMap<(String, String), Vec<Row>> = BTreeMap::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT a.id, a.source_id, a.source_name, a.origin, a.title, a.title_zh,
+                        a.summary, a.link, a.image, a.audio_url, a.video_url,
+                        a.published, a.published_ts, a.content_html,
+                        a.rewrite_title, a.rewrite_body, a.translation_md,
+                        a.fetched_at, a.social_meta_json,
+                        (rs.article_id IS NOT NULL) AS is_read,
+                        (bm.article_id IS NOT NULL) AS is_bookmarked,
+                        (am.article_id IS NOT NULL) AS has_meta,
+                        (SELECT COUNT(*) FROM highlights h WHERE h.source_id = a.id) AS hl_cnt
+                 FROM articles a
+                 LEFT JOIN read_state rs ON rs.article_id = a.id
+                 LEFT JOIN bookmarks bm ON bm.article_id = a.id
+                 LEFT JOIN article_meta am ON am.article_id = a.id
+                 WHERE a.link LIKE '%mp.weixin.qq.com%'",
+            )?;
+            let mapped = stmt.query_map([], |r| {
+                Ok(Row {
+                    id: r.get(0)?,
+                    source_id: r.get(1)?,
+                    source_name: r.get(2)?,
+                    origin: r.get(3)?,
+                    title: r.get(4)?,
+                    title_zh: r.get(5)?,
+                    summary: r.get(6)?,
+                    link: r.get(7)?,
+                    image: r.get(8)?,
+                    audio_url: r.get(9)?,
+                    video_url: r.get(10)?,
+                    published: r.get(11)?,
+                    published_ts: r.get(12)?,
+                    content_html: r.get(13)?,
+                    rewrite_title: r.get(14)?,
+                    rewrite_body: r.get(15)?,
+                    translation_md: r.get(16)?,
+                    fetched_at: r.get(17)?,
+                    social_meta_json: r.get(18)?,
+                    is_read: r.get::<_, i64>(19)? != 0,
+                    is_bookmarked: r.get::<_, i64>(20)? != 0,
+                    has_meta: r.get::<_, i64>(21)? != 0,
+                    highlight_cnt: r.get(22)?,
+                })
+            })?;
+            for row in mapped.flatten() {
+                let canonical = crate::wechat_mp::canonicalize_wechat_article_url(&row.link);
+                groups
+                    .entry((row.source_id.clone(), canonical))
+                    .or_default()
+                    .push(row);
+            }
+        }
+
+        for ((source_id, canonical_link), mut rows) in groups {
+            if rows.len() == 1 && rows[0].link == canonical_link {
+                continue;
+            }
+            rows.sort_by_key(|r| {
+                let html_len = r.content_html.as_deref().map_or(0, str::len);
+                let has_ai = r.rewrite_title.is_some()
+                    || r.rewrite_body.is_some()
+                    || r.translation_md.is_some();
+                (
+                    html_len,
+                    has_ai,
+                    r.is_bookmarked,
+                    r.has_meta,
+                    r.highlight_cnt,
+                    r.is_read,
+                    r.fetched_at,
+                )
+            });
+            let mut winner = rows.pop().expect("non-empty group");
+            let has_art_prefix = winner.id.starts_with("art:")
+                || rows.iter().any(|r| r.id.starts_with("art:"));
+
+            let mut old_ids: Vec<String> = Vec::new();
+            let mut existing_ids: HashSet<String> = HashSet::new();
+            existing_ids.insert(winner.id.clone());
+
+            for loser in rows {
+                existing_ids.insert(loser.id.clone());
+                if winner.title_zh.is_none() {
+                    winner.title_zh = loser.title_zh;
+                }
+                if winner.rewrite_title.is_none() {
+                    winner.rewrite_title = loser.rewrite_title;
+                }
+                if winner.rewrite_body.is_none() {
+                    winner.rewrite_body = loser.rewrite_body;
+                }
+                if winner.translation_md.is_none() {
+                    winner.translation_md = loser.translation_md;
+                }
+                if winner.image.is_none() {
+                    winner.image = loser.image;
+                }
+                if winner.audio_url.is_none() {
+                    winner.audio_url = loser.audio_url;
+                }
+                if winner.video_url.is_none() {
+                    winner.video_url = loser.video_url;
+                }
+                if winner.social_meta_json.is_none() {
+                    winner.social_meta_json = loser.social_meta_json;
+                }
+                if winner.source_name.is_empty() && !loser.source_name.is_empty() {
+                    winner.source_name = loser.source_name;
+                }
+                if winner.summary.trim().is_empty() && !loser.summary.trim().is_empty() {
+                    winner.summary = loser.summary;
+                }
+                if winner.published_ts == 0 && loser.published_ts > 0 {
+                    winner.published_ts = loser.published_ts;
+                    winner.published = loser.published;
+                } else if winner.published.is_none() {
+                    winner.published = loser.published;
+                }
+                let loser_len = loser.content_html.as_deref().map_or(0, str::len);
+                let winner_len = winner.content_html.as_deref().map_or(0, str::len);
+                if loser_len > winner_len {
+                    winner.content_html = loser.content_html;
+                }
+                if loser.fetched_at > winner.fetched_at {
+                    winner.fetched_at = loser.fetched_at;
+                }
+                old_ids.push(loser.id);
+            }
+
+            let target_id = if has_art_prefix {
+                format!(
+                    "art:{}",
+                    crate::rss_api::sha256_short(&format!("{source_id}::{canonical_link}"))
+                )
+            } else if winner.id.starts_with("local:") {
+                if let Some(feed_url) = feed_urls.get(&source_id) {
+                    let old_expected = format!(
+                        "local:{}",
+                        crate::rss_api::sha256_short(&format!("{feed_url}|{}", winner.link))
+                    );
+                    if winner.id == old_expected {
+                        format!(
+                            "local:{}",
+                            crate::rss_api::sha256_short(&format!("{feed_url}|{canonical_link}"))
+                        )
+                    } else {
+                        winner.id.clone()
+                    }
+                } else {
+                    winner.id.clone()
+                }
+            } else {
+                winner.id.clone()
+            };
+
+            if winner.id != target_id {
+                old_ids.push(winner.id.clone());
+            }
+            old_ids.retain(|id| id != &target_id);
+            old_ids.sort();
+            old_ids.dedup();
+
+            let target_exists = existing_ids.contains(&target_id)
+                || tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM articles WHERE id = ?1)",
+                        params![target_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .unwrap_or(0)
+                    != 0;
+
+            if target_exists {
+                tx.execute(
+                    "UPDATE articles SET
+                        source_id = ?2,
+                        source_name = ?3,
+                        origin = ?4,
+                        title = ?5,
+                        title_zh = ?6,
+                        summary = ?7,
+                        link = ?8,
+                        image = ?9,
+                        audio_url = ?10,
+                        video_url = ?11,
+                        published = ?12,
+                        published_ts = ?13,
+                        content_html = ?14,
+                        rewrite_title = ?15,
+                        rewrite_body = ?16,
+                        translation_md = ?17,
+                        fetched_at = ?18,
+                        social_meta_json = ?19
+                     WHERE id = ?1",
+                    params![
+                        target_id,
+                        winner.source_id,
+                        winner.source_name,
+                        winner.origin,
+                        winner.title,
+                        winner.title_zh,
+                        winner.summary,
+                        canonical_link,
+                        winner.image,
+                        winner.audio_url,
+                        winner.video_url,
+                        winner.published,
+                        winner.published_ts,
+                        winner.content_html,
+                        winner.rewrite_title,
+                        winner.rewrite_body,
+                        winner.translation_md,
+                        winner.fetched_at,
+                        winner.social_meta_json,
+                    ],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO articles(
+                        id, source_id, source_name, origin, title, title_zh, summary, link,
+                        image, audio_url, video_url, published, published_ts,
+                        content_html, rewrite_title, rewrite_body, translation_md, fetched_at,
+                        social_meta_json
+                     ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                    params![
+                        target_id,
+                        winner.source_id,
+                        winner.source_name,
+                        winner.origin,
+                        winner.title,
+                        winner.title_zh,
+                        winner.summary,
+                        canonical_link,
+                        winner.image,
+                        winner.audio_url,
+                        winner.video_url,
+                        winner.published,
+                        winner.published_ts,
+                        winner.content_html,
+                        winner.rewrite_title,
+                        winner.rewrite_body,
+                        winner.translation_md,
+                        winner.fetched_at,
+                        winner.social_meta_json,
+                    ],
+                )?;
+            }
+
+            for old_id in old_ids {
+                tx.execute(
+                    "INSERT INTO read_state(article_id, read_at)
+                     SELECT ?2, read_at FROM read_state WHERE article_id = ?1
+                     ON CONFLICT(article_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM read_state WHERE article_id = ?1", params![old_id])?;
+
+                tx.execute(
+                    "INSERT INTO bookmarks(article_id, saved_at, note)
+                     SELECT ?2, saved_at, note FROM bookmarks WHERE article_id = ?1
+                     ON CONFLICT(article_id) DO UPDATE SET
+                        saved_at = MAX(saved_at, excluded.saved_at),
+                        note = COALESCE(NULLIF(bookmarks.note, ''), excluded.note)",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM bookmarks WHERE article_id = ?1", params![old_id])?;
+
+                if has_later_state {
+                    tx.execute(
+                        "INSERT INTO later_state(article_id, saved_at)
+                         SELECT ?2, saved_at FROM later_state WHERE article_id = ?1
+                         ON CONFLICT(article_id) DO UPDATE SET saved_at = MAX(saved_at, excluded.saved_at)",
+                        params![old_id, target_id],
+                    )?;
+                    tx.execute("DELETE FROM later_state WHERE article_id = ?1", params![old_id])?;
+                }
+
+                tx.execute(
+                    "INSERT OR IGNORE INTO article_meta(
+                        article_id, local_path, labels_json, doc_note, triage_status,
+                        reading_minutes, content_hash, updated_at
+                     )
+                     SELECT ?2, local_path, labels_json, doc_note, triage_status,
+                            reading_minutes, content_hash, updated_at
+                     FROM article_meta WHERE article_id = ?1",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM article_meta WHERE article_id = ?1", params![old_id])?;
+
+                tx.execute(
+                    "UPDATE highlights SET source_id = ?2, source_url = ?3 WHERE source_id = ?1",
+                    params![old_id, target_id, canonical_link],
+                )?;
+
+                tx.execute(
+                    "INSERT OR IGNORE INTO ambient_recall_cache(article_id, hydrated, engine, payload_json, updated_at)
+                     SELECT ?2, hydrated, engine, payload_json, updated_at
+                     FROM ambient_recall_cache WHERE article_id = ?1",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM ambient_recall_cache WHERE article_id = ?1", params![old_id])?;
+
+                tx.execute(
+                    "INSERT OR IGNORE INTO ambient_dismissed(article_id, target_key, created_at)
+                     SELECT ?2, target_key, created_at
+                     FROM ambient_dismissed WHERE article_id = ?1",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM ambient_dismissed WHERE article_id = ?1", params![old_id])?;
+
+                tx.execute(
+                    "INSERT INTO article_impressions(item_id, source_id, seen_count, last_seen_at)
+                     SELECT ?2, source_id, seen_count, last_seen_at
+                     FROM article_impressions WHERE item_id = ?1
+                     ON CONFLICT(item_id) DO UPDATE SET
+                        seen_count = seen_count + excluded.seen_count,
+                        last_seen_at = MAX(last_seen_at, excluded.last_seen_at)",
+                    params![old_id, target_id],
+                )?;
+                tx.execute("DELETE FROM article_impressions WHERE item_id = ?1", params![old_id])?;
+
+                tx.execute(
+                    "UPDATE behavior_events SET item_id = ?2 WHERE item_id = ?1",
+                    params![old_id, target_id],
+                )?;
+
+                let old_chat_key = format!("article_chat:{old_id}");
+                let new_chat_key = format!("article_chat:{target_id}");
+                tx.execute(
+                    "INSERT OR IGNORE INTO kv_settings(key, value)
+                     SELECT ?2, value FROM kv_settings WHERE key = ?1",
+                    params![old_chat_key, new_chat_key],
+                )?;
+                tx.execute("DELETE FROM kv_settings WHERE key = ?1", params![old_chat_key])?;
+
+                tx.execute("DELETE FROM articles WHERE id = ?1", params![old_id])?;
+            }
+        }
+
+        tx.commit()?;
         Ok(())
     }
 
@@ -1889,6 +2288,9 @@ impl RssDb {
                      WHEN (articles.id LIKE 'social:x:%' OR articles.id LIKE 'x:%')
                       AND COALESCE(articles.content_html, '') LIKE '%x-article-body%'
                       AND COALESCE(excluded.content_html, '') NOT LIKE '%x-article-body%'
+                      AND length(COALESCE(articles.content_html, '')) > length(COALESCE(excluded.content_html, ''))
+                     THEN articles.content_html
+                     WHEN (articles.id LIKE 'art:%' OR articles.link LIKE '%mp.weixin.qq.com%')
                       AND length(COALESCE(articles.content_html, '')) > length(COALESCE(excluded.content_html, ''))
                      THEN articles.content_html
                      ELSE COALESCE(excluded.content_html, articles.content_html)
@@ -5018,5 +5420,156 @@ fn repair_corrupted_readability_html_clears_only_binary_blobs() -> Result<()> {
     db.repair_corrupted_readability_html()?;
     assert!(db.get_article(&bad.id)?.unwrap().content_html.is_none());
     assert!(db.get_article(&good.id)?.unwrap().content_html.is_some());
+    Ok(())
+}
+
+#[test]
+fn upsert_articles_preserves_wechat_fulltext_against_digest_downgrade() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut db = RssDb::open(&tmp.path().join("wx-fulltext.db"))?;
+    let canon = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499150&idx=1&sn=fc72b15a66d47380dfca5b4273278297";
+    let id = format!("art:{}", crate::rss_api::sha256_short(&format!("feed:wx::{canon}")));
+    let full = format!("<article>{}</article>", "<p>正文段落内容非常完整</p>".repeat(40));
+
+    let full_art = RssArticle {
+        id: id.clone(),
+        source_id: "feed:wx".into(),
+        source_name: "甲木未来派".into(),
+        origin: "personal".into(),
+        title: "WorkBuddy 年终复盘直播，速来！".into(),
+        summary: "workbuddy年终揭秘！".into(),
+        link: canon.into(),
+        published_ts: 1797693774000,
+        content_html: Some(full.clone()),
+        ..Default::default()
+    };
+    let digest_art = RssArticle {
+        content_html: Some("<p>workbuddy年终揭秘！</p>".into()),
+        ..full_art.clone()
+    };
+
+    assert_eq!(db.upsert_articles(&[full_art])?, 1);
+    assert_eq!(db.upsert_articles(&[digest_art])?, 0);
+    assert_eq!(db.get_article(&id)?.unwrap().content_html.as_deref(), Some(full.as_str()));
+    Ok(())
+}
+
+#[test]
+fn migrate_dedup_wechat_articles_merges_duplicates_and_preserves_state() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db_path = tmp.path().join("wx-dedup.db");
+    let source_id = "feed:e67dc4aabd32f51b";
+    let base = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499150&idx=1&sn=fc72b15a66d47380dfca5b4273278297";
+    let link_1 = format!("{base}&chksm=aaa111&scene=126&sessionid=1001");
+    let link_2 = format!("{base}&chksm=bbb222&scene=126&sessionid=2002");
+    let id_1 = format!("art:{}", crate::rss_api::sha256_short(&format!("{source_id}::{link_1}")));
+    let id_2 = format!("art:{}", crate::rss_api::sha256_short(&format!("{source_id}::{link_2}")));
+    let canonical_id = format!("art:{}", crate::rss_api::sha256_short(&format!("{source_id}::{base}")));
+    let full_html = format!("<div class=\"rich_media_content\">{}</div>", "<p>完整正文</p>".repeat(50));
+
+    {
+        let mut db = RssDb::open(&db_path)?;
+        db.upsert_articles(&[
+            RssArticle {
+                id: id_1.clone(),
+                source_id: source_id.into(),
+                source_name: "甲木未来派".into(),
+                origin: "personal".into(),
+                title: "WorkBuddy 年终复盘直播，速来！".into(),
+                summary: "workbuddy年终揭秘！".into(),
+                link: link_1,
+                published_ts: 1797693774000,
+                content_html: Some(full_html.clone()),
+                ..Default::default()
+            },
+            RssArticle {
+                id: id_2.clone(),
+                source_id: source_id.into(),
+                source_name: "甲木未来派".into(),
+                origin: "personal".into(),
+                title: "WorkBuddy 年终复盘直播，速来！".into(),
+                summary: "workbuddy年终揭秘！".into(),
+                link: link_2,
+                published_ts: 1797693774000,
+                content_html: Some("<p>workbuddy年终揭秘！</p>".into()),
+                ..Default::default()
+            },
+        ])?;
+        // Attach user state to the loser row (id_2) and chat to id_1
+        db.conn.execute(
+            "INSERT INTO read_state(article_id, read_at) VALUES(?1, 999999)",
+            params![id_2],
+        )?;
+        db.conn.execute(
+            "INSERT INTO bookmarks(article_id, saved_at, note) VALUES(?1, 888888, 'keep me')",
+            params![id_2],
+        )?;
+        db.conn.execute(
+            "INSERT INTO article_meta(article_id, labels_json, doc_note, triage_status, reading_minutes, content_hash, updated_at)
+             VALUES(?1, '[\"wx\"]', 'doc note', '', 3, '', 777)",
+            params![id_2],
+        )?;
+        db.conn.execute(
+            "INSERT INTO highlights(id, source_kind, source_id, source_title, source_author, source_url, quote_orig, created_at)
+             VALUES('hl-wx-1', 'article', ?1, 't', 'a', 'old', 'quote', 666)",
+            params![id_2],
+        )?;
+        db.save_article_chat(&id_1, &[serde_json::json!({"role":"user","text":"hi"})])?;
+        // Reset migration flag to simulate upgrading an existing database
+        db.conn.execute("DELETE FROM kv_settings WHERE key = 'wechat_article_dedup_v1'", [])?;
+    }
+
+    let mut db2 = RssDb::open(&db_path)?;
+    assert_eq!(db2.get_kv("wechat_article_dedup_v1").as_deref(), Some("1"));
+    let count: i64 = db2.conn.query_row(
+        "SELECT COUNT(*) FROM articles WHERE source_id = ?1",
+        params![source_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(count, 1);
+
+    let kept = db2.get_article(&canonical_id)?.expect("canonical row should exist");
+    assert_eq!(kept.link, base);
+    assert_eq!(kept.content_html.as_deref(), Some(full_html.as_str()));
+    assert!(kept.is_read);
+    assert!(kept.is_bookmarked);
+    assert_eq!(kept.doc_note.as_deref(), Some("doc note"));
+    assert_eq!(kept.labels, vec!["wx".to_string()]);
+    assert_eq!(db2.get_article_chat(&canonical_id).len(), 1);
+
+    let (hl_sid, hl_url): (String, String) = db2.conn.query_row(
+        "SELECT source_id, source_url FROM highlights WHERE id = 'hl-wx-1'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    assert_eq!(hl_sid, canonical_id);
+    assert_eq!(hl_url, base);
+
+    // FTS still finds the canonical article
+    let fts_hits: i64 = db2.conn.query_row(
+        "SELECT COUNT(*) FROM articles_fts WHERE articles_fts MATCH 'WorkBuddy' AND article_id = ?1",
+        params![canonical_id],
+        |r| r.get(0),
+    )?;
+    assert_eq!(fts_hits, 1);
+
+    // Subsequent refresh with digest does not insert a duplicate or clobber full text
+    let added = db2.upsert_articles(&[RssArticle {
+        id: canonical_id.clone(),
+        source_id: source_id.into(),
+        source_name: "甲木未来派".into(),
+        origin: "personal".into(),
+        title: "WorkBuddy 年终复盘直播，速来！".into(),
+        summary: "workbuddy年终揭秘！".into(),
+        link: base.into(),
+        published_ts: 1797693774000,
+        content_html: Some("<p>workbuddy年终揭秘！</p>".into()),
+        ..Default::default()
+    }])?;
+    assert_eq!(added, 0);
+    assert_eq!(
+        db2.get_article(&canonical_id)?.unwrap().content_html.as_deref(),
+        Some(full_html.as_str())
+    );
     Ok(())
 }
