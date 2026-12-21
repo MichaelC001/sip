@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on nsh primitives (openUrl, signal, computed, effect, View, Text, Each, If), TextView/TextViewProps from "nsh/base", sipApi from ../api/client, appStore (notify, openPosterForQuote, patchArticleContentHtml, saveHighlight, sipSettings), articleImages (prepareDocumentImages, openDocumentImageLightbox), socialMeta (looksLikeBinaryGarbage), hnSummaryStream (parsePartialHnSummaryStream), BilingualArticleBody, SipButton, SipArt, Icons, and formatRelativeTime
+ * [INPUT]: 评论原文字色以卡片底色为准。depends on nsh primitives (openUrl, signal, computed, effect, View, Text, Each, If), TextView/TextViewProps from "nsh/base", sipApi from ../api/client, appStore (notify, openPosterForQuote, patchArticleContentHtml, saveHighlight, sipSettings), articleImages (prepareDocumentImages, openDocumentImageLightbox), socialMeta (looksLikeBinaryGarbage), hnSummaryStream (parsePartialHnSummaryStream), BilingualArticleBody, SipButton, SipArt, Icons, and formatRelativeTime
  * [OUTPUT]: exports HnReaderPane dual-core Hacker News reader (`原文正文` with community radar banner + `讨论速读` V2 magazine flow with streaming preview, stance bar, fact-check alert, inline `@author` proof expansion, resources & dynamic follow-up chips + `评论区 (N)` with OP/replyTo badges)
  * [POS]: Specialized reading stage mounted inside ArticleReader when active article's socialMeta.platform === "hn"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -32,7 +32,7 @@ import {
   type PartialHnSummaryPreview,
 } from "../utils/hnSummaryStream";
 import { looksLikeBinaryGarbage } from "../utils/socialMeta";
-import { SIP_ACCENT } from "../utils/tokens";
+import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { BilingualArticleBody } from "./BilingualArticleBody";
 import {
   AlertCircle,
@@ -1997,12 +1997,14 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                         const p = raw ? Date.parse(raw) : NaN;
                         return Number.isFinite(p) ? p : 0;
                       };
-                      const origPrepared = computed(() =>
-                        prepareDocumentImages(
-                          TextView.parseHtml(c().textHtml || `<p>${c().textPlain}</p>`),
-                          { baseUrl: c().url || commentsUrl() }
-                        )
-                      );
+                      const commentDoc = computed(() => TextView.parseHtml(c().textHtml || `<p>${c().textPlain}</p>`));
+                      const origPrepared = computed(() => {
+                        const colors = activeThemePalette();
+                        return prepareDocumentImages(commentDoc(), {
+                          baseUrl: c().url || commentsUrl(),
+                          colors: { paper: colors.card, ink: colors.ink },
+                        });
+                      });
                       return (
                         <View
                           class={

@@ -1,6 +1,8 @@
 # tests/
 > L2 | Parent: ../AGENTS.md
 
+ArticleInk.tsx: 同屏排版合成 HTML 原文与修复稿。
+ArticleInk.test.tsx: 验证嵌套字色、链接、标记和切换主题后的正文对比度。
 Subscriptions.tsx: 为 App.test.tsx 提供内存订阅和节目。保留原生的搜索与设置接口。
 Folders.tsx: 在内存保存分组。 模拟本地文件夹与文章。隔离磁盘读取。
 Folders.test.tsx: 中文导航断言固定 zh-CN。验证分组弹窗和设置共用顺序、书房导航与音视频入口。 验证建议、浏览、改名、取消移除与切换来源。

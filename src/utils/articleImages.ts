@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on TextView / TextViewBlock / TextViewDocument / TextViewImage / TextViewInline from "nsh/base", openImageLightbox from "../store/appStore", and resolveSocialMediaUrl from "./socialMeta"
+ * [INPUT]: articleInk 按阅读底色校验原文字色。depends on TextView / TextViewBlock / TextViewDocument / TextViewImage / TextViewInline from "nsh/base", openImageLightbox from "../store/appStore", and resolveSocialMediaUrl from "./socialMeta"
  * [OUTPUT]: exports ArticleImageItem, PreparedDocumentImages, normalizeArticleImageUrl, isSkippableGalleryImage, looksLikeImageUrl, sanitizeImageCaption, prepareDocumentImages, openDocumentImageLightbox, and openMarkdownImageLightbox
  * [POS]: Pure AST utility normalizing inline document images across RSS, Obsidian, BilingualArticleBody, HnReaderPane, external fulltext, and AI companion Markdown — promoting mixed-paragraph content images to standalone responsive blocks, stripping fixed pixel dimensions that cause overflow/clipping, and bridging every image to the unified MediaLightbox with gallery paging
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,6 +11,7 @@ import {
   type TextViewImage,
   type TextViewInline,
 } from "nsh/base";
+import { articleInk, type ReadingColors } from "./articleInk";
 import { openImageLightbox } from "../store/appStore";
 import { resolveSocialMediaUrl } from "./socialMeta";
 
@@ -279,8 +280,9 @@ function splitInlinesByBlockImages(inlines: TextViewInline[]): SplitInlineSegmen
  */
 export function prepareDocumentImages(
   doc: TextViewDocument,
-  opts?: { baseUrl?: string | null }
+  opts?: { baseUrl?: string | null; colors?: ReadingColors }
 ): PreparedDocumentImages {
+  let resolveInk: ReturnType<typeof articleInk> | undefined;
   const baseUrl = opts?.baseUrl ?? null;
   const images: ArticleImageItem[] = [];
   const seenSrc = new Set<string>();
@@ -300,7 +302,7 @@ export function prepareDocumentImages(
     return nextImg;
   }
 
-  function mapInlines(inlines: TextViewInline[], allowUnwrapStandalone: boolean): TextViewInline[] {
+  function mapInlines(inlines: TextViewInline[], allowUnwrapStandalone: boolean, inheritInk = false): TextViewInline[] {
     let changed = false;
     const out: TextViewInline[] = [];
 
@@ -336,7 +338,7 @@ export function prepareDocumentImages(
           }
         }
 
-        const nextContent = mapInlines(node.content, false);
+        const nextContent = mapInlines(node.content, false, true);
         if (nextContent !== node.content) {
           changed = true;
           out.push({ ...node, content: nextContent });
@@ -357,7 +359,16 @@ export function prepareDocumentImages(
         node.type === "highlight" ||
         node.type === "textStyle"
       ) {
-        const nextContent = mapInlines(node.content, false);
+        // 链接和实色标记由 NSH 自行配色。只校验发布者的字色，保留粗体与文本位置。
+        const nextContent = mapInlines(node.content, false, inheritInk || node.type === "highlight");
+        if (node.type === "textStyle" && node.color && opts?.colors) {
+          const color = inheritInk ? undefined : (resolveInk ??= articleInk(opts.colors))(node.color);
+          if (color !== node.color) {
+            changed = true;
+            out.push({ ...node, content: nextContent, color });
+            continue;
+          }
+        }
         if (nextContent !== node.content) {
           changed = true;
           out.push({ ...node, content: nextContent });

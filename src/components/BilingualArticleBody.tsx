@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on colorScheme/computed/effect/signal/Text/View from "nsh", TextView/TextViewBlock/TextViewDocument/TextViewInline/TextViewProps from "nsh/base", HighlightItem/BilingualDisplayMode/BilingualOrder/BilingualStyle from "../types", extractTranslatableBlocks from "../utils/bilingual", applyHighlightsToDocument from "../utils/textHighlights", and prepareDocumentImages/openDocumentImageLightbox from "../utils/articleImages"
+ * [INPUT]: 原文先通过阅读主题的字色校验，再加入译文。depends on colorScheme/computed/effect/signal/Text/View from "nsh", TextView/TextViewBlock/TextViewDocument/TextViewInline/TextViewProps from "nsh/base", HighlightItem/BilingualDisplayMode/BilingualOrder/BilingualStyle from "../types", extractTranslatableBlocks from "../utils/bilingual", applyHighlightsToDocument from "../utils/textHighlights", and prepareDocumentImages/openDocumentImageLightbox from "../utils/articleImages"
  * [OUTPUT]: exports BilingualArticleBody and buildUnifiedBilingualDocument rendering publication-grade line-by-line/paragraph-by-paragraph bilingual content inside a single selectable TextView (so both original text and Chinese translations are freely selectable and support continuous multi-paragraph drag selection across subtle/tint/paper/zh/orig modes, with selectable revealed TextView blocks in blur mode, zero left vertical bars, and unified image Lightbox support)
  * [POS]: Replaces multi-TextView / non-selectable Text bilingual rendering inside ArticleReader and HnReaderPane while preserving full cross-paragraph selection, lookup, links, inline image Lightbox zoom, and persistent colored highlights
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -222,14 +222,18 @@ export function BilingualArticleBody(props: BilingualArticleBodyProps) {
     revealedMap.set({});
   });
 
+  const parsedBlocks = computed(() =>
+    extractTranslatableBlocks(props.rawHtml()).blocks.map((blk) => ({
+      blk, parsed: TextView.parseHtml(blk.rawHtml),
+    }))
+  );
   const preparedState = computed(() => {
-    const rawBlocks = extractTranslatableBlocks(props.rawHtml()).blocks;
+    const colors = activeThemePalette();
     const base = props.baseUrl?.() ?? null;
     const allImages: ArticleImageItem[] = [];
     const seen = new Set<string>();
-    const items: PreparedBilingualItem[] = rawBlocks.map((blk) => {
-      const parsed = TextView.parseHtml(blk.rawHtml);
-      const prepared = prepareDocumentImages(parsed, { baseUrl: base });
+    const items: PreparedBilingualItem[] = parsedBlocks().map(({ blk, parsed }) => {
+      const prepared = prepareDocumentImages(parsed, { baseUrl: base, colors });
       for (const img of prepared.images) {
         if (!seen.has(img.src)) {
           seen.add(img.src);
