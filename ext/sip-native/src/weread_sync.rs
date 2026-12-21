@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 从系统 PATH 定位命令行工具和 Python。depends on weread_policy, reqwest, rusqlite, serde, serde_json, chrono, regex, state::SipState, rss_db::HighlightItem, book_tools
+ * [INPUT]: desktop_process 启动后台工具。从系统 PATH 定位命令行工具和 Python。depends on weread_policy, reqwest, rusqlite, serde, serde_json, chrono, regex, state::SipState, rss_db::HighlightItem, book_tools
  * [OUTPUT]: exports WeRead official Agent API Gateway sync (bookshelf, notebooks, highlights, thoughts, book details, chapter directory, book and chapter rankings), 本地同名书关联, and pluggable open-source CLI/folder EPUB adapter
  * [POS]: Dual-track WeRead (微信读书) integration module in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -137,25 +137,13 @@ fn find_in_path(bin: &str) -> Option<String> {
     find_tool(std::env::split_paths(&paths), bin).map(|p|p.to_string_lossy().into_owned())
 }
 
-fn cli_command(executable: &str) -> std::process::Command {
-    let cmd = std::process::Command::new(executable);
-    #[cfg(windows)]
-    let cmd = {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = cmd;
-        cmd.creation_flags(0x08000000);
-        cmd
-    };
-    cmd
-}
-
 pub fn detect_local_weread_clis() -> WeReadCliStatus {
     let weread_cli = find_in_path("weread-cli");
     let mut weread_exporter = find_in_path("weread-exporter");
     let python3 = find_in_path("python3").or_else(|| find_in_path("python"));
     if weread_exporter.is_none() {
         if let Some(ref py) = python3 {
-            let probe = cli_command(py)
+            let probe = crate::desktop_process::command(py)
                 .args(["-c", "import weread_exporter; print('ok')"])
                 .output()
                 .ok();
@@ -955,7 +943,7 @@ pub fn export_weread_epub_via_local_cli(state: &SipState, book_id: &str) -> Resu
 
     let status = if exporter.contains(" -m weread_exporter") {
         let py = cli.python3.unwrap_or_else(|| "python3".to_string());
-        cli_command(&py)
+        crate::desktop_process::command(&py)
             .args([
                 "-m",
                 "weread_exporter",
@@ -968,7 +956,7 @@ pub fn export_weread_epub_via_local_cli(state: &SipState, book_id: &str) -> Resu
             ])
             .output()?
     } else {
-        cli_command(&exporter)
+        crate::desktop_process::command(&exporter)
             .args([
                 "-b",
                 book_id,

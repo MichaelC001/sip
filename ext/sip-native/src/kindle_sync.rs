@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 由 desktop_files 提供可移动卷。depends on state::SipState, book_db::BookItem, book_tools::{ensure_kindle_ssh_key, kindle_get_config}, rss_db::HighlightItem, std::process::Command
+ * [INPUT]: desktop_process 启动后台工具。由 desktop_files 提供可移动卷。depends on state::SipState, book_db::BookItem, book_tools::{ensure_kindle_ssh_key, kindle_get_config}, rss_db::HighlightItem, std::process::Command
  * [OUTPUT]: exports kindle_sync_pull (SSH/USB/local My Clippings & KOReader .sdr two-way sync), kindle_sync_push_progress, and Lua/Clippings parsers
  * [POS]: Bidirectional progress & annotation synchronization bridge between Kindle/KOReader devices and Sip local Bookshelf/Highlights
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -12,7 +12,6 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Clone, Debug, Default)]
 pub struct DeviceAnnotation {
@@ -536,7 +535,7 @@ fn match_book_for_device<'a>(books: &'a [BookItem], stem_or_title: &str) -> Opti
 }
 
 fn run_ssh_command(priv_key: &Path, host: &str, port: u16, remote_cmd: &str) -> Result<String> {
-    let out = Command::new("ssh")
+    let out = crate::desktop_process::command("ssh")
         .args([
             "-i",
             &priv_key.to_string_lossy(),

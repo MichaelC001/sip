@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 从 SubCast 数据目录优先查找 FFmpeg。在 macOS 和 Windows 使用 Sip 的 TED 登录会话。depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
+ * [INPUT]: desktop_process 启动后台工具。从 SubCast 数据目录优先查找 FFmpeg。在 macOS 和 Windows 使用 Sip 的 TED 登录会话。depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
  * [OUTPUT]: exports TED native engine (URL/slug/topic parsing, real GraphQL viewer auth check, __NEXT_DATA__ talk/topic/search/My List fetch, HLS/MP4 proxied stream resolver, official EN+ZH-CN aligned subtitle fetch, and local audio downloader for ASR/shadowing)
  * [POS]: Native TED.com media & discovery backend in ext/sip-native, bridging TED Talks into Sip's MediaWorkspace (SubCast DB) with official bilingual transcripts and Google-capable WebKit login
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -764,10 +764,8 @@ pub async fn resolve_video_stream(
 }
 
 fn ffmpeg_command(bin: &Path) -> tokio::process::Command {
-    let mut cmd = tokio::process::Command::new(bin);
+    let mut cmd = crate::desktop_process::async_command(bin);
     cmd.kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
     cmd
 }
 

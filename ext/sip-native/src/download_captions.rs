@@ -1,4 +1,4 @@
-//! [INPUT]: 读取本地转写、译文和时间校准。download_pairs 匹配停顿。download_font 与 FFmpeg 输出视频。
+//! [INPUT]: desktop_process 启动后台工具。读取本地转写、译文和时间校准。download_pairs 匹配停顿。download_font 与 FFmpeg 输出视频。
 //! [OUTPUT]: examples 沿用 load 的断句与校时。apply 生成带字幕的 MP4 并按句数报告进度。
 //! [POS]: 供 media_export 调用。仅操作本次下载的临时文件，不触发翻译或转写。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -369,7 +369,7 @@ struct Encoding<'a> {
 
 impl Encoding<'_> {
     async fn run(&self, report: Report<'_>, hw: bool, cancel: &AtomicBool) -> Result<()> {
-        let mut cmd = tokio::process::Command::new(self.ff);
+        let mut cmd = crate::desktop_process::async_command(self.ff);
         cmd.current_dir(self.output.parent().context("缺少临时目录")?)
             .args([
                 "-y",

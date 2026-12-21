@@ -1,5 +1,5 @@
 /**
- * [INPUT]: video_research 提供经过授权的主题词、受限 HTTP 客户端和截止时间。Commons 提供许可与媒体。
+ * [INPUT]: desktop_process 启动后台工具。video_research 提供经过授权的主题词、受限 HTTP 客户端和截止时间。Commons 提供许可与媒体。
  * [OUTPUT]: gather 并行筛选图片或视频，返回本地资产及署名记录。
  * [POS]: 视频研究的素材边界。只允许 Commons 受信域名和明确许可，转码时禁用网络。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,7 +11,7 @@ use reqwest::{Client, Url};
 use serde_json::Value;
 use std::{
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::Duration,
 };
 use tokio::time::{Instant, sleep, timeout_at};
@@ -357,7 +357,7 @@ async fn download(
         let w = (file.width as f64 * scale).round() as u32 & !1;
         let h = (file.height as f64 * scale).round() as u32 & !1;
         let mut clip = Clip(
-            Command::new(ffmpeg)
+            crate::desktop_process::command(ffmpeg)
                 .args([
                     "-nostdin",
                     "-v",

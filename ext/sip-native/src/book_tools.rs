@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
+ * [INPUT]: desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
  * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -12,7 +12,6 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const KINDLE_CONVERTER_CJS_GZ: &[u8] = include_bytes!("../assets/book-engine/kindle-converter.cjs.gz");
 
@@ -42,7 +41,7 @@ function run(argv) {
   var p = u.filePathURL.path;
   return p ? ObjC.unwrap(p) : '';
 }"#;
-    let output = Command::new("osascript")
+    let output = crate::desktop_process::command("osascript")
         .args(["-l", "JavaScript", "-e", script, "--", file_url])
         .output()
         .ok()?;
@@ -575,7 +574,7 @@ pub(crate) fn ensure_kindle_ssh_key(state: &SipState) -> Result<(PathBuf, String
     let priv_path = key_dir.join("id_ecdsa_sip");
     let pub_path = key_dir.join("id_ecdsa_sip.pub");
     if !priv_path.is_file() || !pub_path.is_file() {
-        let out = Command::new("ssh-keygen")
+        let out = crate::desktop_process::command("ssh-keygen")
             .args([
                 "-t",
                 "ecdsa",
@@ -641,7 +640,7 @@ pub fn kindle_test_connection(state: &SipState, host: &str, port: u16, mode: &st
         return Err(anyhow!("请输入 Kindle 的局域网 IP 地址"));
     }
     let (priv_path, _) = ensure_kindle_ssh_key(state)?;
-    let out = Command::new("ssh")
+    let out = crate::desktop_process::command("ssh")
         .args([
             "-i",
             &priv_path.to_string_lossy(),
@@ -697,7 +696,7 @@ const fn = typeof conv === 'function' ? conv : (conv.convertEpubToAzw3 || conv.d
 if (typeof fn !== 'function') { process.exit(2); }
 Promise.resolve(fn(src)).then(out => { fs.writeFileSync(process.argv[3], Buffer.from(out)); }).catch(() => process.exit(3));
 "#;
-    if let Ok(out) = Command::new("node")
+    if let Ok(out) = crate::desktop_process::command("node")
         .args([
             "-e",
             runner_script,
@@ -712,7 +711,7 @@ Promise.resolve(fn(src)).then(out => { fs.writeFileSync(process.argv[3], Buffer.
         }
     }
     // Fallback: try calibre ebook-convert if installed, else send original
-    if let Ok(out) = Command::new("ebook-convert")
+    if let Ok(out) = crate::desktop_process::command("ebook-convert")
         .args([src_path.as_os_str(), out_azw3.as_os_str()])
         .output()
     {
@@ -760,7 +759,7 @@ pub fn kindle_send_file_path(state: &SipState, file_path: &Path, title: &str) ->
         .unwrap_or(fallback_name);
     let remote_target = format!("root@{host}:{remote_dir}/{dest_name}");
 
-    let out = Command::new("scp")
+    let out = crate::desktop_process::command("scp")
         .args([
             "-i",
             &priv_path.to_string_lossy(),
@@ -788,7 +787,7 @@ pub fn kindle_send_file_path(state: &SipState, file_path: &Path, title: &str) ->
     // Native Kindle: request library refresh via dbus
     let mut scan_requested = false;
     if mode == "native" {
-        if let Ok(r) = Command::new("ssh")
+        if let Ok(r) = crate::desktop_process::command("ssh")
             .args([
                 "-i",
                 &priv_path.to_string_lossy(),
@@ -837,7 +836,7 @@ pub fn list_system_voices() -> Value {
 #[cfg(target_os = "macos")]
 pub fn list_system_voices() -> Value {
     let mut voices = Vec::new();
-    if let Ok(out) = Command::new("say").args(["-v", "?"]).output() {
+    if let Ok(out) = crate::desktop_process::command("say").args(["-v", "?"]).output() {
         if out.status.success() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             for line in stdout.lines() {
@@ -896,7 +895,7 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
         let aiff = tmp.join(format!("{}.aiff", &hash[..16]));
         let m4a = tmp.join(format!("{}.m4a", &hash[..16]));
         if !m4a.is_file() {
-            let mut cmd = Command::new("say");
+            let mut cmd = crate::desktop_process::command("say");
             if !voice.is_empty() {
                 cmd.args(["-v", voice]);
             }
@@ -905,7 +904,7 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
             if !out.status.success() {
                 return Err(anyhow!("macOS 本地语音合成失败"));
             }
-            let conv = Command::new("afconvert")
+            let conv = crate::desktop_process::command("afconvert")
                 .args([
                     "-f",
                     "m4af",

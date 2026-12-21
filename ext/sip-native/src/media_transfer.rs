@@ -1,4 +1,4 @@
-//! [INPUT]: 读取已校验的媒体地址、保存目录与取消标记。
+//! [INPUT]: desktop_process 启动后台工具。读取已校验的媒体地址、保存目录与取消标记。
 //! [OUTPUT]: 将 HTTP、HLS 和本地文件保存到无冲突路径。
 //! [POS]: media_save 和 media_export 共用传输与临时文件清理。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,7 +11,7 @@ use super::{
 use anyhow::{anyhow, Context, Result};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,7 +55,7 @@ fn remux_hls_to_mp4(
             let _ = std::fs::remove_file(tmp_path);
             return Err(anyhow!(ERR_CANCELLED));
         }
-        let mut cmd = Command::new(ffmpeg);
+        let mut cmd = crate::desktop_process::command(ffmpeg);
         cmd.args(["-nostdin", "-y", "-loglevel", "error"]);
         if let Some(ua) = user_agent {
             cmd.arg("-user_agent").arg(ua);

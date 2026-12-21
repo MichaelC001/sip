@@ -1,5 +1,5 @@
 /**
- * [INPUT]: subcast_core 配音与 FFmpeg 混音。
+ * [INPUT]: desktop_process 启动后台工具。subcast_core 配音与 FFmpeg 混音。
  * [OUTPUT]: narrate 匹配语言并保持全片音色一致。synthesize_scene_audio 并发合成，assign_silent_timings 计算无声时序。
  * [POS]: 按镜头顺序拼接音轨。按实测音长与停顿设置边界，拒绝用字数猜测配音时长。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -205,7 +205,7 @@ async fn synthesize_scene_audio(
 
     // Build filter_complex to normalize each segment to 44.1kHz stereo + dynamic breath gap and concat
     let audio_out = work_dir.join("narration.m4a");
-    let mut cmd = Command::new(ffmpeg_bin);
+    let mut cmd = crate::desktop_process::command(ffmpeg_bin);
     cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
     for (p, _) in &seg_files {
         cmd.arg("-i").arg(p);

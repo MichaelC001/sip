@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 转换本机路径与 file URL。depends on anyhow, chrono, dirs, serde_json, std::process::Command, tempfile::TempDir, subcast_core::videoclip::find_ffmpeg, and SipState
+ * [INPUT]: desktop_process 启动后台工具。desktop_files 转换本机路径与 file URL。depends on anyhow, chrono, dirs, serde_json, std::process::Command, tempfile::TempDir, subcast_core::videoclip::find_ffmpeg, and SipState
  * [OUTPUT]: exports export_briefing_audio(state, payload) — stitches multi-segment Daily Briefing TTS audio with natural section-aware silence padding, 2-pass EBU R128 (-16 LUFS / -1.5 dBTP) loudness normalization, embedded ID3v2.3 metadata & per-article chapter markers (MP3 with M4A fallback), zero-FFmpeg macOS CoreAudio afconvert fallback, and atomic save to ~/Downloads
  * [POS]: Native broadcast-grade audio mastering & export pipeline for Daily Briefing voice playback
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -7,7 +7,6 @@
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
@@ -308,7 +307,7 @@ fn run_ffmpeg_master(
             format!("apad=pad_dur={pad_s:.3}")
         };
         let seg_wav = tmp_dir.join(format!("seg_{i:03}.wav"));
-        let status = Command::new(ffmpeg)
+        let status = crate::desktop_process::command(ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(&seg.path)
             .args(["-af", &af, "-ar", &SAMPLE_RATE.to_string(), "-ac", "1", "-c:a", "pcm_s16le"])
@@ -334,7 +333,7 @@ fn run_ffmpeg_master(
     fs::write(&concat_txt, concat_lines.join("\n"))?;
 
     let master_raw = tmp_dir.join("master_raw.wav");
-    let concat_out = Command::new(ffmpeg)
+    let concat_out = crate::desktop_process::command(ffmpeg)
         .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"])
         .arg(&concat_txt)
         .args(["-c", "copy"])
@@ -353,7 +352,7 @@ fn run_ffmpeg_master(
     )?;
 
     // Pass 1: measure integrated loudness across the full stitched episode.
-    let pass1 = Command::new(ffmpeg)
+    let pass1 = crate::desktop_process::command(ffmpeg)
         .args(["-hide_banner", "-i"])
         .arg(&master_raw)
         .args([
@@ -380,7 +379,7 @@ fn run_ffmpeg_master(
     };
 
     let encode = |out_path: &Path, codec_args: &[&str], with_af: Option<&str>| -> Result<()> {
-        let mut cmd = Command::new(ffmpeg);
+        let mut cmd = crate::desktop_process::command(ffmpeg);
         cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(&master_raw)
             .arg("-i")
@@ -449,7 +448,7 @@ fn run_macos_afconvert_fallback(
         let next_section = segments.get(i + 1).map(|s| s.section.as_str());
         let pause_ms = segment_trailing_pause_ms(&seg.section, next_section);
         let seg_wav = tmp_dir.join(format!("mac_seg_{i:03}.wav"));
-        let out = Command::new("afconvert")
+        let out = crate::desktop_process::command("afconvert")
             .args(["-f", "WAVE", "-d", "LEI16@44100", "-c", "1"])
             .arg(&seg.path)
             .arg(&seg_wav)
@@ -467,7 +466,7 @@ fn run_macos_afconvert_fallback(
     let total_ms = chapters.last().map(|c| c.1).unwrap_or(0);
 
     let out_m4a = tmp_dir.join("mac_out.m4a");
-    let enc = Command::new("afconvert")
+    let enc = crate::desktop_process::command("afconvert")
         .args(["-f", "m4af", "-d", "aac", "-b", "128000"])
         .arg(&master_wav)
         .arg(&out_m4a)

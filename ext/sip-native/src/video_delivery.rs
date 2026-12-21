@@ -1,12 +1,12 @@
 /**
- * [INPUT]: video_gen 提供成片和分镜。video_captions 提供字幕原文与整组译文的配对结果。
+ * [INPUT]: desktop_process 启动后台工具。video_gen 提供成片和分镜。video_captions 提供字幕原文与整组译文的配对结果。
  * [OUTPUT]: deliver 导出单片 DESIGN.md、带时间的分镜脚本和发布材料，检查音视频流。
  * [POS]: 成片落盘后统一验收与交付，覆盖两种渲染器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::video_prompt::{ReviewFrames, VideoAssetMeta, VideoDirectorPlan};
 use anyhow::{Result, ensure};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 fn time(t: f64) -> String {
     let n = (t * 1000.).round() as u64;
     format!(
@@ -242,7 +242,7 @@ pub fn deliver(
     fs::copy(work.join("contact_sheet.jpg"), kit.join("frames.jpg"))?;
     fs::copy(work.join("poster.jpg"), kit.join("cover.jpg"))?;
     fs::copy(work.join("director_plan.json"), kit.join("storyboard.json"))?;
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = crate::desktop_process::command(ffmpeg);
     cmd.args(["-hide_banner", "-v", "error", "-xerror", "-i"])
         .arg(&video)
         .args(["-map", "0:v:0"]);
@@ -277,7 +277,7 @@ pub fn inspect(
         expr.push_str(&format!("eq(selected_n,{i})*gte(t,{at:.4})"));
     }
     let path = work.join("contact_sheet.jpg");
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = crate::desktop_process::command(ffmpeg);
     cmd.args(["-hide_banner", "-nostdin", "-xerror", "-y"]);
     #[cfg(target_os = "macos")]
     cmd.args(["-hwaccel", "videotoolbox"]);

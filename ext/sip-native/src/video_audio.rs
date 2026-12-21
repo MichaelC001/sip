@@ -1,5 +1,5 @@
 /**
- * [INPUT]: video_prompt 提供分镜和音效时刻。FFmpeg 读取配音和本地音乐。
+ * [INPUT]: desktop_process 启动后台工具。video_prompt 提供分镜和音效时刻。FFmpeg 读取配音和本地音乐。
  * [OUTPUT]: 合成音效、混音和响度归一化。按最终帧数给旁白补静音。
  * [POS]: 原生和自由模式共用混音与音轨终点规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,7 +10,6 @@ use std::f64::consts::PI;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const SAMPLE_RATE: u32 = 44_100;
 
@@ -543,7 +542,7 @@ pub fn mix_narration_with_soundbed(
         } else {
             "alimiter=limit=0.95"
         };
-        let mut cmd = Command::new(ffmpeg_bin);
+        let mut cmd = crate::desktop_process::command(ffmpeg_bin);
         cmd.args(["-y", "-hide_banner", "-loglevel", "error"])
             .arg("-i")
             .arg(narration_path);

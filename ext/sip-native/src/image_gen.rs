@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Codex 从本机设置和平台路径解析。desktop_files 转换本机路径与 file URL。depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
+ * [INPUT]: desktop_process 启动后台工具。Codex 从本机设置和平台路径解析。desktop_files 转换本机路径与 file URL。depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
  * [OUTPUT]: exports generate_chat_image, cancel_image_job, fetch_image_models, map_aspect_ratio_to_size
  * [POS]: Multi-engine conversational image generation module inside ext/sip-native supporting OpenAI-compatible /images/generations (Volcengine Ark Seedream, self-hosted Jimeng API, OpenAI, SiliconFlow), Codex app-server built-in imageGeneration, Google Gemini native image output, and cooperative cancellation
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -16,7 +16,6 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use subcast_core::{llm, settings};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio::sync::Notify;
 
 struct ImageCancelToken {
@@ -576,10 +575,7 @@ async fn generate_codex_builtin(
     let bin = find_codex_binary()
         .ok_or_else(|| anyhow!("未找到本机 Codex CLI，请先安装并登录 codex，或在设置中切换其他生图模型"))?;
 
-    let mut command = Command::new(&bin);
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    let mut child = command
+    let mut child = crate::desktop_process::async_command(&bin)
         .env("PATH", subcast_core::agents::child_path())
         .args(["app-server", "--listen", "stdio://", "-c", "mcp_servers={}"])
         .current_dir(out_dir)
