@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, appStore.notify
- * [OUTPUT]: 视频模式从伴读输入框打开语言、联网和制作选项。exports AiThinkingPill, AiQuestionNavRail, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
+ * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。exports AiThinkingPill, AiQuestionNavRail, createChatAutoScroll, classifyRhythmStep, AiAnswerActionBar, AiSourceStack, AiComposerModeBar, AiFollowUpChips, parseImageCommand, detectImageIntent, extractAnswerSources, buildDiagramPromptFromAnswer
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1352,6 +1352,8 @@ export function AiUnifiedComposer(props: {
             <View class="relative" style={{ flexShrink: 0 }}>
               <View
                 ref={plusAnchor.ref}
+                testID="ai-composer-tools" accessibilityLabel="工具与模式"
+                accessibilityState={{ expanded: plusOpen(), disabled: props.busy() }}
                 onPress={() => {
                   if (!props.busy()) plusOpen.update((v) => !v);
                 }}

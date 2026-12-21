@@ -1,6 +1,6 @@
 /**
- * [INPUT]: Storage 可预置长篇精读与导读。SipShell 与合成的节目、字幕、精读文章。
- * [OUTPUT]: 校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
+ * [INPUT]: Storage 提供长精读、长导读、上下分栏、换位和自选标签。 SipShell 与合成的节目、字幕、精读文章。
+ * [OUTPUT]: 内存设置支持跨工作区回读。 校验双语预览请求与首选字幕内容。延迟首次字体预览。用内存任务验证画质、字幕与取消。模拟万句双语轨、校订、转写和版本交换。提供独立播放器窗口，用内存保存设置。
  * [POS]: 供 Player 和 VideoDownload 测试验证手势、朗读与下载。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -17,7 +17,14 @@ let settings={sip:{...sipSettings(),autoFetchSubtitles:false,autoTranslateSubtit
   localModels:[{name:"Qwen3-ASR 0.6B",id:"qwen3-asr",installed:true},{name:"Cohere Nano",id:"cohere-transcribe-2.0-nano",installed:true}],
   asrPresets:[{id:"demo",name:"测试服务",needsKey:true,hasKey:true}]} as unknown as UnifiedSettings;
 const episode={id:"v1",showId:"test",guid:"v1",title:"山间的清晨",showTitle:"自然笔记",videoId:"test",duration:120,progress:0,hasTranscript:true,deep:true};
-sipApi.bootstrap=async()=>({qiaomuSources:[],personalFeeds:[],shows:[],settings});
+sipApi.bootstrap=async()=>{
+  if (await Storage.getItem("media.below")) settings.sip.mediaLayout="below";
+  const tabs=await Storage.getItem("media.tabs");
+  if (tabs) settings.subcast.sipMediaTabs=JSON.parse(tabs);
+  if (await Storage.getItem("media.left")) settings.subcast.sipMediaPanelLeft=true;
+  return {qiaomuSources:[],personalFeeds:[],shows:[],settings};
+};
+sipApi.getSettings=async()=>settings;
 sipApi.saveSettings=async patch=>settings={...settings,...patch};
 sipApi.setEpisodeProgress=async()=>({ok:true});
 let stage="";
@@ -105,7 +112,7 @@ sipApi.getEpisodeDetail=async()=>({episode,study:{revision:"base",offset,chapter
   transcript:{episodeId:"v1",source:"native",language:"zh",segments:[{text:edited?edited:previous?"上一版的鸟鸣。":"树梢上的鸟儿醒了。",start:0,end:12},{text:"太阳升起来了。",start:14,end:22}]},
   guide:await Storage.getItem("progress.long") ? "## 林间观察\n\n听清风声以后再听鸟鸣，记录远近的变化。\n\n".repeat(72) : null,
   deepArticle:"# 山间的清晨\n走进山谷，最先传来的声音是溪水轻轻拍打石头。空气里有松针和泥土的味道。\n太阳升起，林子里的光线渐渐明亮起来。"+
-    (await Storage.getItem("progress.long") ? "\n\n沿着山路再往前走，我们能听见远处的鸟鸣和溪水声。".repeat(85) : "")
+    (await Storage.getItem("media.long") ? "\n\n朝阳穿过松树的枝叶，溪水在岩石间缓缓流过。林子里很安静，听得见山谷另一边传来的鸟鸣。".repeat(80) : "")
 }) as unknown as EpisodeDetail;
 sipApi.synthesizeBookTts=async()=>new Promise(()=>{});
 sipApi.resolveVideoStream=async()=>new Promise(()=>{});

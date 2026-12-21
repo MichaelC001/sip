@@ -79,7 +79,7 @@ for (const mode of ["footer","scroll","hidden"]) {
   test("精读和导读各自记录位置 · "+mode, async () => {
     using app = await open("./Player.tsx", {
       platform:"macos",locale:"zh-CN",width:1480,height:840,clock:{},
-      storage:{"progress.long":"1","sip.reading.progress":mode,"media.tabs":JSON.stringify(["deep","guide"])},
+      storage:{"progress.long":"1","media.long":"1","sip.reading.progress":mode,"media.tabs":JSON.stringify(["deep","guide"])},
     });
     await app.waitFor("text:精读");
     await app.press("text:精读");

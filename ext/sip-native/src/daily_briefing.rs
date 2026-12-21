@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
- * [OUTPUT]: 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。拒绝已过期的换篇。
+ * [INPUT]: briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
+ * [OUTPUT]: 首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
  * [POS]: Backend engine for the "今日细品" (Daily Briefing) magazine experience inside ForYouView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,10 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use subcast_core::{llm, ops, settings};
+
+#[path = "briefing_translation.rs"]
+mod translation;
+use translation::{best_snippet, display_title};
 
 /// Single-flight guard preventing duplicate concurrent AI briefing runs for the same day
 /// (e.g. startup prewarm colliding with user opening "今日细品").
@@ -294,6 +298,7 @@ fn cosine(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> f64 {
 fn strip_html_compact(raw: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(max_chars.min(raw.len()));
     let mut in_tag = false;
+    let mut written = 0;
     let mut last_space = true;
     for ch in raw.chars() {
         if ch == '<' {
@@ -304,6 +309,7 @@ fn strip_html_compact(raw: &str, max_chars: usize) -> String {
             in_tag = false;
             if !last_space {
                 out.push(' ');
+                written += 1;
                 last_space = true;
             }
             continue;
@@ -314,29 +320,19 @@ fn strip_html_compact(raw: &str, max_chars: usize) -> String {
         if ch.is_whitespace() {
             if !last_space {
                 out.push(' ');
+                written += 1;
                 last_space = true;
             }
         } else {
             out.push(ch);
             last_space = false;
-            if out.chars().count() >= max_chars {
+            written += 1;
+            if written >= max_chars {
                 break;
             }
         }
     }
     out.trim().to_string()
-}
-
-fn display_title(a: &RssArticle) -> String {
-    for cand in [a.rewrite_title.as_deref(), a.title_zh.as_deref(), Some(a.title.as_str())] {
-        if let Some(t) = cand {
-            let trimmed = t.trim().replace('\n', " ");
-            if !trimmed.is_empty() {
-                return trimmed;
-            }
-        }
-    }
-    "无标题".to_string()
 }
 
 /// Returns the non-Chinese original title if the article's original title is English/foreign.
@@ -347,22 +343,6 @@ fn original_foreign_title(a: &RssArticle) -> Option<String> {
     } else {
         None
     }
-}
-
-fn best_snippet(a: &RssArticle, max_chars: usize) -> String {
-    if let Some(rw) = a.rewrite_body.as_deref().filter(|s| !s.trim().is_empty()) {
-        return strip_html_compact(rw, max_chars);
-    }
-    if let Some(tr) = a.translation_md.as_deref().filter(|s| !s.trim().is_empty()) {
-        return strip_html_compact(tr, max_chars);
-    }
-    if !a.summary.trim().is_empty() {
-        return strip_html_compact(&a.summary, max_chars);
-    }
-    if let Some(html) = a.content_html.as_deref().filter(|s| !s.trim().is_empty()) {
-        return strip_html_compact(html, max_chars);
-    }
-    String::new()
 }
 
 fn effective_body_len(a: &RssArticle) -> usize {
@@ -1047,98 +1027,6 @@ fn proxy_editorial_image(state: &SipState, raw: Option<String>) -> Option<String
     }
 }
 
-/// Fast-translates any foreign-language titles, hooks, headlines, and summaries in the briefing
-/// using Sip's built-in multi-engine free translator (Edge/Google, ~0.4-0.9s batch, 2.6s hard cap),
-/// ensuring even offline-fallback slots never leak raw English summaries.
-async fn fast_translate_offline_titles(state: &SipState, payload: &mut DailyBriefingPayload) {
-    #[derive(Clone, Copy)]
-    enum Field {
-        DeepTitle(usize),
-        DeepHook(usize),
-        BriefHeadline(usize),
-        BriefSummary(usize),
-        HotHeadline(usize),
-    }
-
-    let mut slots: Vec<(Field, String)> = Vec::new();
-    for (i, d) in payload.deep_reads.iter().enumerate() {
-        if !has_cjk(&d.title) && !d.title.trim().is_empty() {
-            slots.push((Field::DeepTitle(i), d.title.clone()));
-        }
-        if !has_cjk(&d.hook) && !d.hook.trim().is_empty() {
-            slots.push((Field::DeepHook(i), d.hook.clone()));
-        }
-    }
-    for (i, b) in payload.briefs.iter().enumerate() {
-        if !has_cjk(&b.headline) && !b.headline.trim().is_empty() {
-            slots.push((Field::BriefHeadline(i), b.headline.clone()));
-        }
-        if !has_cjk(&b.summary) && !b.summary.trim().is_empty() {
-            slots.push((Field::BriefSummary(i), b.summary.clone()));
-        }
-    }
-    for (i, h) in payload.hot_news.iter().enumerate() {
-        if !has_cjk(&h.headline) && !h.headline.trim().is_empty() {
-            slots.push((Field::HotHeadline(i), h.headline.clone()));
-        }
-    }
-    if slots.is_empty() {
-        return;
-    }
-    let texts: Vec<String> = slots.iter().map(|(_, t)| t.clone()).collect();
-    let translated = match tokio::time::timeout(
-        std::time::Duration::from_millis(2600),
-        ops::translate_texts(&state.subcast, &texts, Some("zh-CN")),
-    )
-    .await
-    {
-        Ok(Ok(v)) => v,
-        _ => return,
-    };
-    for ((field, orig), zh) in slots.into_iter().zip(translated.into_iter()) {
-        let clean = zh.trim().to_string();
-        if clean.is_empty() || clean == orig {
-            continue;
-        }
-        match field {
-            Field::DeepTitle(idx) => {
-                if let Some(d) = payload.deep_reads.get_mut(idx) {
-                    if d.title_orig.is_none() {
-                        d.title_orig = Some(orig);
-                    }
-                    d.title = clean;
-                }
-            }
-            Field::DeepHook(idx) => {
-                if let Some(d) = payload.deep_reads.get_mut(idx) {
-                    d.hook = clean;
-                }
-            }
-            Field::BriefHeadline(idx) => {
-                if let Some(b) = payload.briefs.get_mut(idx) {
-                    if b.headline_orig.is_none() {
-                        b.headline_orig = Some(orig);
-                    }
-                    b.headline = clean;
-                }
-            }
-            Field::BriefSummary(idx) => {
-                if let Some(b) = payload.briefs.get_mut(idx) {
-                    b.summary = clean;
-                }
-            }
-            Field::HotHeadline(idx) => {
-                if let Some(h) = payload.hot_news.get_mut(idx) {
-                    if h.headline_orig.is_none() {
-                        h.headline_orig = Some(orig);
-                    }
-                    h.headline = clean;
-                }
-            }
-        }
-    }
-}
-
 /// Fills missing editorial thumbnails from full local article HTML and prefetched OG map first,
 /// then concurrently fetches any remaining missing OpenGraph covers when network is allowed.
 async fn enrich_payload_images(
@@ -1613,6 +1501,17 @@ pub async fn get_daily_briefing(
     use_ai: bool,
     target_date: Option<&str>,
 ) -> Result<Value> {
+    load_briefing(state, force, use_ai, target_date, true).await
+}
+
+// 首屏先返回本机已有的中文。后台精编、单独补译和命令行等到翻译完成。
+pub(crate) async fn load_briefing(
+    state: &SipState,
+    force: bool,
+    use_ai: bool,
+    target_date: Option<&str>,
+    translate: bool,
+) -> Result<Value> {
     let now_local = Local::now();
     let today = now_local.format("%Y-%m-%d").to_string();
     let weekday = weekday_zh(&now_local);
@@ -1625,8 +1524,7 @@ pub async fn get_daily_briefing(
             let raw = state.rss_read().get_kv(&key);
             if let Some(raw) = raw {
                 if let Ok(cached) = serde_json::from_str::<DailyBriefingPayload>(&raw) {
-                    let live = overlay_live_read_state(state, cached)?;
-                    return Ok(serde_json::to_value(live)?);
+                    return translation::cached(state, &key, &raw, cached, translate).await;
                 }
             }
         }
@@ -1649,8 +1547,9 @@ pub async fn get_daily_briefing(
             if has_external {
                 let _ = load_public_newsletter_pool(state, false, None, None, None, None, &today).await;
             }
-            let live = overlay_live_read_state(state, cached)?;
-            return Ok(serde_json::to_value(live)?);
+            return translation::cached(
+                state, &cache_key, initial_issue.as_deref().unwrap_or_default(), cached, translate,
+            ).await;
         }
     }
 
@@ -1671,8 +1570,9 @@ pub async fn get_daily_briefing(
             let _ = tokio::time::timeout(std::time::Duration::from_secs(36), notify.notified()).await;
             let updated = state.rss_read().get_kv(&cache_key);
             if let Some(cached) = cached_issue(updated.as_deref(), true) {
-                let live = overlay_live_read_state(state, cached)?;
-                return Ok(serde_json::to_value(live)?);
+                return translation::cached(
+                    state, &cache_key, updated.as_deref().unwrap_or_default(), cached, translate,
+                ).await;
             }
             // Re-acquire slot if the prior run failed to produce AI output
             let mut map = INFLIGHT_AI.get_or_init(Default::default).lock().await;
@@ -2237,6 +2137,7 @@ pub async fn get_daily_briefing(
                 }
             }
 
+            let has_ai_deep = !deep_reads.is_empty();
             for fb in &offline_payload.deep_reads {
                 if deep_reads.len() >= 3 {
                     break;
@@ -2311,6 +2212,7 @@ pub async fn get_daily_briefing(
                 }
             }
 
+            let has_ai_items = has_ai_deep || !briefs.is_empty();
             for fb in &offline_payload.briefs {
                 if briefs.len() >= 10 {
                     break;
@@ -2329,9 +2231,9 @@ pub async fn get_daily_briefing(
                 subhead,
                 scanned_count,
                 newsletter_count,
-                generated_by_ai: true,
-                model_name: Some(resolved.provider.model.clone()),
-                ai_error: None,
+                generated_by_ai: has_ai_items,
+                model_name: has_ai_items.then(|| resolved.provider.model.clone()),
+                ai_error: (!has_ai_items).then(|| "精编没有返回可用文章，已保留本地编排".into()),
                 profile_summary: profile_summary.clone(),
                 deep_reads,
                 briefs,
@@ -2398,8 +2300,14 @@ pub async fn get_daily_briefing(
         final_payload.hot_news = hot_news;
     }
 
-    // Final sweep: guarantee zero untranslated English titles/summaries/hot-news even on fallback slots
-    fast_translate_offline_titles(state, &mut final_payload).await;
+    // 模型不可用时保留读者正在看的同一期，避免登录过期导致每次进入都换一批文章。
+    if use_ai && !force && !final_payload.generated_by_ai {
+        if let Some(mut existing) = cached_issue(initial_issue.as_deref(), false) {
+            existing.ai_error = final_payload.ai_error;
+            final_payload = existing;
+        }
+    }
+    translation::fill(state, &mut final_payload, translate).await;
     let link_map: HashMap<String, String> = combined
         .iter()
         .filter(|(a, _)| !a.link.trim().is_empty())
@@ -2421,8 +2329,7 @@ pub async fn get_daily_briefing(
             final_payload = saved;
         }
     }
-    let live = overlay_live_read_state(state, final_payload)?;
-    Ok(serde_json::to_value(live)?)
+    translation::response(state, final_payload)
 }
 
 pub fn mark_briefing_items_read(state: &SipState, ids: &[String], read: bool) -> Result<Value> {
@@ -2512,7 +2419,7 @@ pub async fn replace_briefing_deep_item(
         .find(|(a, _)| !active_sources.contains(&a.source_name))
         .or_else(|| candidates.first());
 
-    if let Some((art, is_ext)) = picked {
+    let replacement = if let Some((art, is_ext)) = picked {
         let mut new_title = display_title(art);
         let title_orig = original_foreign_title(art);
         let mut new_tag = infer_tag(art);
@@ -2581,7 +2488,7 @@ pub async fn replace_briefing_deep_item(
             replacement_image = fetch_og_image(&http, &art.link).await;
         }
 
-        let replacement = BriefingDeepItem {
+        BriefingDeepItem {
             id: art.id.clone(),
             title: new_title.clone(),
             title_orig: title_orig.filter(|o| o != &new_title),
@@ -2600,18 +2507,28 @@ pub async fn replace_briefing_deep_item(
             is_read: art.is_read,
             is_external: *is_ext,
             published_ts: art.published_ts,
-        };
-
-        payload.deep_reads[slot] = replacement;
+        }
     } else {
         anyhow::bail!("暂时没有其他合适的精读，已保留原文");
-    }
+    };
 
-    state.rss_db.lock().replace_briefing_issue(
-        &cache_key, &cached_raw, &serde_json::to_string(&payload)?, &old.id, &old.source_id,
-        &format!("{} {}", old.title, old.tag),
-    )?;
-    Ok(serde_json::to_value(overlay_live_read_state(state, payload)?)?)
+    {
+        let db = state.rss_db.lock();
+        let raw = db.get_kv(&cache_key)
+            .ok_or_else(|| anyhow::anyhow!("本期简报已更新，请重新打开"))?;
+        if raw != cached_raw {
+            let latest = serde_json::from_str(&raw)?;
+            anyhow::ensure!(translation::same_selection(&payload, &latest), "本期内容已更新，请重新打开简报");
+            payload = latest;
+        }
+        payload.deep_reads[slot] = replacement;
+        db.replace_briefing_issue(
+            &cache_key, &raw, &serde_json::to_string(&payload)?, &old.id, &old.source_id,
+            &format!("{} {}", old.title, old.tag),
+        )?;
+    }
+    translation::fill(state, &mut payload, false).await;
+    translation::response(state, payload)
 }
 
 #[cfg(test)]

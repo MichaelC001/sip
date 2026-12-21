@@ -1,6 +1,6 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。appStore 按单集提交收藏并公开写入状态。workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
- * [OUTPUT]: 播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
+ * [INPUT]: AudioSubtitles 复用播放器时间和句子跳转。mediaReading 决定可见标签和专注状态。MediaFocusBar 复用原播放器。 desktopFiles 提供本机路径或文件操作文案。appStore 按单集提交收藏并公开写入状态。workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
+ * [OUTPUT]: 换位不改变栏宽。专注时保留同一播放会话。 播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
  * [POS]: Right main pane of SipShell when browsing Video & Podcast (SubCast) channels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -17,6 +17,7 @@ import {
   Clipboard,
   colorScheme,
   computed,
+  createMotion,
   effect,
   Image,
   openUrl,
@@ -77,6 +78,7 @@ import {
   translateActiveEpisode,
   translatedTitles,
   updateSipTypography,
+  updateCompanionPrefs,
 } from "../store/appStore";
 import { pendingMediaCompanionTab } from "../store/firstTouch";
 import { isNonChineseText } from "../utils/bilingual";
@@ -133,7 +135,10 @@ import {
   Subtitles,
   Tv,
 } from "./Icons";
-import { type CompanionTab, MediaCompanionPanel } from "./MediaCompanionPanel";
+import { MediaCompanionPanel } from "./MediaCompanionPanel";
+import { MediaFocusBar } from "./MediaFocusBar";
+import { type CompanionTab, visibleMediaTab, mediaFocus, mediaFocused } from "../store/mediaReading";
+import { AudioSubtitles } from "./AudioSubtitles";
 import { MediaTranscriptBody } from "./MediaTranscriptBody";
 import { SipPixelFriend } from "./SipPixelFriend";
 import { SipLiveEq, SipSpinner } from "./SipArt";
@@ -165,6 +170,23 @@ function isEmbedUnreachable(): boolean {
 export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigation?: () => void } = {}) {
   const activeTab = signal<CompanionTab>("transcript");
   const panelOpen = mediaPanelVisible;
+  const isSideLayout = computed(() => sipSettings().mediaLayout !== "below");
+  const focused = () => mediaFocused() && !mediaFullscreen();
+  const transcriptTab = () => isSideLayout() || focused();
+  const shownTab = computed(() => visibleMediaTab(activeTab(), companionPrefs().mediaTabs, transcriptTab()));
+  const left = () => companionPrefs().mediaPanelLeft;
+  const reversed = () => left() && panelOpen() && !mediaFullscreen() && !focused();
+  const motion = createMotion();
+  function transition() {
+    void motion.play({keyframes:{opacity:[0.74,1]},duration:180});
+  }
+  function toggleFocus() {
+    // 上下布局的字幕在播放器下方。进入专注时保持当前正在看的页。
+    activeTab.set(shownTab());
+    mediaFocus.set(focused() ? "off" : "reading");
+    transition();
+  }
+  cleanup(() => mediaFocus.set("off"));
   const navigationVisible = () => props.sidebarInline ?? sidebarVisible();
   const toggleNavigation = () => {
     if (props.onToggleNavigation) props.onToggleNavigation();
@@ -215,10 +237,15 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   const styleMenuAnchor = popupAnchor();
   const styleMenuOpen = signal(false);
   const notesOpen = signal(false);
+  const notesArea = signal(420);
   const enginePickerOpen = signal(false);
   const autoFetchingSub = signal(false);
   const scrubWidth = signal(420);
   const workspaceWidth = signal(0);
+  const readingWidth = () => Math.min(752, Math.max(0, workspaceWidth() - 2 * SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT));
+  const previewWidth = () => Math.min(320, Math.max(0, (workspaceWidth() - readingWidth()) / 2 - 24));
+  const panelWidth = () => focused() ? readingWidth() : effectivePanelWidth();
+  const normalStage = () => !mediaFullscreen() && !focused();
 
   /** Max right-panel width that always preserves MIN_STAGE_WIDTH for the player/transcript stage. */
   const maxPanelWidth = computed(() => {
@@ -276,11 +303,11 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
     if(action==="find"){
       if(!activeEpisodeDetail()?.transcript)return;
       if(mediaFullscreen())setFullscreen(false);
-      if(isSideLayout()){panelOpen.set(true);activeTab.set("transcript");}
+      if(transcriptTab()){panelOpen.set(true);activeTab.set("transcript");}
       finding.set(true);findTick.update(n=>n+1);return;
     }
     if(pane())return;
-    if ((action === "back" || action === "forward") && panelOpen() && !mediaFullscreen() && activeTab() === "cards") {
+    if ((action === "back" || action === "forward") && panelOpen() && !mediaFullscreen() && shownTab() === "cards") {
       cardDeckNavTick.update((s) => ({ dir: action === "back" ? -1 : 1, n: s.n + 1 }));
       return;
     }
@@ -546,8 +573,10 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   );
   const subMode = computed(() => sipSettings().subtitleMode || "bilingual");
   const zhFirst = computed(() => (sipSettings().subtitleOrder || "zh-first") === "zh-first");
-  const isSideLayout = computed(() => (sipSettings().mediaLayout || "side") === "side");
   const subFontSize = computed(() => sipSettings().subtitleFontSize || 15);
+  const hasAudioCaptions = computed(() => isSideLayout() && !activeEpisodeDetail()?.episode.videoId && timed().length > 0);
+  const audioCaptionsOn = computed(() => sipSettings().audioSubtitles !== false);
+  const audioCaptionAction = () => t(audioCaptionsOn() ? "media.hideAudioSubs" : "media.showAudioSubs");
   const videoOverlayOn = computed(() => sipSettings().videoSubtitleOverlay !== false);
 
   function disposeAudio() {
@@ -584,6 +613,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       if (lastLoadedVideoId && untracked(() => resolvingStream())) {
         void sipApi.cancelAiJob({ requestId: `yt-stream:${lastLoadedVideoId}` }).catch(() => {});
       }
+      mediaFocus.set("off");
       lastLoadedId = id;
       lastLoadedVideoId = det?.episode.videoId ?? null;
       listening.reset();
@@ -1511,7 +1541,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   function TransportBar(tProps: { cinema?: boolean; embedded?: boolean }) {
     const det = activeEpisodeDetail;
     const isVideo = () => Boolean(det()?.episode.videoId);
-    const narrow=()=>scrubWidth()<(isVideo()?420:315);
+    const narrow=()=>scrubWidth()<(isVideo()?420:hasAudioCaptions()?375:315);
     const pct = () =>
       duration() > 0 ? Math.min(100, Math.max(0, (currentTime() / duration()) * 100)) : 0;
 
@@ -1648,6 +1678,18 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
               <RateMenu rate={rate} change={changeSpeed} cinema={tProps.cinema} onOpen={v=>surface.interacting.set(v)}/>
             </If>
 
+            <If when={hasAudioCaptions()}>
+              <View testID="audio-subtitle-toggle" role="button"
+                accessibilityLabel={audioCaptionAction()} accessibilityState={{ selected: audioCaptionsOn() }}
+                tooltip={<SipTooltip label={audioCaptionAction} placement="top" />}
+                style={{ cursor: "pointer", width: 28, height: 26 }}
+                class={audioCaptionsOn()
+                  ? "rounded-md items-center justify-center bg-sip-dot/12 active:opacity-75"
+                  : "rounded-md items-center justify-center hover:bg-accent active:opacity-75"}
+                onPress={() => void updateSipTypography({ audioSubtitles: !audioCaptionsOn() })}>
+                <Ico icon={Subtitles} size={16} class={audioCaptionsOn() ? "text-sip-accent" : "text-muted-foreground"} />
+              </View>
+            </If>
             <If when={isVideo()}>
               <View
                 onPress={() =>
@@ -2282,7 +2324,12 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       onLayout={(e) => {
         if (e.bounds.size.width > 0) workspaceWidth.set(e.bounds.size.width);
       }}
-      class="flex-1 min-w-0 bg-background flex-row overflow-hidden relative"
+      class="flex-1 min-w-0 bg-background overflow-hidden relative"
+      style={[motion.style, {
+        flexDirection: reversed() ? "row-reverse" : "row",
+        justifyContent: focused() ? "center" : "flex-start",
+        paddingBottom: focused() ? 54 : 0,
+      }]}
     >
       <If
         when={activeEpisodeDetail()}
@@ -2337,25 +2384,25 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
       >
         {(det) => (
           <>
-            {/* LEFT STAGE COLUMN (.ep-leftcol): Adaptive width with guaranteed readable minWidth */}
+            {/* 播放器始终挂载。专注时画面只占用正文右侧的留白。 */}
             <View
               testID="media-stage"
-              class="flex-1 min-w-0 flex-col overflow-hidden relative"
-              style={{
-                minWidth:
-                  workspaceWidth() >= MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + PLAYER_GUTTER
-                    ? MIN_STAGE_WIDTH
-                    : 280,
+              class="min-w-0 flex-col overflow-hidden relative"
+              style={focused() ? {
+                position:"absolute", right:12, bottom:70, width:previewWidth(),
+                height:previewWidth()*9/16, display:mediaFocus()==="video" ? "flex" : "none",
+              } : {
+                flex:1,
+                minWidth:workspaceWidth() >= MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + PLAYER_GUTTER ? MIN_STAGE_WIDTH : 280,
               }}
             >
-              {/* Quiet Left-Stage Header (hidden in Fullscreen) */}
-              <If when={!mediaFullscreen()}>
+              <If when={normalStage()}>
                 <View
                   desktop={{ windowDrag: true }}
                   class="flex-row items-center justify-between gap-2 pr-4 border-b border-[#E7E5DF]/70 dark:border-[#262420]"
                   style={{
                     height: 44,
-                    paddingLeft: isFromWalk() && !sidebarVisible() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
+                    paddingLeft: isFromWalk() && !navigationVisible() && !reversed() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
                   }}
                 >
                   <View class="flex-row items-center gap-2 flex-1 min-w-0 overflow-hidden">
@@ -2466,7 +2513,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                         style={{ cursor: "pointer" }}
                         class="flex-row items-center gap-1 rounded-md border border-border px-2 py-1 hover:bg-accent active:opacity-75"
                       >
-                        <Ico icon={PanelRightOpen} size={13} class="text-muted-foreground" />
+                        <Ico icon={left()?PanelLeftOpen:PanelRightOpen} size={13} class="text-muted-foreground" />
                         <Text class="text-[11px] text-muted-foreground">字幕栏</Text>
                       </View>
                     </If>
@@ -2621,7 +2668,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
               </If>
 
               {/* Episode Title (only shown above Video; Audio card integrates its own clean title) */}
-              <If when={!mediaFullscreen() && Boolean(det().episode.videoId)}>
+              <If when={normalStage() && Boolean(det().episode.videoId)}>
                 <View class="px-5 pt-3.5 pb-1 gap-0.5">
                   <Text class="text-[18px] font-semibold text-foreground leading-snug">
                     {episodeTitleZh() || det().episode.title}
@@ -2635,18 +2682,24 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
               </If>
 
               {/* Single Mounted Video/Audio Stage — ZERO remount when toggling Fullscreen! */}
-              <View class={mediaFullscreen() ? "flex-1 flex-col" : "px-5 pt-3"}>
+              <View class={normalStage() ? "px-5 pt-3" : "flex-1 flex-col"}>
                 <MediaStageBox />
               </View>
 
               {/* Inline Transport Controls (only for Video; Audio embeds controls inside its card) + Scrollable Below-Player Content */}
-              <If when={!mediaFullscreen()}>
+              <If when={normalStage()}>
                 <If when={Boolean(det().episode.videoId)}>
                   <View class="px-5 pt-3">
                     <TransportBar />
                   </View>
                 </If>
-                <View class="flex-1 px-5 py-2 gap-2 overflow-hidden">
+                <View class="flex-1 px-5 py-2 gap-2 overflow-hidden"
+                  onLayout={e => notesArea.set(Math.round(e.bounds.size.height))}>
+                  <If when={hasAudioCaptions() && audioCaptionsOn()}>
+                    <AudioSubtitles detail={det} lines={timed}
+                      index={() => dragTime() === null ? activeSegmentIndex() : locateSubtitle()(dragTime()!)}
+                      time={() => dragTime() ?? currentTime()} seek={listening.jump} />
+                  </If>
                   {/* SubCast "below" mode: full synced transcript renders directly beneath the player */}
                   <If when={!isSideLayout()}>
                     <View class="flex-1 border-t border-border">
@@ -2666,6 +2719,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                   <If when={Boolean(det().episode.notes && det().episode.notes!.trim().length > 0)}>
                     <View class="rounded-xl border border-border bg-sidebar overflow-hidden">
                       <View
+                        testID="media-episode-notes"
                         onPress={() => notesOpen.update((v) => !v)}
                         role="button"
                         style={{ cursor: "pointer" }}
@@ -2681,7 +2735,8 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                         />
                       </View>
                       <If when={notesOpen()}>
-                        <Scroll style={{maxHeight:isSideLayout()?240:100}} contentClass="px-3.5 pb-3 pt-1">
+                        <Scroll style={{maxHeight:hasAudioCaptions() && audioCaptionsOn()
+                          ? Math.max(58, Math.min(240, notesArea() - 274)) : isSideLayout() ? 240 : 100}} contentClass="px-3.5 pb-3 pt-1">
                           <Text class="text-[12px] text-muted-foreground leading-relaxed">
                             {det().episode.notes!.replace(/<[^>]+>/g, " ").trim().slice(0, 1400)}
                           </Text>
@@ -2693,24 +2748,33 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
               </If>
             </View>
 
-            {/* DRAGGABLE SPLITTER + SUBCAST RIGHT COMPANION PANEL (.ep-right) */}
-            <If when={panelOpen() && !mediaFullscreen()}>
+            <If when={panelOpen() && normalStage()}>
               <Splitter
                 testID="splitter-media"
                 value={effectivePanelWidth}
                 min={MIN_PANEL_WIDTH}
                 max={maxPanelWidth}
                 defaultValue={380}
-                edge="left"
+                edge={left() ? "right" : "left"}
                 onChange={(w) => mediaPanelWidth.set(Math.min(w, maxPanelWidth()))}
                 onCommit={(w) =>
                   void updateSipTypography({ mediaPanelWidth: Math.min(w, maxPanelWidth()) })
                 }
               />
+            </If>
+            <If when={panelOpen()}>
               <MediaCompanionPanel
                 detail={det}
-                width={effectivePanelWidth}
-                activeTab={activeTab}
+                width={panelWidth}
+                focused={focused}
+                transcriptTab={transcriptTab}
+                reserveWindowButtons={() => reversed() && isFromWalk() && !navigationVisible()}
+                onSwap={() => {
+                  void updateCompanionPrefs({mediaPanelLeft:!left()});
+                  transition();
+                }}
+                onFocus={toggleFocus}
+                activeTab={shownTab}
                 setActiveTab={(t) => activeTab.set(t)}
                 activeSegmentIndex={activeSegmentIndex}
                 autoFetchingSub={autoFetchingSub}
@@ -2721,6 +2785,11 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                 beforeReading={()=>{listening.cancel();if(!paused()){if(videoMode()==="embed"){paused.set(true);videoBuffering.set(false);sendEmbedCmd({type:"pause"});}else togglePlay();}}}
                 onCollapse={() => panelOpen.set(false)}
               />
+            </If>
+            <If when={focused()}>
+              <MediaFocusBar width={readingWidth()} video={Boolean(det().episode.videoId)}
+                paused={paused} loading={isPlaybackLoading} time={currentTime} duration={duration}
+                rate={rate} toggle={togglePlay} seek={listening.jump} changeRate={changeSpeed}/>
             </If>
           </>
         )}

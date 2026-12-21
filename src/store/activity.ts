@@ -1,5 +1,5 @@
 /**
- * [INPUT]: sipApi.exportPdf 返回真实落盘路径。desktopFiles 提供本机文件操作文案。downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
+ * [INPUT]: PdfFonts 仅交给导出请求。sipApi.exportPdf 返回真实落盘路径。desktopFiles 提供本机文件操作文案。downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
  * [OUTPUT]: isExportingPdf 按来源与标题查询。exportPdfWithActivity 跟踪 A4 导出并保留原文入口。exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
  * [POS]: Unified background task and "生成产出" deliverable store aggregating live Rust backend tasks, frontend async jobs, and SQLite-persisted cross-restart task/artifact history with disk-enriched preview/duration/size metadata, smart tab routing, single-item dismiss, and scoped task clearing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,7 +8,7 @@ import { desktopFiles } from "../utils/desktopFiles";
 import { computed, signal } from "nsh";
 import { formatDownloadStageLabel } from "../utils/downloadProgress";
 import { sipApi } from "../api/client";
-import type { ActivityHistoryRecord } from "../types";
+import type { ActivityHistoryRecord, PdfFonts } from "../types";
 import {
   activeTasks,
   notify,
@@ -401,7 +401,7 @@ export function isExportingPdf(targetKey: string, title?: string): boolean {
 }
 
 // 只保存任务状态和成品位置。正文只在本次导出时交给原生端。
-export function exportPdfWithActivity(title: string, html: string, targetKey: string) {
+export function exportPdfWithActivity(title: string, html: string, targetKey: string, fonts: PdfFonts) {
   return trackClientActivity<{ path: string }>({
     id: `pdf-export:${Date.now()}:${++pdfExportSeq}`,
     title: pdfTaskTitle(title),
@@ -410,7 +410,7 @@ export function exportPdfWithActivity(title: string, html: string, targetKey: st
     runningMessage: "正在生成 PDF…",
     doneMessage: "PDF 已保存",
     artifactPath: result => result.path,
-  }, () => sipApi.exportPdf(title, html));
+  }, () => sipApi.exportPdf(title, html, fonts));
 }
 
 export function dismissActivityEntry(entry: ActivityEntry) {

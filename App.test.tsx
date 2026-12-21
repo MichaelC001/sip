@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。depends on open/expect/test from "nsh/test" and App.tsx / tests/Subscriptions.tsx, PixelFriends scene data, Hacker Books 完整或示例快照、相对模块定位的 EPUB、resolveFontFamily
- * [OUTPUT]: 检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/导读/问答), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
+ * [OUTPUT]: 验证播客下方字幕与设置。检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/精读/问答/卡片), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
  * [POS]: Automated regression suite run via `nsh test`
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -94,7 +94,7 @@ test("Sip (细品) E2E 1: Icon-Only Sidebar Chrome, WeChat Channel & Full-Page D
   await app.waitFor("id:discover-view");
 });
 
-test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay, Draggable Splitters, Fullscreen, Knowledge Studio & Cmd+K", async () => {
+test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa Podcast Captions, Draggable Splitters, Fullscreen, Knowledge Studio & Cmd+K", async () => {
   using app = await open("./tests/Subscriptions.tsx", { locale: "zh-CN" });
   await app.setViewport(1380, 860);
 
@@ -104,7 +104,7 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay,
   await app.waitFor("id:stream-modality-media");
   await app.press("id:stream-modality-media");
 
-  // SubCast right companion panel has clean underline tabs: (字幕 if side mode) / 精读 / 导读 / 问答 + Aa
+  // 伴读栏默认隐藏导读。四个标签在换位和全屏后保持一致。
   await app.waitFor("label:精读");
   await app.press("id:stream-options");
   await app.waitFor("id:popup-content");
@@ -114,7 +114,8 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay,
   await app.press("id:stream-options");
   await app.keyboard.press("escape");
   expect(app.shows("id:popup-content")).toBe(false);
-  expect(app.shows("label:导读")).toBe(true);
+  expect(app.shows("id:media-tab-guide")).toBe(false);
+  expect(app.shows("id:media-tab-cards")).toBe(true);
   expect(app.shows("label:问答")).toBe(true);
   expect(app.shows("text:Aa")).toBe(true);
 
@@ -123,13 +124,15 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay,
   // 字幕标签会附带句数。以弹窗实际打开的排版面板为准。
   await app.waitUntil(() => app.shows("text:字幕排版") || app.shows("text:精读与导读排版"));
   if (app.shows("text:字幕排版")) {
-    expect(app.shows("text:画面叠加双语字幕")).toBe(true);
+    expect(app.shows("text:播放器下方字幕")).toBe(true);
+    expect(app.shows("text:画面叠加双语字幕")).toBe(false);
+    expect(app.shows("id:audio-current")).toBe(true);
     expect(app.shows("text:中文在上")).toBe(true);
   } else {
     await app.waitFor("text:精读与导读排版");
     expect(app.shows("text:暖纸")).toBe(true);
   }
-  expect(app.shows("text:左播右字幕")).toBe(true);
+  expect(app.shows("text:左右分栏")).toBe(true);
   expect(app.shows("text:上播下字幕")).toBe(true);
   await app.press("id:popup-dismiss");
 
@@ -142,11 +145,11 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa In-Video Bilingual Overlay,
     await app.press("text:全屏");
     await app.waitFor("text:退出全屏");
     await app.press("text:退出全屏");
-    await app.waitFor("label:导读");
+    await app.waitFor("id:media-tab-cards");
   }
 
   // Switch companion tabs smoothly and test inline Model/Local-Agent switcher inside Q&A
-  await app.press("label:导读");
+  await app.press("id:media-tab-cards");
   await app.press("label:问答");
   await app.waitFor("id:ai-composer-send");
   if (app.shows("label:字幕")) {

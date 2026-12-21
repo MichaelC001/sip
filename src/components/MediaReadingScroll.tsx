@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 伴读栏提供单集、标签与纸色。Scroll 上报视口，内层 View 上报正文大小。
  * [OUTPUT]: MediaReadingScroll 记录当前标签的阅读位置。按排版宽度恢复正文或文末。
- * [POS]: 精读与导读共用。生成中不显示随内容长度变化的百分比。
+ * [POS]: 精读、导读与问答共用。问答与生成中的正文只滚动，不显示百分比。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect, Scroll, View, type ScrollRef, type Size } from "nsh";
@@ -9,17 +9,18 @@ import type { JSX } from "nsh/jsx-runtime";
 import { readingProgressMode } from "../store/readingProgress";
 import { createReadingPosition, ReadingProgress } from "./ReadingProgress";
 
-type Position = { episode: string; y: number; size: Size; end: boolean };
-export type ReadingPositions = Partial<Record<"deep" | "guide", Position>>;
+export type ReadingPosition = { episode: string; y: number; size: Size; end: boolean };
+export type ReadingPositions = Partial<Record<"deep" | "guide" | "chat", ReadingPosition>>;
 
 export function MediaReadingScroll(p: {
   id: keyof ReadingPositions;
   positions: ReadingPositions;
   episode: string;
-  paper: boolean;
-  ready: boolean;
+  paper?: boolean;
+  ready?: boolean;
   children: JSX.Element;
 }) {
+  const chat = p.id === "chat";
   let ref: ScrollRef | undefined;
   let content: Size | undefined;
   let episode = p.episode;
@@ -38,7 +39,7 @@ export function MediaReadingScroll(p: {
 
   function record(offset: number, scrolling: boolean) {
     y = Math.max(0, Math.min(max, offset));
-    if (content && p.ready) p.positions[p.id] = {episode, y, size:content, end:max>0 && y>=max-1};
+    if (content && (chat || p.ready)) p.positions[p.id] = {episode, y, size:content, end:max>0 && y>=max-1};
     progress.record(y, max, scrolling);
   }
 
@@ -62,7 +63,7 @@ export function MediaReadingScroll(p: {
 
   return <View class="flex-1 relative overflow-hidden" onLayout={e=>progress.height.set(e.bounds.size.height)}>
     <Scroll ref={r=>{ref=r;}} testID={"media-scroll-"+p.id}
-      smoothWheel scrollEventThrottle={32} class={"flex-1 "+surface()}
+      smoothWheel scrollEventThrottle={32} class={chat ? "flex-1" : "flex-1 "+surface()}
       onLayout={e=>{
         const first = !height;
         height=e.bounds.size.height;
@@ -77,15 +78,16 @@ export function MediaReadingScroll(p: {
         }
       }}
       onScroll={e=>{
-        max=Math.max(0,e.contentSize.height-e.size.height);
+        height=e.size.height;
+        max=Math.max(0,e.contentSize.height-height);
         record(e.offset.y,true);
       }}
       onScrollEnd={e=>record(e.offset.y,true)}>
       <View testID={"media-text-"+p.id} onLayout={e=>layout(e.bounds.size)}
-        class={readingProgressMode()==="scroll" ? "pl-3 pr-11 py-6 pb-16 items-center" : "px-7 py-6 pb-16 items-center"}>
+        class={chat ? "px-4 py-4 gap-3" : readingProgressMode()==="scroll" ? "pl-3 pr-11 py-6 pb-16 items-center" : "px-7 py-6 pb-16 items-center"}>
         {p.children}
       </View>
     </Scroll>
-    <ReadingProgress id={"media-progress-"+p.id} enabled={p.ready} surface={surface()} state={progress}/>
+    <ReadingProgress id={"media-progress-"+p.id} enabled={!chat && !!p.ready} surface={surface()} state={progress}/>
   </View>;
 }

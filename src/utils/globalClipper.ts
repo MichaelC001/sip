@@ -1,13 +1,13 @@
 /**
- * [INPUT]: depends on Clipboard, Notifications, signal from "nsh", sipApi from "../api/client", trackClientActivity from "../store/activity", showGlobalFeedback from "../store/globalHud", classifyClipboardUrl from "./format", and formatGlobalShortcutLabel from "./globalShortcuts"
+ * [INPUT]: depends on Clipboard, Notifications, signal from "nsh", sipApi from "../api/client", trackClientActivity from "../store/activity", captureGlobalFeedback 和 showGlobalFeedback 取自 "../store/globalHud", classifyClipboardUrl from "./format", and formatGlobalShortcutLabel from "./globalShortcuts"
  * [OUTPUT]: exports DEFAULT_GLOBAL_CLIP_SHORTCUT, globalClipBusy, formatShortcutLabel, triggerGlobalClipboardClip, and triggerGlobalClipboardOpen
  * [POS]: Jot-style clipboard clipper & instant-reader actions invoked by system-wide global shortcuts (⌥⌘O silent clip / optional openClipboard) with floating desktop HUD + in-app toast feedback on every branch
- * [PROTOCOL]: Update this header on change, then check ../GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, Notifications, signal } from "nsh";
 import { sipApi } from "../api/client";
 import { trackClientActivity } from "../store/activity";
-import { showGlobalFeedback } from "../store/globalHud";
+import { captureGlobalFeedback, showGlobalFeedback } from "../store/globalHud";
 import { classifyClipboardUrl, type ClassifiedClipboardUrl } from "./format";
 import { formatGlobalShortcutLabel } from "./globalShortcuts";
 
@@ -59,8 +59,9 @@ async function sendSilentSystemNotice(title: string, body: string) {
 }
 
 export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): Promise<boolean> {
+  const feedback = captureGlobalFeedback();
   if (globalClipBusy()) {
-    showGlobalFeedback({
+    feedback({
       tone: "info",
       title: "正在处理上一条剪藏",
       detail: "请稍候片刻",
@@ -72,7 +73,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
   try {
     raw = (await Clipboard.readText()).trim();
   } catch {
-    showGlobalFeedback({
+    feedback({
       tone: "error",
       title: "无法读取系统剪贴板",
       detail: "请检查系统剪贴板权限",
@@ -81,7 +82,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
   }
 
   if (!raw) {
-    showGlobalFeedback({
+    feedback({
       tone: "info",
       title: "剪贴板为空",
       detail: "先复制任意链接或段落再按快捷键",
@@ -92,7 +93,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
   const preview = raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
   const now = Date.now();
   if (raw === lastClipText && now - lastClipAt < 2500) {
-    showGlobalFeedback({
+    feedback({
       tone: "info",
       title: "刚刚已剪藏过此内容",
       detail: preview,
@@ -109,7 +110,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
 
   if (hit?.kind === "media" && targetUrl) {
     const host = shortHost(targetUrl);
-    showGlobalFeedback({
+    feedback({
       tone: "loading",
       title: "正在后台收藏音视频…",
       detail: host,
@@ -127,7 +128,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
           await handlers.subscribeMediaUrl(targetUrl);
         }
       );
-      showGlobalFeedback({
+      feedback({
         tone: "success",
         title: "已收入 Sip · 音视频",
         detail: host,
@@ -137,7 +138,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
       return true;
     } catch (e) {
       const msg = String(e).replace(/^Error:\s*/i, "");
-      showGlobalFeedback({
+      feedback({
         tone: "error",
         title: "音视频收藏失败",
         detail: msg || host,
@@ -150,7 +151,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
 
   if (targetUrl) {
     const host = shortHost(targetUrl);
-    showGlobalFeedback({
+    feedback({
       tone: "loading",
       title: "正在静默剪藏…",
       detail: host,
@@ -168,7 +169,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
       );
       const title = res?.title?.trim() || host;
       handlers.onClippedResult?.(res);
-      showGlobalFeedback({
+      feedback({
         tone: "success",
         title: "已收入 Sip 剪藏",
         detail: title,
@@ -181,7 +182,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
       return true;
     } catch (e) {
       const msg = String(e).replace(/^Error:\s*/i, "");
-      showGlobalFeedback({
+      feedback({
         tone: "error",
         title: "剪藏失败",
         detail: msg || host,
@@ -197,7 +198,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
   if (raw.length >= 4) {
     try {
       await handlers.saveSnippet(raw);
-      showGlobalFeedback({
+      feedback({
         tone: "success",
         title: "已收入随手闪念",
         detail: preview,
@@ -206,7 +207,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
       await sendSilentSystemNotice("已收入 Sip 金句本", preview);
       return true;
     } catch (e) {
-      showGlobalFeedback({
+      feedback({
         tone: "error",
         title: "保存闪念失败",
         detail: String(e).replace(/^Error:\s*/i, ""),
@@ -217,7 +218,7 @@ export async function triggerGlobalClipboardClip(handlers: GlobalClipHandlers): 
     }
   }
 
-  showGlobalFeedback({
+  feedback({
     tone: "info",
     title: "未识别到可剪藏内容",
     detail: "请复制链接或 4 字以上文本",

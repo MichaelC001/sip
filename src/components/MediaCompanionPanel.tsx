@@ -1,10 +1,9 @@
 /**
- * [INPUT]: MediaReadingScroll 提供精读和导读的续读与进度。activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
- * [OUTPUT]: 提供可测量的字幕栏边界。精读正文与朗读模式互切，Markdown 正文图片支持点击灯箱放大。exports MediaCompanionPanel SubCast-style right panel (.ep-right) with clean underline tabs (字幕/导读/问答), Aa popover, and collapse toggle
- * [POS]: Resizable right companion column of MediaWorkspace paired with MediaWorkspace's left player stage via Splitter
+ * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
+ * [OUTPUT]: 按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。保留草稿、选文、朗读与导出。
+ * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { MediaReadingScroll, type ReadingPositions } from "./MediaReadingScroll";
 import { DeepReader, readSentences, resumeLine } from "./DeepReader";
 import { Popup, popupAnchor } from "./Popup";
 import { colorScheme,Overlay,type Bounds } from "nsh";
@@ -13,7 +12,7 @@ import {companionPassage,type Passage} from "../store/selection";
 import {sentenceFor} from "./WordCard";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
-import { cleanup, Clipboard, computed, effect, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, signal, Text, View, type ViewRef } from "nsh";
 import { citeTimes,hasCue,playbackTime,showCiteStamps } from "../store/study";
 import { sipApi } from "../api/client";
 import { exportPdfWithActivity, isExportingPdf } from "../store/activity";
@@ -37,7 +36,7 @@ import {
   getMediaAiJob,
   hasAiReady,
   mediaBusyLabel,
-  mediaPanelWidth,
+  mediaFullscreen,
   notify,
   notifyFileSaved,
   openAiProviderSettings,
@@ -66,13 +65,9 @@ import {
   Download,
   Feather,
   Ico,
-  Layers,
-  MessageSquare,
-  PanelRightClose,
   RefreshCw,
   Rows2,
   Send,
-  Subtitles,
 } from "./Icons";
 import { MEDIA_PROMPTS, AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiArtifactMessage } from "./AiArtifactCard";
@@ -103,18 +98,23 @@ import { VideoGenErrorCard, VideoGenProgressBar } from "./VideoGenPopover";
 import { VideoGenSetupDialog } from "./VideoGenSetupDialog";
 import { FontChipStrip } from "./FontPicker";
 import { MediaCardDeckPanel } from "./MediaCardDeckPanel";
-import { SipTooltip } from "./SipTooltip";
+import { MediaReadingHeader } from "./MediaReadingHeader";
+import { MediaReadingScroll, type ReadingPositions } from "./MediaReadingScroll";
+import { type CompanionTab } from "../store/mediaReading";
 import { MediaTranscriptBody } from "./MediaTranscriptBody";
 import { SipAiCraftStage } from "./SipAiCraftStage";
 import { SipPixelFriend } from "./SipPixelFriend";
 import { SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
 
-export type CompanionTab = "transcript" | "deep" | "cards" | "guide" | "chat";
-
 export interface MediaCompanionPanelProps {
   detail: () => EpisodeDetail;
-  width?: () => number;
+  width: () => number;
+  focused: () => boolean;
+  transcriptTab: () => boolean;
+  reserveWindowButtons: () => boolean;
+  onSwap: () => void;
+  onFocus: () => void;
   activeTab: () => CompanionTab;
   setActiveTab: (t: CompanionTab) => void;
   activeSegmentIndex: () => number;
@@ -370,7 +370,9 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     if (exportingPdf(kind)) return;
     const target = pdfTarget();
     try {
-      const res = await exportPdfWithActivity(pdfTitle(kind), html, target);
+      const res = await exportPdfWithActivity(pdfTitle(kind), html, target, {
+        fontFamily: kind === "chat" ? companionPrefs().chatFont : companionPrefs().readFont,
+      });
       notifyFileSaved(pdfSavedMessage(res.path), res.path);
       if (pdfPanelClosed || pdfTarget() !== target) return;
       if (pdfTimer !== undefined) clearTimeout(pdfTimer);
@@ -397,7 +399,9 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const zhFirst = computed(() => (sipSettings().subtitleOrder || "zh-first") === "zh-first");
   const isSideLayout = computed(() => (sipSettings().mediaLayout || "side") === "side");
   const subFontSize = computed(() => sipSettings().subtitleFontSize || 15);
-  const videoOverlayOn = computed(() => sipSettings().videoSubtitleOverlay !== false);
+  const video = () => Boolean(props.detail().episode.videoId);
+  const captionsOn = computed(() => video() ? sipSettings().videoSubtitleOverlay !== false : sipSettings().audioSubtitles !== false);
+  const captionLabel = () => t(video() ? "media.videoOverlayToggle" : "media.audioSubtitles");
 
   const activeDeepJob = computed(() => getMediaAiJob("deep", props.detail().episode.id));
   const activeGuideJob = computed(() => getMediaAiJob("guide", props.detail().episode.id));
@@ -599,12 +603,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     return md.replace(/^\s*#\s+[^\n]+\n+/, "").trimStart();
   }
 
-  // In SubCast's "below" mode, transcript sits under the video so the right panel opens on Deep Read / Guide / Q&A
-  const shownTab = computed<CompanionTab>(() => {
-    const t = props.activeTab();
-    if (!isSideLayout() && t === "transcript") return "deep";
-    return t;
-  });
+  const shownTab = props.activeTab;
   effect(()=>{
     const n=props.stopReading();
     if(n!==soundTick || shownTab()!=="deep" || (reading() && reading()?.id!==props.detail().episode.id))reading.set(null);
@@ -644,76 +643,11 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }
   });
 
-  const panelW = () => (props.width ? props.width() : mediaPanelWidth());
-  const headerW = signal(0);
-  const effectiveHeaderW = () => (headerW() > 0 ? headerW() : panelW());
-
-  const tabDisplayMode = (): "full" | "active-only" | "icons-only" => {
-    const w = effectiveHeaderW();
-    const fiveTabs = isSideLayout();
-    if (fiveTabs) {
-      if (w >= 404) return "full";
-      if (w >= 296) return "active-only";
-      return "icons-only";
-    }
-    if (w >= 340) return "full";
-    if (w >= 260) return "active-only";
-    return "icons-only";
-  };
-
-  function UnderlineTab(tabProps: { id: CompanionTab; label: string; icon: string }) {
-    const active = () => shownTab() === tabProps.id;
-    const showLabel = () => {
-      const mode = tabDisplayMode();
-      return mode === "full" || (mode === "active-only" && active());
-    };
-    return (
-      <View
-        onPress={() => props.setActiveTab(tabProps.id)}
-        role="button"
-        accessibilityLabel={tabProps.label}
-        tooltip={<SipTooltip label={tabProps.label} disabled={showLabel} />}
-        class={
-          showLabel()
-            ? "h-full flex-row items-center gap-1 px-2 hover:bg-muted/50 active:opacity-75"
-            : "h-full w-8 flex-row items-center justify-center hover:bg-muted/50 active:opacity-75"
-        }
-        style={{
-          cursor: "pointer",
-          flexShrink: 0,
-          borderBottomWidth: 2,
-          borderBottomColor: active() ? SIP_ACCENT.mark : "transparent",
-        }}
-      >
-        <Ico
-          icon={tabProps.icon}
-          size={showLabel() ? 12.5 : 14}
-          class={
-            active()
-              ? SIP_ACCENT.text
-              : "text-muted-foreground"
-          }
-        />
-        <If when={showLabel()}>
-          <Text
-            class={
-              active()
-                ? "text-[12.5px] font-medium text-foreground"
-                : "text-[12.5px] font-medium text-muted-foreground"
-            }
-          >
-            {tabProps.label}
-          </Text>
-        </If>
-      </View>
-    );
-  }
-
   return (
     <View
       class="bg-background flex-col overflow-hidden relative"
       testID="media-companion"
-      style={{ width: panelW(), flexShrink: 0 }}
+      style={{ width: props.width(), flexShrink: 0, display: mediaFullscreen() ? "none" : "flex" }}
     >
       <If when={selected()}>{sel=>
         <Overlay anchor={sel().bounds} placement="top" offset={8} margin={12} onCancel={closeSelection} onPressOutside={closeSelection}>
@@ -721,58 +655,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             canLookup={/[a-zA-Z]/.test(sel().passage.quote.quoteOrig)}/>
         </Overlay>}
       </If>
-      {/* SubCast-Style Right Panel Header: Responsive Underline Tabs (字幕 | 精读 | 卡片 | 导读 | 问答) + Aa + Collapse */}
-      <View
-        desktop={{ windowDrag: true }}
-        onLayout={(e) => {
-          const w = Math.round(e.bounds.size.width);
-          if (w > 0 && w !== headerW()) headerW.set(w);
-        }}
-        class="flex-row items-center justify-between px-2.5 border-b border-border overflow-hidden"
-        style={{ height: 44 }}
-      >
-        <View class="flex-row items-center gap-0.5 h-full flex-1 min-w-0 overflow-hidden">
-          <If when={isSideLayout()}>
-            <UnderlineTab id="transcript" label={t("media.tabTranscript")} icon={Subtitles} />
-          </If>
-          <UnderlineTab id="deep" label={t("media.tabDeep")} icon={BookOpen} />
-          <UnderlineTab id="cards" label={t("media.tabCards")} icon={Layers} />
-          <UnderlineTab id="guide" label={t("media.tabGuide")} icon={Feather} />
-          <UnderlineTab id="chat" label={t("media.tabChat")} icon={MessageSquare} />
-        </View>
-
-        <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
-          <If when={shownTab() !== "cards"}>
-            <View ref={aaOpenAnchor.ref}
-              onPress={() => aaOpen.update((v) => !v)}
-              role="button"
-              accessibilityLabel="伴读排版设置"
-              tooltip={<SipTooltip label="排版设置" disabled={aaOpen} />}
-              style={{ cursor: "pointer" }}
-              class={
-                aaOpen()
-                  ? "rounded-md bg-muted px-2 py-1"
-                  : "rounded-md px-2 py-1 hover:bg-muted active:opacity-75"
-              }
-            >
-              <Text class="text-[12px] font-semibold text-muted-foreground">Aa</Text>
-            </View>
-          </If>
-          <View
-            onPress={() => {
-              aaOpen.set(false);
-              props.onCollapse();
-            }}
-            role="button"
-            accessibilityLabel="收起伴读栏"
-            tooltip={<SipTooltip label="收起伴读栏" />}
-            style={{ cursor: "pointer" }}
-            class="p-1.5 rounded-md hover:bg-muted active:opacity-75"
-          >
-            <Ico icon={PanelRightClose} size={15} class="text-muted-foreground" />
-          </View>
-        </View>
-      </View>
+      <MediaReadingHeader active={shownTab} choose={props.setActiveTab} transcript={props.transcriptTab}
+        width={props.width} focused={props.focused} reserveWindowButtons={props.reserveWindowButtons}
+        aaRef={aaOpenAnchor.ref} aaOpen={aaOpen} toggleAa={() => aaOpen.update(v => !v)}
+        swap={props.onSwap} toggleFocus={props.onFocus} collapse={props.onCollapse}/>
 
       {/* SubCast Context-Aware Aa Customization Popover (adapts per active tab: 字幕 / 精读·导读 / 问答) */}
       <If when={aaOpen() && shownTab() !== "cards"}>
@@ -801,26 +687,28 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                   </View>
                 </View>
                 <View class="flex-row items-center justify-between">
-                  <Text class="text-[11px] font-medium text-muted-foreground">{t("media.videoOverlayToggle")}</Text>
+                  <Text class="text-[11px] font-medium text-muted-foreground">{captionLabel()}</Text>
                   <View
-                    onPress={() =>
-                      void updateSipTypography({ videoSubtitleOverlay: !videoOverlayOn() })
-                    }
+                    testID="settings-player-subtitles"
+                    accessibilityState={{selected: captionsOn()}} accessibilityLabel={captionLabel()}
+                    onPress={() => void updateSipTypography(video()
+                      ? { videoSubtitleOverlay: !captionsOn() }
+                      : { audioSubtitles: !captionsOn() })}
                     role="button"
                     style={{ cursor: "pointer" }}
                     class="flex-row items-center gap-1.5"
                   >
                     <Text class="text-[11px] text-muted-foreground">
-                      {videoOverlayOn() ? "已开启" : "已关闭"}
+                      {captionsOn() ? "已开启" : "已关闭"}
                     </Text>
                     <View
                       class={
-                        videoOverlayOn()
+                        captionsOn()
                           ? "w-4 h-4 rounded bg-sip-dot items-center justify-center"
                           : "w-4 h-4 rounded border border-[#D4D1CB] dark:border-[#3D3B37]"
                       }
                     >
-                      <If when={videoOverlayOn()}>
+                      <If when={captionsOn()}>
                         <Ico icon={Check} size={10} class="text-white" />
                       </If>
                     </View>
@@ -899,7 +787,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       }
                     >
                       <Ico icon={Columns2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">左播右字幕</Text>
+                      <Text class="text-[11px] text-foreground">{t("media.layoutSide")}</Text>
                     </View>
                     <View
                       onPress={() => void updateSipTypography({ mediaLayout: "below" })}
@@ -912,7 +800,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       }
                     >
                       <Ico icon={Rows2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">上播下字幕</Text>
+                      <Text class="text-[11px] text-foreground">{t("media.layoutBelow")}</Text>
                     </View>
                   </View>
                 </View>
@@ -1183,7 +1071,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       }
                     >
                       <Ico icon={Columns2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">左播右字幕</Text>
+                      <Text class="text-[11px] text-foreground">{t("media.layoutSide")}</Text>
                     </View>
                     <View
                       onPress={() => void updateSipTypography({ mediaLayout: "below" })}
@@ -1196,7 +1084,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       }
                     >
                       <Ico icon={Rows2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">上播下字幕</Text>
+                      <Text class="text-[11px] text-foreground">{t("media.layoutBelow")}</Text>
                     </View>
                   </View>
                 </View>
@@ -1775,7 +1663,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
               mediaJumpTimer = setTimeout(() => jumpedChatIdx.set(null), 1600);
             }}
           />
-          <Scroll smoothWheel class="flex-1" contentClass="px-4 py-4 gap-3">
+          <MediaReadingScroll id="chat" positions={positions} episode={props.detail().episode.id}>
             <If
               when={
                 (!resetNextChat() && props.detail().chat.length > 0) ||
@@ -2029,7 +1917,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                 onPick={(p) => submitMediaQuestion(p)}
               />
             </If>
-          </Scroll>
+          </MediaReadingScroll>
 
           <VideoGenSetupDialog
             open={() => mediaVideoGen.popoverOpen()}

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test" and activity store helpers from ../src/store/activity
- * [OUTPUT]: 验证 PDF 的后台状态、来源、失败和定位。verifies deliverable classification, title cleaning, raw CLI error message sanitization, single-item dismiss, and scoped background task clearing that preserves generated deliverables
+ * [OUTPUT]: 校验中英文字体与任务记录分离。验证 PDF 的后台状态、来源、失败和定位。verifies deliverable classification, title cleaning, raw CLI error message sanitization, single-item dismiss, and scoped background task clearing that preserves generated deliverables
  * [POS]: Automated regression suite for the dual-tab「生成产出 / 后台任务」Activity Center store
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -34,10 +34,18 @@ test("PDF 导出离开原文后仍可追踪，完成后定位准确，错误保�
   let shown = "";
   let finish!: (result: { path: string }) => void;
   try {
-    sipApi.exportPdf = () => new Promise(resolve => { finish = resolve; });
+    let family = "";
+    sipApi.exportPdf = (_, __, fonts) => {
+      family = [fonts.fontFamily, fonts.englishFontFamily].join("/");
+      return new Promise(resolve => { finish = resolve; });
+    };
     sipApi.revealPath = async (s) => { shown = s; return { ok: true, path: s }; };
     const current = (key: string) => mergedActivities().find(t => t.targetKey === key)!;
-    const task = exportPdfWithActivity("文章", "<p>正文不会写入任务</p>", "article:test-pdf");
+    const task = exportPdfWithActivity("文章", "<p>正文不会写入任务</p>", "article:test-pdf", {
+      fontFamily: "Noto Sans SC", englishFontFamily: "Georgia",
+    });
+    expect(family).toBe("Noto Sans SC/Georgia");
+    expect(JSON.stringify(current("article:test-pdf")).includes("Georgia")).toBe(false);
     expect(current("article:test-pdf").status).toBe("running");
     expect(isExportingPdf("article:test-pdf")).toBe(true);
     expect(isExportingPdf("article:test-pdf", "文章")).toBe(true);
@@ -56,7 +64,7 @@ test("PDF 导出离开原文后仍可追踪，完成后定位准确，错误保�
     done.onReveal!();
     expect(shown).toBe(path);
     sipApi.exportPdf = async () => { throw new Error("下载目录不可用"); };
-    await exportPdfWithActivity("字幕", "", "media:pdf-test").catch(() => {});
+    await exportPdfWithActivity("字幕", "", "media:pdf-test", { fontFamily: "LXGW WenKai" }).catch(() => {});
     const failed = current("media:pdf-test");
     expect(failed.status).toBe("error");
     expect(isExportingPdf("media:pdf-test")).toBe(false);
