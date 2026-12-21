@@ -1543,7 +1543,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                                   : searchScope() === "wechat"
                                   ? `微信公众号（${rssSearchResults().length}）`
                                   : searchScope() === "blogs"
-                                    ? `中文独立博客（${rssSearchResults().length}）`
+                                    ? `独立博客（${rssSearchResults().length}）`
                                     : `RSS 与独立博客（${rssSearchResults().length}）`
                               }
                             />
@@ -2213,7 +2213,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                     <Text class="text-[12.5px] text-muted-foreground">
                       {blogLoading() ? "正在检索独立博客…" : blogFailed() ? "独立博客" : blogQuery().trim()
                         ? `匹配到 ${blogItems().length} 个独立博客`
-                        : `收录 ${blogTotal() || blogItems().length} 个中文独立博客，支持实时检索与一键试读`}
+                        : `收录 ${blogTotal() || blogItems().length} 个独立博客，支持实时检索与一键试读`}
                     </Text>
                     <DiscoverFilterInput
                       testID="discover-blogs-filter-input"
