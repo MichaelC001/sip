@@ -1,5 +1,5 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
+# [OUTPUT]: 解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 检查与打包并行。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
@@ -238,6 +238,46 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "zip_name=$($zip.Name)"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "sha_path=$shaFile"
         id: pkg
+
+      - name: Launch the extracted Windows app and verify both Clipper handshakes
+        if: matrix.task == 'package'
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          SIP_ZIP: ${{ steps.pkg.outputs.zip_path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP "Sip 测试 #1"
+          Expand-Archive -LiteralPath $env:SIP_ZIP -DestinationPath $stage
+          $env:SIP_DATA_DIR = Join-Path $stage "独立数据"
+          $env:SUBCAST_DATA_DIR = Join-Path $stage "独立媒体"
+          $env:SIP_USE_KEYCHAIN = 'false'
+          $exe = Join-Path $stage 'Sip\Sip.exe'
+          $config = Join-Path $env:SIP_DATA_DIR 'mcp-server.json'
+          $app = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            while (!(Test-Path -LiteralPath $config) -and (Get-Date) -lt $deadline) {
+              if ($app.HasExited) { throw "Sip exited during startup ($($app.ExitCode))" }
+              Start-Sleep -Milliseconds 500
+            }
+            if (!(Test-Path -LiteralPath $config)) { throw "Sip did not start its local service" }
+            Start-Sleep -Seconds 5
+            $info = Get-Content -LiteralPath $config -Raw -Encoding utf8 | ConvertFrom-Json
+            if ($info.url -notmatch '^http://127\.0\.0\.1:[0-9]+/mcp$') { throw "Unexpected service URL" }
+            $base = $info.url -replace '/mcp$', ''
+            foreach ($name in 'clip','x-bookmarks') {
+              $endpoint = "$base/api/$name/handshake"
+              $reply = Invoke-RestMethod -Uri $endpoint -NoProxy -MaximumRedirection 0 -TimeoutSec 10 -Headers @{Authorization=$info.authorization}
+              if (!$reply.ok) { throw "Handshake failed for $name" }
+              Write-Host "$name OK"
+            }
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw "Sip is not responding" }
+            Write-Host "Extracted Sip.exe is running and responding"
+          } finally {
+            if (!$app.HasExited) { Stop-Process -InputObject $app; $app.WaitForExit(5000) | Out-Null }
+          }
 
       - name: Measure Rust libraries after build
         if: inputs.release_tag == ''

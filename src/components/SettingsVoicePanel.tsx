@@ -432,9 +432,11 @@ export function SettingsAsrSection() {
             <View class="flex-row items-center gap-2 min-w-0">
               <Ico icon={PenLine} size={14} class={SIP_ACCENT.icon} />
               <Text class="text-[14px] font-semibold text-foreground">识别后 AI 语境精校</Text>
-              <Text class="text-[10.5px] font-medium text-sip-accent bg-sip-dot/10 px-2 py-0.5 rounded-full">
-                推荐搭配 Cohere
-              </Text>
+              <If when={unifiedSettings()?.localModels?.some((model) => model.id === COHERE_ID)}>
+                <Text class="text-[10.5px] font-medium text-sip-accent bg-sip-dot/10 px-2 py-0.5 rounded-full">
+                  推荐搭配 Cohere
+                </Text>
+              </If>
             </View>
             <View class="flex-row items-center gap-1 shrink-0">
               <SipButton

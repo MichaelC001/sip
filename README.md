@@ -119,7 +119,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 - **可溯源 AI 伴读与交互 Artifact**：回答内置 `[S1]` 原文编号点击回跳脉冲高亮、`<think>` 推理过程自动折叠、行首 `/` 斜杠快捷指令、20 条自定义 Prompt；内联生成可全屏缩放拖拽的 **离线思维导图、SVG、HTML 沙盒、AntV 信息图** 与对话生图。
 - **多比例图文知识卡片**：把长文、社交动态、电子书或播客一键提炼为 **3:4 / 4:5 / 1:1 / 16:9 / 9:16** 多页小红书风知识卡片，支持多款版式、自定义页脚品牌、全屏灯箱预览与批量 PNG 导出。
-- **纯客户端 AI 讲解视频**：内置 6 套大师色板、Vox 原文真迹微距镜头、TTS 配音与程序化转场音效、4 套氛围 BGM 自动 Ducking 混音，以及 macOS 原生分镜 / WebKit 自由舞台 + VideoToolbox 硬件编码 1080p MP4 与配套发布素材包。
+- **纯客户端 AI 讲解视频**：内置 6 套大师色板、Vox 原文真迹微距镜头、TTS 配音与程序化转场音效、4 套氛围 BGM 自动 Ducking 混音，输出 1080p MP4 和发布素材包。macOS 支持原生分镜和 WebKit 自由舞台，Windows 使用 WebView2 自由舞台与 FFmpeg。
 - **灵活模型路由与 AI 阅读记忆**：支持 9 大 AI 场景独立分配服务商、模型与推理档位；可直接复用本机已配置的 **Claude Code / Codex / Kimi / Qwen / Antigravity CLI Agent**，或连接 ChatGPT OAuth、DeepSeek、OpenRouter、Gemini、火山方舟、硅基流动与 Ollama。内置双模式 `MEMORY.md` 可视化阅读记忆编辑器，让推荐和伴读越用越懂你。
 
 <p align="center">
@@ -167,7 +167,7 @@ brew install --cask joeseesun/tap/sip
 ```
 
 - **macOS（推荐，macOS 14+）**：在「关于本机」查看芯片类型，M 系列选 [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.4.6/Sip-macos-arm64.dmg)，Intel 处理器选 [Intel](https://github.com/joeseesun/sip/releases/download/v0.4.6/Sip-macos-x86_64.dmg)。打开 DMG，把 Sip 拖进「应用程序」。安装包已完成 Developer ID 签名与 Apple 公证。
-- **Windows（x86_64）**：前往 [Windows 下载页](https://sip.qiaomu.ai/download/#windows) 核对 SHA-256 并下载 `Sip-*-windows-x86_64.zip`，解压后运行 `Sip.exe`。
+- **Windows（x86_64）**：前往 [Windows 下载页](https://sip.qiaomu.ai/download/#windows) 核对 SHA-256 并下载 `Sip-*-windows-x86_64.zip`，退出旧版后将整个压缩包解压到新目录，打开 `Sip.exe`。自 0.4.7 起可在「设置 → 关于与更新」手动检查新版。
 - **Linux x64 预览版**　[下载 tar.gz 并核对 SHA-256](https://sip.qiaomu.ai/download/#linux)。在 Ubuntu 24.04 x64 上验证了启动和剪藏接口。需要 GTK 4 和 WebKitGTK 6.0。解压后进入 `Sip` 目录执行 `./Sip`。Windows 和 Linux 用户请手动下载新版本。macOS 专属的讲解视频渲染等功能在其他系统上不可用。
 - **零配置上手**：首次打开即可在「今日细品」体验离线 **「初见细品」** 30 秒高光示例，或在「电子书架」离线阅读随附的 **6 本公版书**（无需配置 AI Key）。需要离线语音转写时再按需下载模型。
 
@@ -194,6 +194,12 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 | 调出导航或笔记 | 按 `[` 切换左栏，按 `H` 打开笔记。`]` 切换伴读栏或字幕栏。 |
 | 查找当前列表或字幕 | 按 `⌘F`。在文章列表按回车可立即查找。 |
 | 查本地内容或在线来源 | 按 `⌘K`。用方向键选择，按回车打开。输入 `>` 可查命令。 |
+
+### 在 Windows 和 macOS 导出 A4 PDF
+
+打开文章，选择右上角「更多操作 → 导出为 A4 PDF」。文件保存在系统下载文件夹。同名文件会自动编号。精读和字幕也可以导出为 A4 PDF。
+
+Windows 使用 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。如果提示无法启动渲染器，请安装或更新运行时，再重新打开 Sip。
 
 ### 下载带双语字幕的视频
 
@@ -283,7 +289,9 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Sip brings RSS, podcasts, videos, social feeds, local Markdown folders, and ebooks onto one native desktop reading desk.** [Visit the website](https://sip.qiaomu.ai/) or download the notarized macOS DMG for [Apple Silicon](https://github.com/joeseesun/sip/releases/download/v0.4.6/Sip-macos-arm64.dmg) (macOS 14+) or [Intel](https://github.com/joeseesun/sip/releases/download/v0.4.6/Sip-macos-x86_64.dmg), or grab the latest **Windows x86_64** build from [GitHub Releases](https://github.com/joeseesun/sip/releases/latest). Drag Sip to Applications on Mac. All six bundled starter books work offline with no AI key required.
 
-**Install.** On macOS 14+, run `brew install --cask joeseesun/tap/sip`. For [Windows x64](https://sip.qiaomu.ai/en/download/#windows) and [Ubuntu 24.04 x64 preview](https://sip.qiaomu.ai/en/download/#linux), verify SHA-256 and extract the archive. Run `Sip.exe` or `./Sip`. Download updates manually on these platforms.
+**Install.** On macOS 14+, run `brew install --cask joeseesun/tap/sip`. For [Windows x64](https://sip.qiaomu.ai/en/download/#windows) and [Ubuntu 24.04 x64 preview](https://sip.qiaomu.ai/en/download/#linux), verify SHA-256 and extract the archive. Run `Sip.exe` or `./Sip`. Download updates manually on these platforms. Since v0.4.7, Windows users can check for a new ZIP in Settings. Quit Sip and extract the entire archive to a new folder before launching the updated executable.
+
+**Export an article on Windows or macOS.** Open the article menu and choose Export as A4 PDF. Check the system Downloads folder for your file. Duplicate titles are numbered. On Windows, PDF export and explainer videos use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 **Clip from Chrome.** Open Sip 0.4.1 or later and pair [Qiaomu Clipper](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 1.20.0 or later in extension settings. Enable X bookmark sync to save new bookmarks locally. If the store lists an earlier version, wait for the update.
 
@@ -293,7 +301,7 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 - **Podcast & Video Studio.** Import Apple Podcasts, YouTube, Bilibili, TED (official bilingual subtitles), or local media files. Transcribe locally (Qwen3-ASR / Cohere with pause & resume) or in the cloud, click overlaid in-video bilingual subtitles to replay or look up words, practice with an inline Shadowing coach bar, and work across five companion tabs (Transcript / Deep Read / Cards / Guide / Q&A) with native A4 PDF export.
 - **Omnichannel Feeds, Social & Clipper.** Discover 201 curated columns, 375+ free WeChat MP feeds, 894 independent blogs, 15,362 Hacker Books, and one-click starter packs. Connect 14+ social platforms (X with bookmarks & Articles, Weibo, Jike, Zhihu, Bluesky, Reddit, GitHub, Substack, Mastodon, V2EX, Threads), dual-track Hacker News reading (original article + AI discussion digest + translated comments), Obsidian vaults, 3-layer readability extraction (`dom_smoothie` + offscreen Defuddle), and a Jot-style global silent clipboard clipper (`⌥⇧S`).
 - **Ebooks & Academic PDFs.** Read EPUB, PDF, MOBI, AZW3, CBZ, TXT, and Markdown offline. PDFs offer four views (Original / Side-by-Side / Reflow / Translated), object-level dark mode preserving RGB images, hover citation previews, lossless annotated PDF export, and an optional 67MB local layout model. EPUBs add chapter-level inline bilingual reading, anchored lookup popovers, Read-Along audio sync, WeRead highlights, Calibre import, and bidirectional Kindle / KOReader sync.
-- **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox MP4 export). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
+- **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox on macOS, WebView2 and FFmpeg on Windows). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
 - **Native Craft, Cloud Sync & Local MCP.** Five light/dark editorial themes, 4 UI languages (Simplified/Traditional Chinese, English, Japanese), cross-modal learning stats with a 24-hour clock, 7-domain sync over either local cloud-drive folders (iCloud / OneDrive / Nutstore) or WebDAV, and an embedded local MCP server (`127.0.0.1:41937/mcp`) with separated read/write Bearer tokens.
 

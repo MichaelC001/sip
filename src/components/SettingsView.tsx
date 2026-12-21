@@ -263,14 +263,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     section: "voice",
     subTab: "asr",
     title: "语音识别（转写）",
-    desc: "离线模型（Cohere / Whisper）与云端识别",
+    desc: "本机离线转写模型与云端识别",
     keywords: "asr whisper cohere transcribe 转写 语音识别 离线 模型",
   },
   {
     section: "voice",
     subTab: "tts",
     title: "朗读与音色（TTS）",
-    desc: "Edge / 豆包 / OpenAI 朗读引擎、音色选择、默认语速与在线试听",
+    desc: "系统语音、Edge、豆包和 OpenAI 的音色、语速与试听",
     keywords: "tts voice edge doubao openai read aloud 朗读 音色 语速 试听",
   },
   {

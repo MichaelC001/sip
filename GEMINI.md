@@ -2,7 +2,7 @@
 Native Shell (nsh 0.10) + TSX (Solid Signals) + Embedded WKWebView Book Engine (`foliate-js` + `pdfjs-dist` + `marked`) + Rust (`ext/sip-native` + `subcast-core`) + SQLite + Lucide (`nsh-icon-lucide`)
 
 <directory>
-.github/ - 协作模板与 Windows、Linux 构建工作流。候选任务只生成 CI 产物。可选工作流向草稿复制已验文件。release.sh 验包后统一发布。
+.github/ - 协作模板与 Windows、Linux 构建工作流。Windows 解压并启动验证。候选任务只生成 CI 产物。可选工作流向草稿复制已验文件。release.sh 验包后统一发布。
 docs/ - 发布与 Apple 公证手册（RELEASING.md）及 README 使用的界面截图和海报样张。
 locales/ - NSH 编译简体中文、繁体中文、英文和日文词典。I18n.test.ts 核对键和参数。
 licenses/ - 随源码分发的第三方许可。NOTICE.md 说明来源。
