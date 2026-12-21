@@ -100,6 +100,13 @@
     "streamPreviewThumb": "圖"
   },
   "settings": {
+    "seeExamples": "查看全部範例（%{count}）",
+    "fewerExamples": "收起範例",
+    "editSidebar": "編輯側欄",
+    "tryPrompt": "試試這樣問",
+    "copyExample": "拷貝",
+    "readOnly": "唯讀",
+    "readWrite": "讀寫",
     "title": "設定",
     "searchPlaceholder": "搜尋設定項目…",
     "searchEmpty": "找不到符合「%{query}」的設定項目",

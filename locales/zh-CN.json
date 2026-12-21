@@ -100,6 +100,13 @@
     "streamPreviewThumb": "图"
   },
   "settings": {
+    "seeExamples": "查看全部示例（%{count}）",
+    "fewerExamples": "收起示例",
+    "editSidebar": "编辑侧栏",
+    "tryPrompt": "试试这样问",
+    "copyExample": "复制",
+    "readOnly": "只读",
+    "readWrite": "读写",
     "title": "设置",
     "searchPlaceholder": "搜索设置项…",
     "searchEmpty": "未找到匹配「%{query}」的设置项",

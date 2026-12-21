@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore (notify), Icons, SipButton
+ * [INPUT]: SettingsJump 接收设置卡片位置。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore (notify), Icons, SipButton
  * [OUTPUT]: exports SettingsAnkiCard for configuring AnkiConnect URL/deck, testing connection, and syncing all vocabulary words
  * [POS]: Mounted inside SettingsIntegrationsPanel (extracted from SettingsBooksPanel to reflect cross-modal vocab scope)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { settingAnchor } from "./SettingsJump";
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -20,7 +21,7 @@ export function SettingsAnkiCard() {
   const ankiStatus = signal<string | null>(null);
 
   return (
-    <View class="rounded-2xl border border-border bg-card p-5 gap-3.5">
+    <View testID="settings-target-anki" ref={settingAnchor("anki")} class="rounded-2xl border border-border bg-card p-5 gap-3.5">
       <View class="flex-row items-center gap-2">
         <Ico icon={Check} size={14} class={SIP_ACCENT.icon} />
         <Text class="text-[14px] font-semibold text-foreground">同步生词到 Anki</Text>

@@ -1,10 +1,11 @@
 /**
- * [INPUT]: sipApi 的本地 MCP 状态、能力测试与 Sip Doctor 诊断接口，NSH 语言和剪贴板。
- * [OUTPUT]: SettingsBrainMcpSection 提供读写双令牌安装指引、全部 MCP 能力提问示例与 Sip Doctor 脱敏诊断自检卡片。
+ * [INPUT]: SettingsJump 接收设置卡片位置。sipApi 的本地 MCP 状态、能力测试与 Sip Doctor 诊断接口，NSH 语言和剪贴板。
+ * [OUTPUT]: SettingsBrainMcpSection 提供读写双令牌安装指引、可展开的 MCP 能力提问示例与 Sip Doctor 脱敏诊断自检卡片。
  * [POS]: 按工具 ID 匹配界面文案，并承载只读/读写令牌隔离与本地健康自检。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, signal, Text, View } from "nsh";
+import { settingAnchor } from "./SettingsJump";
+import { Clipboard, computed, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify } from "../store/appStore";
 import { resolvedUiLocale, t } from "../utils/i18n";
@@ -81,6 +82,9 @@ const heading="text-[15px] font-semibold text-foreground";
 const hint="text-[12px] leading-[19px] text-[#716C65] dark:text-[#BFB9B0]";
 export function SettingsBrainMcpSection(){
   const info=signal<McpStatusPayload|null>(null);
+  const expandedExamples=signal(false);
+  const prompts=computed(()=>(info()?.tools || []).filter(tool=>!!copyFor(tool.name)));
+  const previewCount=3;
   const advanced=signal(false), testing=signal(false), status=signal("");
   const diagnosing=signal(false), diagReport=signal<DiagnosticsReport|null>(null), diagError=signal("");
   void sipApi.getMcpStatus().then(res=>info.set(res)).catch(()=>status.set("未能读取连接信息，请重新打开 Sip。"));
@@ -117,7 +121,7 @@ export function SettingsBrainMcpSection(){
     }
   }
   return <View class="gap-4">
-    <View class={card}>
+    <View testID="settings-target-mcp" ref={settingAnchor("mcp")} class={card}>
       <View class="flex-row items-center justify-between gap-3">
         <Text class={heading}>将 Sip 连接到 AI 助手</Text>
         <SipButton testID="mcp-instructions" label="复制给 Agent 安装" icon={Copy} variant="primary" onPress={instructions}
@@ -151,7 +155,7 @@ export function SettingsBrainMcpSection(){
         </View>
       </If>
     </View>
-    <View class={card}>
+    <View testID="settings-target-doctor" ref={settingAnchor("doctor")} class={card}>
       <View class="flex-row items-center justify-between gap-3">
         <View class="gap-0.5">
           <Text class={heading}>Sip Doctor 健康自检</Text>
@@ -191,22 +195,31 @@ export function SettingsBrainMcpSection(){
         </View>
       </If>
     </View>
+    <If when={prompts().length > 0}>
     <View class={card}>
-      <Text class={heading}>试试这样问</Text>
-      <Each of={(info()?.tools||[]).filter(t=>!!copyFor(t.name))}>{tool=>
+      <View class="flex-row items-center justify-between gap-3">
+        <Text class={heading}>{t("settings.tryPrompt")}</Text>
+        <If when={prompts().length > previewCount}>
+          <SipButton testID="mcp-examples-toggle" size="sm" variant="secondary"
+            label={()=>expandedExamples() ? t("settings.fewerExamples") : t("settings.seeExamples",{ count: prompts().length })}
+            onPress={()=>expandedExamples.update(v=>!v)} />
+        </If>
+      </View>
+      <Each of={expandedExamples() ? prompts() : prompts().slice(0,previewCount)}>{tool=>
         <View class="flex-row items-center gap-3 border-t border-border pt-3">
           <View class="flex-1 gap-1">
             <View class="flex-row items-center gap-2">
               <Text class="text-[13px] font-medium text-[#33302B] dark:text-[#F0EDE7]">{copyFor(tool().name)[0]}</Text>
               <Text class="text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                {tool().annotations?.readOnlyHint===false ? "读写" : "只读"}
+                {tool().annotations?.readOnlyHint===false ? t("settings.readWrite") : t("settings.readOnly")}
               </Text>
             </View>
             <Text class={hint}>{copyFor(tool().name)[1]}</Text>
           </View>
-          <SipButton size="xs" variant="ghost" label="复制" icon={Copy} onPress={()=>copy(copyFor(tool().name)[1])}/>
+          <SipButton size="xs" variant="ghost" label={()=>t("settings.copyExample")} icon={Copy} onPress={()=>copy(copyFor(tool().name)[1])}/>
         </View>
       }</Each>
     </View>
+    </If>
   </View>;
 }

@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
+ * [INPUT]: SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
  * [OUTPUT]: 分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { settingAnchor } from "./SettingsJump";
 import { SIP_ACCENT } from "../utils/tokens";
 import { effect, Image, openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -293,7 +294,7 @@ export function SettingsGeneralSection() {
       </View>
 
       {/* Optional YouTube Account (for datacenter proxy bot-check fallback) */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-3">
+      <View testID="settings-target-youtube" ref={settingAnchor("youtube")} class="rounded-2xl border border-border bg-card p-5 gap-3">
         <View class="flex-row items-center justify-between gap-3">
           <View class="flex-1 min-w-0 gap-1">
             <View class="flex-row items-center gap-2">
@@ -348,7 +349,7 @@ export function SettingsGeneralSection() {
       </View>
 
       {/* Optional Bilibili Account (for search, followings import, 1080p stream & subtitles) */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-3">
+      <View testID="settings-target-bilibili" ref={settingAnchor("bilibili")} class="rounded-2xl border border-border bg-card p-5 gap-3">
         <View class="flex-row items-center justify-between gap-3">
           <View class="flex-1 min-w-0 gap-1">
             <View class="flex-row items-center gap-2">
@@ -429,7 +430,7 @@ export function SettingsGeneralSection() {
       </View>
 
       <ReadingCache/>
-      <View class="rounded-2xl border border-border bg-card p-5 gap-2.5">
+      <View testID="settings-target-storage" ref={settingAnchor("storage")} class="rounded-2xl border border-border bg-card p-5 gap-2.5">
         <View class="flex-row items-center gap-2">
           <Ico icon={FolderOpen} size={15} class={SIP_ACCENT.icon} />
           <Text class="text-[14px] font-semibold text-foreground">

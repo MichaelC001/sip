@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
- * [OUTPUT]: 导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
+ * [OUTPUT]: 抽屉编辑完成后返回原面板。导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -486,7 +486,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                   testID="sidebar-edit-done-btn"
                   role="button"
                   tooltip={<SipTooltip label="退出编辑" shortcut="Esc" placement="bottom" align="end" />}
-                  onPress={exitSidebarEditMode}
+                  onPress={() => { exitSidebarEditMode(); props.onDismiss?.(); }}
                   style={{ cursor: "pointer" }}
                   class="rounded-md px-2 py-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:opacity-75"
                 >

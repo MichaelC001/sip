@@ -1,9 +1,10 @@
 /**
- * [INPUT]: SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
+ * [INPUT]: SettingsJump 接收设置卡片位置。SelectionSettings 配置常用、更多和隐藏。ArtRatio/ArtToggle 配置金句海报。FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl 提供中英阅读字体与英文字号偏移切换。depends on nsh primitives (signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, Icons, SipButton
  * [OUTPUT]: exports SettingsReadingSection unifying Typography & Layout (including ebook top-bar reading timer visibility toggle), Bilingual & Selection Translation Defaults, Selection Toolbar, and Poster/Card Export Directories (including default card ratio, target count, and brand)
  * [POS]: Mounted as Settings › 阅读、双语与输出 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { settingAnchor } from "./SettingsJump";
 import { computed, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
@@ -359,7 +360,7 @@ export function SettingsReadingSection() {
       </View>
 
       {/* Bilingual & Selection Translation Defaults Card */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-3.5">
+      <View testID="settings-target-bilingual" ref={settingAnchor("bilingual")} class="rounded-2xl border border-border bg-card p-5 gap-3.5">
         <View class="flex-row items-center gap-2">
           <Ico icon={Languages} size={14} class={SIP_ACCENT.icon} />
           <Text class="text-[14px] font-semibold text-foreground">双语对照与划词翻译</Text>
@@ -722,12 +723,12 @@ export function SettingsReadingSection() {
       </View>
 
       {/* Selection Toolbar Card */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-2">
+      <View testID="settings-target-selection" ref={settingAnchor("selection")} class="rounded-2xl border border-border bg-card p-5 gap-2">
         <SelectionSettings />
       </View>
 
       {/* Poster & Card Export Card */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-4">
+      <View testID="settings-target-poster" ref={settingAnchor("poster")} class="rounded-2xl border border-border bg-card p-5 gap-4">
         <View class="flex-row items-center gap-2">
           <Ico icon={ImageIcon} size={14} class={SIP_ACCENT.icon} />
           <Text class="text-[14px] font-semibold text-foreground">金句海报与卡片导出</Text>
@@ -1076,7 +1077,7 @@ export function SettingsReadingSection() {
         </View>
       </View>
 
-      <View class="rounded-2xl border border-border bg-card p-4 gap-3.5">
+      <View testID="settings-target-prefetch" ref={settingAnchor("prefetch")} class="rounded-2xl border border-border bg-card p-4 gap-3.5">
         <View class="gap-0.5">
           <Text class="text-[13.5px] font-semibold text-foreground">心流加速与全局剪藏</Text>
           <Text class="text-[11.5px] text-muted-foreground">

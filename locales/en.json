@@ -100,6 +100,13 @@
     "streamPreviewThumb": "IMG"
   },
   "settings": {
+    "seeExamples": "Show all examples (%{count})",
+    "fewerExamples": "Show fewer examples",
+    "editSidebar": "Edit sidebar",
+    "tryPrompt": "Try these prompts",
+    "copyExample": "Copy",
+    "readOnly": "Read only",
+    "readWrite": "Read & write",
     "title": "Settings",
     "searchPlaceholder": "Search settings…",
     "searchEmpty": "No settings matching \"%{query}\"",

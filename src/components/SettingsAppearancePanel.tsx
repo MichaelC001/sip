@@ -1,19 +1,18 @@
 /**
- * [INPUT]: SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, sipSettings, updateSipTypography), SettingsSwitchRow, Icons
+ * [INPUT]: SettingsView 请求原位编辑侧栏。SettingsJump 接收设置卡片位置。SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, sipSettings, updateSipTypography), SettingsSwitchRow, Icons
  * [OUTPUT]: exports SettingsAppearanceSection managing 5 four-character themes (5-column mini-window gallery with hover/active inspector strip), Light/Dark/System mode, 书房与侧栏栏目开关（收藏内 X 书签标签页、知识本金句/生词本/学习统计子标签页与动态开关）, and stream list density/thumbnail/summary display
  * [POS]: Mounted as Settings › 外观与界面 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { settingAnchor } from "./SettingsJump";
 import { colorScheme, signal, Text, View } from "nsh";
 import {
   activeChannel,
   activeColorMode,
   activeThemeId,
   activeUiLanguage,
-  enterSidebarEditMode,
   notify,
   openKnowledgeHub,
-  returnFromSettings,
   selectChannel,
   setAppColorMode,
   setAppTheme,
@@ -32,7 +31,7 @@ import { getSipTheme, SIP_ACCENT, SIP_THEMES, type SipThemeId } from "../utils/t
 import { Check, Globe, Ico, LayoutList, Monitor, Moon, Palette, SlidersHorizontal, Sun } from "./Icons";
 import { SettingsSwitchRow } from "./SettingsPrimitives";
 
-export function SettingsAppearanceSection() {
+export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
   const s = sipSettings;
   const hoveredThemeId = signal<SipThemeId | null>(null);
   const inspectedTheme = () => getSipTheme(hoveredThemeId() ?? activeThemeId());
@@ -360,7 +359,7 @@ export function SettingsAppearanceSection() {
 
       {/* Interface Language Card */}
       <View
-        testID="settings-language-card"
+        testID="settings-language-card" ref={settingAnchor("language")}
         class="rounded-2xl border border-border bg-card p-5 gap-3.5"
       >
         <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -478,7 +477,7 @@ export function SettingsAppearanceSection() {
       </View>
 
       {/* Sidebar & Study Hub Modules Card */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-2">
+      <View testID="settings-target-sidebar" ref={settingAnchor("sidebar")} class="rounded-2xl border border-border bg-card p-5 gap-2">
         <View class="flex-row items-center justify-between gap-2 pb-1">
           <View class="flex-row items-center gap-2 flex-1 min-w-0">
             <Ico icon={SlidersHorizontal} size={14} class={SIP_ACCENT.icon} />
@@ -492,14 +491,12 @@ export function SettingsAppearanceSection() {
           <View
             testID="settings-edit-sidebar-btn"
             role="button"
-            onPress={() => {
-              returnFromSettings();
-              enterSidebarEditMode();
-            }}
+            accessibilityLabel={t("settings.editSidebar")}
+            onPress={props.editSidebar}
             style={{ cursor: "pointer", flexShrink: 0 }}
-            class="rounded-lg border border-border bg-sidebar hover:bg-accent px-2.5 py-1 active:opacity-75"
+            class="rounded-lg border border-border bg-sidebar hover:bg-accent px-3 py-1.5 active:opacity-75"
           >
-            <Text class="text-[11.5px] font-medium text-foreground">在侧栏中直接勾选…</Text>
+            <Text class="text-[12px] font-medium text-foreground">{t("settings.editSidebar")}</Text>
           </View>
         </View>
 
@@ -589,7 +586,7 @@ export function SettingsAppearanceSection() {
       </View>
 
       {/* Stream List Appearance Card */}
-      <View class="rounded-2xl border border-border bg-card p-5 gap-3.5">
+      <View testID="settings-target-density" ref={settingAnchor("density")} class="rounded-2xl border border-border bg-card p-5 gap-3.5">
         <View class="flex-row items-center gap-2">
           <Ico icon={LayoutList} size={14} class={SIP_ACCENT.icon} />
           <Text class="text-[14px] font-semibold text-foreground">

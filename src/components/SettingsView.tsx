@@ -1,17 +1,18 @@
 /**
- * [INPUT]: 设置返回目标只保存栏目与标题。SIP_ACCENT 提供品牌橙。SipTooltip 提供侧栏按钮自定义悬停提示。depends on nsh primitives (computed, Scroll, signal, Text, View), Input from "nsh/base", appStore (navigateSettings, settingsSection, sidebarVisible), SettingsAppearanceSection, SettingsReadingSection, SettingsFeedsSection, SettingsObsidianSection, SettingsSocialPanel, SettingsBooksSection, SettingsAiPanel, SettingsVoicePanel, SettingsIntegrationsPanel, SettingsGeneralSection, SettingsAboutSection, Icons
- * [OUTPUT]: 搜索回车直达首项。exports SettingsView full-page settings center with 4-group 10-item navigation rail, instant settings search index, and unified sub-tab routing
- * [POS]: Full-width Studio View inside SipShell when activeChannel().mode === "settings"
+ * [INPUT]: SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
+ * [OUTPUT]: SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [POS]: 设置占据主内容区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type InputRef, type ViewRef } from "nsh";
+import { settingsScroller, type SettingAnchor, type SettingsFinder } from "./SettingsJump";
 import { Input } from "nsh/base";
 import {
+  commandOpen,
   navigateSettings,
   returnFromSettings,
   settingsReturnTarget,
   settingsSection,
-  sidebarVisible,
 } from "../store/appStore";
 import type { SettingsPrimarySectionId } from "../types";
 import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
@@ -19,6 +20,7 @@ import { t } from "../utils/i18n";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import {
   ArrowLeft,
+  ChevronRight,
   BookOpen,
   Cpu,
   Folder,
@@ -48,7 +50,7 @@ import { SettingsReadingSection } from "./SettingsReadingPanel";
 import { SettingsShortcutsPanel } from "./SettingsShortcutsPanel";
 import { SettingsSocialPanel } from "./SettingsSocialPanel";
 import { SettingsVoicePanel } from "./SettingsVoicePanel";
-import { SipTooltip } from "./SipTooltip";
+import { isMacPlatform, SipTooltip } from "./SipTooltip";
 
 interface NavItem {
   id: SettingsPrimarySectionId;
@@ -75,6 +77,7 @@ const NAV_ITEMS: NavItem[] = [
 interface SearchEntry {
   section: SettingsPrimarySectionId;
   subTab?: string;
+  target?: SettingAnchor;
   title: string;
   desc: string;
   keywords: string;
@@ -89,12 +92,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "appearance",
+    target: "language",
     title: "界面语言 / Interface Language",
     desc: "切换应用界面语言，即时生效",
     keywords: "language locale i18n english chinese japanese 语言 界面语言 英文 英语 中文 简体 繁體 日语 日本語 跟随系统",
   },
   {
     section: "appearance",
+    target: "sidebar",
     title: "侧栏功能模块显隐",
     desc: "金句、生词本、X 书签、学习统计、动态开关与列表密度",
     keywords: "sidebar modules highlights vocab stats social 侧栏 金句 生词 统计 缩略图 摘要 密度",
@@ -107,18 +112,21 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    target: "bilingual",
     title: "双语对照与划词翻译",
     desc: "外文默认模式、译文样式与划词翻译",
     keywords: "bilingual translate lookup google ai 双语 翻译 译文 划词 英文 字幕顺序",
   },
   {
     section: "reading",
+    target: "selection",
     title: "选文工具栏",
     desc: "自定义划词工具栏常用/更多/隐藏按钮",
     keywords: "selection toolbar quote 选文 工具栏 划线 查词",
   },
   {
     section: "reading",
+    target: "poster",
     title: "金句海报与卡片导出",
     desc: "海报比例、品牌标志与导出目录",
     keywords: "poster card export ratio 海报 卡片 导出 目录 比例 logo",
@@ -143,6 +151,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "feeds",
+    target: "transfer",
     title: "稍后阅读迁移与全库主权导出",
     desc: "自动识别 Pocket / Instapaper / Readwise / Omnivore / Matter / Raindrop / GoodLinks / Wallabag / Texthyper 导入，以及全库 ZIP 备份",
     keywords: "pocket instapaper readwise omnivore matter raindrop goodlinks wallabag texthyper kindle zip epub import export backup 迁移 备份 导入 导出 书签",
@@ -266,12 +275,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "integrations",
+    target: "mcp",
     title: "连接 AI 助手（MCP）",
     desc: "一键复制本机 Streamable HTTP MCP 安装说明与提问示例",
     keywords: "mcp claude codex antigravity assistant 连接 助手",
   },
   {
     section: "integrations",
+    target: "anki",
     title: "同步生词到 Anki",
     desc: "配置 AnkiConnect 地址与牌组名，测试连接并批量推送生词",
     keywords: "anki ankiconnect vocab 生词 牌组 同步",
@@ -284,15 +295,41 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "general",
+    target: "youtube",
     title: "YouTube 账号（可选）",
     desc: "当代理节点触发 YouTube 机器人验证时，在本机登录 YouTube 用于播放与转写",
     keywords: "youtube login account cookie bot 油管 登录 账号 验证 机器人",
   },
   {
     section: "general",
+    target: "storage",
     title: "本地缓存与数据目录",
     desc: "图片/微信读书缓存清理、数据目录在访达打开",
     keywords: "cache clear data dir finder 缓存 清理 目录 访达",
+  },
+  {
+    section: "appearance", target: "density",
+    title: "信息流列表样式",
+    desc: "缩略图、摘要与紧凑模式",
+    keywords: "列表 密度 封面 紧凑 摘要 thumbnail compact summary list",
+  },
+  {
+    section: "reading", target: "prefetch",
+    title: "预加载与全局剪藏",
+    desc: "提前加载下两篇文章与双语译文",
+    keywords: "预热 预取 离线 预加载 加速 预读 prefetch preload",
+  },
+  {
+    section: "integrations", target: "doctor",
+    title: "Sip Doctor 健康自检",
+    desc: "检查数据库、资源和服务状态，复制诊断报告",
+    keywords: "诊断 检查 健康 报告 diagnostics repair doctor",
+  },
+  {
+    section: "general", target: "bilibili",
+    title: "B 站账号（可选）",
+    desc: "检查本机的哔哩哔哩登录状态",
+    keywords: "B站 bilibili 哔哩哔哩 登录",
   },
   {
     section: "shortcuts",
@@ -308,24 +345,68 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
 ];
 
-export function SettingsView() {
+export function SettingsView(props: {
+  navigationVisible: boolean;
+  toggleNavigation: () => void;
+  editSidebar: () => void;
+  register: (finder: SettingsFinder | null) => void;
+}) {
   const searchQuery = signal("");
-  const currentMeta = () => NAV_ITEMS.find((n) => n.id === settingsSection()) ?? NAV_ITEMS[0];
-
+  const index = signal(0);
+  const focused = signal(false);
+  const composing = signal(false);
+  const currentMeta = () => NAV_ITEMS.find(n => n.id === settingsSection()) ?? NAV_ITEMS[0];
+  const content = settingsScroller();
+  let input: InputRef | null = null;
+  const rows = new Map<number, ViewRef>();
+  const mac = isMacPlatform();
   const searchHits = computed(() => {
     const q = searchQuery().trim().toLowerCase();
     if (!q) return [];
     const tokens = q.split(/\s+/).filter(Boolean);
-    return SETTINGS_SEARCH_INDEX.filter((item) => {
+    return SETTINGS_SEARCH_INDEX.filter(item => {
       const hay = `${item.title} ${item.desc} ${item.keywords}`.toLowerCase();
-      return tokens.every((t) => hay.includes(t));
-    });
+      return tokens.every(term => hay.includes(term));
+    }).sort((a, b) => Number(b.title.toLowerCase().includes(q)) - Number(a.title.toLowerCase().includes(q)));
   });
 
-  function jumpTo(entry: SearchEntry) {
-    searchQuery.set("");
-    navigateSettings(entry.section, entry.subTab);
+  function edit(q: string) {
+    searchQuery.set(q);
+    index.set(0);
   }
+  function jumpTo(entry: SearchEntry) {
+    input?.blur();
+    edit("");
+    navigateSettings(entry.section, entry.subTab);
+    content.show(entry.target);
+  }
+  function focus() {
+    input?.focus();
+    input?.setSelection(0, searchQuery().length);
+  }
+  props.register({
+    focus,
+    cancel: () => {
+      if (!searchQuery()) return false;
+      edit("");
+      input?.focus();
+      return true;
+    },
+  });
+  cleanup(() => props.register(null));
+
+  function step(delta: number) {
+    const n = searchHits().length;
+    if (!n) return;
+    const next = (index() + delta + n) % n;
+    index.set(next);
+    rows.get(next)?.reveal({ vertical: "nearest", animated: false });
+  }
+  effect(() => {
+    if (!focused() || composing() || commandOpen()) return;
+    return keymap.bind({ down: () => step(1), up: () => step(-1), "mod+f": focus },
+      { when: "always", repeat: true });
+  });
 
   return (
     <View class="flex-1 bg-background flex-col overflow-hidden">
@@ -335,31 +416,33 @@ export function SettingsView() {
         class="flex-row items-center justify-between px-6 border-b border-border bg-background"
         style={{
           height: SIP_LAYOUT.TOP_BAR_H,
-          paddingLeft: sidebarVisible() ? 24 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
+          paddingLeft: props.navigationVisible ? 20 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
         }}
       >
         <View class="flex-row items-center gap-2.5">
           <View
-            onPress={() => sidebarVisible.update((v) => !v)}
+            testID="settings-navigation"
+            onPress={props.toggleNavigation}
             role="button"
-            accessibilityLabel={sidebarVisible() ? t("common.collapseSidebar") : t("common.expandSidebar")}
-            tooltip={<SipTooltip label={() => (sidebarVisible() ? t("common.collapseSidebar") : t("common.expandSidebar"))} />}
+            accessibilityLabel={props.navigationVisible ? t("common.collapseSidebar") : t("common.expandSidebar")}
+            tooltip={<SipTooltip label={() => (props.navigationVisible ? t("common.collapseSidebar") : t("common.expandSidebar"))} />}
             style={{ cursor: "pointer" }}
-            class="p-1.5 rounded-md hover:bg-accent active:opacity-75"
+            class="p-2 rounded-md hover:bg-accent active:opacity-75"
           >
             <Ico
-              icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
+              icon={props.navigationVisible ? PanelLeftClose : PanelLeftOpen}
               size={15}
               class="text-muted-foreground"
             />
           </View>
-          <Text class="text-[15px] font-semibold text-foreground">{t("settings.title")}</Text>
-          <Text class="text-[12px] text-muted-foreground">· {currentMeta().label()}</Text>
+          <Text class="text-[13px] text-muted-foreground">{t("settings.title")}</Text>
+          <Ico icon={ChevronRight} size={13} class="text-muted-foreground" />
+          <Text testID="settings-current" class="text-[15px] font-semibold text-foreground line-clamp-1">{currentMeta().label()}</Text>
         </View>
         <If when={() => Boolean(settingsReturnTarget())}>
           <View
             testID="settings-back-btn"
-            role="button"
+            role="button" accessibilityLabel={t("common.backToBrowse")}
             onPress={() => void returnFromSettings()}
             tooltip={
               <SipTooltip
@@ -367,7 +450,7 @@ export function SettingsView() {
                   const target = settingsReturnTarget();
                   const label = target?.preview?.title || target?.title || target?.point.channel.label || t("common.originalPage");
                   return t("common.returnTo", { label });
-                }}
+                }} shortcut="Esc"
               />
             }
             style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H }}
@@ -387,31 +470,37 @@ export function SettingsView() {
           style={{ width: 214, flexShrink: 0 }}
         >
           {/* Rail Search Box */}
-          <View class="px-3 pt-3 pb-2">
-            <View class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5">
-              <Ico icon={Search} size={12} class="text-muted-foreground" />
-              <View class="flex-1 min-w-0">
-                <Input
-                  testID="settings-search-input"
-                  value={searchQuery()}
-                  placeholder={t("settings.searchPlaceholder")}
-                  onChange={(e) => searchQuery.set(e.value)}
-                  onSubmit={() => {
-                    const first = searchHits()[0];
-                    if (first) jumpTo(first);
-                  }}
-                  class="text-[12px] text-foreground"
-                />
-              </View>
-              <If when={searchQuery().length > 0}>
-                <View
-                  onPress={() => searchQuery.set("")}
-                  role="button"
+          <View class="px-3 pt-3.5 pb-3">
+            <View style={{ height: 34 }} class={focused()
+              ? "flex-row items-center gap-2 rounded-lg border border-sip-dot bg-background px-2.5"
+              : "flex-row items-center gap-2 rounded-lg border border-border bg-card px-2.5"}>
+              <Ico icon={Search} size={14} class="text-muted-foreground" />
+              <Input
+                testID="settings-search-input"
+                ref={ref => { input = ref; }}
+                accessibilityLabel={t("settings.searchPlaceholder")}
+                value={searchQuery()}
+                placeholder={t("settings.searchPlaceholder")}
+                onChange={e => edit(e.value)}
+                onFocus={() => focused.set(true)}
+                onBlur={() => { focused.set(false); composing.set(false); }}
+                onCompositionChange={e => composing.set(e.composing)}
+                onSubmit={() => {
+                  const hit = searchHits()[index()];
+                  if (hit && !composing()) jumpTo(hit);
+                }}
+                class="flex-1 min-w-0 text-[12.5px] text-foreground"
+              />
+              <If when={searchQuery().length > 0} else={
+                <If when={!focused()}>
+                  <Text class="text-[11px] text-muted-foreground">{mac ? "⌘F" : "Ctrl F"}</Text>
+                </If>
+              }>
+                <View testID="settings-search-clear" role="button" onPress={() => { edit(""); input?.focus(); }}
                   accessibilityLabel={t("common.clearSearch")}
-                  style={{ cursor: "pointer" }}
-                  class="rounded p-0.5 hover:bg-accent active:opacity-75"
-                >
-                  <Ico icon={X} size={11} class="text-muted-foreground" />
+                  style={{ width: 23, height: 23, cursor: "pointer" }}
+                  class="items-center justify-center rounded-md hover:bg-accent active:opacity-75">
+                  <Ico icon={X} size={13} class="text-muted-foreground" />
                 </View>
               </If>
             </View>
@@ -436,15 +525,19 @@ export function SettingsView() {
                       {(hit, idx) => (
                         <View
                           testID={`settings-search-hit-${idx()}`}
+                          ref={ref => { rows.set(idx(), ref); }}
                           onPress={() => jumpTo(hit())}
-                          role="button"
+                          role="button" accessibilityLabel={hit().title}
+                          accessibilityState={{ selected: index() === idx() }}
                           style={{ cursor: "pointer" }}
-                          class="rounded-lg border border-transparent hover:bg-accent px-2.5 py-2 gap-0.5 active:opacity-80"
+                          class={index() === idx()
+                            ? "rounded-lg bg-sip-dot/10 px-2.5 py-2 gap-1 active:opacity-80"
+                            : "rounded-lg hover:bg-accent px-2.5 py-2 gap-1 active:opacity-80"}
                         >
                           <Text class="text-[12.5px] font-medium text-foreground line-clamp-1">
                             {hit().title}
                           </Text>
-                          <Text class="text-[10.5px] text-muted-foreground line-clamp-2">
+                          <Text class="text-[11.5px] leading-[16px] text-muted-foreground line-clamp-2">
                             {hit().desc}
                           </Text>
                         </View>
@@ -461,7 +554,7 @@ export function SettingsView() {
                     <View>
                       <If when={Boolean(item().groupTitle)}>
                         <Text
-                          class="px-3 pb-1 text-[10.5px] font-semibold tracking-wider text-muted-foreground"
+                          class="px-3 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground"
                           style={{ paddingTop: item().id === "appearance" ? 2 : 12 }}
                         >
                           {item().groupTitle?.()}
@@ -469,12 +562,13 @@ export function SettingsView() {
                       </If>
                       <View
                         testID={`settings-nav-${item().id}`}
-                        onPress={() => navigateSettings(item().id)}
-                        role="button"
-                        style={{ height: 34, cursor: "pointer" }}
+                        onPress={() => { navigateSettings(item().id); content.show(); }}
+                        role="button" accessibilityLabel={item().label()}
+                        accessibilityState={{ selected: active() }}
+                        style={{ height: 35, cursor: "pointer" }}
                         class={
                           active()
-                            ? "flex-row items-center gap-2.5 rounded-lg bg-card border border-border px-3 active:opacity-80"
+                            ? "flex-row items-center gap-2.5 rounded-lg bg-sip-dot/10 border border-transparent px-3 active:opacity-80"
                             : "flex-row items-center gap-2.5 rounded-lg border border-transparent px-3 hover:bg-accent active:opacity-80"
                         }
                       >
@@ -486,8 +580,8 @@ export function SettingsView() {
                         <Text
                           class={
                             active()
-                              ? "text-[13px] font-medium text-foreground"
-                              : "text-[13px] font-medium text-muted-foreground"
+                              ? "text-[13px] font-semibold text-foreground"
+                              : "text-[13px] text-foreground/80"
                           }
                         >
                           {item().label()}
@@ -502,10 +596,10 @@ export function SettingsView() {
         </View>
 
         {/* Right Scrollable Settings Content */}
-        <Scroll smoothWheel class="flex-1 bg-background" contentClass="px-8 py-6 items-center">
+        <Scroll ref={content.ref} testID="settings-content" smoothWheel class="flex-1 bg-background" contentClass="px-6 py-5 items-center">
           <View class="w-full gap-5" style={{ maxWidth: 760 }}>
             <If when={settingsSection() === "appearance"}>
-              <SettingsAppearanceSection />
+              <SettingsAppearanceSection editSidebar={props.editSidebar} />
             </If>
             <If when={settingsSection() === "reading"}>
               <SettingsReadingSection />

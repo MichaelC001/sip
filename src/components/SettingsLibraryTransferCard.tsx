@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (Picker, signal, Text, View), sipApi, appStore (notify, loadHighlights, loadBootstrap), Icons, SipButton
+ * [INPUT]: SettingsJump 接收设置卡片位置。depends on nsh primitives (Picker, signal, Text, View), sipApi, appStore (notify, loadHighlights, loadBootstrap), Icons, SipButton
  * [OUTPUT]: exports SettingsLibraryTransferCard — Picker-First universal read-it-later importer (16 formats auto-detected) and sovereign full-library ZIP exporter
  * [POS]: Settings card mounted inside SettingsFeedsPanel right beneath OPML import/export
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { settingAnchor } from "./SettingsJump";
 import { Picker, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { bootstrapApp, loadHighlights, notify } from "../store/appStore";
@@ -150,7 +151,7 @@ export function SettingsLibraryTransferCard() {
   }
 
   return (
-    <View class="rounded-xl border border-border bg-card p-4 gap-4">
+    <View testID="settings-target-transfer" ref={settingAnchor("transfer")} class="rounded-xl border border-border bg-card p-4 gap-4">
       {/* Section 1: Universal Read-It-Later Importer */}
       <View class="gap-2">
         <View class="flex-row items-center justify-between gap-2">

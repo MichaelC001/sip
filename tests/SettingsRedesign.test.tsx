@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, open, test from "nsh/test"
- * [OUTPUT]: verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
+ * [OUTPUT]: 校验窄窗设置搜索的键盘路径和落点可见性。验证侧栏就地编辑。verifies collapsible searchable AgentModelSelector, searchable ScenarioPicker, and left-rail instant Settings Search navigation
  * [POS]: Regression suite for redesigned Sip Settings architecture & large model catalog UX
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -181,4 +181,82 @@ test("大量模型默认折叠并支持关键词搜索选型、场景路由搜�
   await app.waitFor("id:settings-search-hit-0");
   await app.press("id:settings-search-hit-0");
   await app.waitFor("text:朗读引擎");
+});
+
+test("设置查找可用方向键选择，Esc 先清空再退出设置", async () => {
+  using app = await open("./SettingsRedesign.tsx", { platform: "macos", locale: "zh-CN", width: 1320, height: 840 });
+  await app.keyboard.press("mod+,");
+  const search = "id:settings-search-input";
+  await app.waitFor(search);
+  await app.keyboard.press("mod+f");
+  await app.keyboard.press("a");
+  expect(app.value(search)).toBe("a");
+  await app.waitFor("id:settings-search-hit-1");
+  await app.keyboard.press("down");
+  expect(app.accessibility("id:settings-search-hit-1")?.selected).toBe(true);
+  await app.keyboard.press("up");
+  expect(app.accessibility("id:settings-search-hit-0")?.selected).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.value(search)).toBe("");
+  await app.keyboard.press("escape");
+  expect(app.shows(search)).toBe(false);
+});
+
+test("设置搜索直达可见卡片，切换分类回到页首，窄窗临时展开导航", async () => {
+  using app = await open("./SettingsRedesign.tsx", { platform: "macos", locale: "zh-CN", width: 1320, height: 840 });
+  await app.setViewport(980, 640);
+  await app.keyboard.press("mod+,");
+  const search = "id:settings-search-input";
+  await app.waitFor(search);
+  expect(app.shows("id:sidebar-expanded")).toBe(false);
+  await app.press("id:settings-navigation");
+  await app.waitFor("id:navigation-drawer");
+  await app.keyboard.press("escape");
+  expect(app.shows("id:settings-content")).toBe(true);
+  for (const [query, target] of [["Anki","anki"], ["MCP","mcp"], ["海报","poster"],
+    ["选文工具栏","selection"], ["预热","prefetch"], ["缓存","storage"], ["缩略图","density"]]) {
+    await app.type(search, query);
+    await app.submit(search);
+    const id = "id:settings-target-" + target;
+    await app.waitFor(id);
+    await app.wait(100);
+    const frame = app.layout(id)!;
+    const content = app.layout("id:settings-content")!;
+    if (!frame || frame.y < content.y - 2 || frame.y >= content.y + content.height - 52) {
+      throw new Error(query + " did not reveal " + target + " at " + JSON.stringify(frame));
+    }
+  }
+  await app.press("id:settings-nav-reading");
+  await app.wait(120);
+  const preview = app.layout("id:settings-typography-preview");
+  expect(preview!.y).toBeLessThan(590);
+  await app.setViewport(1380,860);
+  await app.waitFor("id:sidebar-expanded");
+});
+
+test("设置 · 编辑侧栏时保持原位，完成和 Esc 都能返回设置", async () => {
+  using app = await open("./SettingsRedesign.tsx", { platform: "macos", locale: "zh-CN", width: 1320, height: 840 });
+  await app.keyboard.press("mod+,");
+  const search = "id:settings-search-input";
+  await app.waitFor(search);
+  await app.type(search, "侧栏");
+  await app.submit(search);
+  const edit = "id:settings-edit-sidebar-btn";
+  const done = "id:sidebar-edit-done-btn";
+  await app.waitFor(edit);
+  for (const width of [980, 1320]) {
+    await app.setViewport(width, 756);
+    await app.wait(80);
+    for (const cancel of [false, true]) {
+      await app.press(edit);
+      await app.waitFor(done);
+      expect(app.shows("id:navigation-drawer")).toBe(width === 980);
+      if (cancel) await app.keyboard.press("escape");
+      else await app.press(done);
+      await app.wait(50);
+      expect(app.shows("id:navigation-drawer")).toBe(false);
+      expect(app.shows(done)).toBe(false);
+      expect(app.shows(edit)).toBe(true);
+    }
+  }
 });

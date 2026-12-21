@@ -100,6 +100,13 @@
     "streamPreviewThumb": "画像"
   },
   "settings": {
+    "seeExamples": "すべての例を表示（%{count}）",
+    "fewerExamples": "例を折りたたむ",
+    "editSidebar": "サイドバーを編集",
+    "tryPrompt": "質問の例",
+    "copyExample": "コピー",
+    "readOnly": "読み取り",
+    "readWrite": "読み書き",
     "title": "設定",
     "searchPlaceholder": "設定を検索…",
     "searchEmpty": "「%{query}」に一致する設定はありません",
