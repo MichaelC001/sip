@@ -66,7 +66,7 @@ src/macos_video_render.m: WKWebView 等待换镜图片解码。按进帧判断�
 src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰值。`deliver` 将单片 DESIGN.md、script.md、封面、字幕、旁白、分镜、来源、文案和检查结果写入 `kit/`。
 src/desktop_release.rs: 核对 GitHub 最近正式版的 Windows 文件名、地址、上传状态和大小。
 src/desktop_process.rs: 在 Windows 关闭后台工具的控制台弹窗。保留同步和异步管道。
-src/desktop_files.rs: 按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。
+src/desktop_files.rs: 按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。经文章删除路由核对源文件和列表记录。
 src/pdf_export.rs: 串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
 src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。

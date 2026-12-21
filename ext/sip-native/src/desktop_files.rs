@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 接收应用内绝对路径、拖入的 file URL 和订阅根目录。
  * [OUTPUT]: 为 Kindle 列出可移动卷。提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
- * [POS]: 统一桌面文件边界。只对校验过的订阅文件执行回收，失败时不调用永久删除。
+ * [POS]: 从文章删除路由验证文件与记录的一致性。统一桌面文件边界。只对校验过的订阅文件执行回收，失败时不调用永久删除。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use anyhow::{Context, Result, ensure};
@@ -416,6 +416,98 @@ mod tests {
         Ok(())
     }
 
+    fn track_article(dir: &Path, file: &Path) -> Result<String> {
+        use crate::{rss_db::RssArticle, state::SipState};
+        let state = SipState::global()?;
+        let mut db = state.rss_db.lock();
+        let folder = dir.to_str().unwrap();
+        let source = db.upsert_obsidian_source("回收测试", folder, folder, true, "readonly")?;
+        let id = format!("test-trash-{}", source.id);
+        db.upsert_articles(&[RssArticle {
+            id: id.clone(),
+            source_id: source.id,
+            origin: "obsidian".into(),
+            title: "临时文件".into(),
+            ..Default::default()
+        }])?;
+        db.upsert_article_meta(&id, file.to_str(), None, None, None, None, None)?;
+        Ok(id)
+    }
+
+    fn delete_article(id: &str, trash: bool) -> Result<serde_json::Value> {
+        let payload = serde_json::json!({"id": id, "trashFile": trash});
+        let reply = crate::router::dispatch("/article/delete", &payload.to_string())?;
+        Ok(serde_json::from_str(&reply)?)
+    }
+
+    #[test]
+    fn failed_trash_keeps_the_source_and_list_entry() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let folder = tmp.path().join("订阅");
+        fs::create_dir(&folder)?;
+        let doc = tmp.path().join("目录外.md");
+        fs::write(&doc, "keep me")?;
+        let id = track_article(&folder, &doc)?;
+        let state = crate::state::SipState::global()?;
+        let reason = delete_article(&id, true).unwrap_err();
+        assert!(reason.to_string().contains("离开订阅目录"), "{reason}");
+        assert!(state.rss_read().get_article(&id)?.is_some());
+        assert_eq!(fs::read_to_string(&doc)?, "keep me");
+        let reply = delete_article(&id, false)?;
+        assert_eq!(reply["trashedFile"], false);
+        assert!(state.rss_read().get_article(&id)?.is_none());
+        assert_eq!(fs::read_to_string(&doc)?, "keep me");
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn move_fixture_to_trash(dir: &Path, doc: &Path) -> Result<()> {
+        fs::write(doc, "synthetic test")?;
+        let id = track_article(dir, doc)?;
+        let reply = delete_article(&id, true)?;
+        assert_eq!(reply["trashedFile"], true);
+        assert_eq!(reply["deleted"], true);
+        assert!(!doc.try_exists()?);
+        assert!(
+            crate::state::SipState::global()?
+                .rss_read()
+                .get_article(&id)?
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "在 Linux 构建机的临时 XDG 数据目录核对回收文件和还原信息"]
+    fn linux_trash_retains_the_file_and_recovery_info() -> Result<()> {
+        let root = PathBuf::from(std::env::var("RUNNER_TEMP")?).join("sip-trash-test");
+        assert_eq!(
+            std::env::var_os("XDG_DATA_HOME").as_deref(),
+            Some(root.as_os_str())
+        );
+        fs::create_dir_all(&root)?;
+        let dir = tempfile::tempdir_in(&root)?;
+        let doc = dir.path().join("Sip 回收测试 #1.md");
+        move_fixture_to_trash(dir.path(), &doc)?;
+        let name = doc.file_name().unwrap();
+        let saved = root.join("Trash/files").join(name);
+        assert_eq!(fs::read_to_string(&saved)?, "synthetic test");
+        let info = root
+            .join("Trash/info")
+            .join(name)
+            .with_extension("md.trashinfo");
+        let metadata = fs::read_to_string(info)?;
+        let original = metadata
+            .lines()
+            .find_map(|line| line.strip_prefix("Path="))
+            .unwrap();
+        assert_eq!(local_path(&format!("file://{original}"))?, doc);
+        fs::rename(saved, &doc)?;
+        assert_eq!(fs::read_to_string(&doc)?, "synthetic test");
+        Ok(())
+    }
+
     #[cfg(windows)]
     #[test]
     fn drive_letters_and_unc_round_trip() -> Result<()> {
@@ -452,10 +544,8 @@ mod tests {
         }
         let tmp = tempfile::tempdir_in(dirs::data_local_dir().unwrap())?;
         let doc = tmp.path().join("Sip 回收测试 #1.md");
-        fs::write(&doc, "synthetic test")?;
         let before = items()?;
-        trash_article(&doc, &[tmp.path().canonicalize()?])?;
-        assert!(!doc.exists());
+        move_fixture_to_trash(tmp.path(), &doc)?;
         assert!(items()? > before, "回收站内未检测到样本");
         Ok(())
     }
