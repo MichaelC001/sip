@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Sip 数据目录、transcription 暂停标记、Zap 现有权重和 SubCast 的音频缓存与子进程协议。
+ * [INPUT]: TED 音频沿用当前资料目录中的工具。Sip 数据目录、transcription 暂停标记、Zap 现有权重和 SubCast 的音频缓存与子进程协议。
  * [OUTPUT]: 提供 Cohere 模型清单、校验下载、节目与文件转写。
  * [POS]: Sip 单独保存模型选择。转写结果写入共享字幕库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -320,7 +320,7 @@ async fn audio(
         if crate::ted::strip_ted_video_id(vid).is_some() {
             let out = work.join("audio.m4a");
             progress_stage(sink, id, "download", 0.2, "正在获取 TED 演讲音频…");
-            crate::ted::download_audio_for_asr(vid, &out).await?;
+            crate::ted::download_audio_for_asr(&ctx.data, vid, &out).await?;
             return Ok(out);
         }
         if let Some(saved) = offline::cached_video(&ctx.data, vid) {

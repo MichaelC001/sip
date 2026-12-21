@@ -274,7 +274,7 @@ export function KindleSendModal() {
       usbDevices.set(res.devices);
       if (!res.devices.length) {
         statusTone.set("err");
-        statusMsg.set("未在 /Volumes 检测到已挂载的 Kindle USB 磁盘");
+        statusMsg.set("未检测到 Kindle 磁盘。请连接 USB 数据线并开启文件传输模式。");
       }
     } finally {
       scanningUsb.set(false);

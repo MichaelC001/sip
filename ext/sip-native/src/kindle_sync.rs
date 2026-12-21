@@ -1,8 +1,8 @@
 /**
- * [INPUT]: depends on state::SipState, book_db::BookItem, book_tools::{ensure_kindle_ssh_key, kindle_get_config}, rss_db::HighlightItem, std::process::Command
+ * [INPUT]: 由 desktop_files 提供可移动卷。depends on state::SipState, book_db::BookItem, book_tools::{ensure_kindle_ssh_key, kindle_get_config}, rss_db::HighlightItem, std::process::Command
  * [OUTPUT]: exports kindle_sync_pull (SSH/USB/local My Clippings & KOReader .sdr two-way sync), kindle_sync_push_progress, and Lua/Clippings parsers
  * [POS]: Bidirectional progress & annotation synchronization bridge between Kindle/KOReader devices and Sip local Bookshelf/Highlights
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::book_db::BookItem;
 use crate::book_tools::{ensure_kindle_ssh_key, kindle_get_config};
@@ -565,14 +565,14 @@ fn collect_usb_koreader_luas(root: &Path, out: &mut Vec<(String, String)>) {
     };
     for entry in rd.flatten() {
         let p = entry.path();
-        if p.is_dir() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if name.ends_with(".sdr") {
                 if let Ok(sdr_rd) = std::fs::read_dir(&p) {
                     for f in sdr_rd.flatten() {
                         let fp = f.path();
                         let fnm = fp.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                        if fnm.starts_with("metadata.") && fnm.ends_with(".lua") {
+                        if fnm.starts_with("metadata.") && fnm.ends_with(".lua") && f.file_type().is_ok_and(|t| t.is_file()) {
                             if let Ok(content) = std::fs::read_to_string(&fp) {
                                 out.push((fp.to_string_lossy().to_string(), content));
                             }
@@ -691,35 +691,32 @@ pub fn kindle_sync_pull(state: &SipState, payload: &Value) -> Result<Value> {
         }));
     }
 
-    // ── Source 2: Mounted Kindle USB (/Volumes/*) ────────────────────────────
+    // ---- 读取系统已挂载的 Kindle USB 磁盘 ----
     if source == "usb" {
         let mut found_any = false;
         let mut lua_files: Vec<(String, String)> = Vec::new();
-        if let Ok(vols) = std::fs::read_dir("/Volumes") {
-            for entry in vols.flatten() {
-                let root = entry.path();
-                let docs = root.join("documents");
-                if !docs.is_dir() {
-                    continue;
-                }
-                let clip_file = docs.join("My Clippings.txt");
-                if clip_file.is_file() {
-                    found_any = true;
-                    device_files_scanned += 1;
-                    if let Ok(raw) = std::fs::read_to_string(&clip_file) {
-                        import_clippings_text(
-                            state,
-                            &raw,
-                            &books,
-                            &mut existing_keys,
-                            &mut highlights_added,
-                            &mut highlights_skipped,
-                            &mut matched_books,
-                        )?;
-                    }
-                }
-                collect_usb_koreader_luas(&docs, &mut lua_files);
+        for root in crate::desktop_files::kindle_roots() {
+            let docs = root.join("documents");
+            if !docs.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                continue;
             }
+            let clip_file = docs.join("My Clippings.txt");
+            if clip_file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                found_any = true;
+                device_files_scanned += 1;
+                if let Ok(raw) = std::fs::read_to_string(&clip_file) {
+                    import_clippings_text(
+                        state,
+                        &raw,
+                        &books,
+                        &mut existing_keys,
+                        &mut highlights_added,
+                        &mut highlights_skipped,
+                        &mut matched_books,
+                    )?;
+                }
+            }
+            collect_usb_koreader_luas(&docs, &mut lua_files);
         }
         if !lua_files.is_empty() {
             found_any = true;
@@ -741,7 +738,7 @@ pub fn kindle_sync_pull(state: &SipState, payload: &Value) -> Result<Value> {
             }
         }
         if !found_any {
-            return Err(anyhow!("未在 /Volumes 下检测到 Kindle USB 磁盘（未找到 documents/My Clippings.txt 或 .sdr 元数据）"));
+            return Err(anyhow!("未在可移动磁盘中找到 Kindle 摘录或 KOReader 笔记。请确认已切换到 USB 文件传输模式。"));
         }
         return Ok(json!({
             "ok": true,
@@ -1220,6 +1217,22 @@ pub(crate) fn expand_tilde(path_str: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_desktop_scans_nested_usb_annotations_without_following_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("documents");
+        let folder = root.join("文学/图书.sdr");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("metadata.epub.lua"), "return {}").unwrap();
+        std::fs::write(folder.join("other.lua"), "skip").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+        let mut files = Vec::new();
+        collect_usb_koreader_luas(&root, &mut files);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1, "return {}");
+    }
 
     #[test]
     fn parses_koreader_lua_progress_and_annotations() {

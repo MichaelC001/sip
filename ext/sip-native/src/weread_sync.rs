@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on weread_policy, reqwest, rusqlite, serde, serde_json, chrono, regex, state::SipState, rss_db::HighlightItem, book_tools
+ * [INPUT]: 从系统 PATH 定位命令行工具和 Python。depends on weread_policy, reqwest, rusqlite, serde, serde_json, chrono, regex, state::SipState, rss_db::HighlightItem, book_tools
  * [OUTPUT]: exports WeRead official Agent API Gateway sync (bookshelf, notebooks, highlights, thoughts, book details, chapter directory, book and chapter rankings), 本地同名书关联, and pluggable open-source CLI/folder EPUB adapter
  * [POS]: Dual-track WeRead (微信读书) integration module in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -108,29 +108,54 @@ fn mask_key(raw: &str) -> String {
     format!("{head}••••{tail}")
 }
 
+fn find_tool(dirs: impl Iterator<Item = PathBuf>, bin: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let names = ["exe","cmd","bat"].map(|ext|format!("{bin}.{ext}"));
+    #[cfg(not(windows))]
+    let names = [bin.to_owned()];
+    for dir in dirs.filter(|p|p.is_absolute()) {
+        for name in &names {
+            let candidate = dir.join(name);
+            let Ok(meta) = candidate.metadata() else { continue };
+            if !meta.is_file() { continue }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 == 0 { continue }
+            }
+            // 系统 Python 占位入口会打开应用商店。检测阶段只运行已安装的解释器。
+            #[cfg(windows)]
+            if bin.starts_with("python") && dir.ends_with("Microsoft/WindowsApps") { continue }
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn find_in_path(bin: &str) -> Option<String> {
-    let out = std::process::Command::new("which")
-        .arg(bin)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s)
-    }
+    let paths = std::env::var_os("PATH")?;
+    find_tool(std::env::split_paths(&paths), bin).map(|p|p.to_string_lossy().into_owned())
+}
+
+fn cli_command(executable: &str) -> std::process::Command {
+    let cmd = std::process::Command::new(executable);
+    #[cfg(windows)]
+    let cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        cmd.creation_flags(0x08000000);
+        cmd
+    };
+    cmd
 }
 
 pub fn detect_local_weread_clis() -> WeReadCliStatus {
     let weread_cli = find_in_path("weread-cli");
     let mut weread_exporter = find_in_path("weread-exporter");
-    let python3 = find_in_path("python3");
+    let python3 = find_in_path("python3").or_else(|| find_in_path("python"));
     if weread_exporter.is_none() {
         if let Some(ref py) = python3 {
-            let probe = std::process::Command::new(py)
+            let probe = cli_command(py)
                 .args(["-c", "import weread_exporter; print('ok')"])
                 .output()
                 .ok();
@@ -930,7 +955,7 @@ pub fn export_weread_epub_via_local_cli(state: &SipState, book_id: &str) -> Resu
 
     let status = if exporter.contains(" -m weread_exporter") {
         let py = cli.python3.unwrap_or_else(|| "python3".to_string());
-        std::process::Command::new(py)
+        cli_command(&py)
             .args([
                 "-m",
                 "weread_exporter",
@@ -943,7 +968,7 @@ pub fn export_weread_epub_via_local_cli(state: &SipState, book_id: &str) -> Resu
             ])
             .output()?
     } else {
-        std::process::Command::new(&exporter)
+        cli_command(&exporter)
             .args([
                 "-b",
                 book_id,
@@ -1021,6 +1046,21 @@ pub fn import_weread_epub_folder(state: &SipState, folder_path: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_desktop_resolves_installed_tools_in_paths_with_spaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("本机 工具");
+        std::fs::create_dir(&dir).unwrap();
+        let bin = dir.join(if cfg!(windows) { "weread-exporter.exe" } else { "weread-exporter" });
+        std::fs::write(&bin, "sample").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(super::find_tool(std::iter::once(dir), "weread-exporter"), Some(bin));
+    }
+
     use super::*;
 
     #[test]

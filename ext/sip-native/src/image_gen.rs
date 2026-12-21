@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 转换本机路径与 file URL。depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
+ * [INPUT]: Codex 从本机设置和平台路径解析。desktop_files 转换本机路径与 file URL。depends on state::SipState, subcast_core::{agents, llm, settings}, reqwest, tokio::process::Command, tokio::sync::Notify, once_cell, base64, serde_json, chrono
  * [OUTPUT]: exports generate_chat_image, cancel_image_job, fetch_image_models, map_aspect_ratio_to_size
  * [POS]: Multi-engine conversational image generation module inside ext/sip-native supporting OpenAI-compatible /images/generations (Volcengine Ark Seedream, self-hosted Jimeng API, OpenAI, SiliconFlow), Codex app-server built-in imageGeneration, Google Gemini native image output, and cooperative cancellation
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -555,23 +555,16 @@ fn find_codex_binary() -> Option<PathBuf> {
             return Some(pb);
         }
     }
-    let mut candidates = vec![
-        PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
-        PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex"),
-        PathBuf::from("/opt/homebrew/bin/codex"),
-        PathBuf::from("/usr/local/bin/codex"),
-    ];
-    if let Some(home) = dirs::home_dir() {
-        for rel in [".local/bin/codex", ".npm-global/bin/codex", ".bun/bin/codex", ".volta/bin/codex", ".cargo/bin/codex"] {
-            candidates.push(home.join(rel));
+    #[cfg(target_os = "macos")]
+    for path in [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "/Applications/ChatGPT.app/Contents/Resources/codex",
+    ] {
+        if Path::new(path).is_file() {
+            return Some(PathBuf::from(path));
         }
     }
-    if let Ok(path_env) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_env) {
-            candidates.push(dir.join("codex"));
-        }
-    }
-    candidates.into_iter().find(|p| p.is_file())
+    subcast_core::agents::path_of(subcast_core::agents::Kind::Codex)
 }
 
 async fn generate_codex_builtin(
@@ -583,7 +576,11 @@ async fn generate_codex_builtin(
     let bin = find_codex_binary()
         .ok_or_else(|| anyhow!("未找到本机 Codex CLI，请先安装并登录 codex，或在设置中切换其他生图模型"))?;
 
-    let mut child = Command::new(&bin)
+    let mut command = Command::new(&bin);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let mut child = command
+        .env("PATH", subcast_core::agents::child_path())
         .args(["app-server", "--listen", "stdio://", "-c", "mcp_servers={}"])
         .current_dir(out_dir)
         .stdin(std::process::Stdio::piped())

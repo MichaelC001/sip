@@ -1,8 +1,8 @@
 /**
- * [INPUT]: macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
+ * [INPUT]: Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
  * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::book_db::{sha256_bytes, supported_book_format, BookItem, CustomFontEntry};
 use crate::book_discovery::import_downloaded_book;
@@ -544,30 +544,27 @@ pub fn kindle_save_config(state: &SipState, cfg: &Value) -> Result<Value> {
 }
 
 pub fn kindle_find_usb(mode: &str) -> Value {
+    kindle_on_volumes(mode, crate::desktop_files::kindle_roots())
+}
+
+fn kindle_on_volumes(mode: &str, roots: Vec<PathBuf>) -> Value {
     let mut found = Vec::new();
-    if let Ok(entries) = std::fs::read_dir("/Volumes") {
-        for entry in entries.flatten() {
-            let root = entry.path();
-            let ver_file = root.join("system").join("version.txt");
-            if !ver_file.is_file() {
-                continue;
-            }
-            if let Ok(txt) = std::fs::read_to_string(&ver_file) {
-                if !txt.trim_start().starts_with("Kindle") {
-                    continue;
-                }
-                let has_koreader = root.join("koreader").join("koreader.sh").is_file();
-                if mode == "koreader" && !has_koreader {
-                    continue;
-                }
-                found.push(json!({
-                    "path": root.to_string_lossy(),
-                    "name": entry.file_name().to_string_lossy(),
-                    "version": txt.lines().next().unwrap_or("Kindle").trim(),
-                    "hasKoreader": has_koreader,
-                }));
-            }
+    for root in roots {
+        let ver_file = root.join("system").join("version.txt");
+        if !ver_file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            continue;
         }
+        let Ok(txt) = std::fs::read_to_string(ver_file) else { continue };
+        if !txt.trim_start().starts_with("Kindle") { continue; }
+        let has_koreader = root.join("koreader").join("koreader.sh").is_file();
+        if mode == "koreader" && !has_koreader { continue; }
+        let name = root.file_name().unwrap_or_else(||root.as_os_str());
+        found.push(json!({
+            "path": root.to_string_lossy(),
+            "name": name.to_string_lossy(),
+            "version": txt.lines().next().unwrap_or("Kindle").trim(),
+            "hasKoreader": has_koreader,
+        }));
     }
     json!({ "devices": found })
 }
@@ -947,6 +944,26 @@ pub async fn synthesize_book_tts(state: &SipState, payload: &Value) -> Result<Va
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_desktop_detects_only_matching_kindle_volumes() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = dir.path().join("电子书 USB");
+        let other = dir.path().join("照片");
+        for (root, version) in [(&device, "Kindle 5.14\r\n"), (&other, "Storage")] {
+            std::fs::create_dir_all(root.join("system")).unwrap();
+            std::fs::write(root.join("system/version.txt"), version).unwrap();
+        }
+        let roots = vec![device.clone(), other];
+        let list = super::kindle_on_volumes("native", roots.clone());
+        assert_eq!(list["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(list["devices"][0]["name"], "电子书 USB");
+        assert_eq!(list["devices"][0]["version"], "Kindle 5.14");
+        assert_eq!(super::kindle_on_volumes("koreader", roots.clone())["devices"], serde_json::json!([]));
+        std::fs::create_dir_all(device.join("koreader")).unwrap();
+        std::fs::write(device.join("koreader/koreader.sh"), "").unwrap();
+        assert_eq!(super::kindle_on_volumes("koreader", roots)["devices"][0]["hasKoreader"], true);
+    }
+
     use super::*;
 
     #[cfg(windows)]

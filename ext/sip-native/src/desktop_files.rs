@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收应用内绝对路径、拖入的 file URL 和订阅根目录。
- * [OUTPUT]: 提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
+ * [OUTPUT]: 为 Kindle 列出可移动卷。提供跨平台文件名和防覆盖复制。双向转换路径与 URL，在文件管理器中定位文件，将本地文章送入系统回收站。
  * [POS]: 统一桌面文件边界。只对校验过的订阅文件执行回收，失败时不调用永久删除。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,54 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+// 不扫描网络盘和系统盘。Windows 根路径需带反斜杠，避免把盘符解释为当前目录。
+#[cfg(windows)]
+pub(crate) fn kindle_roots() -> Vec<PathBuf> {
+    use windows::Win32::{
+        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
+        System::WindowsProgramming::DRIVE_REMOVABLE,
+    };
+    use windows::core::HSTRING;
+    let mask = unsafe { GetLogicalDrives() };
+    drive_paths(mask)
+        .filter(|root| unsafe { GetDriveTypeW(&HSTRING::from(root.as_path())) == DRIVE_REMOVABLE })
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn drive_paths(mask: u32) -> impl Iterator<Item = PathBuf> {
+    (b'A'..=b'Z')
+        .filter(move |c| mask & (1u32 << (c - b'A')) != 0)
+        .map(|c| PathBuf::from(format!("{}:\\", c as char)))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn kindle_roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let bases = vec![PathBuf::from("/Volumes")];
+    #[cfg(not(target_os = "macos"))]
+    let bases = {
+        let Some(user) = std::env::var_os("USER") else {
+            return vec![];
+        };
+        if user.is_empty() || Path::new(&user).file_name() != Some(user.as_os_str()) {
+            return vec![];
+        }
+        vec![
+            Path::new("/run/media").join(&user),
+            Path::new("/media").join(&user),
+        ]
+    };
+    bases
+        .into_iter()
+        .filter_map(|base| fs::read_dir(base).ok())
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path())
+        .collect()
+}
 
 pub(crate) fn local_path(raw: &str) -> Result<PathBuf> {
     let raw = raw.trim();
@@ -291,6 +339,14 @@ fn recycle(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_desktop_keeps_trailing_slash_for_drive_roots() {
+        assert_eq!(super::drive_paths(0).count(), 0);
+        assert_eq!(
+            super::drive_paths(1 | 8 | (1 << 25) | (1 << 31)).collect::<Vec<_>>(),
+            ["A:\\", "D:\\", "Z:\\"].map(std::path::PathBuf::from)
+        );
+    }
     use super::*;
 
     #[test]

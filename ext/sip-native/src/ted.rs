@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 在 macOS 和 Windows 使用 Sip 的 TED 登录会话。depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
+ * [INPUT]: 从 SubCast 数据目录优先查找 FFmpeg。在 macOS 和 Windows 使用 Sip 的 TED 登录会话。depends on crate::http_client, crate::wk_cookies, crate::state::SipState, subcast_core::{db, model, offline, transcript}, sha2, and serde_json
  * [OUTPUT]: exports TED native engine (URL/slug/topic parsing, real GraphQL viewer auth check, __NEXT_DATA__ talk/topic/search/My List fetch, HLS/MP4 proxied stream resolver, official EN+ZH-CN aligned subtitle fetch, and local audio downloader for ASR/shadowing)
  * [POS]: Native TED.com media & discovery backend in ext/sip-native, bridging TED Talks into Sip's MediaWorkspace (SubCast DB) with official bilingual transcripts and Google-capable WebKit login
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -763,7 +763,15 @@ pub async fn resolve_video_stream(
     Err(anyhow!("未能解析该 TED 演讲的视频流（{slug}）"))
 }
 
-pub async fn download_audio_for_asr(video_id: &str, dest: &Path) -> Result<()> {
+fn ffmpeg_command(bin: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    cmd
+}
+
+pub async fn download_audio_for_asr(data: &Path, video_id: &str, dest: &Path) -> Result<()> {
     let slug = strip_ted_video_id(video_id)
         .ok_or_else(|| anyhow!("无效的 TED 视频 ID：{video_id}"))?;
     let next_data = fetch_talk_next_data(slug, Some("en")).await?;
@@ -773,7 +781,8 @@ pub async fn download_audio_for_asr(video_id: &str, dest: &Path) -> Result<()> {
         tokio::fs::create_dir_all(parent).await?;
     }
 
-    // Prefer progressive MP4 direct download (fast, zero ffmpeg requirement when playable).
+    let ffmpeg = subcast_core::videoclip::find_ffmpeg(data);
+    // 优先下载直接可播的 MP4，提取音频时复用本机已准备的 FFmpeg。
     if let Some(mp4_url) = talk.mp4_url.as_deref() {
         let resp = shared_stream_client()
             .get(mp4_url)
@@ -788,7 +797,11 @@ pub async fn download_audio_for_asr(video_id: &str, dest: &Path) -> Result<()> {
                 let tmp = dest.with_extension("tmp.mp4");
                 tokio::fs::write(&tmp, &bytes).await?;
                 // Extract clean audio-only m4a when ffmpeg is available; otherwise keep mp4 as dest.
-                let ff = tokio::process::Command::new("ffmpeg")
+                let Some(bin) = ffmpeg.as_deref() else {
+                    tokio::fs::rename(&tmp, dest).await?;
+                    return Ok(());
+                };
+                let ff = ffmpeg_command(bin)
                     .args([
                         "-y",
                         "-i",
@@ -813,7 +826,13 @@ pub async fn download_audio_for_asr(video_id: &str, dest: &Path) -> Result<()> {
     }
 
     if let Some(hls_url) = talk.hls_url.as_deref() {
-        let out = tokio::process::Command::new("ffmpeg")
+        let bin = match ffmpeg {
+            Some(bin) => bin,
+            None => subcast_core::videoclip::ensure_ffmpeg(
+                data, &std::sync::atomic::AtomicBool::new(false), |_, _| {}
+            ).await.context("准备 TED 音频转换工具失败")?,
+        };
+        let out = ffmpeg_command(&bin)
             .args([
                 "-y",
                 "-headers",
@@ -849,7 +868,7 @@ pub async fn ensure_local_audio(
         return Ok(existing.path.into());
     }
     let dest = subcast_core::offline::cache_path(&state.subcast.data, episode_id, "audio.m4a");
-    download_audio_for_asr(video_id, &dest).await?;
+    download_audio_for_asr(&state.subcast.data, video_id, &dest).await?;
     Ok(dest)
 }
 
