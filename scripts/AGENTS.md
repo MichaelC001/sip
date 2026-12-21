@@ -6,6 +6,7 @@ assets-manifest.py: 生成与校验 `ext/sip-native/assets/assets-manifest.json`
 sample-books.json: 仅提供六条书目与统计值。不含书评与封面。
 dev.sh: 使用指定 Rust 工具链运行本地应用。
 install-local.sh: 本地 macOS 交付门禁脚本，打包前自动清理陈旧 `target/runner/` 与 `.built` 缓存、执行 `nsh package --target macos`、强制核验产物与最新 runner 的 SHA-256 及可选 `--verify-symbol`、构建并内嵌 `sip-cli`（`--target-dir ext/sip-cli/target`）及软链 `~/.local/bin/sip`、覆盖安装到 `/Applications/Sip.app` 并刷新启动。
+check-mcp.py: 用隔离资料目录验证 480 次本机 MCP POST。覆盖长短连接、分段、分块、读写令牌和未鉴权请求。
 check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
 check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
 test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
