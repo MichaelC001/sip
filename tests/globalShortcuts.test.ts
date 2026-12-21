@@ -17,6 +17,7 @@ import {
   keyEventToShortcut,
   normalizeShortcut,
   resolveGlobalShortcuts,
+  resolveReadingFocusShortcut,
 } from "../src/utils/globalShortcuts";
 
 function makeKeyEvent(
@@ -183,4 +184,11 @@ test("findGlobalShortcutConflict and buildGlobalShortcutsPatch support atomic sw
   expect(swapPatch.globalShortcuts?.openClipboard?.shortcut).toBe("alt+mod+o");
   expect(swapPatch.globalClipShortcut).toBe("alt+mod+r");
   expect(swapPatch.globalClipEnabled).toBe(true);
+});
+
+test("resolveReadingFocusShortcut defaults to alt+f, normalizes custom values, and allows clearing", () => {
+  expect(resolveReadingFocusShortcut({})).toBe("alt+f");
+  expect(resolveReadingFocusShortcut({ readingFocusShortcut: null })).toBe("alt+f");
+  expect(resolveReadingFocusShortcut({ readingFocusShortcut: "shift+alt+f" })).toBe("alt+shift+f");
+  expect(resolveReadingFocusShortcut({ readingFocusShortcut: "" })).toBe("");
 });

@@ -623,7 +623,8 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
     );
   }
 
-  function renderArticleRow(item: () => RssArticle) {
+  function ArticleStreamRow(props: { item: () => RssArticle }) {
+                  const item = props.item;
                   const selected = () => (activeChannel().mode !== "clips" || clipsActiveDetailKind() === "article") && selectedArticleId() === item().id;
                   const sMeta = computed(() => parseSocialMeta(item().socialMetaJson));
                   const resolvedZhTitle = computed(() => item().titleZh || translatedTitles()[item().id] || "");
@@ -1096,7 +1097,8 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                   );
   }
 
-  function renderEpisodeRow(ep: () => MediaEpisode) {
+  function EpisodeStreamRow(props: { ep: () => MediaEpisode }) {
+                const ep = props.ep;
                 const selected = () => (activeChannel().mode !== "clips" || clipsActiveDetailKind() === "episode") && selectedEpisodeId() === ep().id;
                 const eligible = () => Boolean(ep().deep || ep().hasTranscript);
                 const inBasket = () => epubSelectMode() && isInEpubBasket("episode", ep().id);
@@ -1306,7 +1308,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         <View class="flex-row items-center justify-between gap-2">
                           <View class="flex-row items-center gap-1.5 flex-1 overflow-hidden">
                             <Ico
-                              icon={ep().videoId ? Tv : Headphones}
+                              icon={ep()?.videoId ? Tv : Headphones}
                               size={11}
                               class={
                                 selected()
@@ -1370,14 +1372,14 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                           <If
                             when={
                               sipSettings().showThumbnails &&
-                              Boolean(ep().cover)
+                              Boolean(ep()?.cover)
                             }
                           >
                             {(() => {
-                              const isVideo = Boolean(ep().videoId);
+                              const isVideo = Boolean(ep()?.videoId);
                               const thumbW = isVideo ? (isCompact() ? 52 : 64) : (isCompact() ? 40 : 48);
                               const thumbH = isVideo ? (isCompact() ? 34 : 40) : (isCompact() ? 40 : 48);
-                              const coverSrc = resolveSocialMediaUrl(ep().cover, "image");
+                              const coverSrc = resolveSocialMediaUrl(ep()?.cover, "image");
                               return (
                                 <View
                                   class="relative rounded-lg overflow-hidden border border-border/80 bg-muted/70 items-center justify-center"
@@ -2595,7 +2597,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                 </If>
               }
             >
-              {(item) => renderArticleRow(item)}
+              {(item) => <ArticleStreamRow item={item} />}
             </List>
           </If>
       }>
@@ -2834,7 +2836,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                   </View>
                 </If>
               }>
-              {(ep) => renderEpisodeRow(ep)}
+              {(ep) => <EpisodeStreamRow ep={ep} />}
             </List>
           </If>
           <If
@@ -2990,14 +2992,28 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               </If>
             }
           >
-            {(it) => (
-              <If
-                when={it().kind === "article"}
-                else={renderEpisodeRow(() => (it() as Extract<ClipsMixedItem, { kind: "episode" }>).episode)}
-              >
-                {renderArticleRow(() => (it() as Extract<ClipsMixedItem, { kind: "article" }>).article)}
-              </If>
-            )}
+            {(it) => {
+              let lastArticle: RssArticle | undefined;
+              let lastEpisode: MediaEpisode | undefined;
+              const articleItem = () => {
+                const cur = it();
+                if (cur.kind === "article") lastArticle = cur.article;
+                return lastArticle!;
+              };
+              const episodeItem = () => {
+                const cur = it();
+                if (cur.kind === "episode") lastEpisode = cur.episode;
+                return lastEpisode!;
+              };
+              return (
+                <If
+                  when={it().kind === "article"}
+                  else={<EpisodeStreamRow ep={episodeItem} />}
+                >
+                  <ArticleStreamRow item={articleItem} />
+                </If>
+              );
+            }}
           </List>
         </If>
       </If>

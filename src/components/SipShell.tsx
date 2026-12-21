@@ -132,7 +132,9 @@ import { isClipsHubChannel } from "../utils/clipsHub";
 import {
   cancelActiveShortcutRecording,
   feedRecordedKeystroke,
+  formatGlobalShortcutLabel,
   isRecordingShortcut,
+  resolveReadingFocusShortcut,
   syncAllGlobalShortcuts,
   unregisterAllGlobalShortcuts,
 } from "../utils/globalShortcuts";
@@ -428,15 +430,37 @@ export function SipShell(props: PosterOptions = {}) {
   const isStreamNavigableView = () =>
     !isStudioMode() && (!isEffectiveMediaView() || activeChannel().mode === "clips");
   const focusChannel = signal<ReturnType<typeof activeChannel> | null>(null);
+  let focusHidInspector = false;
   const readingFocus = computed(() => focusChannel() === activeChannel() && isStreamNavigableView());
   const hideColumns = () => readingFocus() || mediaFocused();
   const canFocus = () => isStreamNavigableView() && Boolean(activeArticle());
-  const toggleFocus = () => {
-    if (readingFocus()) focusChannel.set(null);
-    else if (canFocus()) focusChannel.set(activeChannel());
-  };
-  const revealSearch = () => {
+  const exitReadingFocus = () => {
     focusChannel.set(null);
+    if (focusHidInspector) {
+      focusHidInspector = false;
+      inspectorVisible.set(true);
+    }
+  };
+  const toggleFocus = () => {
+    if (readingFocus()) {
+      exitReadingFocus();
+    } else if (canFocus()) {
+      if (inspectorVisible()) {
+        focusHidInspector = true;
+        inspectorVisible.set(false);
+      } else {
+        focusHidInspector = false;
+      }
+      focusChannel.set(activeChannel());
+    }
+  };
+  effect(() => {
+    if (readingFocus() && inspectorVisible()) {
+      focusHidInspector = false;
+    }
+  });
+  const revealSearch = () => {
+    exitReadingFocus();
     focusStreamSearch();
   };
   let settingsFinder: SettingsFinder | null = null;
@@ -465,7 +489,7 @@ export function SipShell(props: PosterOptions = {}) {
   const toggleNavigation = () => {
     if (mediaFocused()) { mediaFocus.set("off"); return; }
     if (readingFocus()) {
-      focusChannel.set(null);
+      exitReadingFocus();
       if (columns().drawer) drawerOpen.set(true);
       else {
         sidebarVisible.set(true);
@@ -498,7 +522,7 @@ export function SipShell(props: PosterOptions = {}) {
   let drawerChannel = activeChannel();
   effect(() => {
     const channel = activeChannel();
-    if (focusChannel() && !readingFocus()) focusChannel.set(null);
+    if (focusChannel() && !readingFocus()) exitReadingFocus();
     if (drawerOpen() && !columns().drawer) drawerOpen.set(false);
     if (sidebarEditMode() && channel !== drawerChannel) exitSidebarEditMode();
     if (drawerOpen() && channel !== drawerChannel) closeDrawer();
@@ -529,6 +553,26 @@ export function SipShell(props: PosterOptions = {}) {
     return true;
   }
   // Global Readwise-style keyboard shortcuts (safely ignored while editing inputs or recording shortcuts)
+  effect(() => {
+    const combo = resolveReadingFocusShortcut(sipSettings());
+    if (!combo) return;
+    try {
+      const unbind = keymap.bind(
+        combo,
+        ({ keystroke }) => {
+          if (isRecordingShortcut()) {
+            feedRecordedKeystroke(keystroke);
+            return;
+          }
+          if (!overlayBlocked() && !media("full")) toggleFocus();
+        },
+        { when: "notEditing", overFocused: "pointer" }
+      );
+      cleanup(() => unbind());
+    } catch {
+      // Ignore invalid or OS-reserved shortcut strings
+    }
+  });
   keymap.bind("mod+f", ({ keystroke }) => {
     if (isRecordingShortcut()) {
       feedRecordedKeystroke(keystroke);
@@ -1091,6 +1135,10 @@ export function SipShell(props: PosterOptions = {}) {
         toggleNavigation: toggleSidebarShortcut,
         toggleCompanion: canToggleCompanion() ? toggleCompanion : undefined,
         toggleFocus: canFocus() ? toggleFocus : undefined,
+        focusShortcut: (() => {
+          const combo = resolveReadingFocusShortcut(sipSettings());
+          return combo ? formatGlobalShortcutLabel(combo) : "F";
+        })(),
         focused: readingFocus(),
         media: isEffectiveMediaView(),
       }} />

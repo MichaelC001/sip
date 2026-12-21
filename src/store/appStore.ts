@@ -500,6 +500,7 @@ export const sipSettings = computed<SipSettings>(() => {
 });
 
 export interface CompanionTypographyPrefs {
+  articlePanelLeft: boolean;
   mediaPanelLeft: boolean;
   mediaTabs: OptionalMediaTab[];
   articleTabs: OptionalArticleTab[];
@@ -530,6 +531,7 @@ export const companionPrefs = computed<CompanionTypographyPrefs>(() => {
   const sub = (unifiedSettings()?.subcast ?? {}) as Record<string, unknown>;
   const fallbackFont = sipSettings().fontFamily || "LXGW WenKai";
   return {
+    articlePanelLeft: sub.sipArticlePanelLeft === true,
     mediaPanelLeft: sub.sipMediaPanelLeft === true,
     mediaTabs: readMediaTabs(sub.sipMediaTabs),
     articleTabs: readArticleTabs(sub.sipArticleTabs),
@@ -566,6 +568,7 @@ export async function updateCompanionPrefs(patch: Partial<CompanionTypographyPre
   const u = unifiedSettings();
   const prevSub = (u?.subcast ?? {}) as Record<string, unknown>;
   const nextSub: Record<string, unknown> = { ...prevSub };
+  if (patch.articlePanelLeft !== undefined) nextSub.sipArticlePanelLeft = patch.articlePanelLeft;
   if (patch.mediaPanelLeft !== undefined) nextSub.sipMediaPanelLeft = patch.mediaPanelLeft;
   if (patch.mediaTabs !== undefined) nextSub.sipMediaTabs = readMediaTabs(patch.mediaTabs);
   if (patch.articleTabs !== undefined) {

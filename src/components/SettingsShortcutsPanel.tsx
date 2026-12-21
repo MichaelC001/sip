@@ -10,11 +10,13 @@ import { notify, sipSettings, updateSipTypography } from "../store/appStore";
 import {
   areGlobalShortcutsAtDefault,
   buildGlobalShortcutsPatch,
+  DEFAULT_READING_FOCUS_SHORTCUT,
   findGlobalShortcutConflict,
   formatGlobalShortcutLabel,
   GLOBAL_SHORTCUT_DEFS,
   globalShortcutStatuses,
   resolveGlobalShortcuts,
+  resolveReadingFocusShortcut,
 } from "../utils/globalShortcuts";
 import { SIP_ACCENT } from "../utils/tokens";
 import { Ico, Keyboard, RotateCcw } from "./Icons";
@@ -93,9 +95,27 @@ function formatRefTokens(raw: string): string[] {
 
 export function SettingsShortcutsPanel() {
   const conflictMap = signal<Partial<Record<GlobalShortcutActionId, ShortcutConflictInfo>>>({});
+  const readingFocusIssue = signal<ShortcutConflictInfo | null>(null);
   const resetting = signal(false);
 
   const resolved = computed(() => resolveGlobalShortcuts(sipSettings()));
+  const readingFocusShortcut = computed(() => resolveReadingFocusShortcut(sipSettings()));
+  const inAppShortcutGroups = computed<readonly ReferenceShortcutGroup[]>(() => {
+    const focusCombo = readingFocusShortcut();
+    const focusRef = focusCombo
+      ? `F / ${formatGlobalShortcutLabel(focusCombo)} / Esc`
+      : "F / Esc";
+    return IN_APP_SHORTCUT_GROUPS.map((g) =>
+      g.title === "阅读与双语"
+        ? {
+            ...g,
+            items: g.items.map((item) =>
+              item[1] === "专注阅读 / 恢复分栏" ? ([focusRef, item[1]] as const) : item
+            ),
+          }
+        : g
+    );
+  });
   const atDefault = computed(() => areGlobalShortcutsAtDefault(sipSettings()));
 
   const summaryStats = computed(() => {
@@ -187,6 +207,32 @@ export function SettingsShortcutsPanel() {
       })
     );
     notify(`已更新快捷键为 ${formatGlobalShortcutLabel(canonical)}`);
+  }
+
+  async function applyReadingFocusShortcut(canonical: string) {
+    const cur = sipSettings();
+    if (!canonical) {
+      readingFocusIssue.set(null);
+      await updateSipTypography({ readingFocusShortcut: "" });
+      notify("已清空专注阅读组合键（仍可使用单键 F 与 Esc）");
+      return;
+    }
+    const r = resolveGlobalShortcuts(cur);
+    if (r.masterEnabled) {
+      for (const def of GLOBAL_SHORTCUT_DEFS) {
+        const b = r.bindings[def.id];
+        if (b.enabled && b.shortcut === canonical) {
+          readingFocusIssue.set({
+            message: `与全局快捷键「${def.title}」冲突`,
+            onDismiss: () => readingFocusIssue.set(null),
+          });
+          return;
+        }
+      }
+    }
+    readingFocusIssue.set(null);
+    await updateSipTypography({ readingFocusShortcut: canonical });
+    notify(`已更新文章专注阅读快捷键为 ${formatGlobalShortcutLabel(canonical)}`);
   }
 
   async function resetAllShortcuts() {
@@ -370,8 +416,29 @@ export function SettingsShortcutsPanel() {
           </Text>
         </View>
 
+        <View
+          testID="shortcut-row-readingFocus"
+          class="rounded-xl border border-border/80 bg-muted/35 px-4 py-3 flex-row items-start justify-between gap-4"
+        >
+          <View class="flex-1 min-w-0 gap-1">
+            <Text class="text-[13px] font-medium text-foreground">文章专注阅读</Text>
+            <Text class="text-[11.5px] leading-[17px] text-muted-foreground">
+              隐藏侧栏、列表与右侧 AI 伴读栏进入专注阅读（默认 {formatGlobalShortcutLabel(DEFAULT_READING_FOCUS_SHORTCUT)}，单键 F 与 Esc 仍可用）
+            </Text>
+          </View>
+          <View class="shrink-0 pt-0.5">
+            <ShortcutRecorderControl
+              actionId="readingFocus"
+              value={readingFocusShortcut}
+              defaultShortcut={DEFAULT_READING_FOCUS_SHORTCUT}
+              issue={readingFocusIssue}
+              onChange={(next) => void applyReadingFocusShortcut(next)}
+            />
+          </View>
+        </View>
+
         <View class="gap-4">
-          <Each of={[...IN_APP_SHORTCUT_GROUPS]}>
+          <Each of={[...inAppShortcutGroups()]}>
             {(group) => (
               <View class="gap-2">
                 <Text class="text-[11px] font-semibold tracking-wider text-muted-foreground">

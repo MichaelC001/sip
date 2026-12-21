@@ -436,6 +436,39 @@ test("命令面板的专注和字幕切换与键盘使用相同的目标", async
   await player.waitFor("id:media-companion");
 });
 
+test("文章专注阅读自动隐藏并恢复伴读栏、支持 alt+f 切换，且文章与 AI 对话可左右互换", async () => {
+  using app = await openReader({ "audit.size": "12" });
+  await app.waitFor("text:河畔观察手记 · 1 篇");
+
+  // 1. 打开右侧 AI 伴读栏并测试左右互换
+  await app.press("id:article-inspector-open");
+  await app.waitFor("id:article-inspector");
+  const rightBefore = app.layout("id:article-inspector")!.x;
+  const colBefore = app.layout("id:article-column")!.x;
+  expect(rightBefore).toBeGreaterThan(colBefore);
+
+  await app.press("id:article-inspector-swap");
+  await app.wait(220);
+  const leftAfter = app.layout("id:article-inspector")!.x;
+  const colAfter = app.layout("id:article-column")!.x;
+  expect(leftAfter).toBeLessThan(colAfter);
+
+  await app.press("id:article-inspector-swap");
+  await app.wait(220);
+  expect(app.layout("id:article-inspector")!.x).toBeGreaterThan(app.layout("id:article-column")!.x);
+
+  // 2. 已打开伴读栏时进入专注阅读会自动隐藏伴读栏，退出专注自动恢复
+  await app.keyboard.press("alt+f");
+  await app.wait(260);
+  expect(app.accessibility("id:article-focus")?.selected).toBe(true);
+  expect(app.shows("id:article-inspector")).toBe(false);
+
+  await app.keyboard.press("alt+f");
+  await app.wait(220);
+  expect(app.accessibility("id:article-focus")?.selected).toBe(false);
+  expect(app.shows("id:article-inspector")).toBe(true);
+});
+
 test("文章 PDF · 通过更多菜单导出当前中英文字体",async()=>{
   using app = await openReader({ "audit.pdf":"on", "audit.size":"2" });
   await app.waitFor("id:article-more");

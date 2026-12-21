@@ -459,6 +459,8 @@ pub struct SipSettings {
     pub global_shortcuts_enabled: bool,
     #[serde(default)]
     pub global_shortcuts: std::collections::BTreeMap<String, GlobalShortcutConfig>,
+    #[serde(default)]
+    pub reading_focus_shortcut: Option<String>,
 }
 
 fn default_global_clip_shortcut() -> String {
@@ -557,6 +559,7 @@ impl Default for SipSettings {
             global_clip_shortcut: default_global_clip_shortcut(),
             global_shortcuts_enabled: true,
             global_shortcuts: std::collections::BTreeMap::new(),
+            reading_focus_shortcut: None,
         }
     }
 }
@@ -5262,8 +5265,10 @@ fn global_shortcuts_settings_roundtrip_and_backcompat() -> Result<()> {
     assert!(legacy.global_shortcuts_enabled);
     assert!(legacy.global_shortcuts.is_empty());
     assert_eq!(legacy.global_clip_shortcut, "mod+alt+o");
+    assert_eq!(legacy.reading_focus_shortcut, None);
 
     let mut s = db.get_sip_settings();
+    s.reading_focus_shortcut = Some("alt+f".to_string());
     s.global_shortcuts_enabled = false;
     s.global_shortcuts.insert(
         "clipClipboard".to_string(),
@@ -5290,6 +5295,7 @@ fn global_shortcuts_settings_roundtrip_and_backcompat() -> Result<()> {
 
     let loaded = db.get_sip_settings();
     assert!(!loaded.global_shortcuts_enabled);
+    assert_eq!(loaded.reading_focus_shortcut.as_deref(), Some("alt+f"));
     assert_eq!(loaded.global_shortcuts.len(), 2);
     assert_eq!(
         loaded.global_shortcuts.get("clipClipboard"),

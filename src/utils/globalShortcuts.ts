@@ -578,6 +578,17 @@ export function areGlobalShortcutsAtDefault(
   });
 }
 
+export const DEFAULT_READING_FOCUS_SHORTCUT = "alt+f";
+
+export function resolveReadingFocusShortcut(
+  settings: Pick<SipSettings, "readingFocusShortcut">
+): string {
+  if (settings.readingFocusShortcut === undefined || settings.readingFocusShortcut === null) {
+    return DEFAULT_READING_FOCUS_SHORTCUT;
+  }
+  return normalizeShortcut(settings.readingFocusShortcut);
+}
+
 // ── Live Recording Coordinator & OS Registration State ────────────────────────
 
 function makeEmptyStatuses(): Record<GlobalShortcutActionId, GlobalShortcutStatus> {
@@ -594,7 +605,7 @@ export const globalShortcutStatuses = signal<
   Record<GlobalShortcutActionId, GlobalShortcutStatus>
 >(makeEmptyStatuses());
 
-export const activeRecordingShortcutId = signal<GlobalShortcutActionId | null>(null);
+export const activeRecordingShortcutId = signal<string | null>(null);
 
 let activeRecordingCallback: ((canonical: string) => void) | null = null;
 let lastSyncSettings: SipSettings | null = null;
@@ -607,7 +618,7 @@ export function isRecordingShortcut(): boolean {
 }
 
 export function startShortcutRecording(
-  id: GlobalShortcutActionId,
+  id: string,
   onCapture: (canonical: string) => void
 ): void {
   activeRecordingCallback = onCapture;
@@ -615,7 +626,7 @@ export function startShortcutRecording(
   suspendGlobalShortcuts();
 }
 
-export function stopShortcutRecording(id?: GlobalShortcutActionId): void {
+export function stopShortcutRecording(id?: string): void {
   const current = activeRecordingShortcutId();
   if (id && current && current !== id) return;
   if (!current) return;

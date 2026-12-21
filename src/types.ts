@@ -1139,6 +1139,7 @@ export interface SipSettings {
   globalClipShortcut?: string;
   globalShortcutsEnabled?: boolean;
   globalShortcuts?: Partial<Record<GlobalShortcutActionId, GlobalShortcutBinding>>;
+  readingFocusShortcut?: string | null;
 }
 
 export type GlobalShortcutActionId =

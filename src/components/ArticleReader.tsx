@@ -1,10 +1,10 @@
 /**
  * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [OUTPUT]: 文章伴读栏支持 `articlePanelLeft` 左右互换与专注模式平滑动效。AI 对话常驻。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { formatGlobalShortcutLabel } from "../utils/globalShortcuts";
+import { formatGlobalShortcutLabel, resolveReadingFocusShortcut } from "../utils/globalShortcuts";
 import { desktopFiles } from "../utils/desktopFiles";
 import { createReadingPosition, ReadingProgress } from "./ReadingProgress";
 import { readingProgressMode } from "../store/readingProgress";
@@ -17,6 +17,8 @@ import {
   cleanup,
   Clipboard,
   computed,
+  createMotion,
+  Easing,
   effect,
   Image,
   openUrl,
@@ -225,6 +227,7 @@ import { VideoGenErrorCard, VideoGenProgressBar } from "./VideoGenPopover";
 import { VideoGenSetupDialog } from "./VideoGenSetupDialog";
 import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
 import {
+  ArrowLeftRight,
   ChevronRight,
   Bookmark,
   BookMarked,
@@ -298,6 +301,37 @@ export function ArticleReader(props: {
     if (props.onToggleNavigation) props.onToggleNavigation();
     else sidebarVisible.update(v => !v);
   };
+  const inspectorLeft = () => companionPrefs().articlePanelLeft;
+  const needsTrafficLightInset = () => Boolean(props.focused) || (isFromWalk() && !sidebarVisible());
+  const inspectorHasTrafficLights = () =>
+    needsTrafficLightInset() && inspectorVisible() && Boolean(activeArticle()) && inspectorLeft();
+  const workspaceMotion = createMotion();
+  let prevFocusedState = Boolean(props.focused);
+  effect(() => {
+    const nextFocused = Boolean(props.focused);
+    if (nextFocused === prevFocusedState) return;
+    prevFocusedState = nextFocused;
+    if (nextFocused) {
+      void workspaceMotion.play({
+        keyframes: { opacity: [0.82, 1], scale: [0.988, 1] },
+        duration: 230,
+        easing: Easing.out(Easing.cubic),
+      });
+    } else {
+      void workspaceMotion.play({
+        keyframes: { opacity: [0.85, 1], scale: [1.006, 1] },
+        duration: 190,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+  });
+  function playSwapMotion() {
+    void workspaceMotion.play({
+      keyframes: { opacity: [0.76, 1] },
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+    });
+  }
   const workspaceWidth = signal(0);
   const readerWidth = signal(0);
   const maxInspector = computed(() => {
@@ -2033,7 +2067,12 @@ export function ArticleReader(props: {
     <View
       testID="article-workspace"
       onLayout={e => workspaceWidth.set(Math.round(e.bounds.size.width))}
-      class="flex-1 min-w-0 bg-background flex-row overflow-hidden relative"
+      style={workspaceMotion.style}
+      class={
+        inspectorLeft()
+          ? "flex-1 min-w-0 bg-background flex-row-reverse overflow-hidden relative"
+          : "flex-1 min-w-0 bg-background flex-row overflow-hidden relative"
+      }
     >
       <View
         testID="article-column"
@@ -2046,7 +2085,7 @@ export function ArticleReader(props: {
           class="flex-row items-center justify-between gap-2 pr-4 border-b border-border bg-background"
           style={{
             height: SIP_LAYOUT.TOP_BAR_H,
-            paddingLeft: props.focused || (isFromWalk() && !sidebarVisible()) ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
+            paddingLeft: needsTrafficLightInset() && !inspectorHasTrafficLights() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
           }}
         >
         <View class="flex-row items-center gap-2 min-w-0">
@@ -2075,7 +2114,16 @@ export function ArticleReader(props: {
               accessibilityLabel={focusLabel()}
               accessibilityState={{ selected: Boolean(props.focused) }}
               role="button"
-              tooltip={<SipTooltip label={focusLabel} shortcut="F" />}
+              tooltip={
+                <SipTooltip
+                  label={focusLabel}
+                  shortcut={() => {
+                    if (props.focused) return "Esc";
+                    const combo = resolveReadingFocusShortcut(sipSettings());
+                    return combo ? formatGlobalShortcutLabel(combo) : "F";
+                  }}
+                />
+              }
               style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0, minWidth: SIP_LAYOUT.TOOLBAR_BTN_H }}
               class={props.focused
                 ? "flex-row items-center gap-1.5 px-2 rounded-md hover:bg-accent active:opacity-75"
@@ -2254,7 +2302,7 @@ export function ArticleReader(props: {
                   class="flex-row items-center gap-1.5 rounded-md border border-border hover:bg-accent active:opacity-75 px-2.5 ml-0.5"
                 >
                   <Ico
-                    icon={PanelRightOpen}
+                    icon={inspectorLeft() ? PanelLeftOpen : PanelRightOpen}
                     size={13}
                     class="text-muted-foreground"
                   />
@@ -3831,7 +3879,7 @@ export function ArticleReader(props: {
           min={INSPECTOR_MIN_WIDTH}
           max={maxInspector}
           defaultValue={INSPECTOR_DEFAULT_WIDTH}
-          edge="left"
+          edge={inspectorLeft() ? "right" : "left"}
           onChange={(w) => inspectorWidth.set(Math.max(INSPECTOR_MIN_WIDTH, w))}
           onCommit={(w) => void updateSipTypography({ inspectorWidth: Math.max(INSPECTOR_MIN_WIDTH, w) })}
         />
@@ -3842,8 +3890,11 @@ export function ArticleReader(props: {
         >
           <View
             desktop={{ windowDrag: true }}
-            class="flex-row items-center justify-between gap-2 px-3 border-b border-border"
-            style={{ height: SIP_LAYOUT.TOP_BAR_H }}
+            class="flex-row items-center justify-between gap-2 pr-3 border-b border-border"
+            style={{
+              height: SIP_LAYOUT.TOP_BAR_H,
+              paddingLeft: inspectorHasTrafficLights() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 12,
+            }}
           >
             <View class="flex-row items-center gap-1 flex-1 min-w-0 overflow-hidden">
               <InspectorTabBtn id="ai" label={t("reader.tabAi")} icon={Feather} />
@@ -3869,6 +3920,20 @@ export function ArticleReader(props: {
                 <Text class="text-[12px] font-semibold text-muted-foreground">Aa</Text>
               </View>
               <View
+                testID="article-inspector-swap"
+                accessibilityLabel={t(inspectorLeft() ? "media.moveRight" : "media.moveLeft")}
+                onPress={() => {
+                  void updateCompanionPrefs({ articlePanelLeft: !inspectorLeft() });
+                  playSwapMotion();
+                }}
+                role="button"
+                tooltip={<SipTooltip label={() => t(inspectorLeft() ? "media.moveRight" : "media.moveLeft")} />}
+                style={{ cursor: "pointer" }}
+                class="p-1.5 rounded-md hover:bg-accent active:opacity-75"
+              >
+                <Ico icon={ArrowLeftRight} size={14} class="text-muted-foreground" />
+              </View>
+              <View
                 testID="article-inspector-close"
                 accessibilityLabel="收起 AI 助手"
                 onPress={() => {
@@ -3880,7 +3945,7 @@ export function ArticleReader(props: {
                 style={{ cursor: "pointer" }}
                 class="p-1.5 rounded-md hover:bg-accent active:opacity-75"
               >
-                <Ico icon={PanelRightClose} size={15} class="text-muted-foreground" />
+                <Ico icon={inspectorLeft() ? PanelLeftClose : PanelRightClose} size={15} class="text-muted-foreground" />
               </View>
             </View>
           </View>

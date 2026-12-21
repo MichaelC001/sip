@@ -4,7 +4,7 @@
  * [POS]: 剪藏与导入三栏聚合工作台的状态与交互回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import { sipApi } from "../src/api/client";
 import {
   activeChannel,
@@ -182,4 +182,20 @@ test("openClipsHub 默认进入全部混排并支持文章/音视频右栏切换
     sipApi.getEpisodeDetail = origGetEpisodeDetail;
     sipApi.clipUrlToFolder = origClipUrl;
   }
+});
+
+test("剪藏与导入全部混排列表稳定渲染文章与音视频且零 TypeError 报错", async () => {
+  using app = await open("./ClipsHub.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.waitFor("id:clips-mixed-list");
+  await app.waitFor("text:推出 OpenAI Voyager");
+  await app.waitFor("text:导入的 YouTube 视频");
+  await app.waitFor("text:本地录音笔记");
+  await app.waitFor("text:旧剪藏笔记");
+  expect(app.texts().some((t) => t.includes("TypeError") || t.includes("cannot read property"))).toBe(false);
+
+  // 点击音视频行切换右栏，再点回文章行
+  await app.press("text:本地录音笔记");
+  await app.waitFor("id:media-workspace");
+  await app.press("text:推出 OpenAI Voyager");
+  await app.waitFor("id:article-workspace");
 });

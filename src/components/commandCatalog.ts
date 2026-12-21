@@ -97,6 +97,7 @@ export interface WorkspaceCommands {
   toggleNavigation: () => void;
   toggleCompanion?: () => void;
   toggleFocus?: () => void;
+  focusShortcut?: string;
   focused: boolean;
   media: boolean;
 }
@@ -418,7 +419,7 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
       label: workspace.focused ? t("command.leaveFocus") : t("command.focusReading"),
       group: t("command.groupView"),
       keywords: "reading focus 专注阅读",
-      shortcut: "F",
+      shortcut: workspace.focusShortcut || "F",
       icon: workspace.focused ? Minimize2 : Maximize2,
       run: workspace.toggleFocus,
     }] : []),

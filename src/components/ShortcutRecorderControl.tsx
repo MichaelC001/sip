@@ -6,7 +6,6 @@
  */
 import { cleanup, signal, Text, View } from "nsh";
 import type { KeyEvent, ViewRef } from "nsh";
-import type { GlobalShortcutActionId } from "../types";
 import {
   activeRecordingShortcutId,
   formatGlobalShortcutLabel,
@@ -102,7 +101,7 @@ export interface ShortcutConflictInfo {
 }
 
 export interface ShortcutRecorderControlProps {
-  actionId: GlobalShortcutActionId;
+  actionId: string;
   value: () => string;
   defaultShortcut: string;
   disabled?: () => boolean;
