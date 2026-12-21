@@ -1,10 +1,10 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_contrast 复核跨镜图注。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
  * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
- * [POS]: 顶角借用原片字色。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
+ * [POS]: 顶角优先借用原片字色。图注共用剩余取色次数。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-({ times, width, height, safe }) => {
+({ times, width, height, safe }, contrast) => {
   const issues = [], labels = [], failed = [], inks = [];
   let fatal = false;
   const result = () => JSON.stringify({ fatal, issues: issues.slice(0, 8), failed, labels, inks });
@@ -105,7 +105,7 @@
   const entrances = [], anchors = [], collisions = [], mirrored = [], plates = [];
   let tracking = false, reflected = false;
   const safeTop = 1 - (safe || 0) / height;
-  let samples = 0, strokes, checking;
+  let samples = 0, strokes, checking, scan;
   // 线性亮度加常数，商即为对比度。只读字形矩形，不把整张画布拷到 CPU。
   const linear = x => x <= 10 ? x / 3294.6 : ((x / 255 + .055) / 1.055) ** 2.4;
   const light = (r,g,b) => .05 + .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b);
@@ -188,6 +188,10 @@
       w: m.a * w, h: m.d * h,
     };
     boxes.get(canvas).push(box);
+    if (scan) {
+      scan(ctx, args, m, box);
+      return;
+    }
     if (tracking) window.__sipVideoSeek.plateProbe?.active.get(ctx)?.marks.push(box);
     if (safe && !tracking && m.f>canvas.height*.6 && m.f<canvas.height*1.2 &&
         m.e>=canvas.width*.05 && m.e<=canvas.width*.95 && box.h>=canvas.height*.015 &&
@@ -749,6 +753,26 @@
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
     if (!fatal && (plates.length || mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
+    // 先保留原画配色、交接和动作。只用余下次数核对跨镜图注，每帧合读一次。
+    if (!fatal && contrast && corners.length >= 2 && samples + 3 <= maxSamples) {
+      function frame(canvas, time, capture) {
+        if (samples >= maxSamples) return;
+        samples++;
+        startFrame();
+        scan = capture;
+        try {
+          window.__sipVideoSeek(time);
+          if (window.__sipLastSeekError || !canvas.isConnected) return;
+          const marks = boxes.get(canvas) || [];
+          if (marks.length > 24) return;
+          return marks.filter(b => !strokes.get(canvas)?.has(b.text) &&
+            !marks.some(c => c !== b && c.text === b.text));
+        } finally { scan = undefined; window.__sipLastSeekError = ""; }
+      }
+      try {
+        inks.push(...contrast({corners, cues, inks, frame, light, ratio, remaining:maxSamples-samples}));
+      } catch {} // 无法读取底色时保留已有规则。
+    }
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
     for (const [name, original] of originals) proto[name] = original;
