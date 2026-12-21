@@ -42,7 +42,7 @@ utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列�
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用自然语言识别出的比例/风格、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 收录 0.4.7 的启动、书架拖入、深色原文、CLI 手动更新、Windows 修复、目录扩充、MCP 服务和双语下载、0.4.6 的媒体与转写升级、0.4.5（sip CLI / 40+ MCP / 全局快捷键与 HUD / 文章右键菜单与安全移废纸篓 / 记忆闪现返回 / 设置去除数字角标）、0.4.4 的 YouTube 历史/HN 双核精读/侧栏自定义/本机 Agent 更新/AI 登录过期引导与 0.4.3/0.4.2 更新日志。保留 0.4.1 的扩展版本要求。内置更新日志（`CHANGELOG_ITEMS`）与更新完成后右下角浮窗决策纯函数（首次安装静默基线、`version#build` 双轨判定、OTA Release Notes 缓存优先与内置日志兜底、无说明降级 Toast）。
+utils/whatsNew.ts: 收录 0.4.7 的启动、书架拖入、深色原文、CLI 手动更新、Windows 修复、目录扩充、MCP 服务、视频拍法和双语下载、0.4.6 的媒体与转写升级、0.4.5（sip CLI / 40+ MCP / 全局快捷键与 HUD / 文章右键菜单与安全移废纸篓 / 记忆闪现返回 / 设置去除数字角标）、0.4.4 的 YouTube 历史/HN 双核精读/侧栏自定义/本机 Agent 更新/AI 登录过期引导与 0.4.3/0.4.2 更新日志。保留 0.4.1 的扩展版本要求。内置更新日志（`CHANGELOG_ITEMS`）与更新完成后右下角浮窗决策纯函数（首次安装静默基线、`version#build` 双轨判定、OTA Release Notes 缓存优先与内置日志兜底、无说明降级 Toast）。
 store/walk.ts: 随机漫步抽取四类内容。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
