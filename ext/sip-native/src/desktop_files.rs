@@ -147,9 +147,17 @@ fn windows_device_name(base: &str) -> bool {
 
 // 保存过程中不暴露未写完的文件。即使同时导出相同标题也不覆盖已有文件。
 pub(crate) fn copy_named(src: &Path, dir: &Path, base: &str, ext: &str) -> Result<PathBuf> {
+    save_named(fs::File::open(src)?, dir, base, ext)
+}
+
+pub(crate) fn save_named(
+    mut source: impl std::io::Read,
+    dir: &Path,
+    base: &str,
+    ext: &str,
+) -> Result<PathBuf> {
     fs::create_dir_all(dir).context("无法创建下载文件夹")?;
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-    let mut source = fs::File::open(src)?;
     std::io::copy(&mut source, &mut staged)?;
     for n in 1..=10_000 {
         let name = if n == 1 {

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [INPUT]: 批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
  * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -45,19 +45,6 @@ fn unique_download_path(dir: &Path, title: &str) -> PathBuf {
     dir.join(format!("{base}-{}.pdf", chrono::Utc::now().timestamp()))
 }
 
-fn finalize_pdf_file(temp_path: &Path, dest_path: &Path) -> Result<()> {
-    let meta = std::fs::metadata(temp_path)?;
-    if meta.len() == 0 {
-        let _ = std::fs::remove_file(temp_path);
-        return Err(anyhow!("生成的 PDF 内容为空"));
-    }
-    if std::fs::rename(temp_path, dest_path).is_err() {
-        std::fs::copy(temp_path, dest_path)?;
-        let _ = std::fs::remove_file(temp_path);
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 async fn render_html_to_path(title: String, html: String, dest_path: PathBuf) -> Result<()> {
     use std::ffi::{CStr, CString};
@@ -70,11 +57,8 @@ async fn render_html_to_path(title: String, html: String, dest_path: PathBuf) ->
         std::fs::create_dir_all(parent)?;
     }
 
-    let temp_path = std::env::temp_dir().join(format!(
-        "sip-pdf-{}-{}.pdf",
-        std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
-    ));
+    let temp = tempfile::tempdir()?;
+    let temp_path = temp.path().join("result.pdf");
     let html_c = CString::new(html).map_err(|_| anyhow!("HTML 包含非法空字符"))?;
     let title_c = CString::new(title).unwrap_or_else(|_| CString::new("Sip 导出").unwrap());
     let temp_c = CString::new(temp_path.to_string_lossy().as_ref())
@@ -94,10 +78,16 @@ async fn render_html_to_path(title: String, html: String, dest_path: PathBuf) ->
     .map_err(|e| anyhow!("PDF 渲染线程中断：{e}"))?;
 
     if let Some(msg) = err_msg {
-        let _ = std::fs::remove_file(&temp_path);
         return Err(anyhow!(msg));
     }
-    finalize_pdf_file(&temp_path, &dest_path)
+    let mut file = std::fs::File::open(temp_path)?;
+    if file.metadata()?.len() == 0 {
+        return Err(anyhow!("生成的 PDF 内容为空"));
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut file, &mut staged)?;
+    staged.persist_noclobber(dest_path)?;
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -158,17 +148,12 @@ pub fn save_annotated_pdf_to_downloads(payload: &Value) -> Result<Value> {
     let downloads = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
-    if !downloads.exists() {
-        std::fs::create_dir_all(&downloads)?;
-    }
-    let dest = unique_download_path(&downloads, title);
-    let temp = std::env::temp_dir().join(format!(
-        "sip-annot-pdf-{}-{}.pdf",
-        std::process::id(),
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(1)
-    ));
-    std::fs::write(&temp, &bytes)?;
-    finalize_pdf_file(&temp, &dest)?;
+    let dest = crate::desktop_files::save_named(
+        bytes.as_slice(),
+        &downloads,
+        &sanitize_pdf_filename(title),
+        "pdf",
+    )?;
     Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len() }))
 }
 
@@ -235,6 +220,36 @@ mod tests {
         if let Some(out) = std::env::var_os("SIP_PDF_TEST_OUTPUT") {
             fs::copy(path, out)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_annotation_exports_preserve_existing_pdf() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let original = dir.path().join("画册.pdf");
+        std::fs::write(&original, b"existing")?;
+        let mut paths = std::thread::scope(|s| {
+            let handles = (0..4u8)
+                .map(|index| {
+                    let folder = dir.path();
+                    s.spawn(move || {
+                        let path =
+                            crate::desktop_files::save_named(&[index][..], folder, "画册", "pdf")
+                                .unwrap();
+                        assert_eq!(std::fs::read(&path).unwrap(), [index]);
+                        path
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 4);
+        assert_eq!(std::fs::read(&original)?, b"existing");
         Ok(())
     }
 
