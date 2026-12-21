@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on signal/Text/View from "nsh", SipDialog, SipButton, Icons, xBookmarks store, appStore (notify, articles, activeArticle, selectedArticleId, openArticle)
- * [OUTPUT]: exports XBookmarkDeleteDialog custom two-mode deletion dialog (local tombstone remove vs also unbookmark on X)
+ * [OUTPUT]: 删除 X 书签后重查站内收藏数。exports XBookmarkDeleteDialog custom two-mode deletion dialog (local tombstone remove vs also unbookmark on X)
  * [POS]: Mounted inside SipShell whenever xDeleteDialogTarget() is non-null
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,6 +13,7 @@ import {
   openArticle,
   selectedArticleId,
 } from "../store/appStore";
+import { invalidateSavedPages } from "../store/saved";
 import { refreshXStatus, xDeleteDialogTarget } from "../store/xBookmarks";
 import { Bookmark, ExternalLink, Ico, Trash2 } from "./Icons";
 import { SipButton } from "./SipButton";
@@ -44,6 +45,7 @@ export function XBookmarkDeleteDialog() {
 
       xDeleteDialogTarget.set(null);
       void refreshXStatus(false);
+      void invalidateSavedPages("articles");
       notify(res.message || "已删除该条 X 书签");
     } catch (e) {
       notify(`删除失败：${String(e)}`, "error");

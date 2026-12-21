@@ -1,5 +1,5 @@
 //! [INPUT]: depends on crate::model::{Segment, WordTiming}, crate::net, crate::vad, crate::wordalign, and local whisper/CrispASR binaries
-//! [OUTPUT]: provides local ASR model catalog, download/install helpers, audio decoding, whisper worker, and CrispASR streaming transcription
+//! [OUTPUT]: provides local ASR model catalog (skipping macOS TCC-protected dirs and container symlinks), download/install helpers, audio decoding, whisper worker, and CrispASR streaming transcription
 //! [POS]: 本地语音引擎。为 video_download 提供下载器环境，保留旧接口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 //!
@@ -59,11 +59,12 @@ pub fn list_models(data: &Path) -> Vec<ModelInfo> {
     let dir = models_dir(data);
     let mut out: Vec<ModelInfo> = MODELS.iter().map(|m| {
         let path = dir.join(m.file);
-        let from = linked_from(&path);
+        let blocked = is_macos_protected_symlink(&path);
+        let from = if blocked { None } else { linked_from(&path) };
         ModelInfo {
             id: m.id.into(), name: m.name.into(), size_mb: m.size_mb,
             note: m.note.into(),
-            installed: path.is_file(),
+            installed: !blocked && path.is_file(),
             from,
         }
     }).collect();
@@ -122,10 +123,33 @@ fn linked_from(path: &Path) -> Option<String> {
     target.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string())
 }
 
+/// Returns true when `path` is a symlink whose raw target points inside a macOS sandboxed
+/// app container (`Library/Containers/` or `Library/Group Containers/`), without following it.
+fn is_macos_protected_symlink(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(target) = std::fs::read_link(path) else {
+            return false;
+        };
+        let s = target.to_string_lossy();
+        return s.contains("/Library/Containers/") || s.contains("/Library/Group Containers/");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Model files in our folder that aren't ours: links to files found elsewhere.
 fn extra_files(data: &Path) -> Vec<(String, &'static str)> {
     let mut v: Vec<(String, &'static str)> = std::fs::read_dir(models_dir(data)).into_iter().flatten().flatten()
-        .filter_map(|e| { let n = e.file_name().to_string_lossy().to_string(); let eng = engine_of(&n)?; (!MODELS.iter().any(|m| m.file == n) && e.path().is_file()).then_some((n, eng)) })
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let eng = engine_of(&n)?;
+            let p = e.path();
+            (!MODELS.iter().any(|m| m.file == n) && !is_macos_protected_symlink(&p) && p.is_file()).then_some((n, eng))
+        })
         .collect();
     v.sort();
     v
@@ -146,26 +170,22 @@ fn looks_like_model(path: &Path, engine: &str) -> bool {
         && if matches!(engine, "qwen3" | "sensevoice" | "paraformer") { &magic == b"GGUF" } else { &magic == b"lmgg" || &magic == b"ggjt" || &magic == b"GGUF" }
 }
 
-/// Where other apps keep speech models (whisper.cpp front ends, screen recorders, Hugging Face's cache…).
+/// Where other apps keep speech models (whisper.cpp front ends, Hugging Face's cache…).
+/// On macOS we deliberately skip `~/Library/Containers`, `~/Library/Group Containers`,
+/// `~/Library/Application Support`, and `~/Downloads` so startup never triggers TCC prompts.
 fn model_roots() -> Vec<(PathBuf, usize)> {
     let h = dirs::home_dir().unwrap_or_default();
     let mut v = vec![
-        (h.join(".cache/huggingface/hub"), 5), (h.join(".cache"), 3), (h.join("whisper.cpp/models"), 1),
-        (h.join("Downloads"), 1), (h.join(".local/share"), 3),
+        (h.join(".cache/huggingface/hub"), 5),
+        (h.join(".cache"), 3),
+        (h.join("whisper.cpp/models"), 1),
+        (h.join(".local/share"), 3),
     ];
-    if let Some(d) = dirs::data_dir() { v.push((d, 3)); }       // ~/Library/Application Support, %APPDATA%, ~/.local/share
-    // Mac App Store apps keep theirs inside their sandbox containers.
-    if cfg!(target_os = "macos") {
-        for base in [h.join("Library/Containers"), h.join("Library/Group Containers")] {
-            for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
-                let p = e.path();
-                v.push((p.join("Data/Library/Application Support"), 3));
-                v.push((p.join("Data/Documents"), 2));
-                v.push((p.join("Library/Application Support"), 3));
-            }
-        }
+    if !cfg!(target_os = "macos") {
+        v.push((h.join("Downloads"), 1));
+        if let Some(d) = dirs::data_dir() { v.push((d, 3)); }       // %APPDATA%, ~/.local/share
+        if let Some(d) = dirs::data_local_dir() { v.push((d, 3)); } // %LOCALAPPDATA%
     }
-    if let Some(d) = dirs::data_local_dir() { v.push((d, 3)); } // %LOCALAPPDATA%
     v
 }
 
@@ -2865,6 +2885,66 @@ mod scan_tests {
         assert!(resolve(&data, "file:../x.bin").is_none());
         let _ = std::fs::remove_dir_all(&home);
     }
+    #[test]
+    fn macos_model_roots_skip_tcc_protected_dirs() {
+        let roots = model_roots();
+        #[cfg(target_os = "macos")]
+        {
+            let h = dirs::home_dir().unwrap_or_default();
+            let lib = h.join("Library");
+            let dl = h.join("Downloads");
+            for (root, _) in &roots {
+                let s = root.to_string_lossy();
+                assert!(!root.starts_with(&lib), "must not scan under ~/Library on macOS: {s}");
+                assert!(!root.starts_with(&dl), "must not scan under ~/Downloads on macOS: {s}");
+                assert!(!s.contains("Library/Containers"), "unexpected container root: {s}");
+                assert!(!s.contains("Library/Group Containers"), "unexpected group container root: {s}");
+                assert!(!s.contains("Library/Application Support"), "unexpected App Support root: {s}");
+            }
+        }
+        let _ = roots;
+    }
+
+    #[test]
+    fn detects_macos_protected_symlinks_without_following() {
+        let dir = std::env::temp_dir().join(format!("subcast-tcc-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let regular = dir.join("ggml-regular.bin");
+        std::fs::write(&regular, b"lmgg").unwrap();
+        assert!(!is_macos_protected_symlink(&regular));
+
+        #[cfg(unix)]
+        {
+            let safe_link = dir.join("ggml-safe.bin");
+            let container_link = dir.join("ggml-container.bin");
+            let group_link = dir.join("ggml-group.bin");
+            std::os::unix::fs::symlink(&regular, &safe_link).unwrap();
+            std::os::unix::fs::symlink(
+                "/Users/example/Library/Containers/com.example.App/Data/ggml-base.bin",
+                &container_link,
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                "/Users/example/Library/Group Containers/group.example/ggml-base.bin",
+                &group_link,
+            )
+            .unwrap();
+
+            assert!(!is_macos_protected_symlink(&safe_link));
+            #[cfg(target_os = "macos")]
+            {
+                assert!(is_macos_protected_symlink(&container_link));
+                assert!(is_macos_protected_symlink(&group_link));
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                assert!(!is_macos_protected_symlink(&container_link));
+                assert!(!is_macos_protected_symlink(&group_link));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// On this computer: what a real scan finds (prints, doesn't assert).
     #[test]
     #[ignore]

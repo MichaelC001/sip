@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on webdav_client::WebDavClient, book_db::{BookDb, BookItem, BookBookmark, BookChatSession, sha256_bytes, supported_book_format}, rss_db::{RssDb, HighlightItem}, state::SipState, chrono, serde_json
- * [OUTPUT]: exports WebDavConfig, WebDavStatus, WebDavSyncReport, webdav_get_status, webdav_save_config, webdav_test_connection, webdav_sync_now, ensure_book_downloaded, and core merge/sync engine
+ * [OUTPUT]: exports WebDavConfig, WebDavStatus, WebDavSyncReport, webdav_get_status, webdav_get_status_with_detect, webdav_save_config, webdav_test_connection, webdav_sync_now, ensure_book_downloaded, and core merge/sync engine
  * [POS]: Bidirectional WebDAV book library synchronization engine syncing books, covers, progress, bookmarks, highlights, AI chats, and drafts with zero-conflict semantic merging and on-demand cloud downloads
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -268,6 +268,10 @@ fn get_password(state: &SipState) -> String {
 }
 
 pub fn webdav_get_status(state: &SipState) -> Result<Value> {
+    webdav_get_status_with_detect(state, false)
+}
+
+pub fn webdav_get_status_with_detect(state: &SipState, detect_folders: bool) -> Result<Value> {
     let db = state.book_db.lock();
     let cfg = load_config(&db);
     let books = db.list_books().unwrap_or_default();
@@ -291,7 +295,11 @@ pub fn webdav_get_status(state: &SipState) -> Result<Value> {
         syncing: WEBDAV_SYNCING.load(Ordering::SeqCst),
         cloud_only_count,
         synced_count,
-        detected_folders: detect_cloud_folders(),
+        detected_folders: if detect_folders {
+            detect_cloud_folders()
+        } else {
+            Vec::new()
+        },
         config: cfg,
     };
     Ok(serde_json::to_value(status)?)
@@ -413,7 +421,7 @@ pub fn webdav_disconnect(state: &SipState) -> Result<Value> {
         save_config(&db, &WebDavConfig::default())?;
         let _ = db.set_kv(WEBDAV_SYNC_MARKS_KEY, "{}");
     }
-    webdav_get_status(state)
+    webdav_get_status_with_detect(state, true)
 }
 
 pub async fn webdav_test_connection(state: &SipState, payload: &Value) -> Result<Value> {

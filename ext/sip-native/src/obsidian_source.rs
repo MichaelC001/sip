@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
- * [OUTPUT]: 导入笔记保留原始状态字段。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
+ * [OUTPUT]: 导入笔记保留原始状态字段并解析 video/cover frontmatter 与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
  * [POS]: Core local-first Obsidian & qiaomu-clipper integration engine in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -63,6 +63,7 @@ struct ParsedFrontmatter {
     author: Option<String>,
     source_url: Option<String>,
     cover: Option<String>,
+    video: Option<String>,
     published: Option<String>,
     tags: Vec<String>,
     sip_labels: Vec<String>,
@@ -418,6 +419,12 @@ fn parse_frontmatter(yaml: &str) -> ParsedFrontmatter {
                     fm.cover = Some(s);
                 }
             }
+            "video" | "video_url" => {
+                let s = unquote_yaml(val);
+                if !s.is_empty() && fm.video.is_none() {
+                    fm.video = Some(s);
+                }
+            }
             "created" | "published" | "date" | "saved_date" => {
                 let s = unquote_yaml(val);
                 if !s.is_empty() && fm.published.is_none() {
@@ -598,6 +605,13 @@ fn build_w3c_anchor_json(full_text: &str, start_byte: usize, end_byte: usize, ex
 }
 
 fn summarize_markdown(md: &str, max_chars: usize) -> String {
+    static RE_LINKED_IMG: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)").unwrap());
+    static RE_INLINE_IMG: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"!\[[^\]]*\]\([^)]+\)").unwrap());
+    static RE_WIKI_EMBED: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"!\[\[[^\]]+\]\]").unwrap());
+
     let mut out = String::new();
     for line in md.lines() {
         let t = line.trim();
@@ -610,16 +624,27 @@ fn summarize_markdown(md: &str, max_chars: usize) -> String {
         {
             continue;
         }
-        let clean = t
+        let s1 = RE_LINKED_IMG.replace_all(t, "");
+        let s2 = RE_INLINE_IMG.replace_all(&s1, "");
+        let s3 = RE_WIKI_EMBED.replace_all(&s2, "");
+        let stripped = s3.trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        let clean = stripped
             .replace("==", "")
             .replace("**", "")
             .replace("__", "")
             .replace("[[", "")
             .replace("]]", "");
+        let clean_trimmed = clean.trim_start_matches(['>', '-', '*', ' ']).trim();
+        if clean_trimmed.is_empty() {
+            continue;
+        }
         if !out.is_empty() {
             out.push(' ');
         }
-        out.push_str(clean.trim_start_matches(['>', '-', '*', ' ']));
+        out.push_str(clean_trimmed);
         if out.chars().count() >= max_chars {
             break;
         }
@@ -775,7 +800,7 @@ pub fn index_single_markdown_file(
     if state.rss_db.lock().is_article_tombstoned(&article_id) {
         return Ok(None);
     }
-    let content_hash = format!("md2:{}", sha256_hex(&raw));
+    let content_hash = format!("md3:{}", sha256_hex(&raw));
 
     // Skip unchanged files for instant incremental scans
     if state
@@ -845,6 +870,26 @@ pub fn index_single_markdown_file(
         })
         .or(first_img);
 
+    let video_url = fm.video.as_deref().and_then(|v| {
+        if v.starts_with("http://") || v.starts_with("https://") {
+            Some(v.to_string())
+        } else {
+            resolve_local_image(v, file_path, &vault_root).map(|p| {
+                let fname = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("video.mp4");
+                format!(
+                    "{}/vault-asset/{}?path={}&token={}",
+                    state.book_server.base_url(),
+                    urlencoding::encode(fname),
+                    urlencoding::encode(&p.to_string_lossy()),
+                    state.book_server.token
+                )
+            })
+        }
+    });
+
     let author = fm
         .author
         .clone()
@@ -894,7 +939,7 @@ pub fn index_single_markdown_file(
         link,
         image: cover_img,
         audio_url: None,
-        video_url: None,
+        video_url,
         published: fm.published.clone(),
         published_ts,
         content_html: Some(display_md),
@@ -1512,6 +1557,32 @@ mod tests {
         assert_eq!(hls.len(), 1);
         assert_eq!(hls[0].quote_orig, "这是关键观点");
         assert!(hls[0].anchor_json.contains("TextQuoteSelector"));
+    }
+
+    #[test]
+    fn parses_video_and_cover_frontmatter() {
+        let md = "---\ntitle: \"Video Tweet\"\ncover: \"assets/clip-abc/cover.jpg\"\nvideo: \"assets/clip-abc/video-01.mp4\"\n---\n\nBody text.\n";
+        let (fm_raw, _) = split_frontmatter(md);
+        let fm = parse_frontmatter(fm_raw.unwrap());
+        assert_eq!(fm.cover.as_deref(), Some("assets/clip-abc/cover.jpg"));
+        assert_eq!(fm.video.as_deref(), Some("assets/clip-abc/video-01.mp4"));
+
+        let md_remote = "---\nvideo_url: https://video.twimg.com/ext_tw_video/1/vid/avc1/1280x720/a.mp4\n---\n\nBody.\n";
+        let (fm_raw2, _) = split_frontmatter(md_remote);
+        let fm2 = parse_frontmatter(fm_raw2.unwrap());
+        assert_eq!(
+            fm2.video.as_deref(),
+            Some("https://video.twimg.com/ext_tw_video/1/vid/avc1/1280x720/a.mp4")
+        );
+    }
+
+    #[test]
+    fn summarize_markdown_strips_nested_and_inline_images() {
+        let md = "[![banner](https://github.com/nilbuild/goofyfish/blob/main/.github/banner.png)](https://github.com/nilbuild/goofyfish)\n\n![](https://example.com/a.jpg)\n\n![[local.png]]\n\n> [![x](https://example.com/b.png)](https://example.com)\n\n真实正文第一句。";
+        assert_eq!(summarize_markdown(md, 200), "真实正文第一句。");
+
+        let mixed = "前缀 ![](https://example.com/a.jpg) 后缀";
+        assert_eq!(summarize_markdown(mixed, 200), "前缀  后缀");
     }
 
     #[test]

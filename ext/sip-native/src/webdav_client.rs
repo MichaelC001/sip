@@ -329,11 +329,10 @@ pub fn detect_cloud_folders() -> Vec<DetectedCloudFolder> {
         home.join("Library/Mobile Documents/com~apple~CloudDocs"),
     );
 
-    // 2. Nutstore Desktop local sync folder (common macOS locations)
+    // 2. Nutstore Desktop local sync folder (common non-TCC macOS locations)
     for rel in [
         "Nutstore Files",
         "坚果云",
-        "Documents/Nutstore Files",
         "Nutstore Files/我的坚果云",
     ] {
         let cand = home.join(rel);

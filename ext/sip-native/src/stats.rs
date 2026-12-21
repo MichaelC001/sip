@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, subcast_core::{db, llm, ops, picks, settings, vocab}, rss_db, book_db, rusqlite, chrono, serde_json
- * [OUTPUT]: exports record_heartbeat, get_stats_overview, and generate_portrait unifying Podcast/Video, Ebooks, WeRead, Articles, Social, Highlights, and Vocab analytics
+ * [OUTPUT]: 收藏总数合计可打开的文章和单集。exports record_heartbeat, get_stats_overview, and generate_portrait unifying Podcast/Video, Ebooks, WeRead, Articles, Social, Highlights, and Vocab analytics
  * [POS]: Cross-modal privacy-first Learning Analytics engine in ext/sip-native surpassing SubCast's single-modality stats
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -609,6 +609,7 @@ pub fn get_stats_overview(state: &SipState, range: &str) -> Result<Value> {
     // ── 4. Read Articles, Social Posts, Bookmarks, Highlights & WeRead ────────
     let mut articles_read = 0i64;
     let mut social_read = 0i64;
+    let saved_episodes = crate::episode_query::favorite_count(&state.subcast.db.lock())?;
     let bookmarks_count;
     let mut highlights_count = 0i64;
     let mut highlights_by_kind: HashMap<String, i64> = HashMap::new();
@@ -621,10 +622,7 @@ pub fn get_stats_overview(state: &SipState, range: &str) -> Result<Value> {
         {
             weread_books_count = cnt as usize;
         }
-        bookmarks_count = rss_db
-            .conn()
-            .query_row("SELECT COUNT(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
-            .unwrap_or(0);
+        bookmarks_count = rss_db.bookmark_count()? + saved_episodes;
 
         // Read state history (gives real daily/hourly signal even before heartbeats existed!)
         if let Ok(mut stmt) = rss_db.conn().prepare(

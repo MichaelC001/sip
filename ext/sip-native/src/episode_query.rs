@@ -1,13 +1,13 @@
 /**
- * [INPUT]: 从媒体库和 media_titles 取原始标题、译名及节目状态。RSS 库提供频道别名。
- * [OUTPUT]: list 组合分组、合集、平台、标题和播放条件。按末集续查。命中的频道别名只在来源栏展示。
+ * [INPUT]: 媒体库提供单集和 episode_favorites。media_titles 提供标题与译名。RSS 库提供频道别名。
+ * [OUTPUT]: list 和 mark_preview_favorites 返回收藏标记。收藏按保存时间续查。普通列表按发布时间续查。favorite_count 只统计仍能打开的单集。
  * [POS]: /media/episodes 与 media 的 CLI 入口共用。所有筛选先于排序和分页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
 use anyhow::Result;
 use rusqlite::OptionalExtension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 #[cfg(test)]
@@ -22,9 +22,63 @@ pub(super) struct EpisodeQuery {
     pub scope_show_ids: Option<Vec<String>>,
     pub title_query: Option<String>,
     pub playback_filter: Option<PlaybackFilter>,
+    #[serde(default)]
+    pub only_favorites: bool,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub after_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeRow {
+    #[serde(flatten)]
+    episode: subcast_core::model::Episode,
+    is_favorite: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    favorite_at: Option<i64>,
+}
+
+// 同步可先于节目入库。保留尚未下载的收藏 ID，列表和数字只显示可打开的单集。
+const FAVORITE_ROWS: &str = "episode_favorites f JOIN episodes e ON e.id=f.episode_id";
+
+pub(super) fn favorite_count(conn: &rusqlite::Connection) -> Result<i64> {
+    Ok(conn
+        .prepare_cached(&format!("SELECT COUNT(*) FROM {FAVORITE_ROWS}"))?
+        .query_row([], |row| row.get(0))?)
+}
+
+// 预览保留提供方的顺序与字段。缓存命中时也重读整页的收藏状态。
+pub(super) fn mark_preview_favorites(
+    conn: &rusqlite::Connection,
+    preview: &mut Value,
+) -> Result<()> {
+    let Some(rows) = preview.get_mut("episodes").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+    let mut stmt = conn.prepare_cached(
+        "SELECT episode_id FROM episode_favorites WHERE episode_id IN (SELECT value FROM json_each(?))",
+    )?;
+    let saved = stmt
+        .query_map([serde_json::to_string(&ids)?], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+    let mark = |row: &mut Value| {
+        if let Some(id) = row["id"].as_str() {
+            let is_favorite = saved.contains(id);
+            row["isFavorite"] = json!(is_favorite);
+        }
+    };
+    for row in rows {
+        mark(row);
+    }
+    if let Some(single) = preview.get_mut("episode") {
+        mark(single);
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -95,7 +149,7 @@ pub(super) fn list(state: &SipState, query: EpisodeQuery) -> Result<Value> {
         };
         page_from_db(&conn, &query, matches.as_ref())?
     };
-    if let Some(sid) = query.source().0 {
+    if let Some(sid) = query.source().0.filter(|_| !query.only_favorites) {
         let (can_load, exhausted, total) = crate::show_history::show_history_status(state, sid);
         page["canLoadRemoteHistory"] = json!(can_load);
         page["remoteHistoryExhausted"] = json!(exhausted);
@@ -121,7 +175,7 @@ fn page_from_db(
     let limit = query.limit.unwrap_or(80).clamp(1, 200);
     let mut offset = query.offset.unwrap_or(0).max(0);
     // 只生成有效条件，让单频道查询直接使用 episodes_show。
-    let mut filters = Vec::new();
+    let mut filters = vec!["1=1"];
     let mut values = Vec::<rusqlite::types::Value>::new();
     if let Some(id) = show.filter(|s| !s.is_empty()) {
         filters.push("e.show_id = ?");
@@ -132,7 +186,7 @@ fn page_from_db(
         }
         filters.push("e.show_id = 'single' AND e.origin = ?");
         values.push(kind.to_owned().into());
-    } else {
+    } else if !query.only_favorites {
         filters.push("(s.id IS NOT NULL OR e.show_id = 'single')");
     }
     if let Some(platform) = platform.filter(|s| !s.is_empty()) {
@@ -173,8 +227,22 @@ fn page_from_db(
         }
         None => {}
     }
-    // 已看状态和新增节目会使 OFFSET 漂移。按上一页末集续查，空发布时间排在最后。
-    if let Some(id) = query.after_id.as_deref().filter(|id| !id.is_empty()) {
+    // 两种排序都按末行续查。取消收藏或删除后，回退到当前有效行数。
+    let after = query.after_id.as_deref().filter(|id| !id.is_empty());
+    if query.only_favorites {
+        if let Some(id) = after {
+            let cursor = conn
+                .prepare_cached("SELECT saved_at FROM episode_favorites WHERE episode_id=?")?
+                .query_row([id], |row| row.get::<_, i64>(0))
+                .optional()?;
+            if let Some(at) = cursor {
+                filters.push("(f.saved_at, f.episode_id) < (?,?)");
+                values.push(at.into());
+                values.push(id.to_owned().into());
+                offset = 0;
+            }
+        }
+    } else if let Some(id) = after {
         let cursor = conn
             .prepare_cached("SELECT published, rowid FROM episodes WHERE id=?")?
             .query_row([id], |r| {
@@ -194,6 +262,19 @@ fn page_from_db(
     }
     values.push((limit + 1).into());
     values.push(offset.into());
+    let (source, favorite_cols, order) = if query.only_favorites {
+        (
+            FAVORITE_ROWS,
+            "1, f.saved_at",
+            "f.saved_at DESC, f.episode_id DESC",
+        )
+    } else {
+        (
+            "episodes e",
+            "e.id IN (SELECT episode_id FROM episode_favorites), NULL",
+            "e.published DESC, e.rowid DESC",
+        )
+    };
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT e.id,e.show_id,e.guid,COALESCE(NULLIF(e.user_title,''),e.title),e.published,e.duration,e.audio_url,e.video_id,e.link,
          COALESCE(NULLIF(e.cover,''),s.cover,(SELECT json_extract(b.data, '$.cover') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')),
@@ -202,15 +283,15 @@ fn page_from_db(
          CASE WHEN e.show_id='single' OR s.kind='single' THEN
            (SELECT b.data FROM blobs b WHERE b.episode_id=e.id AND b.kind='single-author')
            ELSE COALESCE(s.title,(SELECT json_extract(b.data, '$.title') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')) END,
-         e.deep, e.watched_override, e.origin, e.platform, e.content_hash
-         FROM episodes e LEFT JOIN shows s ON s.id=e.show_id
+         e.deep, e.watched_override, e.origin, e.platform, e.content_hash, {favorite_cols}
+         FROM {source} LEFT JOIN shows s ON s.id=e.show_id
          WHERE {}
-         ORDER BY e.published DESC,e.rowid DESC LIMIT ? OFFSET ?",
+         ORDER BY {order} LIMIT ? OFFSET ?",
         filters.join(" AND ")
     ))?;
     let mut rows = stmt
         .query_map(rusqlite::params_from_iter(values), |r| {
-            Ok(subcast_core::model::Episode {
+            let episode = subcast_core::model::Episode {
                 id: r.get(0)?,
                 show_id: r.get(1)?,
                 guid: r.get(2)?,
@@ -232,6 +313,11 @@ fn page_from_db(
                 origin: r.get(17)?,
                 platform: r.get(18)?,
                 content_hash: r.get(19)?,
+            };
+            Ok(EpisodeRow {
+                episode,
+                is_favorite: r.get(20)?,
+                favorite_at: r.get(21)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -475,5 +561,157 @@ fn cursor_paging_handles_equal_dates_new_episodes_and_missing_dates() -> Result<
     assert_eq!(page("2")?["hasMore"], false);
     assert_eq!(page("1")?["episodes"], json!([]));
     assert_eq!(page("missing")?["episodes"][0]["id"], "4");
+    Ok(())
+}
+
+#[test]
+fn favorites_follow_save_time_and_count_only_distinct_live_episodes() -> Result<()> {
+    let conn = db::open(std::path::Path::new(":memory:"))?;
+    conn.execute_batch(
+        "INSERT INTO shows(id,kind,title,feed_url) VALUES('s','podcast','播客','test:a');
+         INSERT INTO episodes(id,show_id,guid,title,published,origin,platform) VALUES
+         ('a','s','a','早期播客',1,'','podcast'),
+         ('b','single','yt:b','视频',200,'link','youtube'),
+         ('c','single','local:c','音频',NULL,'local','local'),
+         ('d','s','d','新到',300,'','podcast');",
+    )?;
+    db::set_blob(
+        &conn,
+        "_app",
+        "favorites",
+        r#"[{"id":"gone","at":99},{"id":"a","at":1},{"id":"b","at":5},{"id":"a","at":6},{"id":"c","at":5}]"#,
+    )?;
+    assert_eq!(favorite_count(&conn)?, 3);
+    let regular = episode_page(&conn, None, None, None, None, 10, 0)?;
+    assert_eq!(regular["episodes"][0]["isFavorite"], false);
+    assert_eq!(regular["episodes"][1]["isFavorite"], true);
+    let page = |filter: Value| -> Result<Value> {
+        let query = serde_json::from_value::<EpisodeQuery>(filter)?;
+        page_from_db(&conn, &query, None)
+    };
+    let first = page(json!({"onlyFavorites":true,"limit":2}))?;
+    assert_eq!(first["episodes"][0]["id"], "a");
+    assert_eq!(first["episodes"][0]["favoriteAt"], 6);
+    assert_eq!(first["episodes"][1]["id"], "c");
+    assert_eq!(first["hasMore"], true);
+    let videos = page(json!({"onlyFavorites":true,"platform":"youtube"}))?;
+    assert_eq!(videos["episodes"][0]["id"], "b");
+    assert_eq!(videos["hasMore"], false);
+    db::set_blob(
+        &conn,
+        "_app",
+        "favorites",
+        r#"[{"id":"d","at":9},{"id":"a","at":6},{"id":"b","at":5},{"id":"c","at":5}]"#,
+    )?;
+    let next = page(json!({"onlyFavorites":true,"afterId":"c","offset":2}))?;
+    assert_eq!(next["episodes"][0]["id"], "b");
+    assert_eq!(next["episodes"].as_array().unwrap().len(), 1);
+    assert_eq!(next["hasMore"], false);
+    assert!(db::delete_episode(&conn, "c")?);
+    assert_eq!(favorite_count(&conn)?, 3);
+    assert_eq!(
+        page(json!({"onlyFavorites":true,"afterId":"c","offset":2}))?,
+        next
+    );
+    Ok(())
+}
+
+#[test]
+fn favorite_video_survives_unsubscribe_and_keeps_its_channel_searchable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = crate::test_state::make_test_state(dir.path());
+    {
+        let conn = state.subcast.db.lock();
+        crate::transcript_history::install(&conn)?;
+        conn.execute_batch(
+            "INSERT INTO shows(id,kind,title,feed_url) VALUES('s','youtube','海岛频道','test:a');
+             INSERT INTO episodes(id,show_id,guid,title,video_id) VALUES
+             ('v','s','v','海边','v'),('x','s','x','山间','x');
+             INSERT INTO blobs(episode_id,kind,data) VALUES('old','migrated-to','v');",
+        )?;
+    }
+    let toggle = |id, value| crate::media::toggle_episode_favorite(&state, id, value);
+    assert!(toggle("missing", true).is_err());
+    assert_eq!(toggle("old", true)?, json!({"ok":true,"isFavorite":true}));
+    toggle("v", true)?;
+    assert_eq!(favorite_count(&state.subcast.db.lock())?, 1);
+    crate::media::delete_show(&state, "s")?;
+    assert!(!db::episode_exists(&state.subcast.db.lock(), "x")?);
+    let request = |filter: Value| list(&state, serde_json::from_value(filter)?);
+    assert_eq!(request(json!({}))?["episodes"], json!([]));
+    let saved = request(json!({"onlyFavorites":true,"titleQuery":"海岛"}))?;
+    let ep = &saved["episodes"][0];
+    assert_eq!(ep["id"], "v");
+    assert_eq!(ep["showTitle"], "海岛频道");
+    assert_eq!(ep["isFavorite"], true);
+    assert_eq!(
+        crate::media::get_episode_detail(&state, "v")?["isFavorite"],
+        true
+    );
+    assert_eq!(toggle("old", false)?["isFavorite"], false);
+    assert_eq!(favorite_count(&state.subcast.db.lock())?, 0);
+    assert_eq!(
+        request(json!({"onlyFavorites":true}))?["episodes"],
+        json!([])
+    );
+    assert_eq!(
+        crate::media::get_episode_detail(&state, "v")?["isFavorite"],
+        false
+    );
+    let conn = state.subcast.db.lock();
+    db::set_blob(&conn, "_app", "favorites", "[broken")?;
+    drop(conn);
+    assert!(toggle("v", true).is_err());
+    let conn = state.subcast.db.lock();
+    assert_eq!(
+        db::get_blob(&conn, "_app", "favorites")?.as_deref(),
+        Some("[broken")
+    );
+    Ok(())
+}
+
+#[test]
+fn cached_preview_marks_all_favorites_before_opening_a_detail() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = crate::test_state::make_test_state(dir.path());
+    let input = "https://example.org/preview.xml";
+    let show = subcast_core::model::Show {
+        id: subcast_core::ops::known_show_id(input).unwrap(),
+        title: "试听频道".into(),
+        kind: "podcast".into(),
+        feed_url: input.into(),
+        ..Default::default()
+    };
+    let episodes = ["a", "b"]
+        .into_iter()
+        .enumerate()
+        .map(|(n, id)| subcast_core::model::Episode {
+            id: id.into(),
+            guid: id.into(),
+            title: id.into(),
+            show_id: show.id.clone(),
+            published: Some(n as i64),
+            ..Default::default()
+        })
+        .collect();
+    subcast_core::ops::keep_preview(&state.subcast, show, episodes)?;
+    crate::media::toggle_episode_favorite(&state, "a", true)?;
+    let read = || {
+        state
+            .rt
+            .block_on(crate::media::preview_media(&state, input, true))
+    };
+    let page = read()?;
+    assert_eq!(page["cached"], true);
+    assert_eq!(page["episodes"][0]["id"], "b");
+    assert_eq!(page["episodes"][0]["isFavorite"], false);
+    assert_eq!(page["episodes"][1]["isFavorite"], true);
+    let mut single = json!({"episode":{"id":"a"},"episodes":[{"id":"a"}]});
+    mark_preview_favorites(&state.subcast.db.lock(), &mut single)?;
+    assert_eq!(single["episode"]["isFavorite"], true);
+    assert_eq!(single["episodes"][0], single["episode"]);
+    assert_eq!(favorite_count(&state.subcast.db.lock())?, 1);
+    crate::media::toggle_episode_favorite(&state, "a", false)?;
+    assert_eq!(read()?["episodes"][1]["isFavorite"], false);
     Ok(())
 }

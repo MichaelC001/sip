@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [OUTPUT]: 文章和单集分别保存收藏。可预置跨页播客、视频、独立 X 书签和剪藏计数。可挂载空画布与合成图书，验证窗口级往返。全局检索可直达指定文章和节目。按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,7 @@ import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
 import { activeChannel, sipSettings } from "../src/store/appStore";
 import { cliUpdateRuns, cliUpdatesMap, cliUpdateToastSession } from "../src/store/agentUpdates";
-import type { BookItem, BookAppearance, WebDavStatus, WeReadStatus, PersonalFeed, RssArticle, UnifiedSettings } from "../src/types";
+import type { BookItem, BookAppearance, WebDavStatus, WeReadStatus, XBookmarksStatus, PersonalFeed, RssArticle, UnifiedSettings } from "../src/types";
 
 const titles = [
   "在城市边缘，寻找一片安静的水面",
@@ -34,6 +34,10 @@ const articles: RssArticle[] = Array.from({ length: 120 }, (_, i) => ({
   summary: paragraphs[i % paragraphs.length], link: "", publishedTs: Math.floor(Date.now()/1000) - i * 1350 - 180,
   isRead: false, isBookmarked: false, hasRewrite: false, hasTranslation: false, readingMinutes: 3,
 }));
+const favoriteEpisodes = new Set<string>();
+sipApi.getSavedCounts = async () => ({
+  articles: articles.filter(a => a.isBookmarked).length, episodes: favoriteEpisodes.size,
+});
 let longArticle = false;
 let paged = false;
 let syncBeforeNextPage = false;
@@ -86,6 +90,17 @@ sipApi.bootstrap = async () => {
   if (grouped === "kind") settings.sip.sidebarSubGrouping = "kind";
   const groupName = grouped === "folder" || grouped === "mixed" ? "我的频道" : "";
   const media = grouped === "mixed" || grouped === "audio";
+  const saved = await Storage.getItem("audit.saved");
+  if (saved) {
+    settings.sip.showXBookmarks = saved !== "paged";
+    const xStatus: Partial<XBookmarksStatus> = { total: 9, folders: [], accounts: [], apiConnected: false };
+    sipApi.getXStatus = async () => xStatus as XBookmarksStatus;
+    sipApi.getObsidianRevision = async () => ({ revision: 1 });
+    sipApi.resolveVideoStream = async () => new Promise(() => {});
+    if (saved === "paged") {
+      for (let i = 120; i <= 204; i++) favoriteEpisodes.add("ep-" + i);
+    }
+  }
   const shows = media ? ["scope", "elsewhere"].map(id => ({
     id, title: id === "scope" ? "我的电台" : "外部电台", kind: "podcast", feedUrl: "test:" + id,
     newCount: 0, unplayed: 1, updatedAt: 1,
@@ -95,22 +110,32 @@ sipApi.bootstrap = async () => {
     const episodes = Array.from({ length: 245 }, (_, i) => ({
       id: "ep-" + i, guid: "guid-" + i, title: i < 120 ? "组外节目 " + i : "组内节目 " + (i - 119),
       showId: i < 120 ? "elsewhere" : "scope", published: 1790000000 - i,
+      videoId: saved && i === 120 ? "test" : null,
       duration: 60, progress: 0, hasTranscript: i === 244, deep: false,
     }));
     sipApi.listEpisodes = async (_, limit = 80, offset = 0, _collection, _platform, scope, filters) => {
       const start = episodes.findIndex(e => e.id === filters?.afterId) + 1;
       if (start) offset = 0;
       const list = episodes.slice(start).filter(e =>
+        (!filters?.onlyFavorites || favoriteEpisodes.has(e.id)) &&
         (!scope || scope.includes(e.showId)) &&
         (!filters?.titleQuery || e.title.includes(filters.titleQuery)) &&
         (filters?.playbackFilter !== "transcribed" || e.hasTranscript));
-      return { episodes: list.slice(offset, offset + limit), hasMore: offset + limit < list.length };
+      return {
+        episodes: list.slice(offset, offset + limit).map(e => ({ ...e, isFavorite: favoriteEpisodes.has(e.id) })),
+        hasMore: offset + limit < list.length,
+      };
     };
     sipApi.listShows = async () => ({ shows });
     sipApi.refreshMedia = async () => ({ added: 0 });
     sipApi.setEpisodeProgress = async () => ({ ok: true });
+    sipApi.setEpisodeFavorite = async (id, favorite) => {
+      if (favorite) favoriteEpisodes.add(id);
+      else favoriteEpisodes.delete(id);
+      return { ok: true, isFavorite: favorite };
+    };
     sipApi.getEpisodeDetail = async id => ({
-      episode: episodes.find(e => e.id === id)!, chat: [], isFavorite: false,
+      episode: episodes.find(e => e.id === id)!, chat: [], isFavorite: favoriteEpisodes.has(id),
     });
   }
   feeds = Array.from({ length: count }, (_, i) => ({
@@ -119,6 +144,12 @@ sipApi.bootstrap = async () => {
   }));
   return {
     qiaomuSources: [], personalFeeds: feeds, folders: groupName || media ? ["我的频道"] : [],
+    xBookmarkCount: saved ? 9 : 0, vaultRevision: 1,
+    mediaCollections: saved ? { linkCount: 4, localCount: 2 } : undefined,
+    obsidianSources: saved ? [{
+      id: "local-reading", name: "本地文件", folderPath: "", vaultRoot: "", recursive: true,
+      writebackMode: "readonly", enabled: true, fileCount: 5, unreadCount: 1, lastScanAt: 0, createdAt: 0,
+    }] : [],
     shows, showGroups: media ? { scope: "我的频道" } : undefined, settings,
   };
 };
@@ -171,6 +202,7 @@ sipApi.setArticleBookmark = async (id, bookmarked) => {
   articles.find(a => a.id === id)!.isBookmarked = bookmarked;
   return { ok: true };
 };
+sipApi.recordBehaviorEvent = async () => ({ ok: true });
 sipApi.recordLearningHeartbeat = async () => ({ ok: true });
 sipApi.detectAgents = async () => ({ agents: [] });
 sipApi.checkAgentUpdates = async () => ({ updates: [], checkedAt: 0 });

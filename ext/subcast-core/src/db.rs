@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 读取 model 的节目、单集和字幕。SQLite 保存媒体库与同步记录。
+ * [OUTPUT]: open 建立连接和临时收藏视图。退订保留收藏单集与频道快照。收藏数据不可读时保留全部单集。
+ * [POS]: ops 与 Sip 共用此存储层。收藏视图随原有 JSON 记录更新。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 use crate::model::*;
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -28,6 +34,14 @@ pub fn open(path: &Path) -> Result<Connection> {
             episode_id TEXT PRIMARY KEY, source TEXT NOT NULL, language TEXT NOT NULL, segments TEXT NOT NULL, created_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS blobs(
             episode_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(episode_id, kind));
+        -- 每个连接直接读取原收藏。重复 ID 取最后收藏时间，不复制用户数据。
+        CREATE TEMP VIEW episode_favorites AS
+            SELECT json_extract(j.value, '$.id') AS episode_id,
+                   MAX(COALESCE(CAST(json_extract(j.value, '$.at') AS INTEGER), 0)) AS saved_at
+            FROM blobs b, json_each(CASE WHEN json_valid(b.data) THEN b.data ELSE '[]' END) j
+            WHERE b.episode_id='_app' AND b.kind='favorites'
+              AND j.type='object' AND json_type(j.value, '$.id')='text'
+            GROUP BY 1;
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS tr_cache(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         -- Time actually spent listening (playing, not seeking), per local day and hour, for 我的收听.
@@ -404,21 +418,25 @@ pub fn delete_show(conn: &Connection, id: &str, keep_episode_id: Option<&str>) -
     let meta: Option<(String, String)> = tx
         .query_row("SELECT kind, feed_url FROM shows WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let has_surviving_transcript: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=?1 AND id IN (SELECT episode_id FROM transcripts))",
+    // 旧库的收藏损坏时仍可退订。保留节目原文，避免误删无法识别的收藏。
+    tx.execute(
+        "DELETE FROM episodes WHERE show_id=?1 AND id NOT IN (SELECT episode_id FROM transcripts)
+         AND NOT EXISTS (SELECT 1 FROM blobs WHERE episode_id='_app' AND kind='favorites'
+                         AND CASE WHEN json_valid(data) THEN json_type(data) != 'array' ELSE 1 END)
+         AND id NOT IN (SELECT episode_id FROM episode_favorites)
+         AND (?2 IS NULL OR (id != ?2 AND progress = 0))",
+        params![id, keep_episode_id],
+    )?;
+    let has_survivors: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM episodes WHERE show_id=?1)",
         [id],
         |r| r.get(0),
     )?;
-    if keep_episode_id.is_some() || has_surviving_transcript {
+    if keep_episode_id.is_some() || has_survivors {
         if let Some(show) = get_show(&tx, id)? {
             set_blob(&tx, id, "show-json", &serde_json::to_string(&show)?)?;
         }
     }
-    tx.execute(
-        "DELETE FROM episodes WHERE show_id=?1 AND id NOT IN (SELECT episode_id FROM transcripts)
-         AND (?2 IS NULL OR (id != ?2 AND progress = 0))",
-        params![id, keep_episode_id]
-    )?;
     tx.execute("DELETE FROM shows WHERE id=?1", [id])?;
     if let Some((kind, feed_url)) = meta {
         let feed = feed_url.trim();
@@ -572,15 +590,15 @@ pub fn find_subscribed_episode_by_guid(conn: &Connection, guid: &str) -> Result<
 
 /// Removes a standalone `single` episode and its auxiliary data (keeping `listens` for stats).
 pub fn delete_episode(conn: &Connection, id: &str) -> Result<bool> {
-    let resolved = resolve_episode_id(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    let resolved = resolve_episode_id(&tx, id)?;
     let target_id = resolved.as_str();
-    let show_id: Option<String> = conn
+    let show_id: Option<String> = tx
         .query_row("SELECT show_id FROM episodes WHERE id=?1", [target_id], |r| r.get(0))
         .optional()?;
     if show_id.as_deref() != Some("single") {
         return Ok(false);
     }
-    let tx = conn.unchecked_transaction()?;
     let tm_id = format!("tm:{target_id}");
     tx.execute("DELETE FROM transcripts WHERE episode_id=?1", [target_id])?;
     tx.execute("DELETE FROM blobs WHERE episode_id IN (?1, ?2)", params![target_id, tm_id])?;
@@ -1471,6 +1489,21 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].feed_url, mixed);
         assert_eq!(rows[0].deleted_at, None);
+    }
+
+    #[test]
+    fn unsubscribe_cannot_discard_episodes_when_favorites_are_unreadable() -> Result<()> {
+        let conn = open(Path::new(":memory:"))?;
+        conn.execute_batch(
+            "INSERT INTO shows(id,kind,title,feed_url) VALUES('s','podcast','频道','test:feed');
+             INSERT INTO episodes(id,show_id,guid,title) VALUES('e','s','e','单集');",
+        )?;
+        set_blob(&conn, "_app", "favorites", "[{")?;
+        delete_show(&conn, "s", None)?;
+        assert!(get_show(&conn, "s")?.is_none());
+        assert!(episode_exists(&conn, "e")?);
+        assert_eq!(get_blob(&conn, "_app", "favorites")?.as_deref(), Some("[{"));
+        Ok(())
     }
 
     #[test]

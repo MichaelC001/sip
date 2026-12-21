@@ -1529,6 +1529,17 @@ pub fn build_obsidian_clipper_markdown(
     body_md: &str,
     extra_tags: &[&str],
 ) -> String {
+    build_obsidian_clipper_markdown_with_media(article, body_md, extra_tags, None, None)
+}
+
+/// Builds an Obsidian Web Clipper-compatible Markdown document with optional `cover` and `video` frontmatter.
+pub fn build_obsidian_clipper_markdown_with_media(
+    article: &ExtractedArticle,
+    body_md: &str,
+    extra_tags: &[&str],
+    cover: Option<&str>,
+    video: Option<&str>,
+) -> String {
     let created = chrono::Local::now().format("%Y-%m-%d").to_string();
     let mut fm = String::from("---\n");
     fm.push_str(&format!("title: {}\n", yaml_escape(&article.title)));
@@ -1546,6 +1557,12 @@ pub fn build_obsidian_clipper_markdown(
     }
     if let Some(ref site) = article.site_name {
         fm.push_str(&format!("site: {}\n", yaml_escape(site)));
+    }
+    if let Some(c) = cover.map(str::trim).filter(|s| !s.is_empty()) {
+        fm.push_str(&format!("cover: {}\n", yaml_escape(c)));
+    }
+    if let Some(v) = video.map(str::trim).filter(|s| !s.is_empty()) {
+        fm.push_str(&format!("video: {}\n", yaml_escape(v)));
     }
     fm.push_str("tags:\n");
     if extra_tags.is_empty() {

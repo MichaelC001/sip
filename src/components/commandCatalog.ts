@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供命令和分组名称。SipShell 提供当前可用的分栏操作。depends on Clipboard from "nsh", sipApi, appStore, bookStore, openSubscriptionManager from FeedGroups, Icons, PLATFORM_ORDER/platformBadgeMeta from socialMeta, SIP_THEMES from tokens
- * [OUTPUT]: buildCommandCatalog 只构造固定操作。buildLibraryCommands 延迟构造订阅和书籍命令。复制命令读取剪贴板结果后提示。WorkspaceCommands 区分文章和播放器。exports CommandAction interface (含精简展示标签与隐藏 keywords 检索词) and buildCommandCatalog() reactive command list builder (含订阅整理台快捷指令) for Spotlight Cmd+K
+ * [OUTPUT]: 收藏命令复用侧栏入口。buildCommandCatalog 只构造固定操作。buildLibraryCommands 延迟构造订阅和书籍命令。复制命令读取剪贴板结果后提示。WorkspaceCommands 区分文章和播放器。exports CommandAction interface (含精简展示标签与隐藏 keywords 检索词) and buildCommandCatalog() reactive command list builder (含订阅整理台快捷指令) for Spotlight Cmd+K
  * [POS]: Static + subscribed-channel command registry extracted from CommandModal to keep modal UI concise and modular
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,7 @@ import {
   notify,
   openDiscoverPage,
   openSettingsPage,
+  openSavedHub,
   rssPersonalFeeds,
   selectChannel,
   setAppColorMode,
@@ -392,7 +393,7 @@ export function buildCommandCatalog(workspace: WorkspaceCommands): CommandAction
       keywords: "bookmarks saved 收藏",
       shortcut: "S",
       icon: Bookmark,
-      run: () => void selectChannel({ mode: "bookmarks", label: t("command.savedItems") }),
+      run: () => void openSavedHub(),
     },
     {
       id: "act-discover",

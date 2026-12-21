@@ -1,9 +1,10 @@
 /**
- * [INPUT]: workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
+ * [INPUT]: appStore 按单集提交收藏并公开写入状态。workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
  * [OUTPUT]: 播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
  * [POS]: Right main pane of SipShell when browsing Video & Podcast (SubCast) channels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { t } from "../utils/i18n";
 import { StudyDialog } from "./StudyDialog";
 import { LookupSentence, wordCardsEnabled, wordCardVisible, type WordSource } from "./WordCard";
 import { listeningSession } from "../store/listening";
@@ -49,6 +50,8 @@ import { MEDIA_RATES, RateMenu, SeekBar, VolumeMenu } from "./PlaybackControls";
 import { sipApi } from "../api/client";
 import {
   activeEpisodeDetail,
+  savingEpisodeFavorite as favSaving,
+  toggleEpisodeFavorite,
   activeTasks,
   cardDeckNavTick,
   companionPrefs,
@@ -256,7 +259,6 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
   const level=()=>muted()?0:volume();
   const dragTime=signal<number|null>(null);
   const readingStop=signal(0);
-  const favSaving = signal(false);
   const rateKey=()=>activeEpisodeDetail()?.episode.showId || "single";
   const timingSource = computed(() => {
     const det = activeEpisodeDetail();
@@ -1183,26 +1185,6 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
     if(audioPlayer)audioPlayer.rate=effective;
     if(videoMode()==="embed")sendEmbedCmd({type:"setRate",rate:effective});
     void updateSipTypography({showRates:{...sipSettings().showRates,[rateKey()]:effective}});
-  }
-
-  async function toggleFavorite() {
-    const det = activeEpisodeDetail();
-    if (!det || favSaving()) return;
-    const targetId = det.episode.id;
-    const next = !det.isFavorite;
-    favSaving.set(true);
-    try {
-      await sipApi.setEpisodeFavorite(targetId, next);
-      const cur = activeEpisodeDetail();
-      if (cur && cur.episode.id === targetId) {
-        activeEpisodeDetail.set({ ...cur, isFavorite: next });
-      }
-      notify(next ? "已收藏该单集" : "已取消单集收藏");
-    } catch (e) {
-      notify(`操作失败：${String(e)}`, "error");
-    } finally {
-      favSaving.set(false);
-    }
   }
 
   function copyFullTranscript() {
@@ -2429,9 +2411,12 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
 
                   <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
                     <View
-                      onPress={() => void toggleFavorite()}
+                      testID="media-favorite-btn"
+                      onPress={() => void toggleEpisodeFavorite()}
                       role="button"
-                      tooltip={<SipTooltip label={() => (det().isFavorite ? "取消收藏单集" : "收藏单集")} />}
+                      accessibilityLabel={t(det().isFavorite ? "media.unsaveEpisode" : "media.saveEpisode")}
+                      accessibilityState={{ selected: det().isFavorite, disabled: favSaving() }}
+                      tooltip={<SipTooltip label={() => t(det().isFavorite ? "media.unsaveEpisode" : "media.saveEpisode")} />}
                       style={{ cursor: favSaving() ? "not-allowed" : "pointer" }}
                       class={
                         favSaving()

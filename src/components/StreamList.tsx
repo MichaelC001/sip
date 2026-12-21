@@ -1,6 +1,6 @@
 /**
- * [INPUT]: downloadEpisodeMedia 统一视频导出入口。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
- * [OUTPUT]: 文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏并将链接平台筛选条与动态/书签芯片样式统一，音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
+ * [INPUT]: downloadEpisodeMedia 统一视频导出入口。savedCounts 提供各类收藏总数。visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
+ * [OUTPUT]: 收藏页按文章、音视频和可选 X 书签分栏。文章与节目统一标题层级和当前行描边。恢复检索结果时不抢回输入焦点。专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏并将链接平台筛选条与动态/书签芯片样式统一，音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -43,6 +43,8 @@ import {
   loadingAllHistoryShowId, loadMoreRemoteHistory, startLoadAllShowHistory,
   cancelLoadAllShowHistory,
   openSettingsPage,
+  savedCounts,
+  openSavedHub,
   queueArticleImpressions,
   registerStreamSearch,
   reloadFilteredStream,
@@ -144,10 +146,39 @@ import { SipListSkeleton, SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { MediaDeleteDialog, MediaLinkImportDialog, MediaRenameDialog } from "./MediaStreamDialogs";
 import { SipEmptyState } from "./SipEmptyState";
+import type { SavedTab } from "../store/saved";
 import { xBookmarkCount, xDeleteDialogTarget, xFolders } from "../store/xBookmarks";
 import { makeSubKey } from "../utils/sidebarOrder";
 import { formatObsidianTabTooltip, isWebClipperFolder } from "../utils/clipsHub";
 import { showFolderDialog } from "./SettingsObsidianPanel";
+
+function SavedTabButton(props: { id: SavedTab; label: () => string; count: () => number }) {
+  const testID = "saved-tab-" + props.id.replace("_", "-");
+  const selected = () => activeChannel().mode === "x_bookmarks"
+    ? props.id === "x_bookmarks" : props.id === (isEffectiveMediaView() ? "media" : "bookmarks");
+  return (
+    <View
+      testID={testID}
+      role="button"
+      accessibilityLabel={props.label()}
+      accessibilityState={{ selected: selected() }}
+      onPress={() => void openSavedHub(props.id)}
+      style={{ cursor: "pointer", minHeight: 25 }}
+      class={selected()
+        ? "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/80 px-1 py-0.5 shadow-xs"
+        : "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md border border-transparent px-1 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"}
+    >
+      <Text class={selected()
+        ? "line-clamp-1 text-[11.5px] font-medium text-foreground"
+        : "line-clamp-1 text-[11.5px] text-muted-foreground"} style={{ flexShrink: 1 }}>
+        {props.label()}
+      </Text>
+      <Text testID={testID + "-count"} class="text-[10.5px] tabular-nums text-muted-foreground" style={{ flexShrink: 0 }}>
+        {String(props.count())}
+      </Text>
+    </View>
+  );
+}
 
 export function StreamList(props: { width?: number; sidebarInline?: boolean; hidden?: boolean } = {}) {
   const menuOpenAnchor = popupAnchor();
@@ -1068,57 +1099,14 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
           </View>
         </If>
 
-        {/* Saved Hub Tabs (站内收藏 | X 书签) */}
-        <If when={(activeChannel().mode === "bookmarks" || activeChannel().mode === "x_bookmarks") && sipSettings().showXBookmarks !== false}>
-          <View class="px-3 py-1.5 border-b border-border bg-sidebar/50">
+        <If when={activeChannel().mode === "bookmarks" || activeChannel().mode === "x_bookmarks"}>
+          <View class="px-2 py-1.5 border-b border-border bg-sidebar/50">
             <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
-              <View
-                testID="saved-tab-bookmarks"
-                onPress={() => void selectChannel({ mode: "bookmarks", label: t("nav.saved") })}
-                role="button"
-                style={{ cursor: "pointer", minHeight: 25 }}
-                class={
-                  activeChannel().mode === "bookmarks"
-                    ? "flex-1 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/80 px-2 py-0.5 shadow-xs"
-                    : "flex-1 flex-row items-center justify-center gap-1 rounded-md border border-transparent px-2 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
-                }
-              >
-                <Text
-                  class={
-                    activeChannel().mode === "bookmarks"
-                      ? "text-[11.5px] font-medium text-foreground"
-                      : "text-[11.5px] text-muted-foreground"
-                  }
-                >
-                  {t("nav.siteSaved")}
-                </Text>
-              </View>
-              <View
-                testID="saved-tab-x-bookmarks"
-                onPress={() => void selectChannel({ mode: "x_bookmarks", label: t("nav.xBookmarks") })}
-                role="button"
-                style={{ cursor: "pointer", minHeight: 25 }}
-                class={
-                  activeChannel().mode === "x_bookmarks"
-                    ? "flex-1 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/80 px-2 py-0.5 shadow-xs"
-                    : "flex-1 flex-row items-center justify-center gap-1 rounded-md border border-transparent px-2 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
-                }
-              >
-                <Text
-                  class={
-                    activeChannel().mode === "x_bookmarks"
-                      ? "text-[11.5px] font-medium text-foreground"
-                      : "text-[11.5px] text-muted-foreground"
-                  }
-                >
-                  {t("nav.xBookmarks")}
-                </Text>
-                <If when={xBookmarkCount() > 0}>
-                  <Text class="text-[10.5px] text-muted-foreground/80">
-                    {String(xBookmarkCount())}
-                  </Text>
-                </If>
-              </View>
+              <SavedTabButton id="bookmarks" label={() => t("nav.savedArticles")} count={() => savedCounts().articles} />
+              <SavedTabButton id="media" label={() => t("nav.savedMedia")} count={() => savedCounts().episodes} />
+              <If when={sipSettings().showXBookmarks !== false}>
+                <SavedTabButton id="x_bookmarks" label={() => t("nav.xBookmarks")} count={xBookmarkCount} />
+              </If>
             </View>
           </View>
         </If>
@@ -1288,7 +1276,8 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               <If when={activeChannel().mode === "obsidian"}>
                 <FilterMenuRow id="highlighted" label={t("stream.withHighlights")} testID="stream-filter-highlighted" />
               </If>
-              <If when={isMedia()} else={<FilterMenuRow id="bookmarked" label={t("stream.bookmarkedOnly")} testID="stream-filter-bookmarked" />}>
+              <FilterMenuRow id="bookmarked" label={t("stream.bookmarkedOnly")} testID="stream-filter-bookmarked" />
+              <If when={isMedia()}>
                 <FilterMenuRow id="transcribed" label={t("stream.withSubtitles")} testID="stream-filter-transcribed" />
               </If>
               <If when={isSocial()}>
@@ -1330,7 +1319,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
           <View class="flex-row items-center justify-between px-3.5 py-1.5 border-b border-border">
             <SortModeSegmented />
             <Text class="text-[11px] text-muted-foreground">
-              {streamLoading() ? t("stream.syncing") : t("stream.articlesCount", { n: visibleArticles().length })}
+              {streamLoading() ? t("stream.syncing") : t("stream.articlesCount", { n: savedCounts().articles })}
             </Text>
           </View>
         </If>
@@ -1593,7 +1582,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                               : activeChannel().mode === "social"
                                 ? "还没有动态"
                                 : activeChannel().mode === "bookmarks"
-                                  ? "收藏夹为空"
+                                  ? t("stream.emptySavedTitle")
                                   : "暂无内容"
                           }
                           hint={
@@ -1604,7 +1593,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                                   ? "该博主暂时还没有可显示的动态"
                                   : "前往「探索发现」订阅 X / 微博 / Bluesky / 即刻"
                                 : activeChannel().mode === "bookmarks"
-                                  ? "阅读时按 S 收藏好文"
+                                  ? t("stream.emptySavedHint")
                                   : "换个筛选或去「探索发现」订阅"
                           }
                         >
@@ -2168,8 +2157,9 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     else={
                       <SipEmptyState
                         compact
-                        kind="media"
+                        kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "media"}
                         title={
+                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMedia") :
                           mediaCollection() === "local"
                             ? "还没有本地音视频"
                             : mediaCollection() === "link"
@@ -2177,6 +2167,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                               : "暂无节目单集"
                         }
                         hint={
+                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMediaHint") :
                           mediaCollection() === "local"
                             ? "导入 MP3 / M4A / WAV / MP4 / MOV，支持离线播放与字幕转写"
                             : mediaCollection() === "link"
@@ -2610,6 +2601,9 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                               {ep().showTitle || "单集"}
                             </Text>
                           </View>
+                          <If when={ep().isFavorite}>
+                            <Ico icon={Bookmark} size={11} class={SIP_ACCENT.text} />
+                          </If>
                           <Text class="text-[11px] text-muted-foreground">
                             {formatRelativeTime(ep().published)}
                           </Text>

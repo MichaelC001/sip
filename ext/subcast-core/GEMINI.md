@@ -10,6 +10,8 @@ src/agents.rs: 本机 CLI 的检测、登录状态、模型目录、FIFO 预热�
 src/agents/transport.rs: 将厂商参数和模型配置交给固定版本的 OAR Rust 文本客户端，处理流式回复和取消。
 tests/agent_transport.rs、tests/fixtures/agent.py: 用合成 CLI 验证全部代理入口、权限、预热、换路径、异常退出和宿主退出时在途任务的清理。
 src/ai.rs: 生成播客导读、问答和译文。按模型限制字幕批次并保留原编号。
+src/db.rs: 以临时视图读取收藏记录并按单集去重。退订保留收藏单集和频道快照。收藏记录不可读时跳过单集清理。
+src/ops.rs: 桌面端和命令行共用媒体操作。在同一写事务内核验单集、更新收藏与同步记录。
 src/translate.rs: 调度免费翻译。按直连或中转的长度限制拆分长句。
 src/translate_bilibili.rs: 对齐官方翻译结果。免费入口校验 JSON，2B 模型校验逐行编号。
 src/translation_parts.rs: 沿句界切分长文本。按条数和字符数组批，译文齐全后还原行序。

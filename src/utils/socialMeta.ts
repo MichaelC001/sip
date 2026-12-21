@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on platform from "os", SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
- * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
+ * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
  * [POS]: Single source of truth for parsing structured social envelopes, normalizing/re-signing proxy media URLs, inferring auth prompts, cleaning legacy quote pollution, and deduplicating social headlines across StreamList, ArticleReader, SocialStreamView, Sidebar, PreviewDrawer, DiscoverView, and SocialLoginDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -322,6 +322,18 @@ export function extractHtmlImageUrls(html?: string | null): string[] {
     }
     if (results.length >= 12) break;
   }
+  if (results.length === 0) {
+    const mdRe = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)(?:\s+[^)]*)?\)/gi;
+    while ((m = mdRe.exec(html)) !== null) {
+      const raw = (m[1] || "").trim().replace(/&amp;/g, "&");
+      if (!raw || SKIP_HTML_IMAGE_RE.test(raw)) continue;
+      if (!seen.has(raw)) {
+        seen.add(raw);
+        results.push(raw);
+      }
+      if (results.length >= 12) break;
+    }
+  }
   return results;
 }
 
@@ -633,6 +645,34 @@ const REFERER_PROXY_HOSTS = [
   "twimg.com",
 ];
 
+export function rewriteVaultAssetUrl(raw: string): string | null {
+  const m = raw.match(
+    /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+(\/vault-asset(?:\/[^?]+)?)\?([^#]+)/i,
+  );
+  if (!m) return null;
+  const subPath = m[1];
+  const query = m[2];
+  let pathVal = "";
+  for (const pair of query.split("&")) {
+    const eq = pair.indexOf("=");
+    if (eq < 0) continue;
+    const key = pair.slice(0, eq);
+    if (key === "path") {
+      const encVal = pair.slice(eq + 1);
+      try {
+        pathVal = decodeURIComponent(encVal);
+      } catch {
+        pathVal = encVal;
+      }
+      break;
+    }
+  }
+  if (!pathVal) return raw;
+  const srv = bookServer();
+  if (!srv?.baseUrl || !srv?.token) return raw;
+  return `${srv.baseUrl}${subPath}?path=${encodeURIComponent(pathVal)}&token=${encodeURIComponent(srv.token)}`;
+}
+
 export function unwrapSocialProxyUrl(raw: string): string {
   const m = raw.match(
     /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/(?:img-proxy|media-proxy)(?:\/[^?]+)?\?([^#]+)/i,
@@ -705,6 +745,8 @@ function needsProxyForHost(url: string, kind: "image" | "video"): boolean {
 export function resolveSocialMediaUrl(raw?: string | null, kind: "image" | "video" = "image"): string {
   if (!raw) return "";
   if (raw.startsWith("jike-video://")) return raw;
+  const rewrittenVault = rewriteVaultAssetUrl(raw.trim());
+  if (rewrittenVault !== null) return rewrittenVault;
   const canonical = normalizeCanonicalSocialUrl(raw);
   if (!canonical) return "";
   if (!/^https?:\/\//i.test(canonical)) return canonical;

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on signal from "nsh", sipApi from ../api/client, types (RssArticle, XBookmarksStatus, XTombstone), appStore helpers
- * [OUTPUT]: exports X Bookmarks reactive state (xBookmarkCount, xStatus, xFolders, xDeleteDialogTarget), sync/delete/enrich/tombstone actions, and background heartbeat watcher
+ * [OUTPUT]: 忽略早于最新请求的 X 书签状态。exports X Bookmarks reactive state (xBookmarkCount, xStatus, xFolders, xDeleteDialogTarget), sync/delete/enrich/tombstone actions, and background heartbeat watcher
  * [POS]: Dedicated X Bookmarks state and orchestration module in src/store
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,12 +15,15 @@ export const xTombstones = signal<XTombstone[]>([]);
 export const xSyncing = signal(false);
 export const xDeleteDialogTarget = signal<RssArticle | null>(null);
 
+let statusRequest = 0;
 let watcherTimer: ReturnType<typeof setInterval> | null = null;
 let lastApiAutoSyncAt = 0;
 
 export async function refreshXStatus(includeTombstones = false): Promise<XBookmarksStatus | null> {
+  const request = ++statusRequest;
   try {
     const st = await sipApi.getXStatus();
+    if (request !== statusRequest) return null;
     xStatus.set(st);
     xBookmarkCount.set(st.total ?? 0);
     xFolders.set(st.folders ?? []);

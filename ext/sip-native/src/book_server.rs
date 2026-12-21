@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on tokio::net::TcpListener, tokio::io, book_db::BookDb, system_fonts::resolve_system_font_path, hackerbooks::cover, assets/book-engine/, assets/fonts/ 和 Joka 离线脚本
- * [OUTPUT]: 提供 /fonts/system/ 本机白名单字体直出、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
+ * [OUTPUT]: 提供 /fonts/system/ 本机白名单字体直出、/vault-asset（含视频 MIME、HEAD 与 HTTP Range 206）、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
  * [POS]: Zero-CORS local loopback HTTP server powering WKWebView book canvas and native Bookshelf cover images
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -663,6 +663,32 @@ async fn write_precompressed_response(
     write_bytes_response(stream, "200 OK", content_type, &raw, &combined).await
 }
 
+const MAX_OPEN_RANGE_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+
+fn vault_asset_mime(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "m3u8" => "application/vnd.apple.mpegurl",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
 async fn serve_file_with_range(
     stream: &mut TcpStream,
     path: &Path,
@@ -679,11 +705,15 @@ async fn serve_file_with_range(
     if let Some(rh) = range_header.and_then(|r| r.strip_prefix("bytes=")) {
         let (s_str, e_str) = rh.split_once('-').unwrap_or((rh, ""));
         let start = s_str.trim().parse::<u64>().unwrap_or(0);
-        let end = e_str
-            .trim()
-            .parse::<u64>()
-            .unwrap_or(total.saturating_sub(1))
-            .min(total.saturating_sub(1));
+        let end = if e_str.trim().is_empty() && total > MAX_OPEN_RANGE_CHUNK_BYTES {
+            (start + MAX_OPEN_RANGE_CHUNK_BYTES - 1).min(total.saturating_sub(1))
+        } else {
+            e_str
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(total.saturating_sub(1))
+                .min(total.saturating_sub(1))
+        };
         if start <= end && start < total {
             let len = (end - start + 1) as usize;
             let mut buf = vec![0u8; len];
@@ -972,7 +1002,7 @@ async fn handle_conn(
         return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Audio not found", "").await;
     }
 
-    if path_only == "/vault-asset" {
+    if path_only == "/vault-asset" || path_only.starts_with("/vault-asset/") {
         let tok = parse_query_param(query, "token").unwrap_or_default();
         if tok != expected_token {
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
@@ -995,22 +1025,17 @@ async fn handle_conn(
         if !allowed || !canon_file.is_file() {
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Path outside mounted vaults", "").await;
         }
-        let mime = match canon_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "webp" => "image/webp",
-            "gif" => "image/gif",
-            "svg" => "image/svg+xml",
-            "avif" => "image/avif",
-            _ => "application/octet-stream",
-        };
-        return serve_file_with_range(&mut stream, &canon_file, mime, None).await;
+        let mime = vault_asset_mime(&canon_file);
+        if method.eq_ignore_ascii_case("HEAD") {
+            let total = std::fs::metadata(&canon_file).map(|m| m.len()).unwrap_or(0);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {total}\r\nAccess-Control-Allow-Origin: *\r\nAccept-Ranges: bytes\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(header.as_bytes()).await?;
+            stream.flush().await?;
+            return Ok(());
+        }
+        return serve_file_with_range(&mut stream, &canon_file, mime, range_hdr.as_deref()).await;
     }
 
     if path_only == "/media-proxy" || path_only.starts_with("/media-proxy/") {
@@ -1309,5 +1334,80 @@ mod tests {
         assert!(js.len() > 50_000, "unexpectedly small joka bundle: {}", js.len());
         assert!(js.contains("fallbackFont"), "missing offline fallbackFont flag");
         assert!(js.contains("wenkai.ttf"), "missing bundled wenkai fallback asset");
+    }
+
+    #[test]
+    fn vault_asset_supports_video_mime_head_and_range() {
+        assert_eq!(vault_asset_mime(Path::new("video-01.mp4")), "video/mp4");
+        assert_eq!(vault_asset_mime(Path::new("clip.m4v")), "video/mp4");
+        assert_eq!(vault_asset_mime(Path::new("clip.webm")), "video/webm");
+        assert_eq!(vault_asset_mime(Path::new("clip.mov")), "video/quicktime");
+        assert_eq!(vault_asset_mime(Path::new("index.m3u8")), "application/vnd.apple.mpegurl");
+        assert_eq!(vault_asset_mime(Path::new("track.mp3")), "audio/mpeg");
+        assert_eq!(vault_asset_mime(Path::new("track.m4a")), "audio/mp4");
+
+        let dir = std::env::temp_dir().join(format!("sip-vault-range-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("video-01.mp4");
+        std::fs::write(&file, b"0123456789abcdefXYZ").unwrap();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (head_resp, range_resp) = rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let roots = Arc::new(Mutex::new(vec![dir.to_string_lossy().to_string()]));
+            let db = Arc::new(Mutex::new(BookDb::open(&dir.join("books.db"), &dir).unwrap()));
+            let enc = urlencoding::encode(&file.to_string_lossy()).into_owned();
+
+            let s_head = tokio::spawn({
+                let r = Arc::clone(&roots);
+                let d = Arc::clone(&db);
+                let dd = dir.clone();
+                async move {
+                    let (s, _) = listener.accept().await.unwrap();
+                    handle_conn(s, d, "tok", r, dd).await.unwrap();
+                    listener
+                }
+            });
+            let head_req = format!("HEAD /vault-asset/video-01.mp4?path={enc}&token=tok HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let mut c1 = TcpStream::connect(addr).await.unwrap();
+            c1.write_all(head_req.as_bytes()).await.unwrap();
+            let mut b1 = Vec::new();
+            c1.read_to_end(&mut b1).await.unwrap();
+            let listener = s_head.await.unwrap();
+
+            let s_range = tokio::spawn({
+                let r = Arc::clone(&roots);
+                let d = Arc::clone(&db);
+                let dd = dir.clone();
+                async move {
+                    let (s, _) = listener.accept().await.unwrap();
+                    handle_conn(s, d, "tok", r, dd).await.unwrap();
+                }
+            });
+            let range_req = format!("GET /vault-asset/video-01.mp4?path={enc}&token=tok HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-15\r\n\r\n");
+            let mut c2 = TcpStream::connect(addr).await.unwrap();
+            c2.write_all(range_req.as_bytes()).await.unwrap();
+            let mut b2 = Vec::new();
+            c2.read_to_end(&mut b2).await.unwrap();
+            s_range.await.unwrap();
+
+            (
+                String::from_utf8_lossy(&b1).into_owned(),
+                String::from_utf8_lossy(&b2).into_owned(),
+            )
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(head_resp.starts_with("HTTP/1.1 200 OK\r\n"), "head: {head_resp}");
+        assert!(head_resp.contains("Content-Type: video/mp4\r\n"), "head: {head_resp}");
+        assert!(head_resp.contains("Content-Length: 19\r\n"), "head: {head_resp}");
+        assert!(head_resp.contains("Accept-Ranges: bytes\r\n"), "head: {head_resp}");
+        assert!(head_resp.ends_with("\r\n\r\n"), "HEAD must have empty body");
+
+        assert!(range_resp.starts_with("HTTP/1.1 206 Partial Content\r\n"), "range: {range_resp}");
+        assert!(range_resp.contains("Content-Type: video/mp4\r\n"), "range: {range_resp}");
+        assert!(range_resp.contains("Content-Range: bytes 0-15/19\r\n"), "range: {range_resp}");
+        assert!(range_resp.ends_with("\r\n\r\n0123456789abcdef"), "range: {range_resp}");
     }
 }

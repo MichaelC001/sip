@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
  * [OUTPUT]: exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
- * [POS]: Native social subscription engine in ext/sip-native unifying micro-posts into Sip's local RSS/Knowledge pipeline
+ * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::rss_api::{parse_feed_xml, sha256_short};
@@ -206,6 +206,12 @@ pub enum SocialTarget {
 }
 
 impl SocialTarget {
+    pub(crate) fn feed_identity(&self) -> (String, String) {
+        let canonical = self.canonical_url();
+        let feed_id = format!("social:{}", sha256_short(&canonical.to_lowercase()));
+        (canonical, feed_id)
+    }
+
     pub fn canonical_url(&self) -> String {
         match self {
             SocialTarget::X { handle } => format!("https://x.com/{handle}"),
@@ -6326,10 +6332,11 @@ pub async fn preview_social(state: &SipState, input: &str, custom_title: Option<
         }
         return Err(anyhow!("无法识别的动态链接或路由：{input}"));
     };
-    let canonical = target.canonical_url();
-    let feed_id = format!("preview-social:{}", sha256_short(&canonical.to_lowercase()));
+    // 部分平台用订阅源编号生成文章编号。解析后再隔离预览，收藏才会跟随同篇文章进入订阅。
+    let (canonical, feed_id) = target.feed_identity();
     let mut outcome = fetch_by_target(state, &feed_id, &target, false).await?;
     outcome.articles.truncate(25);
+    state.rss_read().prepare_social_preview(&feed_id, &mut outcome.articles)?;
     state.cache_preview_articles(&outcome.articles);
     let final_title = custom_title
         .map(str::trim)
@@ -6372,8 +6379,7 @@ pub async fn subscribe_social(
         }
         return Err(anyhow!("请输入 X / 微博 / Bluesky / 即刻 / 知乎 / Reddit 主页链接或标准 RSS 地址"));
     };
-    let canonical = target.canonical_url();
-    let feed_id = format!("social:{}", sha256_short(&canonical.to_lowercase()));
+    let (canonical, feed_id) = target.feed_identity();
     let outcome = fetch_by_target(state, &feed_id, &target, false).await?;
     let final_title = custom_title
         .map(str::trim)
@@ -8073,6 +8079,11 @@ fn is_single_post_url(url: &str) -> bool {
 }
 
 pub async fn clip_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
+    let clip = fetch_single_url(state, raw_url).await?;
+    state.rss_read().hydrate_clip_bookmark(clip)
+}
+
+async fn fetch_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
     let url = normalize_pasted_url(raw_url);
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err(anyhow!("仅支持 http/https 链接"));

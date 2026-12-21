@@ -162,11 +162,16 @@ export async function reloadWeReadStatus() {
   }
 }
 
-export async function reloadWebDavStatus() {
+export async function reloadWebDavStatus(detectFolders = false) {
   try {
-    const st = await sipApi.getWebDavStatus();
-    webDavStatus.set(st);
-    return st;
+    const prevFolders = webDavStatus()?.detectedFolders;
+    const st = await sipApi.getWebDavStatus(detectFolders);
+    const merged =
+      !detectFolders && (!st.detectedFolders || st.detectedFolders.length === 0) && prevFolders?.length
+        ? { ...st, detectedFolders: prevFolders }
+        : st;
+    webDavStatus.set(merged);
+    return merged;
   } catch {
     return null;
   }

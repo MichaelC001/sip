@@ -1,6 +1,6 @@
 /**
- * [INPUT]: navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: 下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [INPUT]: saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
+ * [OUTPUT]: 下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -33,6 +33,8 @@ import {
   type PendingUpdateCache,
   type UpdateNoticePayload,
 } from "../utils/whatsNew";
+import { invalidateSavedPages, lastSavedTab, readSavedPage, recordSavedChange, refreshSavedCounts, savedCounts, type SavedTab } from "./saved";
+export { lastSavedTab, refreshSavedCounts, savedCounts, savedTotal } from "./saved";
 import { recognition } from "./transcription";
 import type {
   ChannelSelection,
@@ -228,7 +230,6 @@ export const activeChannel = signal<ChannelSelection>({
   mode: "qiaomu",
   label: "精选栏目",
 });
-export const lastSavedTab = signal<"bookmarks" | "x_bookmarks">("bookmarks");
 export const lastKnowledgeTab = signal<"highlights" | "vocab" | "stats">("highlights");
 export const lastClipsTab = signal<
   | { kind: "obsidian"; sourceId: string }
@@ -717,7 +718,10 @@ export const moreArticles = signal(false);
 export const pagingArticles = signal(false);
 let articlePageGen = 0;
 
+// 收藏按保存时间打开。用户在本栏选推荐时不影响订阅流。
+const savedSortMode = signal<StreamSortMode>("latest");
 export const streamSortMode = computed<StreamSortMode>(() =>
+  activeChannel().mode === "bookmarks" ? savedSortMode() :
   sipSettings().streamSortMode === "recommended" ? "recommended" : "latest"
 );
 let streamRankSessionId = "";
@@ -729,10 +733,10 @@ let impressionTimer: ReturnType<typeof setTimeout> | null = null;
 export function supportsRecommendedSort(ch: ChannelSelection): boolean {
   switch (ch.mode) {
     case "all":
+    case "bookmarks":
       return streamModality() !== "media";
     case "qiaomu":
     case "obsidian":
-    case "bookmarks":
     case "x_bookmarks":
       return true;
     case "personal":
@@ -771,7 +775,8 @@ export async function setStreamSortMode(mode: StreamSortMode) {
     streamRankSeed += 1;
     impressionSentInBatch.clear();
   }
-  await updateSipTypography({ streamSortMode: mode });
+  if (activeChannel().mode === "bookmarks") savedSortMode.set(mode);
+  else await updateSipTypography({ streamSortMode: mode });
   await loadCurrentStream(false);
 }
 
@@ -958,7 +963,7 @@ export async function cancelLoadAllShowHistory(showId: string) {
 let mediaPage=0;
 
 export function isUnifiedStreamChannel(ch: ChannelSelection): boolean {
-  return ch.mode === "all" || (ch.mode === "personal" && Boolean(ch.groupName));
+  return ch.mode === "all" || ch.mode === "bookmarks" || (ch.mode === "personal" && Boolean(ch.groupName));
 }
 
 function buildArticleListParams(
@@ -1080,7 +1085,7 @@ async function fetchArticleListPage(ch: ChannelSelection, offset: number, afterI
   const generation = articlePageGen;
   const request = streamReqSeq;
   const query = searchQuery().trim();
-  const page = await sipApi.listArticles(params);
+  const page = await readSavedPage("articles", () => sipApi.listArticles(params));
   if (generation !== articlePageGen || request !== streamReqSeq ||
       ch !== activeChannel() || query !== searchQuery().trim()) return page;
   if (offset === 0) {
@@ -1140,11 +1145,12 @@ function fetchEpisodeListPage(
   const limit = requestedLimit ?? (showId ? (offset ? SHOW_LOAD_MORE_PAGE_SIZE : SHOW_INITIAL_PAGE_SIZE) : 80);
   const platform = collection === "link" && linkPlatformFilter() !== "all" ? linkPlatformFilter() : undefined;
   const status = streamFilter();
-  return sipApi.listEpisodes(showId, limit, offset, collection, platform, scopeShowIds, {
-    afterId,
-    titleQuery: searchQuery().trim() || undefined,
+  const titleQuery = searchQuery().trim() || undefined;
+  return readSavedPage("episodes", () => sipApi.listEpisodes(showId, limit, offset, collection, platform, scopeShowIds, {
+    afterId, titleQuery,
+    onlyFavorites: ch.mode === "bookmarks" || status === "bookmarked" || undefined,
     playbackFilter: status === "transcribed" || status === "unread" ? status : undefined,
-  });
+  }));
 }
 
 function appendEpisodePage(page: Awaited<ReturnType<typeof fetchEpisodeListPage>>) {
@@ -1226,7 +1232,7 @@ export async function setStreamModality(next: StreamModality) {
   streamSearch?.cancel();
   streamModality.set(next);
   socialPlatformFilter.set("all");
-  if (next === "media" && (streamFilter() === "bookmarked" || streamFilter() === "highlighted")) {
+  if (next === "media" && streamFilter() === "highlighted") {
     streamFilter.set("all");
   } else if (next !== "media" && streamFilter() === "transcribed") {
     streamFilter.set("all");
@@ -1536,6 +1542,7 @@ export function startTaskPolling() {
           }
           const { sources } = await sipApi.listObsidianSources();
           obsidianSources.set(sources);
+          void refreshFolderBookmarks();
           if (pendingClip) {
             triggerClipArrival(
               pendingClip.sourceId,
@@ -2536,8 +2543,23 @@ export async function reloadAfterCloudSync(app?: {
         }
       }
     }
-    if (app.readingStateChangedLocal && !previewSession() && !switchedChannel && !reloadedStream) {
-      void loadCurrentStream(false);
+    if (app.readingStateChangedLocal || app.subscriptionsChangedLocal || app.mediaShowsChangedLocal) {
+      void invalidateSavedPages("articles");
+    }
+    if (app.readingStateChangedLocal) {
+      const current = activeArticle();
+      if (!previewSession() && !switchedChannel && !reloadedStream) {
+        await loadCurrentStream(false);
+      }
+      // 阅读器可能仍显示已从收藏列表移除的条目。只回填当前文章的标记。
+      if (current && activeArticle()?.id === current.id) {
+        const fresh = await readSavedPage("articles", () => sipApi.getArticle(current.id, { markRead: false })).catch(() => null);
+        if (fresh?.article.id === current.id && activeArticle()?.id === current.id) {
+          const isRead = activeArticle()?.isRead === current.isRead && !pendingRead.has(current.id)
+            ? fresh.article.isRead : undefined;
+          patchArticleFlags(current.id, fresh.article.isBookmarked, isRead);
+        }
+      }
     }
     if (app.highlightsChangedLocal) {
       void loadHighlights();
@@ -2596,6 +2618,7 @@ export async function bootstrapApp() {
     subscriptionOrder.set(data.subscriptionOrder ?? {});
     mediaShowGroups.set(data.showGroups ?? {});
     mediaShows.set(data.shows);
+    if (data.mediaCollections) mediaCollections.set(data.mediaCollections);
     obsidianSources.set(data.obsidianSources ?? []);
     allLabels.set(data.allLabels ?? []);
     if (typeof data.vaultRevision === "number") {
@@ -2604,6 +2627,7 @@ export async function bootstrapApp() {
     if (typeof data.xBookmarkCount === "number") {
       xBookmarkCount.set(data.xBookmarkCount);
     }
+    void refreshSavedCounts();
     startXBookmarksWatcher(() => {
       if (activeChannel().mode === "x_bookmarks") {
         void loadCurrentStream(false);
@@ -2747,13 +2771,15 @@ export async function downloadGuideModel() {
   }
 }
 
-export async function openSavedHub() {
-  const s = sipSettings();
-  if (lastSavedTab() === "x_bookmarks" && s.showXBookmarks !== false) {
-    await selectChannel({ mode: "x_bookmarks", label: "X 书签" });
-  } else {
-    await selectChannel({ mode: "bookmarks", label: "收藏" });
+export function openSavedHub(tab?: SavedTab) {
+  const target = tab ?? lastSavedTab();
+  if (target === "x_bookmarks" && sipSettings().showXBookmarks !== false) {
+    return selectChannel({ mode: "x_bookmarks", label: t("nav.xBookmarks") });
   }
+  // 首次打开或清空某一类后，优先展示有内容的类别。明确点击页签时允许查看空列表。
+  const { articles, episodes } = savedCounts();
+  const media = target === "media" ? !!tab || episodes > 0 || !articles : !tab && !articles && episodes > 0;
+  return selectChannel({ mode: "bookmarks", label: t("nav.saved") }, { savedMedia: media });
 }
 
 export async function openClipsHub(
@@ -2813,7 +2839,7 @@ export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "sta
 
 export async function selectChannel(
   next: ChannelSelection,
-  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint; detail?: EpisodeDetail }
+  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint; detail?: EpisodeDetail; savedMedia?: boolean }
 ) {
   const restore = opts?.restore;
   // 同一列表内直达或回退时复用仍然有效的页，避免滚动复位和再次查库。
@@ -2866,8 +2892,9 @@ export async function selectChannel(
   }
   activeChannel.set(next);
   titleQueue.clear();
+  const savedMedia = next.mode === "bookmarks" && (opts?.savedMedia || restore?.streamModality === "media");
   if (next.mode === "bookmarks" || next.mode === "x_bookmarks") {
-    lastSavedTab.set(next.mode);
+    lastSavedTab.set(savedMedia ? "media" : next.mode);
   } else if (next.mode === "highlights" || next.mode === "vocab" || next.mode === "stats") {
     lastKnowledgeTab.set(next.mode);
   } else if (next.mode === "obsidian" && next.sourceId) {
@@ -2882,7 +2909,7 @@ export async function selectChannel(
   const group = next.mode === "personal" && next.groupName ? groupIndex().get(next.groupName) : null;
   const onlyShows = group && group.shows.length > 0 && group.feeds.length + group.qiaomu.length +
     group.obsidian.length + (sipSettings().showSocial === false ? 0 : group.socials.length) === 0;
-  streamModality.set(onlyShows ? "media" : "all");
+  streamModality.set(onlyShows || savedMedia ? "media" : "all");
   socialPlatformFilter.set("all");
   hnSort.set("default");
   searchQuery.set("");
@@ -3118,12 +3145,10 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
   streamLoading.set(true);
   streamError.set(null);
   try {
-    if (
-      ch.mode === "media" ||
-      (isUnifiedStreamChannel(ch) && streamModality() === "media")
-    ) {
+    if (ch.mode === "bookmarks" || ch.mode === "x_bookmarks") void refreshSavedCounts();
+    if (isEffectiveMediaView()) {
       const targetShowId = ch.mode === "media" ? ch.showId : undefined;
-      if (remoteRefresh) {
+      if (remoteRefresh && ch.mode !== "bookmarks") {
         await sipApi.refreshMedia(targetShowId);
         const s = await sipApi.listShows();
         mediaShows.set(s.shows);
@@ -3137,19 +3162,23 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
       remoteHistoryExhausted.set(false);
       const res = await fetchEpisodeListPage(ch, 0);
       if(generation!==mediaPage || isStale())return;
-      if (targetShowId) {
+      if (targetShowId && streamFilter() !== "bookmarked") {
         canLoadRemoteHistory.set(Boolean(res.canLoadRemoteHistory));
         remoteHistoryExhausted.set(Boolean(res.remoteHistoryExhausted));
       }
       const scopedEpisodes = res.episodes;
-      const scoped = ch.mode === "personal" || (ch.mode === "media" && Boolean(ch.collection));
+      const scoped = ch.mode === "bookmarks" || ch.mode === "personal" || (ch.mode === "media" && Boolean(ch.collection));
       moreEpisodes.set(res.hasMore);
       episodes.set(scopedEpisodes);
       ensureBilingualTitles(scopedEpisodes.map((e) => ({ id: e.id, text: e.title })));
       const selectionOutside =
         (targetShowId && activeEpisodeDetail()?.episode.showId !== targetShowId) ||
         (scoped && !scopedEpisodes.some((e) => e.id === selectedEpisodeId()));
-      if (scopedEpisodes.length && (!selectedEpisodeId() || (!keepReader && selectionOutside))) {
+      if (!scopedEpisodes.length && ch.mode === "bookmarks" && !keepReader) {
+        selectedEpisodeId.set(null);
+        activeEpisodeDetail.set(null);
+        episodeLoading.set(false);
+      } else if (scopedEpisodes.length && (!selectedEpisodeId() || (!keepReader && selectionOutside))) {
         void openEpisode(scopedEpisodes[0].id);
       } else if (
         remoteRefresh && !keepReader && !scoped &&
@@ -3364,6 +3393,7 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
       if (remoteRefresh) {
         const resScan = await sipApi.scanObsidianSource(ch.sourceId);
         obsidianSources.set(resScan.sources);
+        void invalidateSavedPages("articles");
       }
       if (isStale()) return;
       const artGen = ++articlePageGen;
@@ -3562,6 +3592,10 @@ export async function runBackgroundFeedRefresh(opts?: {
           .scanObsidianSource()
           .then((res) => {
             obsidianSources.set(res.sources);
+            if (res.scan.revision > vaultRevision()) {
+              vaultRevision.set(res.scan.revision);
+              void refreshFolderBookmarks();
+            }
           })
           .catch(() => {})
       );
@@ -3654,6 +3688,7 @@ export const visibleEpisodes = computed(() => {
   const ch = activeChannel();
   const platform = ch.mode === "media" && ch.collection === "link" ? linkPlatformFilter() : "all";
   return episodes().filter((ep) => {
+    if ((ch.mode === "bookmarks" || f === "bookmarked") && !ep.isFavorite) return false;
     if (f === "transcribed" && !ep.hasTranscript) return false;
     if (f === "unread" && isEpisodeWatched(ep)) return false;
     if (platform !== "all") {
@@ -3669,8 +3704,9 @@ export const visibleEpisodes = computed(() => {
 });
 
 export const visibleArticles = computed(() => {
-  const list = articles();
   const ch = activeChannel();
+  const list = ch.mode === "bookmarks" || streamFilter() === "bookmarked"
+    ? articles().filter(a => a.isBookmarked) : articles();
   const isSoc = ch.mode === "social" || (isUnifiedStreamChannel(ch) && streamModality() === "social");
   if (!isSoc) return list;
   const channelPlat = ch.mode === "social" && !ch.feedId ? ch.platform : undefined;
@@ -3921,6 +3957,7 @@ export function handleAppLifecycleChange(state: string) {
     }
     return;
   }
+  void refreshSavedCounts();
   if (
     !activeReadTracker &&
     pausedReadTracker &&
@@ -4204,10 +4241,10 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
 export function applyHydratedArticle(article: RssArticle) {
   if (!article?.id) return;
   articles.update((list) =>
-    list.map((a) => (a.id === article.id ? { ...a, ...article } : a))
+    list.map((a) => (a.id === article.id ? { ...a, ...article, isBookmarked: a.isBookmarked } : a))
   );
   activeArticle.update((cur) =>
-    cur && cur.id === article.id ? { ...cur, ...article } : cur
+    cur && cur.id === article.id ? { ...cur, ...article, isBookmarked: cur.isBookmarked } : cur
   );
 }
 
@@ -4240,11 +4277,7 @@ export async function toggleArticleRead(article: RssArticle): Promise<boolean> {
   try {
     await sipApi.setArticleRead(article.id, next);
     adjustSourceUnread(article.origin, article.sourceId, next ? -1 : 1);
-    articles.update((list) => list.map((a) => (a.id === article.id ? { ...a, isRead: next } : a)));
-    const cur = activeArticle();
-    if (cur && cur.id === article.id) {
-      activeArticle.set({ ...cur, isRead: next });
-    }
+    patchArticleFlags(article.id, undefined, next);
     return true;
   } catch (e) {
     notify(`更新状态失败：${String(e)}`, "error");
@@ -4273,25 +4306,18 @@ export async function restoreDeletedArticle(snapshot: unknown) {
   if (!snapshot) return false;
   try {
     const res = await sipApi.restoreArticle(snapshot);
+    if (!res.restored) return false;
+    void invalidateSavedPages("articles");
     if (res.sources) {
       obsidianSources.set(res.sources);
     }
     const restored = res.article;
-    if (restored) {
-      articles.update((list) => {
-        if (list.some((a) => a.id === restored.id)) return list;
-        const next = [restored, ...list];
-        next.sort((a, b) => (b.publishedTs || 0) - (a.publishedTs || 0));
-        return next;
-      });
-      if (!restored.isRead) {
-        adjustSourceUnread(restored.origin, restored.sourceId, 1);
-      }
-      if (!selectedArticleId()) {
-        void openArticle(restored.id);
-      }
-    } else {
-      void loadCurrentStream(false);
+    if (restored && !restored.isRead && !res.sources) {
+      adjustSourceUnread(restored.origin, restored.sourceId, 1);
+    }
+    // 用户可在撤销前切换栏目。用当前查询还原范围、搜索条件和收藏顺序。
+    if (!previewSession() && !isEffectiveMediaView() && buildArticleListParams(activeChannel())) {
+      await reloadFilteredStream();
     }
     notify("已恢复文章");
     return true;
@@ -4306,7 +4332,7 @@ export async function deleteArticleById(
   opts?: { trashFile?: boolean }
 ): Promise<boolean> {
   const trashFile = Boolean(opts?.trashFile);
-  const prevList = articles();
+  const prevList = visibleArticles();
   const idx = prevList.findIndex((a) => a.id === article.id);
   const neighbor =
     idx >= 0 ? (prevList[idx + 1] ?? prevList[idx - 1] ?? null) : null;
@@ -4317,6 +4343,7 @@ export async function deleteArticleById(
       return false;
     }
     articles.update((list) => list.filter((a) => a.id !== article.id));
+    void invalidateSavedPages("articles");
     if (!article.isRead) {
       adjustSourceUnread(article.origin, article.sourceId, -1);
     }
@@ -4348,19 +4375,33 @@ export async function deleteArticleById(
   }
 }
 
+function patchArticleFlags(id: string, isBookmarked?: boolean, isRead?: boolean) {
+  const patch = (a: RssArticle) => a.id === id ? { ...a, isBookmarked: isBookmarked ?? a.isBookmarked, isRead: isRead ?? a.isRead } : a;
+  articles.update(list => list.map(patch));
+  activeArticle.update(cur => cur && patch(cur));
+  previewSession.update(s => s?.articles ? { ...s, articles: s.articles.map(patch) } : s);
+  const cached = getPrefetchedArticle(id);
+  if (cached) setPrefetchedArticle(patch(cached.article), cached.chat);
+}
+
 export async function toggleArticleBookmark(article: RssArticle) {
   if (pendingBookmark.has(article.id)) return;
   pendingBookmark.add(article.id);
-  const next = !article.isBookmarked;
+  const current = activeArticle();
+  const row = current?.id === article.id ? current : articles().find(a => a.id === article.id) ?? article;
+  const next = !row.isBookmarked;
   try {
-    await sipApi.setArticleBookmark(article.id, next);
-    articles.update((list) =>
-      list.map((a) => (a.id === article.id ? { ...a, isBookmarked: next } : a))
-    );
-    const cur = activeArticle();
-    if (cur && cur.id === article.id) {
-      activeArticle.set({ ...cur, isBookmarked: next });
+    const res = await sipApi.setArticleBookmark(article.id, next);
+    if (!res.ok) throw new Error(t("reader.saveFailed"));
+    patchArticleFlags(article.id, next);
+    recordSavedChange("articles", next);
+    if (next) {
+      savedSortMode.set("latest");
+      if (!previewSession() && !isEffectiveMediaView() && buildArticleListParams(activeChannel())?.onlyBookmarked) {
+        void reloadFilteredStream();
+      }
     }
+    if (!next && moreArticles() && !visibleArticles().length && !isEffectiveMediaView()) void loadOlderArticles();
     notify(t(next ? "reader.savedNotice" : "reader.removedNotice"));
     if (next) {
       void sipApi
@@ -4587,10 +4628,18 @@ export async function saveHighlight(payload: Parameters<typeof sipApi.addHighlig
   }
 }
 
+function refreshFolderBookmarks() {
+  void invalidateSavedPages("articles");
+  if (!previewSession() && !isEffectiveMediaView() && buildArticleListParams(activeChannel())?.onlyBookmarked) {
+    return loadCurrentStream(false);
+  }
+}
+
 export async function addLocalFolder(folderPath: string, name: string) {
   const res = await sipApi.addObsidianSource({ folderPath, name, recursive: true, writebackMode: "readonly" });
   obsidianSources.set(res.sources);
   vaultRevision.set(res.scan.revision);
+  void invalidateSavedPages("articles");
   void loadHighlights();
   await selectChannel({ mode: "obsidian", sourceId: res.source.id, label: res.source.name });
   notify(`已添加「${res.source.name}」，共 ${res.scan.indexed} 篇`);
@@ -4703,6 +4752,7 @@ export async function rescanObsidianSource(sourceId?: string) {
     const res = await sipApi.scanObsidianSource(sourceId);
     obsidianSources.set(res.sources);
     vaultRevision.set(res.scan.revision);
+    await refreshFolderBookmarks();
     void loadHighlights();
     if (activeChannel().mode === "obsidian") {
       void loadCurrentStream(false);
@@ -4719,6 +4769,7 @@ export async function unmountObsidianSource(id: string) {
   try {
     const res = await sipApi.deleteObsidianSource(id);
     obsidianSources.set(res.sources);
+    await refreshFolderBookmarks();
     const ch = activeChannel();
     if (ch.mode === "obsidian" && ch.sourceId === id) {
       await selectChannel({ mode: "qiaomu", label: "精选栏目" });
@@ -4740,23 +4791,16 @@ export async function saveArticleMeta(
     if (res.allLabels) allLabels.set(res.allLabels);
     if (res.article) {
       const updated = res.article;
-      const cur = activeArticle();
-      if (cur && cur.id === id) {
-        activeArticle.set({ ...cur, ...updated });
-      }
-      articles.update((list) =>
-        list.map((a) =>
-          a.id === id
-            ? {
-                ...a,
-                labels: updated.labels,
-                docNote: updated.docNote,
-                triageStatus: updated.triageStatus,
-                isRead: updated.isRead,
-              }
-            : a
-        )
-      );
+      const changesRead = patch.triageStatus === "archive" || patch.triageStatus === "inbox";
+      const mergeMeta = (a: RssArticle) => a.id === id ? {
+        ...a,
+        labels: updated.labels,
+        docNote: updated.docNote,
+        triageStatus: updated.triageStatus,
+        isRead: changesRead ? updated.isRead : a.isRead,
+      } : a;
+      activeArticle.update(cur => cur && mergeMeta(cur));
+      articles.update(list => list.map(mergeMeta));
       if (patch.docNote !== undefined || patch.labels !== undefined) {
         const docId = `docnote:${id}`;
         const trimmedNote = (updated.docNote ?? "").trim();
@@ -4847,6 +4891,47 @@ export function openPosterForQuote(draft: PosterDraft) {
 
 // ── Media / SubCast Actions ───────────────────────────────────────────────────
 let episodeReqSeq = 0;
+const pendingFavorites = signal<ReadonlySet<string>>(new Set());
+export const savingEpisodeFavorite = computed(() => pendingFavorites().has(activeEpisodeDetail()?.episode.id ?? ""));
+
+export async function toggleEpisodeFavorite() {
+  const detail = activeEpisodeDetail();
+  if (!detail || detail.episode.id !== selectedEpisodeId() || savingEpisodeFavorite()) return;
+  const id = detail.episode.id;
+  const next = !detail.isFavorite;
+  pendingFavorites.update(ids => new Set(ids).add(id));
+  try {
+    const res = await sipApi.setEpisodeFavorite(id, next);
+    if (!res.ok || res.isFavorite !== next) throw new Error(t("reader.saveFailed"));
+    const patch = (e: MediaEpisode) => e.id === id ? { ...e, isFavorite: next } : e;
+    episodes.update(list => list.map(patch));
+    activeEpisodeDetail.update(cur => cur?.episode.id === id
+      ? { ...cur, episode: patch(cur.episode), isFavorite: next } : cur);
+    recordSavedChange("episodes", next);
+    if (next && !previewSession() && isEffectiveMediaView() &&
+        (activeChannel().mode === "bookmarks" || streamFilter() === "bookmarked")) {
+      void reloadFilteredStream();
+    }
+    if (!next && moreEpisodes() && !visibleEpisodes().length && isEffectiveMediaView()) void loadOlderEpisodes();
+    notify(t(next ? "reader.savedNotice" : "reader.removedNotice"));
+  } catch (error) {
+    notify(String(error), "error");
+  } finally {
+    pendingFavorites.update(ids => {
+      const remaining = new Set(ids);
+      remaining.delete(id);
+      return remaining;
+    });
+  }
+}
+
+// 字幕操作返回整份详情。只接受当前单集的响应，收藏状态以用户最近的操作为准。
+export function applyEpisodeStudyDetail(detail: EpisodeDetail) {
+  if (selectedEpisodeId() !== detail.episode.id) return;
+  const current = activeEpisodeDetail();
+  const isFavorite = current?.episode.id === detail.episode.id ? current.isFavorite : detail.isFavorite;
+  activeEpisodeDetail.set({ ...detail, isFavorite, episode: { ...detail.episode, isFavorite } });
+}
 
 export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<string | null> {
   const reqSeq = ++episodeReqSeq;
@@ -4864,10 +4949,11 @@ export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<s
       guide: null,
       deepArticle: null,
       chat: [],
-      isFavorite: false,
+      isFavorite: stub.isFavorite ?? false,
     });
   }
   let resolvedId = id;
+  const initialFavorite = activeEpisodeDetail()?.isFavorite;
   try {
     const detail = loaded?.episode.id === id ? loaded : await sipApi.getEpisodeDetail(id);
     if (reqSeq !== episodeReqSeq || selectedEpisodeId() !== id) return null;
@@ -4883,7 +4969,13 @@ export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<s
         return list.map((e) => (e.id === id ? detail.episode : e));
       });
     }
-    activeEpisodeDetail.set(detail);
+    const current = activeEpisodeDetail();
+    const isFavorite = current?.episode.id === resolvedId && current.isFavorite !== initialFavorite
+      ? current.isFavorite : detail.isFavorite;
+    activeEpisodeDetail.set({ ...detail, isFavorite, episode: { ...detail.episode, isFavorite } });
+    if (episodes().some(e => e.id === resolvedId && e.isFavorite !== isFavorite)) {
+      episodes.update(list => list.map(e => e.id === resolvedId ? { ...e, isFavorite } : e));
+    }
     return resolvedId;
   } catch (e) {
     if (reqSeq === episodeReqSeq) {
@@ -5637,10 +5729,13 @@ export async function deleteMediaEpisodeById(episodeId: string, deleteManagedFil
       return false;
     }
     episodes.update((list) => list.filter((e) => e.id !== episodeId));
+    void invalidateSavedPages("episodes");
     if (selectedEpisodeId() === episodeId) {
       selectedEpisodeId.set(null);
       activeEpisodeDetail.set(null);
+      episodeLoading.set(false);
     }
+    if (moreEpisodes() && !visibleEpisodes().length && isEffectiveMediaView()) void loadOlderEpisodes();
     notify(res.removedFile ? "已移除条目并删除托管文件" : "已从音视频库移除");
     return true;
   } catch (e) {
@@ -5724,7 +5819,7 @@ export async function restoreTranscript(id: string, token: string) {
   try {
     const detail = await sipApi.restoreTranscript(id, token);
     if (selectedEpisodeId() !== id) return false;
-    activeEpisodeDetail.set(detail);
+    applyEpisodeStudyDetail(detail);
     notify("已恢复上一版字幕，可再次切换");
     return true;
   } catch (e) {
@@ -5880,7 +5975,7 @@ export async function ensureEpisodeTranscript(
   try {
     const det = await sipApi.getEpisodeDetail(episodeId);
     if ((det.transcript?.segments?.length ?? 0) > 0) {
-      if (selectedEpisodeId() === episodeId) activeEpisodeDetail.set(det);
+      applyEpisodeStudyDetail(det);
       return { status: "ready" };
     }
   } catch {
@@ -5942,7 +6037,7 @@ export async function ensureEpisodeTranscript(
           void sipApi
             .getEpisodeDetail(episodeId)
             .then((det) => {
-              if (selectedEpisodeId() === episodeId) activeEpisodeDetail.set(det);
+              applyEpisodeStudyDetail(det);
               if ((det.transcript?.segments?.length ?? 0) > 0) {
                 settleTranscriptWait(waitKey, { status: "ready" });
               } else {
@@ -5963,7 +6058,7 @@ export async function ensureEpisodeTranscript(
         void sipApi
           .getEpisodeDetail(episodeId)
           .then((det) => {
-            if (selectedEpisodeId() === episodeId) activeEpisodeDetail.set(det);
+            applyEpisodeStudyDetail(det);
             if ((det.transcript?.segments?.length ?? 0) > 0) {
               settleTranscriptWait(waitKey, { status: "ready" });
             } else {

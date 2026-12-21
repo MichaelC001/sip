@@ -1,4 +1,7 @@
-//! Headless application operations shared by the Tauri desktop shell and the `subcast` CLI.
+//! [INPUT]: CoreCtx 提供媒体库和网络配置。db 提供单集迁移与存储。
+//! [OUTPUT]: 提供订阅、检索、播放、转写和收藏操作。收藏在写事务内检查单集。
+//! [POS]: 桌面端与命令行共享业务入口。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::ctx::{apply_remote_config, apply_runtime_settings, CoreCtx, ProgressEvent, ProgressSink};
 use crate::{
     agents, align, asr, asr_context, clip, cloud, db, feeds, hlsproxy, import, llm, local_tts,
@@ -116,6 +119,7 @@ pub struct Aligned {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Favorite {
     pub id: String,
+    #[serde(default)]
     pub at: i64,
 }
 
@@ -3215,34 +3219,40 @@ where
 }
 
 pub fn favorites_list(ctx: &CoreCtx) -> Result<Vec<Favorite>> {
-    let raw = db::get_blob(&ctx.db.lock(), "_app", "favorites")?;
-    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    read_favorites(&ctx.db.lock())
+}
+
+fn read_favorites(conn: &Connection) -> Result<Vec<Favorite>> {
+    // 解析失败时终止写入，保留原有收藏。
+    match db::get_blob(conn, "_app", "favorites")? {
+        Some(raw) => Ok(serde_json::from_str(&raw)?),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn set_favorite(ctx: &CoreCtx, id: &str, favorite: bool) -> Result<Vec<Favorite>> {
+    let mut conn = ctx.db.lock();
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let id = db::live_episode_id(&tx, id)?.ok_or_else(|| anyhow!("单集不存在：{id}"))?;
+    let mut rows = read_favorites(&tx)?;
+    if rows.iter().any(|f| f.id == id) != favorite {
+        if favorite {
+            rows.insert(0, Favorite { id, at: now_ms() });
+        } else {
+            rows.retain(|f| f.id != id);
+        }
+        db::set_blob(&tx, "_app", "favorites", &serde_json::to_string(&rows)?)?;
+    }
+    tx.commit()?;
+    Ok(rows)
 }
 
 pub fn favorites_add(ctx: &CoreCtx, episode_id: &str) -> Result<Vec<Favorite>> {
-    let mut conn = ctx.db.lock();
-    let mut out = Vec::new();
-    db::update_blob(&mut conn, "_app", "favorites", |cur| {
-        let mut favs: Vec<Favorite> = cur.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        if !favs.iter().any(|f| f.id == episode_id) {
-            favs.insert(0, Favorite { id: episode_id.to_string(), at: now_ms() });
-        }
-        out = favs.clone();
-        Ok(serde_json::to_string(&favs)?)
-    })?;
-    Ok(out)
+    set_favorite(ctx, episode_id, true)
 }
 
 pub fn favorites_remove(ctx: &CoreCtx, episode_id: &str) -> Result<Vec<Favorite>> {
-    let mut conn = ctx.db.lock();
-    let mut out = Vec::new();
-    db::update_blob(&mut conn, "_app", "favorites", |cur| {
-        let mut favs: Vec<Favorite> = cur.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        favs.retain(|f| f.id != episode_id);
-        out = favs.clone();
-        Ok(serde_json::to_string(&favs)?)
-    })?;
-    Ok(out)
+    set_favorite(ctx, episode_id, false)
 }
 
 #[derive(Clone, Debug)]

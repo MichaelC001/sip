@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
- * [OUTPUT]: /media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
+ * [OUTPUT]: /media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -241,6 +241,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 }))
             })?
         }
+        "/saved/counts" => {
+            // 各库分别取数，读取音视频时不占用文章库连接。
+            let articles = state.rss_read().bookmark_count()?;
+            let episodes = crate::episode_query::favorite_count(&state.subcast.db.lock())?;
+            json!({ "articles": articles, "episodes": episodes })
+        }
         "/rss/articles" => {
             let origin = payload.get("origin").and_then(Value::as_str);
             let source_id = payload.get("sourceId").and_then(Value::as_str);
@@ -304,7 +310,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let mut cached = state.rss_read().get_article(id)?;
             if cached.is_none() {
                 if let Some(preview_art) = state.get_preview_article(id) {
-                    let preview_art = if crate::x_client::needs_x_article_hydration(&preview_art) {
+                    let mut preview_art = if crate::x_client::needs_x_article_hydration(&preview_art) {
                         match state
                             .rt
                             .block_on(crate::x_client::hydrate_x_article(&state, &preview_art, false))
@@ -318,6 +324,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     } else {
                         preview_art
                     };
+                    preview_art.is_bookmarked = state.rss_read().article_is_bookmarked(id)?;
                     let chat = state.rss_read().get_article_chat(id);
                     return Ok(serde_json::to_string(&json!({
                         "article": preview_art,
@@ -425,7 +432,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("bookmarked")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            state.rss_db.lock().set_bookmark(id, bookmarked)?;
+            state.set_article_bookmark(id, bookmarked)?;
             json!({ "ok": true })
         }
         "/article/delete" => {
@@ -2381,7 +2388,13 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let folder = payload.get("folder").and_then(Value::as_str);
             state.rt.block_on(book_meta::scan_watch_folder(&state, folder))?
         }
-        "/books/webdav/status" => book_webdav::webdav_get_status(&state)?,
+        "/books/webdav/status" => {
+            let detect_folders = payload
+                .get("detectFolders")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            book_webdav::webdav_get_status_with_detect(&state, detect_folders)?
+        }
         "/books/webdav/save" => book_webdav::webdav_save_config(&state, &payload)?,
         "/books/webdav/disconnect" => book_webdav::webdav_disconnect(&state)?,
         "/books/webdav/test" => state.rt.block_on(book_webdav::webdav_test_connection(&state, &payload))?,

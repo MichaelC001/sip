@@ -139,7 +139,7 @@ export function useWebDavSync() {
 }
 
 export function WebDavSettings(props: { inDialog?: boolean }) {
-  if (!webDavStatus()) void reloadWebDavStatus();
+  void reloadWebDavStatus(true);
 
   const mode = signal<BookSyncMode>("folder");
   const localFolder = signal("");

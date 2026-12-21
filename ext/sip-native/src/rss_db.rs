@@ -1,7 +1,7 @@
 /**
  * [INPUT]: rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
  * [OUTPUT]: 简报独立按文章 ID 查询与写入。混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
- * [POS]: Local SQLite persistence layer for Sip RSS feeds, Qiaomu cache, read/bookmark state, and typography preferences
+ * [POS]: 文章入库与 rss_bookmarks 共用事务。收藏按保存时间续页。订阅流隐藏未订阅的预览。正式订阅同时接管预览的来源编号与类型。提供本地订阅、文章、已读、标注与偏好存储。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use anyhow::Result;
@@ -712,6 +712,7 @@ impl RssDb {
                 saved_at INTEGER NOT NULL,
                 note TEXT
             );
+            CREATE INDEX IF NOT EXISTS idx_bookmarks_saved_at ON bookmarks(saved_at);
             CREATE TABLE IF NOT EXISTS highlights (
                 id TEXT PRIMARY KEY,
                 source_kind TEXT NOT NULL,
@@ -1797,8 +1798,14 @@ impl RssDb {
     }
 
     pub fn upsert_articles(&mut self, articles: &[RssArticle]) -> Result<usize> {
-        let now = chrono::Utc::now().timestamp_millis();
         let tx = self.conn.transaction()?;
+        let added = Self::upsert_articles_in(&tx, articles)?;
+        tx.commit()?;
+        Ok(added)
+    }
+
+    pub(crate) fn upsert_articles_in(tx: &rusqlite::Transaction<'_>, articles: &[RssArticle]) -> Result<usize> {
+        let now = chrono::Utc::now().timestamp_millis();
         let mut added = 0usize;
         {
             let mut status = tx.prepare_cached(
@@ -1822,6 +1829,13 @@ impl RssDb {
                     social_meta_json
                  ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
                  ON CONFLICT(id) DO UPDATE SET
+                   (source_id, origin) = (
+                     SELECT CASE WHEN promote THEN excluded.source_id ELSE articles.source_id END,
+                            CASE WHEN promote THEN excluded.origin ELSE articles.origin END
+                     FROM (SELECT (articles.source_id GLOB 'preview[-:]*' OR articles.origin = 'newsletter_pool')
+                                  AND excluded.source_id NOT GLOB 'preview[-:]*'
+                                  AND excluded.origin != 'newsletter_pool' AS promote)
+                   ),
                    source_name = CASE WHEN excluded.source_name != '' THEN excluded.source_name ELSE articles.source_name END,
                    title = CASE
                      WHEN articles.id LIKE 'social:wb:%'
@@ -1930,7 +1944,6 @@ impl RssDb {
                 }
             }
         }
-        tx.commit()?;
         Ok(added)
     }
 
@@ -2011,6 +2024,9 @@ impl RssDb {
     ) -> Result<Vec<RssArticle>> {
         let safe_limit = limit.clamp(1, 501);
         let mut safe_offset = offset.max(0);
+        // 收藏夹按保存时间排序。订阅内的“仅看收藏”保留原频道顺序。
+        let saved_order = only_bookmarked
+            && [origin, source_id, divider, group_name].into_iter().all(|v| v.is_none_or(str::is_empty));
         let mut parsed = query
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -2037,19 +2053,33 @@ impl RssDb {
                     0 AS hl_count,
                     a.social_meta_json,
                     CASE WHEN a.origin = 'social' THEN a.content_html ELSE NULL END AS social_html
-             FROM articles a
+             FROM articles a ",
+        );
+        if !only_bookmarked {
+            sql.push_str("LEFT ");
+        }
+        sql.push_str(
+            "JOIN bookmarks bm ON bm.article_id = a.id
              LEFT JOIN qiaomu_sources qs ON qs.id = a.source_id
              LEFT JOIN personal_feeds pf ON pf.id = a.source_id
              LEFT JOIN obsidian_sources os ON os.id = a.source_id
              LEFT JOIN read_state rs ON rs.article_id = a.id
-             LEFT JOIN bookmarks bm ON bm.article_id = a.id
              LEFT JOIN article_meta am ON am.article_id = a.id
              WHERE 1=1",
         );
         let mut bind: Vec<String> = Vec::new();
-        // 用主表定位已读或取消收藏的末行。后台新增文章不改变下一页的起点。
-        // 末行已删除时沿用偏移量。排序的最后一项为正序，比较时反转符号。
-        if let Some(id) = after_id.filter(|s| !s.is_empty()) {
+        // 末行已移除时沿用前端按现存条目计算的偏移量。
+        let cursor_id = after_id.filter(|s| !s.is_empty());
+        if let Some(id) = cursor_id.filter(|_| saved_order) {
+            let cursor = self.conn.prepare_cached(
+                "SELECT saved_at, rowid FROM bookmarks WHERE article_id=?"
+            )?.query_row([id], |r| Ok([r.get::<_, i64>(0)?, r.get(1)?])).optional()?;
+            if let Some(keys) = cursor {
+                sql.push_str(" AND (bm.saved_at, bm.rowid) < (CAST(? AS INTEGER), CAST(? AS INTEGER))");
+                bind.extend(keys.map(|key| key.to_string()));
+                safe_offset = 0;
+            }
+        } else if let Some(id) = cursor_id {
             let cursor = self.conn.prepare_cached(
                 "SELECT published_ts, fetched_at, rowid FROM articles WHERE id=?"
             )?.query_row([id], |r| {
@@ -2065,6 +2095,9 @@ impl RssDb {
             }
         }
         let has_explicit_source = source_id.is_some_and(|s| !s.is_empty());
+        if !saved_order && !has_explicit_source && matches!(origin, Some("all" | "article" | "personal" | "social")) {
+            sql.push_str(" AND a.source_id NOT GLOB 'preview[-:]*'");
+        }
         // 退订后，收藏与笔记仍可打开原文。订阅流只展示未被移除的源。
         if !only_bookmarked && !has_explicit_source && matches!(origin, Some("all" | "article" | "personal" | "social")) {
             sql.push_str(
@@ -2105,9 +2138,6 @@ impl RssDb {
             bind.push(grp.to_string());
             bind.push(grp.to_string());
         }
-        if only_bookmarked {
-            sql.push_str(" AND bm.article_id IS NOT NULL");
-        }
         if only_unread {
             sql.push_str(" AND rs.article_id IS NULL");
         }
@@ -2133,7 +2163,11 @@ impl RssDb {
             }
         }
         // 复合条件逐条匹配，收满本页即停。固定候选上限会截断稀疏结果。
-        sql.push_str(" ORDER BY a.published_ts DESC, a.fetched_at DESC, a.rowid ASC");
+        sql.push_str(if saved_order {
+            " ORDER BY bm.saved_at DESC, bm.rowid DESC"
+        } else {
+            " ORDER BY a.published_ts DESC, a.fetched_at DESC, a.rowid ASC"
+        });
         if !filter_rows {
             sql.push_str(&format!(" LIMIT {safe_limit} OFFSET {safe_offset}"));
         }
@@ -2544,14 +2578,15 @@ impl RssDb {
         let now = chrono::Utc::now().timestamp_millis();
         if bookmarked {
             self.conn.execute(
-                "INSERT OR REPLACE INTO bookmarks(article_id, saved_at) VALUES(?1, ?2)",
+                "INSERT INTO bookmarks(article_id, saved_at) VALUES(?1, ?2)
+                 ON CONFLICT(article_id) DO NOTHING",
                 params![id, now],
             )?;
-            let _ = self.clear_sync_tombstone("bookmark", id);
+            self.clear_sync_tombstone("bookmark", id)?;
         } else {
             self.conn
                 .execute("DELETE FROM bookmarks WHERE article_id = ?1", params![id])?;
-            let _ = self.record_sync_tombstone("bookmark", id, now);
+            self.record_sync_tombstone("bookmark", id, now)?;
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Canvas, colorScheme, computed, effect, Image, Scroll, signal, Text, View), sipApi, appStore, bookStore, fonts, tokens, Icons, SipArt, SipButton, SipPixelFriend
- * [OUTPUT]: exports StatsView unified cross-modal Learning Stats & Analytics Studio surpassing SubCast (Podcast/Video + Books + WeRead + Articles + Social + Highlights + Vocab)
+ * [OUTPUT]: 统计以条为单位显示文章和单集收藏总数。exports StatsView unified cross-modal Learning Stats & Analytics Studio surpassing SubCast (Podcast/Video + Books + WeRead + Articles + Social + Highlights + Vocab)
  * [POS]: Full-width Knowledge Studio view inside KnowledgeHub (reachable from Sidebar「书房 › 知识本」or Cmd+K)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -620,7 +620,7 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                         <KpiTile
                           label="金句与收藏"
                           value={`${st().totals.highlights} 条`}
-                          sub={`收藏夹 ${st().totals.bookmarks} 篇`}
+                          sub={t("stats.savedTotal", { n: st().totals.bookmarks })}
                         />
                         <KpiTile
                           label="生词与记住率"

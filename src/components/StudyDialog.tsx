@@ -1,5 +1,5 @@
 /**
- * [INPUT]: study 的时间转换与文本导出、appStore 的当前单集、sipApi.study 的原生操作、SipDialog 弹窗容器。
+ * [INPUT]: study 的时间转换与文本导出、appStore 的当前单集和保留收藏的字幕回填、sipApi.study 的原生操作、SipDialog 弹窗容器。
  * [OUTPUT]: StudyDialog 提供章节、校准、字幕来源、校订、导出和播放队列。
  * [POS]: MediaWorkspace 只挂载一个对话框。每次写入都核对单集和版本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,7 +8,7 @@ import {Clipboard,computed,signal,Scroll,Text,View,cleanup} from "nsh";
 import {Input} from "nsh/base";
 import {SipButton as Button} from "./SipButton";
 import {SipDialog} from "./SipDialog";
-import {activeEpisodeDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
+import {activeEpisodeDetail,applyEpisodeStudyDetail,episodes,selectedEpisodeId,notify,notifyFileSaved,getMediaAiJob} from "../store/appStore";
 import {sipApi} from "../api/client";
 import {pane,editLine,playhead,playbackTime,upNext,enqueue,sleepUntil,stamps,missing,serialize,type Chapter,type OutputFormat,type Display} from "../store/study";
 import { buildTranscriptPdfHtml } from "../utils/exportPdfHtml";
@@ -59,7 +59,7 @@ export function StudyDialog(p:{detail:()=>EpisodeDetail;index:()=>number;jump:(s
       if(getMediaAiJob("deep",curId)||getMediaAiJob("guide",curId))throw Error("请等本集内容生成完成后再试");
       const updated=await sipApi.study<EpisodeDetail>(curId,action,{...params,revision:curRev});
       if(selectedEpisodeId()!==curId)return;
-      activeEpisodeDetail.set(updated);
+      applyEpisodeStudyDetail(updated);
       if(alive)close();
       notify(done);
     });

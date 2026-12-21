@@ -1,7 +1,7 @@
 /**
- * [INPUT]: episode_query 统一节目筛选与分页。study 提供时间轴与章节。transcript_history 提供上一版标识。transcription 控制转写。cohere 提供独立模型。walk_translation 提供批量标题 AI 翻译。depends on subcast_core::{ai, asr, db, llm, model, ops, settings}, state::{SipState, TaskSink}
+ * [INPUT]: episode_query 统一节目筛选、分页和预览收藏标记。study 提供时间轴与章节。transcript_history 提供上一版标识。transcription 控制转写。cohere 提供独立模型。walk_translation 提供批量标题 AI 翻译。depends on subcast_core::{ai, asr, db, llm, model, ops, settings}, state::{SipState, TaskSink}
  * [OUTPUT]: 保留 CLI 的列表入口。按发布时间分页列出订阅和独立单集，并在单集迁移后自动跟随解析规范 ID。校验 SubCast 本机模型 ID。云端服务独立读取模型。规范化 Gemini 模型 ID 并支持本地 Agent 模型拉取、真实对话级连通性测试（`test_llm_provider`）、`resolve_scenario_provider` 未就绪服务商自动降级默认引擎、`translate_titles` 支持 `titleTranslateMode`/`titleProvider` 可配置 AI 批量标题翻译、按引擎签名（`title-zh-sig`）自动失效旧缓存、`force` 强制重译及 B 站/微软/谷歌免费多引擎回退、并发池状态查询/重置与任务取消；`resolve_video_stream` 支持按流模式（`native-hls`/`proxy-hls`/`mp4`）分步容灾解析。exports SubCast media subscription, multi-engine transcription, translation, AI Guide, AI Q&A, Article AI Q&A, and settings handlers
- * [POS]: Native Rust bridge unifying SubCast's video/podcast/ASR/LLM engine into Sip
+ * [POS]: 详情与列表共用 episode_favorites。ops 在收藏写事务内解析迁移 ID。Native Rust bridge unifying SubCast's video/podcast/ASR/LLM engine into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::{SipState, TaskSink};
@@ -161,6 +161,12 @@ pub async fn search_media(state: &SipState, query: &str, country: Option<&str>) 
 }
 
 pub async fn preview_media(state: &SipState, input: &str, cached_only: bool) -> Result<Value> {
+    let mut preview = load_media_preview(state, input, cached_only).await?;
+    crate::episode_query::mark_preview_favorites(&state.subcast.db.lock(), &mut preview)?;
+    Ok(preview)
+}
+
+async fn load_media_preview(state: &SipState, input: &str, cached_only: bool) -> Result<Value> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("缺少要预览的频道地址"));
@@ -551,7 +557,7 @@ pub fn resolve_episode_id(state: &SipState, episode_id: &str) -> Result<String> 
 }
 
 pub fn get_episode_detail(state: &SipState, episode_id: &str) -> Result<Value> {
-    let (mut episode, transcript, zh_lines, zh_engine, guide, deep_article, chat, show, previous, study, local_meta) = {
+    let (mut episode, transcript, zh_lines, zh_engine, guide, deep_article, chat, show, previous, study, local_meta, is_favorite) = {
         let conn = state.subcast.db.lock();
         let episode = db::get_episode_resolved(&conn, episode_id)?
             .ok_or_else(|| anyhow!("单集不存在：{episode_id}"))?;
@@ -575,7 +581,12 @@ pub fn get_episode_detail(state: &SipState, episode_id: &str) -> Result<Value> {
         let study = crate::study::info(&conn, eid, episode.video_id.is_some())?;
         let previous = crate::transcript_history::token(&conn, eid)?;
         let local_meta = crate::local_media::local_episode_meta(&conn, &state.subcast.data, &episode);
-        (episode, transcript, zh_lines, zh_engine, guide, deep_article, chat, show, previous, study, local_meta)
+        let is_favorite: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM episode_favorites WHERE episode_id=?1)",
+            [eid],
+            |r| r.get(0),
+        )?;
+        (episode, transcript, zh_lines, zh_engine, guide, deep_article, chat, show, previous, study, local_meta, is_favorite)
     };
     if episode.origin == "local" || episode.guid.starts_with("local:") {
         if episode.video_id.is_none() {
@@ -595,10 +606,6 @@ pub fn get_episode_detail(state: &SipState, episode_id: &str) -> Result<Value> {
             study["audioPath"] = json!(saved.path);
         }
     }
-    // Lock released before calling ops::favorites_list (which acquires the same Mutex)
-    let favs = ops::favorites_list(&state.subcast).unwrap_or_default();
-    let is_favorite = favs.iter().any(|f| f.id == episode.id);
-
     Ok(json!({
         "episode": episode,
         "show": show,
@@ -2212,11 +2219,10 @@ pub async fn run_network_check(state: &SipState) -> Result<Value> {
 }
 
 pub fn toggle_episode_favorite(state: &SipState, episode_id: &str, fav: bool) -> Result<Value> {
-    let episode_id = resolve_episode_id(state, episode_id)?;
     if fav {
-        ops::favorites_add(&state.subcast, &episode_id)?;
+        ops::favorites_add(&state.subcast, episode_id)?;
     } else {
-        ops::favorites_remove(&state.subcast, &episode_id)?;
+        ops::favorites_remove(&state.subcast, episode_id)?;
     }
     Ok(json!({ "ok": true, "isFavorite": fav }))
 }

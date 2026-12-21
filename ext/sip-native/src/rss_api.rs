@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: 精选目录同步仅写源信息，未读数由路由在文章入库后查询。正文接口只更新内容版本。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
- * [POS]: Network and feed parsing engine for all text/RSS channels in ext/sip-native
+ * [POS]: 获取订阅和预览。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::rss_db::{default_qiaomu_subscribed, PersonalFeed, QiaomuSource, RssArticle, FEATURED_WECHAT_IDS};
@@ -973,6 +973,7 @@ pub async fn preview_rss_feed(
         .unwrap_or(&feed_url);
     let (title, site_url, mut articles) = parse_feed_xml(&feed_id, &feed_url, fallback, &body)?;
     articles.truncate(20);
+    state.rss_read().hydrate_preview_bookmarks(&mut articles)?;
     state.cache_preview_articles(&articles);
     Ok((feed_url, title, site_url, articles))
 }

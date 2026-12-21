@@ -1,12 +1,17 @@
 /**
- * [INPUT]: depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, ExtractedArticle}, obsidian_source, obsidian_db::ObsidianSource, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, ingest_clipped_document, and take_pending_clip_arrival (saves Obsidian Web Clipper-style Markdown with localized images, imports highlights, and auto-mounts the folder as an Obsidian local source)
+ * [INPUT]: depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
+ * [OUTPUT]: exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::obsidian_db::ObsidianSource;
 use crate::obsidian_source;
-use crate::readability::{build_obsidian_clipper_markdown, fetch_and_extract_article};
+use crate::readability::{
+    build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media,
+    fetch_and_extract_article, html_to_markdown, ExtractedArticle,
+};
+use crate::rss_db::RssArticle;
+use crate::social::SocialPostMeta;
 use crate::state::SipState;
 use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
@@ -17,10 +22,12 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 const DESKTOP_SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
 const MAX_CLIP_IMAGES: usize = 30;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_CLIP_VIDEO_BYTES: usize = 80 * 1024 * 1024;
 
 static PENDING_CLIP_ARRIVAL: Lazy<Mutex<Option<Value>>> = Lazy::new(|| Mutex::new(None));
 
@@ -180,6 +187,304 @@ fn guess_image_ext(url: &str, content_type: Option<&str>) -> &'static str {
     }
 }
 
+fn normalize_clip_image_download_url(url: &str) -> String {
+    let trimmed = url.trim();
+    static GH_BLOB_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^https?://github\.com/([^/?#]+)/([^/?#]+)/blob/([^?#]+)(?:\?.*)?$").unwrap());
+    if let Some(caps) = GH_BLOB_RE.captures(trimmed) {
+        let owner = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let repo = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let rest = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+        if !owner.is_empty() && !repo.is_empty() && !rest.is_empty() {
+            return format!("https://raw.githubusercontent.com/{owner}/{repo}/{rest}");
+        }
+    }
+    trimmed.to_string()
+}
+
+fn guess_video_ext(url: &str, content_type: Option<&str>) -> &'static str {
+    if let Some(ct) = content_type {
+        let low = ct.to_ascii_lowercase();
+        if low.contains("webm") {
+            return "webm";
+        }
+        if low.contains("quicktime") || low.contains("mov") {
+            return "mov";
+        }
+        if low.contains("mp4") || low.contains("m4v") {
+            return "mp4";
+        }
+    }
+    let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    if path.ends_with(".webm") {
+        "webm"
+    } else if path.ends_with(".mov") {
+        "mov"
+    } else {
+        "mp4"
+    }
+}
+
+/// Downloads a single cover/poster image into `<clip_dir>/assets/<asset_slug>/cover.<ext>`.
+async fn localize_single_image(
+    state: &SipState,
+    image_url: &str,
+    referer_url: &str,
+    clip_dir: &Path,
+    asset_slug: &str,
+) -> Option<String> {
+    let fetch_url = normalize_clip_image_download_url(image_url);
+    if !fetch_url.starts_with("http://") && !fetch_url.starts_with("https://") {
+        return None;
+    }
+    let resp = state
+        .http()
+        .get(&fetch_url)
+        .header("User-Agent", DESKTOP_SAFARI_UA)
+        .header("Referer", referer_url)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let ct = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+    if let Some(ref c) = ct {
+        let low = c.to_ascii_lowercase();
+        if low.contains("text/html") || low.contains("application/json") {
+            return None;
+        }
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let asset_dir = clip_dir.join("assets").join(asset_slug);
+    std::fs::create_dir_all(&asset_dir).ok()?;
+    let ext = guess_image_ext(&fetch_url, ct.as_deref());
+    let fname = format!("cover.{ext}");
+    let disk_path = asset_dir.join(&fname);
+    std::fs::write(&disk_path, &bytes).ok()?;
+    Some(format!("assets/{asset_slug}/{fname}"))
+}
+
+/// Streams a remote video (up to `MAX_CLIP_VIDEO_BYTES`) into `<clip_dir>/assets/<asset_slug>/video-01.<ext>`.
+async fn localize_clip_video(
+    state: &SipState,
+    video_url: &str,
+    referer_url: &str,
+    clip_dir: &Path,
+    asset_slug: &str,
+) -> Option<String> {
+    if !video_url.starts_with("http://") && !video_url.starts_with("https://") {
+        return None;
+    }
+    let mut resp = state
+        .http()
+        .get(video_url)
+        .header("User-Agent", DESKTOP_SAFARI_UA)
+        .header("Referer", referer_url)
+        .timeout(Duration::from_secs(45))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let ct = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+    if let Some(ref c) = ct {
+        let low = c.to_ascii_lowercase();
+        if low.contains("text/html") || low.contains("application/json") || low.contains("mpegurl") {
+            return None;
+        }
+    }
+    if let Some(cl) = resp.content_length() {
+        if cl == 0 || cl as usize > MAX_CLIP_VIDEO_BYTES {
+            return None;
+        }
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if buf.len().saturating_add(chunk.len()) > MAX_CLIP_VIDEO_BYTES {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    if buf.is_empty() {
+        return None;
+    }
+    let asset_dir = clip_dir.join("assets").join(asset_slug);
+    std::fs::create_dir_all(&asset_dir).ok()?;
+    let ext = guess_video_ext(video_url, ct.as_deref());
+    let fname = format!("video-01.{ext}");
+    let disk_path = asset_dir.join(&fname);
+    std::fs::write(&disk_path, &buf).ok()?;
+    Some(format!("assets/{asset_slug}/{fname}"))
+}
+
+/// Extracts a single X status URL via Sip's structured X pipeline (FxTwitter -> Syndication -> Cookie GraphQL).
+/// Returns `(article, video_url, cover_url)`, or `None` when not an X status URL, extraction failed,
+/// or a short external-link tweet should fall through to full-article expansion.
+async fn extract_x_post_for_clip(
+    state: &SipState,
+    url: &str,
+) -> Option<(ExtractedArticle, Option<String>, Option<String>)> {
+    if crate::x_client::extract_x_status_target(url).is_none() {
+        return None;
+    }
+    let res = crate::x_client::clip_x_single_post(state, url).await.ok()?;
+    let article: RssArticle = serde_json::from_value(res.get("article")?.clone()).ok()?;
+    let meta: Option<SocialPostMeta> = article
+        .social_meta_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<SocialPostMeta>(s).ok());
+
+    let content_html = article.content_html.clone().unwrap_or_default();
+    let is_x_article = content_html.contains("x-article-body");
+
+    let primary_video: Option<(String, Option<String>)> = meta
+        .as_ref()
+        .and_then(|m| m.video.as_ref().map(|v| (v.url.clone(), v.poster.clone())))
+        .or_else(|| {
+            article
+                .video_url
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .map(|v| (v, article.image.clone()))
+        })
+        .or_else(|| {
+            meta.as_ref().and_then(|m| {
+                m.quoted
+                    .as_ref()
+                    .and_then(|q| q.video.as_ref().map(|v| (v.url.clone(), v.poster.clone())))
+            })
+        });
+
+    let has_images = meta.as_ref().is_some_and(|m| !m.images.is_empty());
+    let has_quoted = meta.as_ref().is_some_and(|m| m.quoted.is_some());
+    let links_count = meta.as_ref().map(|m| m.links.len()).unwrap_or(0);
+    let body_md_raw = html_to_markdown(&content_html);
+    let clean_len = body_md_raw.trim().chars().count();
+
+    // Preserve existing external-article expansion for short X tweets that only share one link.
+    if primary_video.is_none() && !has_images && !has_quoted && !is_x_article && links_count == 1 && clean_len <= 180 {
+        return None;
+    }
+
+    let mut body_parts: Vec<String> = Vec::new();
+    let trimmed_body = body_md_raw.trim();
+    if !trimmed_body.is_empty() {
+        body_parts.push(trimmed_body.to_string());
+    }
+
+    if !is_x_article {
+        if let Some(ref m) = meta {
+            for img in &m.images {
+                if img.starts_with("http://") || img.starts_with("https://") {
+                    body_parts.push(format!("![]({img})"));
+                }
+            }
+            if let Some(ref q) = m.quoted {
+                let mut q_lines: Vec<String> = Vec::new();
+                let header = if q.handle.is_empty() {
+                    format!("> **{}**", q.author)
+                } else {
+                    format!("> **{} ({})**", q.author, q.handle)
+                };
+                q_lines.push(header);
+                if !q.text.trim().is_empty() {
+                    for line in q.text.trim().lines() {
+                        q_lines.push(format!("> {line}"));
+                    }
+                }
+                for q_img in &q.images {
+                    if q_img.starts_with("http://") || q_img.starts_with("https://") {
+                        q_lines.push(format!("> ![]({q_img})"));
+                    }
+                }
+                if let Some(ref q_url) = q.url {
+                    if !q_url.trim().is_empty() {
+                        q_lines.push(format!("> [查看原帖]({q_url})"));
+                    }
+                }
+                body_parts.push(q_lines.join("\n"));
+            }
+            if !m.links.is_empty() {
+                let mut link_lines: Vec<String> = Vec::new();
+                for l in &m.links {
+                    if l.url.starts_with("http://") || l.url.starts_with("https://") {
+                        let label = if l.title.trim().is_empty() {
+                            l.url.as_str()
+                        } else {
+                            l.title.trim()
+                        };
+                        link_lines.push(format!("- [{label}]({})", l.url));
+                    }
+                }
+                if !link_lines.is_empty() {
+                    body_parts.push(link_lines.join("\n"));
+                }
+            }
+        }
+    }
+
+    let final_body_md = body_parts.join("\n\n");
+    let video_url = primary_video.as_ref().map(|(u, _)| u.clone());
+    let cover_url = primary_video
+        .as_ref()
+        .and_then(|(_, p)| p.clone())
+        .or_else(|| meta.as_ref().and_then(|m| m.images.first().cloned()))
+        .or_else(|| article.image.clone());
+    let byline = meta
+        .as_ref()
+        .map(|m| {
+            if !m.handle.is_empty() && !m.handle.eq_ignore_ascii_case("x.com") {
+                format!("{} ({})", m.author, m.handle)
+            } else {
+                m.author.clone()
+            }
+        })
+        .filter(|s| !s.trim().is_empty());
+
+    let excerpt = if !article.summary.trim().is_empty() {
+        Some(article.summary.chars().take(240).collect())
+    } else {
+        None
+    };
+
+    let extracted = ExtractedArticle {
+        url: if article.link.trim().is_empty() {
+            url.to_string()
+        } else {
+            article.link
+        },
+        title: if article.title.trim().is_empty() {
+            url.to_string()
+        } else {
+            article.title
+        },
+        byline,
+        site_name: Some("X".to_string()),
+        excerpt,
+        published_time: article.published,
+        lead_image: cover_url.clone(),
+        content_html,
+        content_markdown: final_body_md.clone(),
+        text_content: final_body_md,
+        engine: "x-structured".to_string(),
+    };
+
+    Some((extracted, video_url, cover_url))
+}
+
 /// Downloads remote Markdown images into `<clip_dir>/assets/<asset_slug>/` and rewrites links to relative paths.
 async fn localize_markdown_images(
     state: &SipState,
@@ -212,9 +517,10 @@ async fn localize_markdown_images(
     let mut saved_count = 0usize;
 
     for (idx, img_url) in unique_urls.into_iter().enumerate() {
+        let fetch_url = normalize_clip_image_download_url(&img_url);
         let req = state
             .http()
-            .get(&img_url)
+            .get(&fetch_url)
             .header("User-Agent", DESKTOP_SAFARI_UA)
             .header("Referer", referer_url);
         let Ok(resp) = req.send().await else {
@@ -243,7 +549,7 @@ async fn localize_markdown_images(
         if std::fs::create_dir_all(&asset_dir).is_err() {
             continue;
         }
-        let ext = guess_image_ext(&img_url, ct.as_deref());
+        let ext = guess_image_ext(&fetch_url, ct.as_deref());
         let fname = format!("img-{:02}.{ext}", idx + 1);
         let disk_path = asset_dir.join(&fname);
         if std::fs::write(&disk_path, &bytes).is_ok() {
@@ -350,26 +656,41 @@ pub fn set_clip_folder(state: &Arc<SipState>, folder_path: &str) -> Result<Value
     }))
 }
 
-/// Fetches an external URL, extracts rich Markdown with Obsidian Web Clipper frontmatter,
-/// downloads images locally, writes `<title>.md` into the configured clip folder,
-/// and scans it into the mounted local folder source so it is immediately readable in Sip.
-pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Result<Value> {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
-        return Err(anyhow!("仅支持抓取 http:// 或 https:// 外部链接"));
-    }
+struct WrittenClip {
+    extracted: ExtractedArticle,
+    md_path: PathBuf,
+    clip_dir: PathBuf,
+    is_default: bool,
+    image_count: usize,
+    has_video: bool,
+}
 
-    let extracted = fetch_and_extract_article(state, trimmed, true).await?;
+async fn extract_and_write_clip(
+    state: &SipState,
+    trimmed_url: &str,
+    tag_list: &[&str],
+) -> Result<WrittenClip> {
+    let (extracted, video_url, cover_url) =
+        if let Some(x_res) = extract_x_post_for_clip(state, trimmed_url).await {
+            x_res
+        } else {
+            let art = fetch_and_extract_article(state, trimmed_url, true).await?;
+            let cover = art.lead_image.clone();
+            (art, None, cover)
+        };
+
     let (clip_dir, is_default) = resolve_clip_folder(state);
     std::fs::create_dir_all(&clip_dir)?;
 
     let clean_title = sanitize_filename(&extracted.title);
     let url_hash = short_hash(&extracted.url);
     let md_path = choose_clip_md_path(&clip_dir, &clean_title, &extracted.url);
+    let asset_slug = format!("clip-{url_hash}");
 
-    // Prepend lead image if body markdown has no images at all
     let mut body_md = extracted.content_markdown.clone();
-    if !body_md.contains("![") {
+    let has_video = video_url.is_some();
+    // Prepend lead image only when there is no video (video cover lives in YAML `cover:`).
+    if !has_video && !body_md.contains("![") {
         if let Some(ref cover) = extracted.lead_image {
             if cover.starts_with("http://") || cover.starts_with("https://") {
                 body_md = format!("![]({cover})\n\n{body_md}");
@@ -377,12 +698,70 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
         }
     }
 
-    let asset_slug = format!("clip-{url_hash}");
     let (localized_md, image_count) =
         localize_markdown_images(state, &body_md, &extracted.url, &clip_dir, &asset_slug).await;
 
-    let final_md = build_obsidian_clipper_markdown(&extracted, &localized_md, &["clippings"]);
+    let final_video = if let Some(vurl) = video_url {
+        let local_v = localize_clip_video(state, &vurl, &extracted.url, &clip_dir, &asset_slug).await;
+        Some(local_v.unwrap_or(vurl))
+    } else {
+        None
+    };
+
+    let final_cover = if has_video {
+        let raw_cover = cover_url.or_else(|| extracted.lead_image.clone());
+        if let Some(c) = raw_cover {
+            let local_c = localize_single_image(state, &c, &extracted.url, &clip_dir, &asset_slug).await;
+            Some(local_c.unwrap_or(c))
+        } else {
+            None
+        }
+    } else {
+        static FIRST_LOCAL_IMG_RE: Lazy<Regex> =
+            Lazy::new(|| Regex::new(r"!\[[^\]]*\]\((assets/[^)\s]+)\)").unwrap());
+        FIRST_LOCAL_IMG_RE
+            .captures(&localized_md)
+            .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
+            .or_else(|| cover_url.or_else(|| extracted.lead_image.clone()))
+    };
+
+    let final_md = build_obsidian_clipper_markdown_with_media(
+        &extracted,
+        &localized_md,
+        tag_list,
+        final_cover.as_deref(),
+        final_video.as_deref(),
+    );
     std::fs::write(&md_path, final_md.as_bytes())?;
+
+    Ok(WrittenClip {
+        extracted,
+        md_path,
+        clip_dir,
+        is_default,
+        image_count,
+        has_video: final_video.is_some(),
+    })
+}
+
+/// Fetches an external URL, extracts rich Markdown with Obsidian Web Clipper frontmatter,
+/// downloads images (and X post videos) locally, writes `<title>.md` into the configured clip folder,
+/// and scans it into the mounted local folder source so it is immediately readable in Sip.
+pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Result<Value> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(anyhow!("仅支持抓取 http:// 或 https:// 外部链接"));
+    }
+
+    let written = extract_and_write_clip(state, trimmed, &["clippings"]).await?;
+    let WrittenClip {
+        extracted,
+        md_path,
+        clip_dir,
+        is_default,
+        image_count,
+        has_video,
+    } = written;
 
     let source = ensure_clip_folder_mounted(state, &clip_dir, is_default)?;
     {
@@ -425,6 +804,7 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
         "filePath": canon_md,
         "folderPath": clip_dir.to_string_lossy(),
         "imageCount": image_count,
+        "hasVideo": has_video,
         "source": source,
         "sources": sources,
         "article": clipped_article,
@@ -432,28 +812,13 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
 }
 
 /// Lightweight URL clipper for MCP (`sip_save_url`) taking `&SipState`.
-/// Fetches & extracts via the unified readability pipeline (including Google Docs, X short-post expansion, and Wayback fallback),
+/// Fetches & extracts via the unified readability pipeline (including X structured video posts, Google Docs, and Wayback fallback),
 /// writes Markdown to the clip folder, mounts/scans it if already registered, and returns compact metadata.
 pub async fn clip_url_for_mcp(state: &SipState, url: &str, extra_tags: &[&str]) -> Result<Value> {
     let trimmed = url.trim();
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err(anyhow!("Only http:// or https:// URLs can be saved."));
     }
-    let extracted = fetch_and_extract_article(state, trimmed, true).await?;
-    let (clip_dir, is_default) = resolve_clip_folder(state);
-    std::fs::create_dir_all(&clip_dir)?;
-    let clean_title = sanitize_filename(&extracted.title);
-    let url_hash = short_hash(&extracted.url);
-    let md_path = choose_clip_md_path(&clip_dir, &clean_title, &extracted.url);
-    let mut body_md = extracted.content_markdown.clone();
-    if let Some(ref lead) = extracted.lead_image {
-        if !body_md.contains("![") {
-            body_md = format!("![cover]({lead})\n\n{body_md}");
-        }
-    }
-    let asset_slug = format!("clip-{url_hash}");
-    let (localized_md, image_count) =
-        localize_markdown_images(state, &body_md, &extracted.url, &clip_dir, &asset_slug).await;
     let mut tag_list: Vec<&str> = vec!["clippings"];
     for t in extra_tags {
         let ct = t.trim().trim_start_matches('#');
@@ -461,8 +826,15 @@ pub async fn clip_url_for_mcp(state: &SipState, url: &str, extra_tags: &[&str]) 
             tag_list.push(ct);
         }
     }
-    let final_md = build_obsidian_clipper_markdown(&extracted, &localized_md, &tag_list);
-    std::fs::write(&md_path, final_md.as_bytes())?;
+    let written = extract_and_write_clip(state, trimmed, &tag_list).await?;
+    let WrittenClip {
+        extracted,
+        md_path,
+        clip_dir,
+        is_default,
+        image_count,
+        has_video,
+    } = written;
 
     let canon_raw = std::fs::canonicalize(&clip_dir).unwrap_or_else(|_| clip_dir.clone());
     let canon_str = obsidian_source::normalize_folder_path(&canon_raw);
@@ -520,6 +892,7 @@ pub async fn clip_url_for_mcp(state: &SipState, url: &str, extra_tags: &[&str]) 
         "engine": extracted.engine,
         "filePath": canon_md,
         "imageCount": image_count,
+        "hasVideo": has_video,
         "chars": extracted.text_content.chars().count(),
     }))
 }
@@ -832,5 +1205,42 @@ mod tests {
         let first = take_pending_clip_arrival();
         assert_eq!(first.unwrap()["title"], "Test Arrival");
         assert!(take_pending_clip_arrival().is_none());
+    }
+
+    #[test]
+    fn normalizes_github_blob_images_and_emits_media_frontmatter() {
+        assert_eq!(
+            normalize_clip_image_download_url(
+                "https://github.com/nilbuild/goofyfish/blob/main/.github/banner.png?raw=true"
+            ),
+            "https://raw.githubusercontent.com/nilbuild/goofyfish/main/.github/banner.png"
+        );
+        assert_eq!(
+            normalize_clip_image_download_url("https://pbs.twimg.com/media/abc.jpg"),
+            "https://pbs.twimg.com/media/abc.jpg"
+        );
+
+        let art = ExtractedArticle {
+            url: "https://x.com/vista8/status/123".into(),
+            title: "Video post".into(),
+            byline: Some("Vista8 (@vista8)".into()),
+            site_name: Some("X".into()),
+            excerpt: Some("Watch this".into()),
+            published_time: None,
+            lead_image: Some("assets/clip-123/cover.jpg".into()),
+            content_html: String::new(),
+            content_markdown: "Watch this".into(),
+            text_content: "Watch this".into(),
+            engine: "x-structured".into(),
+        };
+        let md = build_obsidian_clipper_markdown_with_media(
+            &art,
+            "Watch this",
+            &["clippings"],
+            Some("assets/clip-123/cover.jpg"),
+            Some("assets/clip-123/video-01.mp4"),
+        );
+        assert!(md.contains("cover: \"assets/clip-123/cover.jpg\"\n"));
+        assert!(md.contains("video: \"assets/clip-123/video-01.mp4\"\n"));
     }
 }

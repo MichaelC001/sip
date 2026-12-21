@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, ambient_brain, book_ai, book_discovery, book_tools, book_webdav, bilibili, daily_briefing, diagnostics, discovery, epub_digest, hackerbooks, hn, hn_discussion, knowledge, media, obsidian_source, recommender, rss_api, social, social_discover, stats, stream_ranker, ted, web_archive, web_clipper, wechat_mp, weread_sync, weibo, x_client, x_sync_sources, xiaohongshu, youtube, ai_memory, subcast_core
- * [OUTPUT]: exports domain-grouped MCP tool handlers and slice_chars for all 40 Sip MCP capabilities
+ * [OUTPUT]: 导出分域 MCP 入口与 slice_chars。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
  * [POS]: Unified execution layer powering Sip's full-control omnimodal MCP server (read, cross-platform discovery, subscribe/unsubscribe, clipping, media deep-reads, ebooks, EPUB/Kindle/Obsidian/Anki export, vocab FSRS, briefing, stats, grounded AI Q&A)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1819,7 +1819,7 @@ pub fn handle_update_article(state: &Arc<SipState>, args: &Value) -> Result<Valu
         should_writeback = true;
     }
     if let Some(is_bookmarked) = args.get("is_bookmarked").and_then(Value::as_bool) {
-        state.rss_db.lock().set_bookmark(id, is_bookmarked)?;
+        state.set_article_bookmark(id, is_bookmarked)?;
         updated_fields.push("is_bookmarked");
     }
 
@@ -2103,12 +2103,6 @@ pub fn handle_list_episodes(state: &Arc<SipState>, args: &Value) -> Result<Value
         .cloned()
         .unwrap_or_default();
 
-    let fav_ids: HashSet<String> = subcast_core::ops::favorites_list(&state.subcast)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| e.id)
-        .collect();
-
     let (title_zh_blobs, has_guide_set, has_deep_set, tr_cache_map) = {
         let conn = state.subcast.db.lock();
         let mut tzh = HashMap::<String, String>::new();
@@ -2206,7 +2200,6 @@ pub fn handle_list_episodes(state: &Arc<SipState>, args: &Value) -> Result<Value
             obj.insert("publishedIso".to_string(), json!(pub_iso));
             obj.insert("hasGuide".to_string(), json!(has_guide_set.contains(&eid)));
             obj.insert("hasDeepArticle".to_string(), json!(has_deep_set.contains(&eid)));
-            obj.insert("isFavorite".to_string(), json!(fav_ids.contains(&eid)));
         }
     }
 
@@ -3170,6 +3163,22 @@ mod tests {
         }
 
         state
+    }
+
+    #[test]
+    fn mcp_bookmarks_match_readers_and_reject_missing_articles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = seed_test_state(tmp.path());
+        assert!(handle_update_article(&state, &json!({"id": "unknown", "is_bookmarked": true})).is_err());
+        for on in [true, false] {
+            handle_update_article(&state, &json!({"id": "art-2", "is_bookmarked": on})).unwrap();
+            assert_eq!(state.rss_read().bookmark_count().unwrap(), i64::from(on));
+            handle_update_episode(&state, &json!({"id": "ep-506", "is_favorite": on})).unwrap();
+            let page = handle_list_episodes(&state, &json!({"show_id": "show-lex"})).unwrap();
+            assert_eq!(page["episodes"][0]["id"], "ep-506");
+            assert_eq!(page["episodes"][0]["isFavorite"], on);
+            assert_eq!(page["episodes"][1]["isFavorite"], false);
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
+ * [INPUT]: savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
  * [OUTPUT]: 抽屉编辑完成后返回原面板。导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -26,6 +26,7 @@ import {
   openDiscoverPage,
   openKnowledgeHub,
   openSavedHub,
+  savedTotal,
   openSettingsPage,
   resetSidebarModules,
   rssPersonalFeeds,
@@ -59,7 +60,6 @@ import {
   readingBooks,
   restoreStarterLibrary,
 } from "../store/bookStore";
-import { xBookmarkCount } from "../store/xBookmarks";
 import { restartToApplyUpdate, updaterState } from "../store/updater";
 import {
   failedActivityCount,
@@ -123,7 +123,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
   });
   const totalClipsCount = computed(() => {
     let total = mediaCollections().linkCount + mediaCollections().localCount;
-    for (const obs of obsidianSources()) total += Math.max(0, obs.unreadCount || 0);
+    for (const obs of obsidianSources()) total += Math.max(0, obs.fileCount || 0);
     return total;
   });
   const isClipsActive = () => {
@@ -212,6 +212,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
             }
           >
             <Text
+              testID={props.testID ? props.testID + "-count" : undefined}
               class={
                 props.accentBadge
                   ? "text-[10px] font-semibold text-sip-accent"
@@ -889,19 +890,19 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                     testID="sidebar-saved-btn"
                     label={() => t("nav.saved")}
                     kubai="bookmark"
-                    badge={() =>
-                      sipSettings().showXBookmarks !== false && xBookmarkCount() > 0
-                        ? String(xBookmarkCount())
-                        : ""
-                    }
+                    badge={() => savedTotal() ? String(savedTotal()) : ""}
                     active={() =>
                       activeChannel().mode === "bookmarks" || activeChannel().mode === "x_bookmarks"
                     }
                     onContextMenu={(e) => {
                       const items: (MenuItem | false)[] = [
                         {
-                          label: t("nav.siteSaved"),
-                          onSelect: () => void selectChannel({ mode: "bookmarks", label: t("nav.saved") }),
+                          label: t("nav.savedArticles"),
+                          onSelect: () => void openSavedHub("bookmarks"),
+                        },
+                        {
+                          label: t("nav.savedMedia"),
+                          onSelect: () => void openSavedHub("media"),
                         },
                         sipSettings().showXBookmarks !== false && {
                           label: t("nav.xBookmarks"),
