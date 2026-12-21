@@ -16,6 +16,7 @@ import {
 } from "../utils/globalShortcuts";
 import { AlertCircle, Ico, RotateCcw, X } from "./Icons";
 import { SipButton } from "./SipButton";
+import { SipSwitch } from "./SipMotion";
 import { SipTooltip } from "./SipTooltip";
 
 export function KeycapChip(props: { label: string; emphasis?: boolean }) {
@@ -63,33 +64,16 @@ export function ShortcutPillSwitch(props: {
   tooltipLabel?: string | (() => string);
   onToggle: () => void;
 }) {
-  const isDisabled = () => Boolean(props.disabled?.());
   return (
-    <View
+    <SipSwitch
       testID={props.testID}
       role="button"
+      checked={props.checked}
+      disabled={props.disabled}
+      onToggle={props.onToggle}
       accessibilityLabel={typeof props.tooltipLabel === "string" ? props.tooltipLabel : props.tooltipLabel?.()}
       tooltip={props.tooltipLabel ? <SipTooltip label={props.tooltipLabel} placement="top" /> : undefined}
-      onPress={() => {
-        if (isDisabled()) return;
-        props.onToggle();
-      }}
-      style={{
-        width: 34,
-        height: 20,
-        flexShrink: 0,
-        cursor: isDisabled() ? "default" : "pointer",
-        alignItems: props.checked() ? "flex-end" : "flex-start",
-        opacity: isDisabled() ? 0.5 : 1,
-      }}
-      class={
-        props.checked()
-          ? "rounded-full bg-sip-dot justify-center px-0.5 active:opacity-80"
-          : "rounded-full bg-border justify-center px-0.5 active:opacity-80"
-      }
-    >
-      <View class="rounded-full bg-white shadow-sm" style={{ width: 16, height: 16 }} />
-    </View>
+    />
   );
 }
 

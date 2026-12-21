@@ -160,7 +160,7 @@ export function PosterModal(props: PosterOptions) {
                 <View testID={"poster-"+(t().id==="washi"?"ink":t().id)} role="button"
                   style={{width:70,cursor:"pointer"}} onPress={()=>{theme.set(t().id);refresh();}}
                   class="items-center gap-1">
-                  <View class={theme()===t().id?"rounded-lg border-2 border-sip-dot p-0.5":"rounded-lg border-2 border-transparent p-0.5 hover:border-black/10"}>
+                  <View class={theme()===t().id?"rounded-lg border-2 border-sip-dot/40 p-0.5":"rounded-lg border-2 border-transparent p-0.5 hover:border-black/10"}>
                     <Image src={t().image} style={{width:62,height:83}} class="rounded object-cover"/>
                   </View>
                   <Text class={theme()===t().id?"text-[11px] font-medium text-sip-accent":"text-[11px] text-[#57524A] dark:text-[#C6C1BA]"}>{t().name}</Text>

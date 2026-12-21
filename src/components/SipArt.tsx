@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on nsh primitives (Animated, AnimatedValue, Canvas, Image, cleanup, effect, View) and bundled assets/sip-logo.png
- * [OUTPUT]: exports SipBrewLogo (official brand mark), SipSpinner (60fps native media/action loader), SipLiveEq playback indicator, and 60fps editorial breathing skeletons (SipArticleSkeleton, SipListSkeleton)
+ * [INPUT]: depends on nsh primitives (Animated, AnimatedValue, Canvas, Image, cleanup, effect, reduceMotion, View) and bundled assets/sip-logo.png
+ * [OUTPUT]: exports SipBrewLogo (official brand mark), SipSpinner (60fps native media/action loader), SipWorkingDot (calm pulsing halo for active AI tabs/pills), SipLiveEq playback indicator, and 60fps editorial breathing skeletons (SipArticleSkeleton, SipListSkeleton)
  * [POS]: Signature brand visual identity and calm editorial motion layer across Sip (细品)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Animated, AnimatedValue, Canvas, cleanup, effect, Image, View } from "nsh";
+import { Animated, AnimatedValue, Canvas, cleanup, effect, Image, reduceMotion, View } from "nsh";
 import sipLogoAsset from "../../assets/sip-logo.png";
 import { SIP_ACCENT } from "../utils/tokens";
 
@@ -82,6 +82,66 @@ export function SipSpinner(props: {
         cx.beginPath();
         cx.arc(0, 0, r, -Math.PI * 0.5, Math.PI * 0.9);
         cx.stroke();
+        cx.restore();
+      }}
+    />
+  );
+}
+
+/**
+ * Calm 60fps Breathing Working Dot for background AI tabs and mode pills.
+ * Expands a soft halo ring without shifting surrounding text or borders.
+ */
+export function SipWorkingDot(props: { size?: number; color?: string }) {
+  const sz = props.size ?? 10;
+  const color = props.color ?? SIP_ACCENT.mark;
+  const c = sz / 2;
+  const innerR = sz * 0.24;
+
+  const phase = new AnimatedValue(0);
+  let anim: ReturnType<typeof Animated.loop> | null = null;
+  if (!reduceMotion()) {
+    anim = Animated.loop(
+      Animated.keyframes(phase, {
+        keyframes: [0, 1],
+        duration: 1400,
+        iterations: 1,
+      })
+    );
+    void anim.start();
+  }
+  cleanup(() => anim?.stop());
+
+  const haloR = phase.interpolate({
+    inputRange: [0, 1],
+    outputRange: [innerR, sz * 0.46],
+    extrapolate: "clamp",
+  });
+  const haloAlpha = phase.interpolate({
+    inputRange: [0, 0.2, 1],
+    outputRange: [0.42, 0.34, 0],
+    extrapolate: "clamp",
+  });
+
+  return (
+    <Canvas
+      style={{ width: sz, height: sz }}
+      draw={(cx) => {
+        if (!reduceMotion()) {
+          cx.save();
+          cx.globalAlpha = haloAlpha;
+          cx.fillStyle = color;
+          cx.beginPath();
+          cx.arc(c, c, haloR, 0, Math.PI * 2);
+          cx.fill();
+          cx.restore();
+        }
+        cx.save();
+        cx.globalAlpha = reduceMotion() ? 0.85 : 1;
+        cx.fillStyle = color;
+        cx.beginPath();
+        cx.arc(c, c, innerR, 0, Math.PI * 2);
+        cx.fill();
         cx.restore();
       }}
     />

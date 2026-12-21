@@ -2163,6 +2163,78 @@ pub async fn run_crispasr_stream(
     run_crispasr_stream_with_backend(bin, model, samples, work, language, ctx, "qwen3", cancel, on_progress, on_segment).await
 }
 
+const CRISP_MIN_SPLIT_SAMPLES: usize = 30 * 16_000;
+const CRISP_MAX_SPLIT_DEPTH: u8 = 3;
+
+#[allow(clippy::too_many_arguments)]
+async fn run_crispasr_slice_resilient<F, Fut>(
+    ci: usize,
+    slice: &[f32],
+    chunk_start: f64,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(f64),
+    mut run_one: F,
+) -> Result<(Vec<Segment>, Option<anyhow::Error>)>
+where
+    F: FnMut(usize, f64, usize, usize, f64, f64) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Segment>>>,
+{
+    let total_samples = slice.len().max(1) as f64;
+    let mut stack: Vec<(f64, usize, usize, u8)> = vec![(chunk_start, 0, slice.len(), 0)];
+    let mut sub_seq = 0usize;
+    let mut done_samples = 0usize;
+    let mut out = Vec::new();
+    let mut first_leaf_err: Option<anyhow::Error> = None;
+
+    while let Some((sub_start, rel_s, rel_e, depth)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("已取消"));
+        }
+        let sub_slice = &slice[rel_s..rel_e];
+        let sub_len = sub_slice.len();
+        if sub_len == 0 {
+            continue;
+        }
+        let seq = sub_seq;
+        sub_seq += 1;
+        let base_p = done_samples as f64 / total_samples;
+        let sub_w = sub_len as f64 / total_samples;
+        match run_one(seq, sub_start, rel_s, rel_e, base_p, sub_w).await {
+            Ok(segs) => {
+                out.extend(segs);
+                done_samples += sub_len;
+                on_progress((done_samples as f64 / total_samples).clamp(0.0, 1.0));
+            }
+            Err(e) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(anyhow!("已取消"));
+                }
+                if depth < CRISP_MAX_SPLIT_DEPTH && sub_len >= CRISP_MIN_SPLIT_SAMPLES {
+                    let split = crate::vad::find_silence_midpoint(sub_slice, 16_000);
+                    let mid_rel = rel_s + split;
+                    let mid_sec = sub_start + split as f64 / 16_000.0;
+                    eprintln!(
+                        "[crispasr] bisecting chunk {ci} [{sub_start:.2}s..] after error ({e:#}), depth={depth}, split={mid_sec:.2}s"
+                    );
+                    stack.push((mid_sec, mid_rel, rel_e, depth + 1));
+                    stack.push((sub_start, rel_s, mid_rel, depth + 1));
+                } else {
+                    eprintln!(
+                        "[crispasr] skipping failed leaf in chunk {ci} [{sub_start:.2}s..] at depth={depth}: {e:#}"
+                    );
+                    if first_leaf_err.is_none() {
+                        first_leaf_err = Some(e);
+                    }
+                    done_samples += sub_len;
+                    on_progress((done_samples as f64 / total_samples).clamp(0.0, 1.0));
+                }
+            }
+        }
+    }
+
+    Ok((out, first_leaf_err))
+}
+
 /// Streams any CrispASR backend (`qwen3`, `sensevoice`, `paraformer`) over VAD-bounded chunks with adaptive parallel workers.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_crispasr_stream_with_backend(
@@ -2188,7 +2260,7 @@ pub async fn run_crispasr_stream_with_backend(
     let progress_state = parking_lot::Mutex::new((vec![0.0f64; chunks.len()], 0.0f64, &mut on_progress));
     let seg_sink = parking_lot::Mutex::new(&mut on_segment);
     let slots = tokio::sync::Semaphore::new(workers);
-    let parts: Vec<Vec<Segment>> = futures_util::future::try_join_all(
+    let parts: Vec<(Vec<Segment>, Option<anyhow::Error>)> = futures_util::future::try_join_all(
         chunks.into_iter().enumerate().map(|(ci, (c_start, _c_end, s_idx, e_idx))| {
             let slots = &slots;
             let weights = &weights;
@@ -2196,64 +2268,88 @@ pub async fn run_crispasr_stream_with_backend(
             let seg_sink = &seg_sink;
             let cancel = cancel.clone();
             let slice = &samples[s_idx..e_idx];
+            let update_chunk_prog = move |p: f64| {
+                let mut st = progress_state.lock();
+                let clamped = p.clamp(0.0, 1.0);
+                if clamped > st.0[ci] {
+                    st.0[ci] = clamped;
+                    let sum: f64 = st.0.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
+                    if sum > st.1 {
+                        st.1 = sum;
+                        (st.2)(sum.min(1.0));
+                    }
+                }
+            };
             async move {
                 let _slot = slots.acquire().await.map_err(|_| anyhow!("已取消"))?;
                 if cancel.load(Ordering::Relaxed) {
                     return Err(anyhow!("已取消"));
                 }
-                let chunk_wav = work.join(format!("crisp-chunk-{ci}.wav"));
-                let wav_path = chunk_wav.clone();
-                let slice_vec = slice.to_vec();
-                tokio::task::spawn_blocking(move || write_wav(&wav_path, &slice_vec)).await??;
-                let res = run_crispasr_one(
-                    bin,
-                    model,
-                    &chunk_wav,
+                let (segs, leaf_err) = run_crispasr_slice_resilient(
+                    ci,
+                    slice,
                     c_start,
-                    Some(slice),
-                    language,
-                    ctx,
-                    backend,
-                    threads,
-                    cancel.clone(),
-                    |p| {
-                        let mut st = progress_state.lock();
-                        let clamped = p.clamp(0.0, 1.0);
-                        if clamped > st.0[ci] {
-                            st.0[ci] = clamped;
-                            let sum: f64 = st.0.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
-                            if sum > st.1 {
-                                st.1 = sum;
-                                (st.2)(sum.min(1.0));
-                            }
+                    &cancel,
+                    update_chunk_prog,
+                    |sub_seq, sub_start, rel_s, rel_e, base_p, sub_w| {
+                        let cancel = cancel.clone();
+                        let sub_slice = &slice[rel_s..rel_e];
+                        let chunk_wav = work.join(format!("crisp-chunk-{ci}-{sub_seq}.wav"));
+                        let wav_path = chunk_wav.clone();
+                        let slice_vec = sub_slice.to_vec();
+                        async move {
+                            tokio::task::spawn_blocking(move || write_wav(&wav_path, &slice_vec))
+                                .await??;
+                            let res = run_crispasr_one(
+                                bin,
+                                model,
+                                &chunk_wav,
+                                sub_start,
+                                Some(sub_slice),
+                                language,
+                                ctx,
+                                backend,
+                                threads,
+                                cancel,
+                                |p| {
+                                    update_chunk_prog(base_p + p.clamp(0.0, 1.0) * sub_w);
+                                },
+                            )
+                            .await;
+                            let _ = tokio::fs::remove_file(&chunk_wav).await;
+                            res
                         }
                     },
                 )
-                .await;
-                let _ = tokio::fs::remove_file(&chunk_wav).await;
-                let segs = res?;
-                {
-                    let mut st = progress_state.lock();
-                    if st.0[ci] < 1.0 {
-                        st.0[ci] = 1.0;
-                        let sum: f64 = st.0.iter().zip(weights.iter()).map(|(v, w)| v * w).sum();
-                        if sum > st.1 {
-                            st.1 = sum;
-                            (st.2)(sum.min(1.0));
-                        }
-                    }
-                }
+                .await?;
+                update_chunk_prog(1.0);
                 {
                     let mut emit_seg = seg_sink.lock();
                     for seg in &segs {
                         emit_seg(seg.clone());
                     }
                 }
-                Ok::<Vec<Segment>, anyhow::Error>(segs)
+                Ok::<(Vec<Segment>, Option<anyhow::Error>), anyhow::Error>((segs, leaf_err))
             }
         }),
     )
     .await?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(anyhow!("已取消"));
+    }
+    let mut all_segs = Vec::new();
+    let mut first_err: Option<anyhow::Error> = None;
+    for (segs, err) in parts {
+        all_segs.extend(segs);
+        if first_err.is_none() {
+            first_err = err;
+        }
+    }
+    if all_segs.is_empty() {
+        if let Some(err) = first_err {
+            return Err(err);
+        }
+    }
     {
         let mut st = progress_state.lock();
         if st.1 < 1.0 {
@@ -2261,7 +2357,7 @@ pub async fn run_crispasr_stream_with_backend(
             (st.2)(1.0);
         }
     }
-    Ok(parts.into_iter().flatten().collect())
+    Ok(all_segs)
 }
 
 // ---- running the worker ---------------------------------------------------------------------------
@@ -3244,5 +3340,70 @@ mod crisp_stream_tests {
         assert_eq!(super::resolve(data, "qwen3-asr-q4").unwrap().engine, "qwen3");
         assert_eq!(super::resolve(data, "sensevoice").unwrap().engine, "sensevoice");
         assert_eq!(super::resolve(data, "paraformer").unwrap().engine, "paraformer");
+    }
+
+    #[tokio::test]
+    async fn crispasr_slice_resilient_bisects_and_isolates_failures() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let pcm = vec![0.0f32; 300 * 16_000];
+        let cancel = AtomicBool::new(false);
+        let mut progs = Vec::new();
+        let (segs, err) = super::run_crispasr_slice_resilient(
+            0,
+            &pcm,
+            10.0,
+            &cancel,
+            |p| progs.push(p),
+            |seq, start, rel_s, rel_e, _, _| async move {
+                let len = rel_e - rel_s;
+                if len > 200 * 16_000 {
+                    Err(anyhow::anyhow!("chunk too big"))
+                } else {
+                    Ok(vec![crate::model::Segment {
+                        speaker: None,
+                        start,
+                        end: start + len as f64 / 16_000.0,
+                        text: format!("ok-{seq}"),
+                        words: None,
+                    }])
+                }
+            },
+        )
+        .await
+        .expect("bisection should recover");
+        assert!(err.is_none());
+        assert_eq!(segs.len(), 2);
+        assert!(segs[0].start < segs[1].start);
+        assert!((progs.last().copied().unwrap_or(0.0) - 1.0).abs() < 1e-6);
+
+        // Leaf fault isolation: one <30s failing leaf returns recorded error with empty segs
+        let short_pcm = vec![0.0f32; 10 * 16_000];
+        let (leaf_segs, leaf_err) = super::run_crispasr_slice_resilient(
+            1,
+            &short_pcm,
+            0.0,
+            &cancel,
+            |_| {},
+            |_, _, _, _, _, _| async move { Err(anyhow::anyhow!("boom")) },
+        )
+        .await
+        .expect("leaf failure should be isolated");
+        assert!(leaf_segs.is_empty());
+        assert!(leaf_err.unwrap().to_string().contains("boom"));
+
+        // Cancellation stops immediately with "已取消"
+        let cancelled = AtomicBool::new(true);
+        let c_err = super::run_crispasr_slice_resilient(
+            2,
+            &short_pcm,
+            0.0,
+            &cancelled,
+            |_| {},
+            |_, _, _, _, _, _| async move { Ok(vec![]) },
+        )
+        .await
+        .expect_err("cancel must propagate");
+        assert_eq!(c_err.to_string(), "已取消");
+        assert!(cancelled.load(Ordering::Relaxed));
     }
 }

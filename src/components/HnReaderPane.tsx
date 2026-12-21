@@ -52,7 +52,7 @@ import {
   RefreshCw,
   Subtitles,
 } from "./Icons";
-import { SipArticleSkeleton, SipSpinner } from "./SipArt";
+import { SipArticleSkeleton, SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 
@@ -1895,22 +1895,31 @@ export function HnReaderPane(props: HnReaderPaneProps) {
 
             <View class="flex-row items-center gap-1.5">
               <Each of={[{ id: "bilingual", label: "双语" }, { id: "zh", label: "中文" }, { id: "orig", label: "原文" }] as const}>
-                {(m) => (
-                  <View
-                    role="button"
-                    style={{ cursor: "pointer" }}
-                    onPress={() => commentLang.set(m().id)}
-                    class={
-                      commentLang() === m().id
-                        ? "rounded-md bg-card border border-border px-2 py-0.5"
-                        : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent"
-                    }
-                  >
-                    <Text class={commentLang() === m().id ? "text-[11px] font-medium text-foreground" : "text-[11px] text-muted-foreground"}>
-                      {m().label}
-                    </Text>
-                  </View>
-                )}
+                {(m) => {
+                  const active = () => commentLang() === m().id;
+                  const workingHere = () => commentsTranslating() && active() && m().id !== "orig";
+                  return (
+                    <View
+                      role="button"
+                      style={{ cursor: "pointer" }}
+                      onPress={() => commentLang.set(m().id)}
+                      class={
+                        active()
+                          ? workingHere()
+                            ? "flex-row items-center gap-1 rounded-md bg-card border border-sip-dot/28 px-2 py-0.5"
+                            : "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5"
+                          : "flex-row items-center gap-1 rounded-md border border-transparent px-2 py-0.5 hover:bg-accent"
+                      }
+                    >
+                      <If when={workingHere()}>
+                        <SipWorkingDot size={9} />
+                      </If>
+                      <Text class={active() ? "text-[11px] font-medium text-foreground" : "text-[11px] text-muted-foreground"}>
+                        {m().label}
+                      </Text>
+                    </View>
+                  );
+                }}
               </Each>
               <If
                 when={commentsTranslating()}
@@ -2009,7 +2018,7 @@ export function HnReaderPane(props: HnReaderPaneProps) {
                         <View
                           class={
                             isFocused()
-                              ? "rounded-2xl border border-sip-dot/50 bg-accent/65 p-4 gap-2.5"
+                              ? "rounded-2xl border border-sip-dot/25 bg-accent/65 p-4 gap-2.5"
                               : "rounded-2xl border border-border bg-card p-4 gap-2.5"
                           }
                         >

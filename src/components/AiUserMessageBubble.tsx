@@ -148,8 +148,8 @@ export function AiUserMessageBubble(props: {
       class={
         props.jumped?.()
           ? hasQuote()
-            ? "self-stretch rounded-2xl bg-sip-dot/10 border border-sip-dot/60 px-3.5 py-2.5 gap-1.5"
-            : "self-end rounded-2xl bg-sip-dot/10 border border-sip-dot/60 px-3.5 py-2.5 max-w-[90%] gap-1.5"
+            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 gap-1.5"
+            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 max-w-[90%] gap-1.5"
           : hasQuote()
             ? "self-stretch rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
             : "self-end rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 max-w-[90%] gap-1.5"

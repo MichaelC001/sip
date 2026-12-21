@@ -1,6 +1,6 @@
 /**
  * [INPUT]: TED 音频沿用当前资料目录中的工具。Sip 数据目录、transcription 暂停标记、Zap 现有权重和 SubCast 的音频缓存与子进程协议。
- * [OUTPUT]: 提供 Cohere 模型清单、校验下载、节目与文件转写。
+ * [OUTPUT]: 提供 Cohere 模型清单、校验下载、节目与文件转写（含双路并行失败自动退回单进程兜底）。
  * [POS]: Sip 单独保存模型选择。转写结果写入共享字幕库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -649,17 +649,43 @@ async fn recognize(
             let joined = tokio::try_join!(f0, f1);
             let _ = tokio::fs::remove_file(&part0_wav).await;
             let _ = tokio::fs::remove_file(&part1_wav).await;
-            let (r0, r1) = joined?;
-            let mut merged = r0.segments;
-            merged.extend(r1.segments.into_iter().map(|s| shift_segment(s, split_sec)));
-            let detected_lang = if r0.language.is_empty() {
-                r1.language
-            } else {
-                r0.language
-            };
-            asr::WorkerResult {
-                language: detected_lang,
-                segments: merged,
+            match joined {
+                Ok((r0, r1)) => {
+                    let mut merged = r0.segments;
+                    merged.extend(r1.segments.into_iter().map(|s| shift_segment(s, split_sec)));
+                    let detected_lang = if r0.language.is_empty() {
+                        r1.language
+                    } else {
+                        r0.language
+                    };
+                    asr::WorkerResult {
+                        language: detected_lang,
+                        segments: merged,
+                    }
+                }
+                Err(err) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(err);
+                    }
+                    eprintln!(
+                        "[cohere] parallel workers failed ({err:#}), retrying with single worker"
+                    );
+                    progress(sink, id, 0., "Cohere 切换单进程重试…");
+                    run_cohere_worker(
+                        &src,
+                        &model,
+                        lang,
+                        &marker,
+                        ctx_file.as_deref(),
+                        cancel.clone(),
+                        |event| {
+                            if let asr::WorkerEvent::Progress(p) = event {
+                                progress(sink, id, p, "Cohere 正在识别…");
+                            }
+                        },
+                    )
+                    .await?
+                }
             }
         } else {
             run_cohere_worker(

@@ -100,8 +100,28 @@ test("音频 · 窄窗和大字号可读，展开简介不挡控件，开关与�
   expect(app.layout("id:audio-current-secondary")?.clipped).toBe(false);
   await app.press("label:伴读排版设置");
   await app.waitFor("id:settings-player-subtitles");
+  await app.waitFor("id:settings-player-subtitles-next");
+  await app.press("id:settings-player-subtitles-next");
+  expect(app.accessibility("id:settings-player-subtitles-next")?.selected).toBe(false);
   await app.press("id:settings-player-subtitles");
   expect(app.accessibility("id:settings-player-subtitles")?.selected).toBe(false);
+});
+
+test("音频 · 可在排版菜单单独关闭下一句预读，仅保留当前句", async () => {
+  using app = await launch();
+  await app.waitFor(now);
+  await app.waitFor(next);
+  await app.press("label:伴读排版设置");
+  await app.waitFor("id:settings-player-subtitles-next");
+  expect(app.accessibility("id:settings-player-subtitles-next")?.selected).toBe(true);
+  await app.press("id:settings-player-subtitles-next");
+  await app.wait(60);
+  expect(app.accessibility("id:settings-player-subtitles-next")?.selected).toBe(false);
+  expect(app.shows(now)).toBe(true);
+  expect(app.shows(next)).toBe(false);
+  await app.press("id:settings-player-subtitles-next");
+  await app.waitFor(next);
+  expect(app.shows(next)).toBe(true);
 });
 
 test("音频 · 原文优先、上播下字幕和无转写节目互不重复",async()=>{

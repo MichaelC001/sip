@@ -413,6 +413,18 @@ pub struct SipSettings {
     pub color_mode: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
+    #[serde(default = "default_ui_font_preset")]
+    pub ui_font_preset: String,
+    #[serde(default)]
+    pub ui_font_zh: String,
+    #[serde(default)]
+    pub ui_font_en: String,
+    #[serde(default)]
+    pub ui_font_mono: String,
+    #[serde(default = "default_ui_font_scale")]
+    pub ui_font_scale: f64,
+    #[serde(default = "default_true")]
+    pub audio_subtitles_show_next: bool,
     #[serde(default = "default_social_sidebar_view")]
     pub social_sidebar_view: String,
     #[serde(default)]
@@ -469,6 +481,14 @@ fn default_global_clip_shortcut() -> String {
 
 fn default_ui_language() -> String {
     "system".to_string()
+}
+
+fn default_ui_font_preset() -> String {
+    "modern".to_string()
+}
+
+fn default_ui_font_scale() -> f64 {
+    1.0
 }
 
 impl Default for SipSettings {
@@ -536,6 +556,12 @@ impl Default for SipSettings {
             theme_id: default_theme_id(),
             color_mode: default_color_mode(),
             ui_language: default_ui_language(),
+            ui_font_preset: default_ui_font_preset(),
+            ui_font_zh: String::new(),
+            ui_font_en: String::new(),
+            ui_font_mono: String::new(),
+            ui_font_scale: default_ui_font_scale(),
+            audio_subtitles_show_next: true,
             social_sidebar_view: default_social_sidebar_view(),
             social_original_only: false,
             muted_social_feed_ids: Vec::new(),
@@ -5578,4 +5604,39 @@ fn migrate_dedup_wechat_articles_merges_duplicates_and_preserves_state() -> Resu
         Some(full_html.as_str())
     );
     Ok(())
+}
+
+#[test]
+fn sip_settings_defaults_ui_typography_and_audio_subtitles_next() {
+    let legacy: SipSettings = serde_json::from_str(r#"{"fontSize": 18}"#).unwrap();
+    assert_eq!(legacy.ui_font_preset, "modern");
+    assert_eq!(legacy.ui_font_zh, "");
+    assert_eq!(legacy.ui_font_en, "");
+    assert_eq!(legacy.ui_font_mono, "");
+    assert!((legacy.ui_font_scale - 1.0).abs() < f64::EPSILON);
+    assert!(legacy.audio_subtitles_show_next);
+
+    let round_trip = serde_json::json!({
+        "uiFontPreset": "editorial",
+        "uiFontZh": "LXGW WenKai",
+        "uiFontEn": "Avenir Next",
+        "uiFontMono": "JetBrains Mono",
+        "uiFontScale": 1.05,
+        "audioSubtitlesShowNext": false,
+    });
+    let parsed: SipSettings = serde_json::from_value(round_trip).unwrap();
+    assert_eq!(parsed.ui_font_preset, "editorial");
+    assert_eq!(parsed.ui_font_zh, "LXGW WenKai");
+    assert_eq!(parsed.ui_font_en, "Avenir Next");
+    assert_eq!(parsed.ui_font_mono, "JetBrains Mono");
+    assert!((parsed.ui_font_scale - 1.05).abs() < 1e-6);
+    assert!(!parsed.audio_subtitles_show_next);
+
+    let serialized = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(serialized["uiFontPreset"], "editorial");
+    assert_eq!(serialized["uiFontZh"], "LXGW WenKai");
+    assert_eq!(serialized["uiFontEn"], "Avenir Next");
+    assert_eq!(serialized["uiFontMono"], "JetBrains Mono");
+    assert_eq!(serialized["uiFontScale"], 1.05);
+    assert_eq!(serialized["audioSubtitlesShowNext"], false);
 }

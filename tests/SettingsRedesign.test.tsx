@@ -161,7 +161,7 @@ test("大量模型默认折叠并支持关键词搜索选型、场景路由搜�
   await app.press("id:scenario-effort-opt-cards-4");
   await app.waitFor("text:已更新「知识卡片生成」模型配置");
 
-  // 5. 左栏设置搜索：搜 Anki -> 外部连接；搜 海报 -> 阅读、双语与输出；搜 微信读书 -> 书库与同步(微信读书)；搜 朗读 -> 语音与朗读(TTS)
+  // 5. 左栏设置搜索：搜 Anki -> 外部连接；搜 海报 -> 阅读与输出(选文与导出)；搜 微信读书 -> 书库与同步(微信读书)；搜 朗读 -> 语音与朗读(TTS)
   await app.type("id:settings-search-input", "Anki");
   await app.waitFor("id:settings-search-hit-0");
   await app.press("id:settings-search-hit-0");
@@ -170,7 +170,8 @@ test("大量模型默认折叠并支持关键词搜索选型、场景路由搜�
   await app.type("id:settings-search-input", "海报");
   await app.waitFor("id:settings-search-hit-0");
   await app.press("id:settings-search-hit-0");
-  await app.waitFor("text:金句海报与卡片导出");
+  await app.waitFor("text:金句海报");
+  await app.waitFor("text:知识卡片");
 
   await app.type("id:settings-search-input", "微信读书");
   await app.waitFor("id:settings-search-hit-0");
@@ -213,7 +214,7 @@ test("设置搜索直达可见卡片，切换分类回到页首，窄窗临时�
   await app.waitFor("id:navigation-drawer");
   await app.keyboard.press("escape");
   expect(app.shows("id:settings-content")).toBe(true);
-  for (const [query, target] of [["Anki","anki"], ["MCP","mcp"], ["海报","poster"],
+  for (const [query, target] of [["Anki","anki"], ["MCP","mcp"], ["字幕","subtitles"], ["海报","poster"],
     ["选文工具栏","selection"], ["预热","prefetch"], ["缓存","storage"], ["缩略图","density"]]) {
     await app.type(search, query);
     await app.submit(search);
@@ -226,6 +227,11 @@ test("设置搜索直达可见卡片，切换分类回到页首，窄窗临时�
       throw new Error(query + " did not reveal " + target + " at " + JSON.stringify(frame));
     }
   }
+  await app.press("id:settings-nav-appearance");
+  await app.waitFor("id:ui-font-custom-toggle");
+  expect(app.shows("id:ui-font-zh-more")).toBe(false);
+  await app.press("id:ui-font-custom-toggle");
+  await app.waitFor("id:ui-font-zh-more");
   await app.press("id:settings-nav-reading");
   await app.wait(120);
   const preview = app.layout("id:settings-typography-preview");

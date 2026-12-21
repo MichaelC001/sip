@@ -4,8 +4,16 @@
  * [POS]: Single source of truth for cross-page top bar geometry (TOP_BAR_H: 48), anti-jitter segmented controls, and uniform icon buttons across all Sip views
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Text, View, type ViewStyle } from "nsh";
+import { signal, Text, View, type ViewStyle } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
+import {
+  SIP_SPRING_PILL,
+  sipButtonTransition,
+  sipColorTransition,
+  sipIconPressStyle,
+  sipPressStyle,
+  sipSpringTransition,
+} from "../utils/motion";
 import { SIP_LAYOUT } from "../utils/tokens";
 import { Ico } from "./Icons";
 import { SipTooltip, type SipTooltipProps } from "./SipTooltip";
@@ -86,55 +94,96 @@ export function SipSegmentedControl<T extends string = string>(
   const itemPad = props.fill ? "flex-1 min-w-0 px-1" : isXs ? "px-2" : "px-2.5";
   const textClass = isXs ? "text-[11px]" : "text-[12px]";
 
+  const rects = signal<Record<string, { x: number; width: number }>>({});
+  const pillReady = signal(false);
+
+  const activeRect = () => rects()[props.value()];
+  const hasPill = () => Boolean(activeRect() && activeRect()!.width > 0);
+
   return (
     <View
       testID={props.testID}
-      class={`flex-row items-center rounded-lg bg-muted p-0.5 gap-0.5 ${props.class ?? ""}`}
-      style={{ flexShrink: 0 }}
+      class={`rounded-lg bg-muted p-0.5 ${props.class ?? ""}`}
+      style={{ flexShrink: 0, borderCurve: "continuous" }}
     >
-      <Each of={resolved()} key={(o) => o.id}>
-        {(opt) => {
-          const active = () => props.value() === opt().id;
-          return (
-            <View
-              testID={opt().testID}
-              role="tab"
-              accessibilityLabel={opt().label}
-              accessibilityState={{ selected: active() }}
-              onPress={() => props.onChange(opt().id)}
-              class={`flex-row items-center justify-center gap-1 rounded-md ${itemPad} ${
-                active()
-                  ? "bg-background shadow-xs"
-                  : "hover:bg-background/50 active:opacity-75"
-              }`}
-              style={{ height: itemHeight, cursor: "pointer", flexShrink: props.fill ? 1 : 0 }}
-            >
-              <If when={Boolean(opt().icon)}>
-                <Ico
-                  icon={opt().icon!}
-                  size={isXs ? 11 : 12}
-                  class={active() ? "text-foreground" : "text-muted-foreground"}
-                />
-              </If>
-              <Text
-                class={`${textClass} font-medium ${
-                  active() ? "text-foreground" : "text-muted-foreground"
+      <View class="relative flex-row items-center gap-0.5" style={{ flex: props.fill ? 1 : undefined }}>
+        <If when={hasPill()}>
+          <View
+            class="absolute top-0 bottom-0 left-0 rounded-md bg-background shadow-xs"
+            style={{
+              pointerEvents: "none",
+              width: activeRect()?.width ?? 0,
+              transform: [{ translateX: activeRect()?.x ?? 0 }],
+              borderCurve: "continuous",
+              ...(pillReady() ? sipSpringTransition("transform", SIP_SPRING_PILL) : {}),
+            }}
+          />
+        </If>
+        <Each of={resolved()} key={(o) => o.id}>
+          {(opt) => {
+            const active = () => props.value() === opt().id;
+            return (
+              <View
+                testID={opt().testID}
+                role="tab"
+                accessibilityLabel={opt().label}
+                accessibilityState={{ selected: active() }}
+                onPress={() => {
+                  if (hasPill() && !pillReady()) pillReady.set(true);
+                  props.onChange(opt().id);
+                }}
+                onLayout={(e) => {
+                  const id = opt().id;
+                  const x = e.bounds.origin.x;
+                  const width = e.bounds.size.width;
+                  if (width <= 0) return;
+                  const prev = rects()[id];
+                  if (prev && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5) return;
+                  rects.update((m) => ({ ...m, [id]: { x, width } }));
+                }}
+                activeStyle={sipPressStyle(false, 0.97)}
+                class={`flex-row items-center justify-center gap-1 rounded-md ${itemPad} ${
+                  active()
+                    ? hasPill()
+                      ? ""
+                      : "bg-background shadow-xs"
+                    : "hover:bg-background/45"
                 }`}
+                style={{
+                  height: itemHeight,
+                  cursor: "pointer",
+                  flexShrink: props.fill ? 1 : 0,
+                  borderCurve: "continuous",
+                  ...sipColorTransition(120),
+                }}
               >
-                {opt().label}
-              </Text>
-              <If when={opt().count !== undefined && opt().count! > 0}>
+                <If when={Boolean(opt().icon)}>
+                  <Ico
+                    icon={opt().icon!}
+                    size={isXs ? 11 : 12}
+                    class={active() ? "text-foreground" : "text-muted-foreground"}
+                  />
+                </If>
                 <Text
-                  class="text-[10.5px] font-medium text-muted-foreground"
-                  style={{ fontVariant: ["tabular-nums"] }}
+                  class={`${textClass} font-medium ${
+                    active() ? "text-foreground" : "text-muted-foreground"
+                  }`}
                 >
-                  {String(opt().count)}
+                  {opt().label}
                 </Text>
-              </If>
-            </View>
-          );
-        }}
-      </Each>
+                <If when={opt().count !== undefined && opt().count! > 0}>
+                  <Text
+                    class="text-[10.5px] font-medium text-muted-foreground"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {String(opt().count)}
+                  </Text>
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
     </View>
   );
 }
@@ -188,18 +237,20 @@ export function SipIconButton(props: SipIconButtonProps) {
         if (isDisabled()) return;
         void props.onPress();
       }}
+      activeStyle={sipIconPressStyle(isDisabled())}
       class={`items-center justify-center rounded-lg ${
         isDisabled()
           ? "opacity-45"
           : isActive()
-            ? "bg-muted active:opacity-75"
-            : "hover:bg-accent active:opacity-70"
+            ? "bg-muted"
+            : "hover:bg-accent"
       } ${props.class ?? ""}`}
       style={{
         width: dim,
         height: dim,
         flexShrink: 0,
         cursor: isDisabled() ? "not-allowed" : "pointer",
+        ...sipButtonTransition(),
       }}
     >
       <Ico icon={props.icon} size={icoSize} class={resolvedIconClass()} />

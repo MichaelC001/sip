@@ -86,12 +86,22 @@ interface SearchEntry {
 const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   {
     section: "appearance",
-    title: "外观与界面主题",
+    subTab: "theme",
+    title: "外观与主题",
     desc: "5 套主题与浅色 / 深色 / 跟随系统",
     keywords: "theme dark light appearance 主题 浅色 深色 皮肤 霜银 素纸",
   },
   {
     section: "appearance",
+    subTab: "theme",
+    target: "ui-fonts",
+    title: "界面字体与字号",
+    desc: "现代精密 / 人文书房预设、界面缩放与自定义中英/等宽字体",
+    keywords: "ui font interface scale size inter wenkai mono 界面字体 字体 字号 缩放 中英混排 等宽 霞鹜文楷 思源黑体 苹方 现代精密 人文书房",
+  },
+  {
+    section: "appearance",
+    subTab: "theme",
     target: "language",
     title: "界面语言 / Interface Language",
     desc: "切换应用界面语言，即时生效",
@@ -99,19 +109,22 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "appearance",
+    subTab: "layout",
     target: "sidebar",
-    title: "侧栏功能模块显隐",
-    desc: "金句、生词本、X 书签、学习统计、动态开关与列表密度",
-    keywords: "sidebar modules highlights vocab stats social 侧栏 金句 生词 统计 缩略图 摘要 密度",
+    title: "侧栏栏目",
+    desc: "笔记、生词本、学习统计、X 书签与社交动态开关",
+    keywords: "sidebar modules highlights vocab stats social 侧栏 金句 笔记 生词 统计 书房 X 书签 动态",
   },
   {
     section: "reading",
-    title: "正文与字幕排版",
-    desc: "中英文字体、字号、字幕与视频布局",
-    keywords: "font size typography subtitle layout english 字体 英文字体 字号 偏移 排版 字幕 布局 霞鹜 本机字体 系统字体",
+    subTab: "typography",
+    title: "正文字体与排版",
+    desc: "中英文字体、字号与英文偏移",
+    keywords: "font size typography english 字体 英文字体 字号 偏移 排版 霞鹜 本机字体 系统字体",
   },
   {
     section: "reading",
+    subTab: "typography",
     target: "article-tabs",
     get title() { return t("reader.sidebarTabs"); },
     get desc() { return t("reader.sidebarTabsHint"); },
@@ -119,6 +132,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    subTab: "typography",
     target: "media-tabs",
     get title() { return t("media.readingTabs"); },
     get desc() { return t("media.tabsHint"); },
@@ -126,13 +140,23 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    subTab: "bilingual",
     target: "bilingual",
-    title: "双语对照与划词翻译",
-    desc: "外文默认模式、译文样式与划词翻译",
-    keywords: "bilingual translate lookup google ai 双语 翻译 译文 划词 英文 字幕顺序",
+    title: "外文阅读与划词翻译",
+    desc: "默认双语模式、译文样式、顺序、难词标注与划词翻译引擎",
+    keywords: "bilingual translate lookup google ai 双语 翻译 译文 划词 英文 难词 顺序 精翻",
   },
   {
     section: "reading",
+    subTab: "subtitles",
+    target: "subtitles",
+    title: "音视频字幕与布局",
+    desc: "画面叠加字幕、播客下一句、播放器布局与字幕配色样式",
+    keywords: "subtitle video podcast overlay color layout 字幕 视频 播客 叠加 颜色 样式 布局 下一句 描边",
+  },
+  {
+    section: "reading",
+    subTab: "typography",
     target: "reading-progress",
     get title() { return t("readingProgress.title"); },
     get desc() { return t("readingProgress.search"); },
@@ -140,6 +164,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    subTab: "export",
     target: "selection",
     title: "选文工具栏",
     desc: "自定义划词工具栏常用/更多/隐藏按钮",
@@ -147,10 +172,11 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   },
   {
     section: "reading",
+    subTab: "export",
     target: "poster",
-    title: "金句海报与卡片导出",
-    desc: "海报比例、品牌标志与导出目录",
-    keywords: "poster card export ratio 海报 卡片 导出 目录 比例 logo",
+    title: "金句海报与知识卡片",
+    desc: "海报与卡片比例、张数、品牌与导出目录",
+    keywords: "poster card export ratio brand 海报 卡片 导出 目录 比例 logo 品牌 张数",
   },
   {
     section: "folders",
@@ -329,15 +355,19 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "cache clear data dir finder explorer 缓存 清理 目录 访达 资源管理器",
   },
   {
-    section: "appearance", target: "density",
+    section: "appearance",
+    subTab: "layout",
+    target: "density",
     title: "信息流列表样式",
-    desc: "缩略图、摘要与紧凑模式",
+    desc: "缩略图、摘要与列表密度",
     keywords: "列表 密度 封面 紧凑 摘要 thumbnail compact summary list",
   },
   {
-    section: "reading", target: "prefetch",
-    title: "预加载与全局剪藏",
-    desc: "提前加载下两篇文章与双语译文",
+    section: "reading",
+    subTab: "typography",
+    target: "prefetch",
+    title: "后台预加载",
+    desc: "提前加载下 2 篇正文与译文，翻页更快",
     keywords: "预热 预取 离线 预加载 加速 预读 prefetch preload",
   },
   {
@@ -355,8 +385,8 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   {
     section: "shortcuts",
     title: "全局与应用内快捷键",
-    desc: "自定义系统级全局快捷键录制、冲突检测与互换、应用内快捷键速查",
-    keywords: "shortcut hotkey global clip 快捷键 全局 剪藏 录制 ⌘⌥O ⌘⌥R ⌥⇧S ⌘V ⌘K",
+    desc: "自定义系统级全局快捷键录制（含静默剪藏）、冲突检测与互换、应用内快捷键速查",
+    keywords: "shortcut hotkey global clip 快捷键 全局 剪藏 静默剪藏 全局剪藏 录制 ⌘⌥O ⌘⌥R ⌥⇧S ⌘V ⌘K",
   },
   {
     section: "about",
@@ -493,7 +523,7 @@ export function SettingsView(props: {
           {/* Rail Search Box */}
           <View class="px-3 pt-3.5 pb-3">
             <View style={{ height: 34 }} class={focused()
-              ? "flex-row items-center gap-2 rounded-lg border border-sip-dot bg-background px-2.5"
+              ? "flex-row items-center gap-2 rounded-lg border border-sip-dot/35 bg-background px-2.5"
               : "flex-row items-center gap-2 rounded-lg border border-border bg-card px-2.5"}>
               <Ico icon={Search} size={14} class="text-muted-foreground" />
               <Input

@@ -10,7 +10,7 @@ import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { downloadEpisodeMedia } from "../utils/mediaContextMenu";
 import { t } from "../utils/i18n";
-import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu, type MenuItem } from "nsh/desktop";
 import {
@@ -89,7 +89,7 @@ import {
   updateSipTypography,
 } from "../store/appStore";
 import type { ClipsMixedItem, MediaEpisode, RssArticle, StreamModality } from "../types";
-import { formatDuration, formatRelativeTime } from "../utils/format";
+import { formatDuration, formatRelativeTime, isEpisodeWatched } from "../utils/format";
 import {
   dedupeSocialSummary,
   extractArticleMediaFlags,
@@ -177,7 +177,7 @@ function SavedTabButton(props: { id: SavedTab; label: () => string; count: () =>
       onPress={() => void openSavedHub(props.id)}
       style={{ cursor: "pointer", minHeight: 25 }}
       class={selected()
-        ? "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/80 px-1 py-0.5 shadow-xs"
+        ? "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/45 px-1 py-0.5 shadow-xs"
         : "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md border border-transparent px-1 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"}
     >
       <Text class={selected()
@@ -453,7 +453,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
   function SortModeSegmented() {
     return (
       <View class="flex-row items-center gap-1">
-        <View class="flex-row items-center rounded-md bg-muted/75 p-0.5 border border-border/60">
+        <View class="flex-row items-center rounded-md bg-muted/75 p-0.5">
           <View
             testID="stream-sort-latest"
             role="button"
@@ -461,7 +461,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             onPress={() => void setStreamSortMode("latest")}
             class={
               streamSortMode() === "latest"
-                ? "rounded px-1.5 py-0.5 bg-card border border-border/80"
+                ? "rounded px-1.5 py-0.5 bg-card border border-border/45"
                 : "rounded px-1.5 py-0.5 border border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
             }
           >
@@ -482,7 +482,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             onPress={() => void setStreamSortMode("recommended")}
             class={
               streamSortMode() === "recommended"
-                ? "rounded px-1.5 py-0.5 bg-card border border-border/80"
+                ? "rounded px-1.5 py-0.5 bg-card border border-border/45"
                 : "rounded px-1.5 py-0.5 border border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
             }
           >
@@ -501,7 +501,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
           <View
             testID="stream-sort-rerank"
             role="button"
-            tooltip={<SipTooltip label={() => t("stream.rerankTooltip")} placement="bottom" />}
+            tooltip={<SipTooltip label={() => (reranking() ? "正在重新排序推荐…" : t("stream.rerankTooltip"))} placement="bottom" />}
             style={{ cursor: reranking() ? "default" : "pointer" }}
             onPress={() => {
               if (reranking()) return;
@@ -510,11 +510,16 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             }}
             class={
               reranking()
-                ? "rounded-md p-1 opacity-50"
+                ? "rounded-md p-1"
                 : "rounded-md p-1 hover:bg-accent active:opacity-75"
             }
           >
-            <Ico icon={RefreshCw} size={11} class="text-muted-foreground" />
+            <If
+              when={reranking()}
+              else={<Ico icon={RefreshCw} size={11} class="text-muted-foreground" />}
+            >
+              <SipSpinner size={11} color={SIP_ACCENT.mark} />
+            </If>
           </View>
         </If>
       </View>
@@ -745,9 +750,9 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         role="button"
                         class={
                           inBasket()
-                            ? "rounded-[10px] bg-sip-dot/10 border border-sip-dot/60 px-3 active:opacity-85"
+                            ? "rounded-[10px] bg-sip-dot/[0.08] border border-sip-dot/25 px-3 active:opacity-85"
                             : selected()
-                              ? "rounded-[10px] bg-background border border-sip-dot/35 dark:bg-muted dark:border-sip-dot/45 px-3 active:opacity-85"
+                              ? "rounded-[10px] bg-background border border-sip-dot/[0.14] dark:bg-muted dark:border-sip-dot/[0.22] shadow-xs px-3 active:opacity-85"
                               : "rounded-[10px] border border-transparent hover:bg-background/80 dark:hover:bg-muted active:opacity-80 px-3"
                         }
                         style={{
@@ -756,7 +761,14 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                           paddingBottom: isCompact() ? 8 : 11,
                         }}
                       >
-                        <View class="flex-row items-start gap-2.5">
+                        <View
+                          class="flex-row items-start gap-2.5"
+                          style={{
+                            opacity: item().isRead && !selected() && !inBasket() ? 0.62 : 1,
+                            transitionProperty: reduceMotion() ? "none" : "opacity",
+                            transitionDuration: reduceMotion() ? 0 : 180,
+                          }}
+                        >
                           <If when={epubSelectMode()}>
                             <View
                               class={
@@ -888,8 +900,8 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                             <View class="flex-1 min-w-0 gap-1">
                               <Text
                                 class={
-                                  item().isRead && !selected()
-                                    ? "line-clamp-2 text-[14px] leading-[20.5px] text-muted-foreground"
+                                  item().isRead && !selected() && !inBasket()
+                                    ? "line-clamp-2 text-[14px] leading-[20.5px] font-normal text-muted-foreground"
                                     : "line-clamp-2 text-[14px] leading-[20.5px] font-semibold text-foreground"
                                 }
                               >
@@ -1277,11 +1289,11 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       role="button"
                       class={
                         inBasket()
-                          ? "rounded-[10px] bg-sip-dot/10 border border-sip-dot/60 px-3 active:opacity-85"
+                          ? "rounded-[10px] bg-sip-dot/[0.08] border border-sip-dot/25 px-3 active:opacity-85"
                           : epubSelectMode() && !eligible()
                             ? "rounded-xl border border-transparent opacity-55 px-3"
                             : selected()
-                              ? "rounded-[10px] bg-background border border-sip-dot/35 dark:bg-muted dark:border-sip-dot/45 px-3 active:opacity-85"
+                              ? "rounded-[10px] bg-background border border-sip-dot/[0.14] dark:bg-muted dark:border-sip-dot/[0.22] shadow-xs px-3 active:opacity-85"
                               : "rounded-[10px] border border-transparent hover:bg-background/80 dark:hover:bg-muted active:opacity-80 px-3"
                       }
                       style={{
@@ -1290,7 +1302,14 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         paddingBottom: isCompact() ? 8 : 11,
                       }}
                     >
-                      <View class="flex-row items-start gap-2.5">
+                      <View
+                        class="flex-row items-start gap-2.5"
+                        style={{
+                          opacity: isEpisodeWatched(ep()) && !selected() && !inBasket() ? 0.62 : 1,
+                          transitionProperty: reduceMotion() ? "none" : "opacity",
+                          transitionDuration: reduceMotion() ? 0 : 180,
+                        }}
+                      >
                         <If when={epubSelectMode()}>
                           <View
                             class={
@@ -1345,7 +1364,13 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
 
                         <View class="flex-row gap-2.5 items-start">
                           <View class="flex-1 min-w-0 gap-1">
-                            <Text class="line-clamp-2 text-[14px] leading-[20.5px] font-semibold text-foreground">
+                            <Text
+                              class={
+                                isEpisodeWatched(ep()) && !selected() && !inBasket()
+                                  ? "line-clamp-2 text-[14px] leading-[20.5px] font-normal text-muted-foreground"
+                                  : "line-clamp-2 text-[14px] leading-[20.5px] font-semibold text-foreground"
+                              }
+                            >
                               {ep().matchedTitle || translatedTitles()[ep().id] || ep().title}
                             </Text>
                             <If
@@ -1820,7 +1845,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         {/* Unified Modality Filter Bar (全部 | 文章 | 动态 | 视听) for 全部订阅 & Multi-Modal Folders */}
         <If when={availableModalities().length > 0}>
           <View class="px-3 pt-2 pb-1">
-            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
+            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5">
               <Each of={availableModalities()}>
                 {(tab) => {
                   const active = () => streamModality() === tab().id;
@@ -1832,7 +1857,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       style={{ cursor: "pointer", minHeight: 24 }}
                       class={
                         active()
-                          ? "flex-1 flex-row items-center justify-center rounded-md bg-card border border-border/80 px-2 py-0.5 shadow-xs"
+                          ? "flex-1 flex-row items-center justify-center rounded-md bg-card border border-border/45 px-2 py-0.5 shadow-xs"
                           : "flex-1 flex-row items-center justify-center rounded-md border border-transparent px-2 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
                       }
                     >
@@ -1859,7 +1884,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
             testID="clips-hub-tabs"
             class="px-2.5 pt-2 pb-1"
           >
-            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
+            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5">
               {(
                 [
                   {
@@ -1910,7 +1935,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                   style={{ cursor: "pointer", minHeight: 25 }}
                   class={
                     tab.active()
-                      ? "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/80 px-1 py-0.5 shadow-xs"
+                      ? "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md bg-card border border-border/45 px-1 py-0.5 shadow-xs"
                       : "flex-1 min-w-0 flex-row items-center justify-center gap-1 rounded-md border border-transparent px-1 py-0.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
                   }
                 >
@@ -1952,7 +1977,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               onPress={() => void selectChannel({ mode: "obsidian", label: "文章" })}
               class={
                 activeChannel().mode === "obsidian" && !(activeChannel() as { sourceId?: string }).sourceId
-                  ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5"
+                  ? "flex-row items-center gap-1 rounded-md bg-card border border-border/60 px-2 py-0.5"
                   : "flex-row items-center gap-1 rounded-md border border-transparent px-2 py-0.5 hover:bg-accent active:opacity-75"
               }
             >
@@ -2021,7 +2046,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     style={{ cursor: "pointer", minHeight: 22 }}
                     class={
                       isActive()
-                        ? "flex-row items-center gap-1 rounded-md bg-card border border-border px-2 py-0.5"
+                        ? "flex-row items-center gap-1 rounded-md bg-card border border-border/60 px-2 py-0.5"
                         : "flex-row items-center gap-1 rounded-md border border-transparent px-2 py-0.5 hover:bg-accent active:opacity-75"
                     }
                   >
@@ -2058,7 +2083,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
 
         <If when={activeChannel().mode === "bookmarks" || activeChannel().mode === "x_bookmarks"}>
           <View class="px-2.5 pt-2 pb-1">
-            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5 border border-border/60">
+            <View class="flex-row items-center gap-0.5 rounded-lg bg-muted/75 p-0.5">
               <SavedTabButton id="bookmarks" label={() => t("nav.savedArticles")} count={() => savedCounts().articles} />
               <SavedTabButton id="media" label={() => t("nav.savedMedia")} count={() => savedCounts().episodes} />
               <If when={sipSettings().showXBookmarks !== false}>
@@ -2129,7 +2154,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               <SortModeSegmented />
             </If>
             <If when={!canRecommendSort() && isHnView()}>
-              <View class="flex-row items-center rounded-md bg-muted/75 p-0.5 border border-border/60">
+              <View class="flex-row items-center rounded-md bg-muted/75 p-0.5">
                 <Each of={[{ id: "default", label: () => t("stream.hnDefault") }, { id: "points", label: () => t("stream.hnTop") }, { id: "comments", label: () => t("stream.hnHot") }] as const}>
                   {(s) => {
                     const active = () => hnSort() === s().id;
@@ -2140,7 +2165,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         onPress={() => hnSort.set(s().id)}
                         class={
                           active()
-                            ? "rounded px-1.5 py-0.5 bg-card border border-border/80"
+                            ? "rounded px-1.5 py-0.5 bg-card border border-border/45"
                             : "rounded px-1.5 py-0.5 border border-transparent hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
                         }
                       >
@@ -2242,7 +2267,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               onPress={() => socialPlatformFilter.set("all")}
               class={
                 socialPlatformFilter() === "all"
-                  ? "rounded-md bg-card border border-border px-2 py-0.5"
+                  ? "rounded-md bg-card border border-border/60 px-2 py-0.5"
                   : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent"
               }
             >
@@ -2260,7 +2285,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     onPress={() => socialPlatformFilter.set(pid())}
                     class={
                       on()
-                        ? "rounded-md bg-card border border-border px-2 py-0.5 flex-row items-center gap-1"
+                        ? "rounded-md bg-card border border-border/60 px-2 py-0.5 flex-row items-center gap-1"
                         : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent flex-row items-center gap-1"
                     }
                   >
@@ -2288,7 +2313,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
               onPress={() => void selectChannel({ mode: "x_bookmarks", label: "X 书签" })}
               class={
                 activeChannel().mode === "x_bookmarks" && !(activeChannel() as { folder?: string }).folder
-                  ? "rounded-md bg-card border border-border px-2 py-0.5"
+                  ? "rounded-md bg-card border border-border/60 px-2 py-0.5"
                   : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent"
               }
             >
@@ -2312,7 +2337,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     }
                     class={
                       active()
-                        ? "rounded-md bg-card border border-border px-2 py-0.5"
+                        ? "rounded-md bg-card border border-border/60 px-2 py-0.5"
                         : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent"
                     }
                   >
@@ -2360,7 +2385,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                   }}
                   class={
                     linkPlatformFilter() === key
-                      ? "rounded-md bg-card border border-border px-2 py-0.5"
+                      ? "rounded-md bg-card border border-border/60 px-2 py-0.5"
                       : "rounded-md border border-transparent px-2 py-0.5 hover:bg-accent active:opacity-75"
                   }
                 >

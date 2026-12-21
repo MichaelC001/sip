@@ -270,10 +270,31 @@ pub fn clean(segments: Vec<Segment>) -> Vec<Segment> {
         once_cell::sync::Lazy::new(|| Regex::new(r"(?i)^\s*[\[\(（【]?\s*(music|音乐|applause|掌声|laughter|笑声|♪+)\s*[\]\)）】]?\s*$").unwrap());
     let mut out: Vec<Segment> = Vec::new();
     for s in segments {
-        let mut text = s.text.replace('♪', "").replace("[]", "").replace("()", "").trim().to_string();
+        let mut text = s
+            .text
+            .replace(['♪', '\u{FFFD}'], "")
+            .replace("[]", "")
+            .replace("()", "")
+            .trim()
+            .to_string();
         if text.is_empty() || MUSIC.is_match(&text) || is_repetition_loop(&text) {
             continue;
         }
+        let words = s.words.map(|ws| {
+            ws.into_iter()
+                .filter_map(|mut w| {
+                    let cleaned = w.w.replace('\u{FFFD}', "");
+                    let trimmed = cleaned.trim();
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        w.w = trimmed.to_string();
+                        Some(w)
+                    }
+                })
+                .collect::<Vec<_>>()
+        }).filter(|ws| !ws.is_empty());
+        let s = Segment { words, ..s };
         let low = text.to_lowercase();
         if s.end - s.start < 4.0 && text.chars().count() < 30 && HALLUCINATIONS.iter().any(|h| low.contains(h)) {
             continue;
@@ -573,6 +594,38 @@ mod tests {
         assert_eq!(parts[0], "Dr. Smith met Mr. Musk in the U.S. yesterday.");
         let rep = vec![Segment { speaker: None, start: 0.0, end: 5.0, text: "然后然后然后然后然后然后然后然后".into(), words: None }];
         assert!(clean(rep).is_empty());
+    }
+
+    #[test]
+    fn strips_replacement_chars_from_text_and_words() {
+        let segs = vec![
+            Segment {
+                speaker: None,
+                start: 0.0,
+                end: 2.0,
+                text: "你好\u{FFFD}\u{FFFD}世界".into(),
+                words: Some(vec![
+                    WordTiming::new(0.0, 0.5, "你好".into()),
+                    WordTiming::new(0.5, 0.8, "\u{FFFD}".into()),
+                    WordTiming::new(0.8, 1.5, "世\u{FFFD}界".into()),
+                ]),
+            },
+            Segment {
+                speaker: None,
+                start: 2.0,
+                end: 3.0,
+                text: "  \u{FFFD}\u{FFFD}  ".into(),
+                words: Some(vec![WordTiming::new(2.0, 3.0, "\u{FFFD}".into())]),
+            },
+        ];
+        let cleaned = clean(segs);
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].text, "你好世界");
+        assert!(!cleaned[0].text.contains('\u{FFFD}'));
+        let ws = cleaned[0].words.as_ref().expect("words preserved");
+        assert_eq!(ws.len(), 2);
+        assert_eq!(ws[0].w, "你好");
+        assert_eq!(ws[1].w, "世界");
     }
 }
 

@@ -179,7 +179,7 @@ export function SubtitleStyleEditor(props: { compact?: boolean }) {
                   onPress={() => applyScene(sc())}
                   class={
                     active()
-                      ? "flex-1 rounded-xl border border-sip-dot/50 bg-sip-dot/10 px-2.5 py-2 items-center gap-1 active:opacity-75"
+                      ? "flex-1 rounded-xl border border-sip-dot/25 bg-sip-dot/[0.08] px-2.5 py-2 items-center gap-1 active:opacity-75"
                       : "flex-1 rounded-xl border border-border bg-card hover:bg-muted px-2.5 py-2 items-center gap-1 active:opacity-75"
                   }
                 >

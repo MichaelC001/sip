@@ -4,6 +4,7 @@
  * [POS]: Dedicated Studio View rendered inside SipShell when activeChannel().mode === "books"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { desktopFiles } from "../utils/desktopFiles";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
@@ -758,8 +759,9 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
               <View
                 onPress={() => deleteFileToo.update((v) => !v)}
                 role="button"
-                style={{ cursor: "pointer" }}
-                class="flex-row items-center gap-2 py-1"
+                activeStyle={sipPressStyle(false, 0.98)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
+                class="flex-row items-center gap-2 py-1 px-1 -ml-1 rounded-md hover:bg-accent"
               >
                 <View
                   class={

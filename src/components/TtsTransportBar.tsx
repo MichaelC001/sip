@@ -8,6 +8,7 @@ import { cleanup, PanResponder, signal, Text, View } from "nsh";
 import { openSettingsPage, updateSipTypography } from "../store/appStore";
 import { loadSystemVoices, systemVoices, formatTtsVoiceLabel, type TtsProfile } from "../utils/ttsCatalog";
 import { sipTts } from "../utils/ttsController";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT, SIP_BACKDROP } from "../utils/tokens";
 import {
   Compass,
@@ -168,9 +169,11 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             role="button"
             accessibilityLabel="上一句"
             tooltip={<SipTooltip label="上一句" />}
+            activeStyle={sipIconPressStyle(currentIdx() <= 0)}
             style={{
               cursor: currentIdx() <= 0 ? "default" : "pointer",
               opacity: currentIdx() <= 0 ? 0.38 : 1,
+              ...sipButtonTransition(),
             }}
             class={iconBtn}
             onPress={() => {
@@ -198,8 +201,9 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
                 }
               />
             }
-            style={{ cursor: "pointer" }}
-            class="w-8 h-8 items-center justify-center rounded-full bg-primary hover:opacity-90 active:opacity-75"
+            activeStyle={sipPressStyle(false, 0.92)}
+            style={{ cursor: "pointer", ...sipButtonTransition() }}
+            class="w-8 h-8 items-center justify-center rounded-full bg-primary hover:opacity-90"
             onPress={() => sipTts.toggle()}
           >
             <If
@@ -228,9 +232,11 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             role="button"
             accessibilityLabel="下一句"
             tooltip={<SipTooltip label="下一句" />}
+            activeStyle={sipIconPressStyle(currentIdx() >= total() - 1)}
             style={{
               cursor: currentIdx() >= total() - 1 ? "default" : "pointer",
               opacity: currentIdx() >= total() - 1 ? 0.38 : 1,
+              ...sipButtonTransition(),
             }}
             class={iconBtn}
             onPress={() => {
@@ -323,7 +329,8 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
               role="button"
               accessibilityLabel="从头朗读"
               tooltip={<SipTooltip label="从头朗读" />}
-              style={{ cursor: "pointer" }}
+              activeStyle={sipIconPressStyle(false)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={iconBtn}
               onPress={() => props.onRestart?.()}
             >
@@ -335,7 +342,8 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             role="button"
             accessibilityLabel="朗读与音色设置"
             tooltip={<SipTooltip label="朗读与音色设置" />}
-            style={{ cursor: "pointer" }}
+            activeStyle={sipIconPressStyle(false)}
+            style={{ cursor: "pointer", ...sipButtonTransition() }}
             class={iconBtn}
             onPress={() => {
               props.onClose();
@@ -350,7 +358,8 @@ export function TtsTransportBar(props: TtsTransportBarProps) {
             role="button"
             accessibilityLabel="停止朗读"
             tooltip={<SipTooltip label="停止朗读" />}
-            style={{ cursor: "pointer" }}
+            activeStyle={sipIconPressStyle(false)}
+            style={{ cursor: "pointer", ...sipButtonTransition() }}
             class={iconBtn}
             onPress={props.onClose}
           >

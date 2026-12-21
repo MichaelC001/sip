@@ -1320,7 +1320,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           }}
           class={
             isMemberActive(m())
-              ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
+              ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[2.5px]"
               : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
           }
         >
@@ -1463,7 +1463,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         }}
         class={
           isHnChannelActive()
-            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
+            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[2.5px]"
             : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
         }
       >
@@ -1691,7 +1691,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                     style={{ minHeight: 28, paddingLeft: 10, cursor: "pointer" }}
                     class={
                       isDivActive()
-                        ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
+                        ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[2.5px]"
                         : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
                     }
                   >
@@ -1807,9 +1807,9 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                         }}
                         class={
                           isDropReceiver()
-                            ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/12 border border-sip-dot/50 pr-2 py-[3px]"
+                            ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.06] border border-sip-dot/25 pr-2 py-[3px]"
                             : isFolderActive()
-                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[3px]"
+                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[3px]"
                               : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[3px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                         }
                       >
@@ -1876,7 +1876,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                       </View>
                     }
                   >
-                    <View class="mx-1.5 my-0.5 flex-row items-center gap-1 rounded-lg border border-sip-dot bg-card px-2 py-1">
+                    <View class="mx-1.5 my-0.5 flex-row items-center gap-1 rounded-lg border border-sip-dot/30 bg-card px-2 py-1">
                       <Input
                         value={renameFolderInput()}
                         autoFocus
@@ -2021,7 +2021,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                       style={{ minHeight: 25.5, paddingLeft: 16, cursor: "pointer" }}
                       class={
                         isDivActive()
-                          ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
+                          ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2 py-[2.5px]"
                           : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       }
                     >

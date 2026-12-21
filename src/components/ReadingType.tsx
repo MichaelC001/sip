@@ -10,7 +10,9 @@ import {
   EnglishSizeOffsetControl,
   FontChipStrip,
 } from "./FontPicker";
+import { sipColorTransition, sipPressStyle } from "../utils/motion";
 import { SIP_THEMES } from "../utils/tokens";
+import { SipSegmentedControl } from "./SipChrome";
 import type { BilingualOrder, BilingualStyle, SipColorMode, SipSettings } from "../types";
 import {
   activeColorMode,
@@ -97,7 +99,7 @@ export function ReadingType(p: {
                   style={{ cursor: "pointer" }}
                   class={
                     active()
-                      ? "flex-row items-center gap-1 rounded-md border border-sip-dot bg-card px-2 py-1 active:opacity-75"
+                      ? "flex-row items-center gap-1 rounded-md border border-sip-dot/30 bg-card px-2 py-1 active:opacity-75"
                       : "flex-row items-center gap-1 rounded-md border border-border bg-background hover:bg-secondary px-2 py-1 active:opacity-75"
                   }
                 >
@@ -225,179 +227,94 @@ export function ReadingType(p: {
 
       <View class="flex-row items-center justify-between">
         <Text class="text-[11px] font-medium text-muted-foreground">段距</Text>
-        <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Each
-            of={[
-              { v: 0.65, label: "紧凑" },
-              { v: 1.0, label: "适中" },
-              { v: 1.45, label: "宽裕" },
-            ]}
-          >
-            {(opt) => (
-              <View
-                onPress={() => void p.onSpacing({ articleParaSpacing: opt().v })}
-                role="button"
-                style={{ cursor: "pointer" }}
-                class={
-                  Math.abs(p.spacing().articleParaSpacing - opt().v) < 0.1
-                    ? "rounded-md border border-transparent bg-background px-2.5 py-0.5 items-center justify-center"
-                    : "rounded-md border border-transparent px-2.5 py-0.5 items-center justify-center"
-                }
-              >
-                <Text class="text-[11px] text-foreground">{opt().label}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <SipSegmentedControl<string>
+          size="xs"
+          options={[
+            { id: "0.65", label: "紧凑" },
+            { id: "1", label: "适中" },
+            { id: "1.45", label: "宽裕" },
+          ]}
+          value={() => {
+            const v = p.spacing().articleParaSpacing;
+            return v < 0.82 ? "0.65" : v > 1.22 ? "1.45" : "1";
+          }}
+          onChange={(id) => void p.onSpacing({ articleParaSpacing: Number(id) })}
+        />
       </View>
 
       <View class="flex-row items-center justify-between">
         <Text class="text-[11px] font-medium text-muted-foreground">字距</Text>
-        <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Each
-            of={[
-              { v: 0, label: "标准" },
-              { v: 0.4, label: "微松" },
-              { v: 0.9, label: "舒展" },
-            ]}
-          >
-            {(opt) => (
-              <View
-                onPress={() => void p.onSpacing({ articleLetterSpacing: opt().v })}
-                role="button"
-                style={{ cursor: "pointer" }}
-                class={
-                  Math.abs(p.spacing().articleLetterSpacing - opt().v) < 0.15
-                    ? "rounded-md border border-transparent bg-background px-2.5 py-0.5 items-center justify-center"
-                    : "rounded-md border border-transparent px-2.5 py-0.5 items-center justify-center"
-                }
-              >
-                <Text class="text-[11px] text-foreground">{opt().label}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <SipSegmentedControl<string>
+          size="xs"
+          options={[
+            { id: "0", label: "标准" },
+            { id: "0.4", label: "微松" },
+            { id: "0.9", label: "舒展" },
+          ]}
+          value={() => {
+            const v = p.spacing().articleLetterSpacing;
+            return v < 0.2 ? "0" : v > 0.65 ? "0.9" : "0.4";
+          }}
+          onChange={(id) => void p.onSpacing({ articleLetterSpacing: Number(id) })}
+        />
       </View>
 
       <View class="flex-row items-center justify-between">
         <Text class="text-[11px] font-medium text-muted-foreground">纸面</Text>
-        <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Each
-            of={[
-              { id: "default" as const, label: "纯白" },
-              { id: "paper" as const, label: "暖纸" },
-              { id: "mist" as const, label: "浅灰" },
-            ]}
-          >
-            {(opt) => (
-              <View
-                onPress={() => void p.onSpacing({ articlePaper: opt().id })}
-                role="button"
-                style={{ cursor: "pointer" }}
-                class={
-                  p.spacing().articlePaper === opt().id
-                    ? "rounded-md border border-transparent bg-background px-2.5 py-0.5 items-center justify-center"
-                    : "rounded-md border border-transparent px-2.5 py-0.5 items-center justify-center"
-                }
-              >
-                <Text class="text-[11px] text-foreground">{opt().label}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <SipSegmentedControl<"default" | "paper" | "mist">
+          size="xs"
+          options={[
+            { id: "default", label: "纯白" },
+            { id: "paper", label: "暖纸" },
+            { id: "mist", label: "浅灰" },
+          ]}
+          value={() => p.spacing().articlePaper}
+          onChange={(articlePaper) => void p.onSpacing({ articlePaper })}
+        />
       </View>
 
       <View class="flex-row items-center justify-between">
         <Text class="text-[11px] font-medium text-muted-foreground">版心宽度</Text>
-        <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-          <Each
-            of={[
-              { w: 620, label: "窄" },
-              { w: 740, label: "标准" },
-              { w: 860, label: "宽" },
-            ]}
-          >
-            {(opt) => (
-              <View
-                onPress={() => void p.onType({ maxWidth: opt().w })}
-                role="button"
-                class={
-                  p.type().maxWidth === opt().w
-                    ? "rounded-md border border-transparent bg-background px-2.5 py-0.5 items-center justify-center"
-                    : "rounded-md border border-transparent px-2.5 py-0.5 items-center justify-center"
-                }
-              >
-                <Text class="text-[11px] text-foreground">{opt().label}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <SipSegmentedControl<string>
+          size="xs"
+          options={[
+            { id: "620", label: "窄" },
+            { id: "740", label: "标准" },
+            { id: "860", label: "宽" },
+          ]}
+          value={() => String(p.type().maxWidth)}
+          onChange={(id) => void p.onType({ maxWidth: Number(id) })}
+        />
       </View>
 
       <If when={Boolean(p.bilingual && p.onBilingual)}>
         <View class="pt-2.5 mt-0.5 border-t border-border gap-2.5">
           <View class="flex-row items-center justify-between">
             <Text class="text-[11px] font-medium text-muted-foreground">双语顺序</Text>
-            <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-              <Each
-                of={[
-                  { id: "orig-first" as BilingualOrder, label: "原文在上" },
-                  { id: "zh-first" as BilingualOrder, label: "中文在上" },
-                ]}
-              >
-                {(opt) => {
-                  const active = () => (p.bilingual!().bilingualOrder ?? "orig-first") === opt().id;
-                  return (
-                    <View
-                      testID={`aa-bilingual-order-${opt().id}`}
-                      onPress={() => void p.onBilingual!({ bilingualOrder: opt().id })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        active()
-                          ? "rounded-md border border-transparent bg-background px-2.5 py-0.5 items-center justify-center"
-                          : "rounded-md border border-transparent px-2.5 py-0.5 items-center justify-center"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">{opt().label}</Text>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
+            <SipSegmentedControl<BilingualOrder>
+              size="xs"
+              options={[
+                { id: "orig-first", label: "原文在上", testID: "aa-bilingual-order-orig-first" },
+                { id: "zh-first", label: "中文在上", testID: "aa-bilingual-order-zh-first" },
+              ]}
+              value={() => p.bilingual!().bilingualOrder ?? "orig-first"}
+              onChange={(bilingualOrder) => void p.onBilingual!({ bilingualOrder })}
+            />
           </View>
 
           <View class="flex-row items-center justify-between">
             <Text class="text-[11px] font-medium text-muted-foreground">译文样式</Text>
-            <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-              <Each
-                of={[
-                  { id: "subtle" as BilingualStyle, label: "纯排" },
-                  { id: "tint" as BilingualStyle, label: "批注" },
-                  { id: "paper" as BilingualStyle, label: "微底" },
-                  { id: "blur" as BilingualStyle, label: "遮罩" },
-                ]}
-              >
-                {(opt) => {
-                  const active = () => (p.bilingual!().bilingualStyle ?? "subtle") === opt().id;
-                  return (
-                    <View
-                      testID={`aa-bilingual-style-${opt().id}`}
-                      onPress={() => void p.onBilingual!({ bilingualStyle: opt().id })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        active()
-                          ? "rounded-md border border-transparent bg-background px-2 py-0.5 items-center justify-center"
-                          : "rounded-md border border-transparent px-2 py-0.5 items-center justify-center"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">{opt().label}</Text>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
+            <SipSegmentedControl<BilingualStyle>
+              size="xs"
+              options={[
+                { id: "subtle", label: "纯排", testID: "aa-bilingual-style-subtle" },
+                { id: "tint", label: "批注", testID: "aa-bilingual-style-tint" },
+                { id: "paper", label: "微底", testID: "aa-bilingual-style-paper" },
+                { id: "blur", label: "遮罩", testID: "aa-bilingual-style-blur" },
+              ]}
+              value={() => p.bilingual!().bilingualStyle ?? "subtle"}
+              onChange={(bilingualStyle) => void p.onBilingual!({ bilingualStyle })}
+            />
           </View>
         </View>
       </If>

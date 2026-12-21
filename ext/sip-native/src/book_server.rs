@@ -889,10 +889,16 @@ async fn handle_conn(
         if parse_query_param(query, "token").as_deref() != Some(expected_token) {
             return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
         }
-        if let Some(bytes) = file.strip_suffix(".otf").and_then(crate::font_catalog::cached) {
-            return write_bytes_response(
-                &mut stream, "200 OK", "font/otf", &bytes, "Cache-Control: no-store\r\n",
-            ).await;
+        if let Some((id, mime, ext)) = file
+            .strip_suffix(".otf")
+            .map(|id| (id, "font/otf", "otf"))
+            .or_else(|| file.strip_suffix(".ttf").map(|id| (id, "font/ttf", "ttf")))
+        {
+            if let Some(bytes) = crate::font_catalog::cached_with_ext(id, ext) {
+                return write_bytes_response(
+                    &mut stream, "200 OK", mime, &bytes, "Cache-Control: no-store\r\n",
+                ).await;
+            }
         }
         return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "").await;
     }

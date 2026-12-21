@@ -20,6 +20,7 @@ import { openBookReader } from "../store/bookStore";
 import type { StatsHeatmapDay, StatsOverviewPayload, StatsRange, StatsTopSource } from "../types";
 import { resolveFontFamily } from "../utils/fonts";
 import { t } from "../utils/i18n";
+import { sipButtonTransition, sipColorTransition, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import {
   BarChart3,
@@ -39,6 +40,8 @@ import {
 } from "./Icons";
 import { SipListSkeleton, SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
+import { SipSegmentedControl } from "./SipChrome";
+import { SipCountingNumber } from "./SipMotion";
 import { SipPixelFriend } from "./SipPixelFriend";
 import { SipTooltip } from "./SipTooltip";
 
@@ -330,22 +333,33 @@ export function StatsView(props: { embedded?: boolean } = {}) {
     return data()?.heatmap.find((d) => d.day === k) ?? null;
   });
 
-  function KpiTile(props: { label: string; value: string; sub?: string; accent?: boolean }) {
+  function KpiTile(props: {
+    label: string;
+    value: string;
+    numeric?: () => number;
+    format?: (n: number) => string;
+    sub?: string;
+    accent?: boolean;
+  }) {
+    const valClass = props.accent
+      ? "text-[20px] font-semibold font-mono text-sip-accent"
+      : "text-[20px] font-semibold font-mono text-foreground";
     return (
       <View
         class="flex-1 min-w-0 rounded-xl bg-muted/45 px-3.5 py-2.5 gap-0.5"
         style={{ minWidth: 140 }}
       >
         <Text class="text-[11px] font-medium text-muted-foreground">{props.label}</Text>
-        <Text
-          class={
-            props.accent
-              ? "text-[20px] font-semibold font-mono text-sip-accent"
-              : "text-[20px] font-semibold font-mono text-foreground"
-          }
+        <If
+          when={Boolean(props.numeric)}
+          else={<Text class={valClass}>{props.value}</Text>}
         >
-          {props.value}
-        </Text>
+          <SipCountingNumber
+            value={props.numeric!}
+            format={props.format}
+            class={valClass}
+          />
+        </If>
         <If when={Boolean(props.sub)}>
           <Text class="line-clamp-1 text-[11px] text-muted-foreground">{props.sub}</Text>
         </If>
@@ -360,36 +374,12 @@ export function StatsView(props: { embedded?: boolean } = {}) {
         <View class="border-b border-border/60 bg-background px-8 py-2 items-center">
           <View class="w-full flex-row flex-wrap items-center justify-end gap-2" style={{ maxWidth: 880 }}>
             <View class="flex-row items-center gap-2">
-              <View class="flex-row items-center rounded-lg bg-muted p-0.5 gap-0.5">
-                <Each of={RANGES}>
-                  {(r) => {
-                    const on = () => range() === r().id;
-                    return (
-                      <View
-                        testID={`stats-range-${r().id}`}
-                        onPress={() => range.set(r().id)}
-                        role="button"
-                        style={{ cursor: "pointer", height: 24 }}
-                        class={
-                          on()
-                            ? "justify-center rounded-md bg-background px-2.5 shadow-xs"
-                            : "justify-center rounded-md hover:bg-background/50 active:opacity-75 px-2.5"
-                        }
-                      >
-                        <Text
-                          class={
-                            on()
-                              ? "text-[12px] font-medium text-foreground"
-                              : "text-[12px] font-medium text-muted-foreground"
-                          }
-                        >
-                          {r().label()}
-                        </Text>
-                      </View>
-                    );
-                  }}
-                </Each>
-              </View>
+              <SipSegmentedControl<StatsRange>
+                size="sm"
+                options={() => RANGES.map((r) => ({ id: r.id, label: r.label(), testID: `stats-range-${r.id}` }))}
+                value={range}
+                onChange={(id) => range.set(id)}
+              />
               <View
                 onPress={() => {
                   if (!loading()) void loadStats(range());
@@ -397,8 +387,9 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                 role="button"
                 accessibilityLabel="刷新统计"
                 tooltip={<SipTooltip label="刷新统计" />}
-                style={{ cursor: "pointer" }}
-                class="p-1.5 rounded-lg border border-border/75 bg-card hover:bg-muted/60 active:opacity-75"
+                activeStyle={sipPressStyle(loading(), 0.93)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
+                class="p-1.5 rounded-lg border border-border/75 bg-card hover:bg-muted/60"
               >
                 <If
                   when={loading()}
@@ -461,36 +452,12 @@ export function StatsView(props: { embedded?: boolean } = {}) {
               </View>
 
               <View class="flex-row items-center gap-2">
-                <View class="flex-row items-center rounded-lg border border-border/50 bg-muted/70 p-0.5 gap-0.5">
-                  <Each of={RANGES}>
-                    {(r) => {
-                      const on = () => range() === r().id;
-                      return (
-                        <View
-                          testID={`stats-range-${r().id}`}
-                          onPress={() => range.set(r().id)}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            on()
-                              ? "rounded-md bg-card border border-border/75 px-2.5 py-1 shadow-xs"
-                              : "rounded-md border border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.05] active:opacity-75 px-2.5 py-1"
-                          }
-                        >
-                          <Text
-                            class={
-                              on()
-                                ? "text-[12px] font-medium text-foreground"
-                                : "text-[12px] text-muted-foreground"
-                            }
-                          >
-                            {r().label()}
-                          </Text>
-                        </View>
-                      );
-                    }}
-                  </Each>
-                </View>
+                <SipSegmentedControl<StatsRange>
+                  size="sm"
+                  options={() => RANGES.map((r) => ({ id: r.id, label: r.label(), testID: `stats-range-${r.id}` }))}
+                  value={range}
+                  onChange={(id) => range.set(id)}
+                />
                 <View
                   onPress={() => {
                     if (!loading()) void loadStats(range());
@@ -498,8 +465,9 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                   role="button"
                   accessibilityLabel="刷新统计"
                   tooltip={<SipTooltip label="刷新统计" />}
-                  style={{ cursor: "pointer" }}
-                  class="p-1.5 rounded-lg border border-border/75 bg-card hover:bg-muted/60 active:opacity-75"
+                  activeStyle={sipPressStyle(loading(), 0.93)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
+                  class="p-1.5 rounded-lg border border-border/75 bg-card hover:bg-muted/60"
                 >
                   <If
                     when={loading()}
@@ -595,6 +563,8 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                         <KpiTile
                           label="连续学习"
                           value={`${st().streak.current} 天`}
+                          numeric={() => st().streak.current}
+                          format={(n) => `${n} 天`}
                           sub={
                             st().streak.best > st().streak.current
                               ? `历史最长 ${st().streak.best} 天`
@@ -604,6 +574,8 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                         <KpiTile
                           label="播客与视频"
                           value={`${st().totals.episodesHeard} 集`}
+                          numeric={() => st().totals.episodesHeard}
+                          format={(n) => `${n} 集`}
                           sub={
                             st().totals.mediaSeconds > 0
                               ? `听完 ${st().totals.episodesFinished} 集 · 字幕 ${Math.round((st().totals.translatedSeconds / Math.max(1, st().totals.mediaSeconds)) * 100)}%`
@@ -615,11 +587,15 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                         <KpiTile
                           label="文章与书架"
                           value={`${st().totals.articlesRead} 篇`}
+                          numeric={() => st().totals.articlesRead}
+                          format={(n) => `${n} 篇`}
                           sub={`图书 ${st().totals.booksActive + st().totals.wereadBooks} 本 · 动态 ${st().totals.socialRead} 条`}
                         />
                         <KpiTile
                           label="金句与收藏"
                           value={`${st().totals.highlights} 条`}
+                          numeric={() => st().totals.highlights}
+                          format={(n) => `${n} 条`}
                           sub={t("stats.savedTotal", { n: st().totals.bookmarks })}
                         />
                         <KpiTile
@@ -629,6 +605,8 @@ export function StatsView(props: { embedded?: boolean } = {}) {
                               ? `${st().vocab.retention}%`
                               : `${st().vocab.total} 词`
                           }
+                          numeric={() => st().vocab.retention ?? st().vocab.total}
+                          format={(n) => (st().vocab.retention != null ? `${n}%` : `${n} 词`)}
                           sub={`已掌握 ${st().vocab.mastered} / ${st().vocab.total} · 近7天复习 ${st().vocab.weekReviews}`}
                         />
                       </View>

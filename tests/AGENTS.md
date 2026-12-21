@@ -43,6 +43,8 @@ SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文�
 SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
 SidebarVisibility.test.tsx: 验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
+MotionPolish.tsx: 隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
+MotionPolish.test.tsx: 验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。
 SubcastAbsorption.test.tsx: 校验 A4 内嵌字体许可。验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
 StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作，区分首次同步与空搜索。
@@ -98,5 +100,6 @@ highlightAnchor.test.ts: 交叉、空格、换色、移动和替换文档不复�
 I18n.test.ts: 验证界面语言切换和翻译。
 articleContextMenu.test.ts: 验证文章右键菜单。
 vaultAssetVideo.test.ts: 重开应用后刷新本地剪藏资源地址。验证视频封面、路径加号和 Markdown 缩略图。
+UiTypography.test.ts: 验证界面字体中英混排栈顺序、不抢占中文、macOS/Windows 默认值、预设识别与字号缩放钳制。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

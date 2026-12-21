@@ -389,7 +389,7 @@ export function TtsVoicePopover(props: {
                       style={{ cursor: canSwitch() ? "pointer" : "default" }}
                       class={
                         isPicked()
-                          ? "flex-row items-center gap-1 rounded-md border border-sip-dot/40 bg-sip-dot/12 px-2 py-1"
+                          ? "flex-row items-center gap-1 rounded-md border border-sip-dot/25 bg-sip-dot/10 px-2 py-1"
                           : "flex-row items-center gap-1 rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-75"
                       }
                     >

@@ -578,7 +578,7 @@ export function WebDavSettings(props: { inDialog?: boolean }) {
                 }}
                 class={
                   mode() === m
-                    ? "flex-1 rounded-xl border-2 border-sip-dot bg-muted px-3.5 py-2.5 gap-0.5 active:opacity-80"
+                    ? "flex-1 rounded-xl border border-sip-dot/30 bg-sip-dot/[0.06] px-3.5 py-2.5 gap-0.5 active:opacity-80"
                     : "flex-1 rounded-xl border-2 border-border bg-[#FAF9F7]/60 dark:bg-[#141311] px-3.5 py-2.5 gap-0.5 hover:bg-accent active:opacity-80"
                 }
               >
@@ -675,7 +675,7 @@ export function WebDavSettings(props: { inDialog?: boolean }) {
                       onPress={() => selectPreset(p.id)}
                       class={
                         preset() === p.id
-                          ? "rounded-lg bg-[#E96F1A]/12 border border-sip-dot/50 px-2.5 py-1 active:opacity-80"
+                          ? "rounded-lg bg-[#E96F1A]/10 border border-sip-dot/25 px-2.5 py-1 active:opacity-80"
                           : "rounded-lg border border-border bg-sidebar px-2.5 py-1 hover:bg-accent active:opacity-80"
                       }
                     >

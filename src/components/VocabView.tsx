@@ -1,5 +1,5 @@
 /**
- * [INPUT]: WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, List, Scroll, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
+ * [INPUT]: WordCard 提供发音、原声、收藏出处与 fetchWordAtlasCached 词光富媒体缓存。VocabDetailDialog 提供点击生词行的沉浸式学习卡与上下词浏览。VocabSpellingStage 提供吸收 SubCast 节奏的拼写练习台。SIP_ACCENT 提供品牌橙。motion 提供按压缩放与色彩过渡。Popup/popupAnchor 提供统一导出与同步菜单。depends on nsh primitives (Clipboard, Image, List, Scroll, effect), Input from "nsh/base", sipApi, appStore, Icons, SipEmptyState、createReviewBlink
  * [OUTPUT]: exports VocabView integrated with subcast-core::vocab & word-atlas (三段式模式切换：闪卡复习 / 拼写练习 / 全部生词图鉴列表、可折叠查词面板、右侧缩略插画与筛选胶囊、点击弹详情学习卡、Anki/CSV 菜单)
  * [POS]: Dedicated Knowledge Studio view rendered inside KnowledgeHub (or standalone when sole tab) when activeChannel.mode === "vocab"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -7,6 +7,7 @@
 import { fetchWordAtlasCached, PronounceButton, vocabSource } from "./WordCard";
 import { VocabDetailDialog, vocabMasteryLabel } from "./VocabDetailDialog";
 import { VocabSpellingStage } from "./VocabSpellingStage";
+import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { t } from "../utils/i18n";
 import { Clipboard, computed, effect, Image, keymap, List, Scroll, signal, Text, View } from "nsh";
@@ -1086,8 +1087,9 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                         <View
                           onPress={() => void handleRate(1)}
                           role="button"
-                          style={{ cursor: ratingBusy() ? "default" : "pointer" }}
-                          class="flex-1 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/75 dark:bg-rose-950/35 py-2.5 items-center hover:opacity-90 active:opacity-75"
+                          activeStyle={sipPressStyle(ratingBusy(), 0.96)}
+                          style={{ cursor: ratingBusy() ? "default" : "pointer", ...sipButtonTransition() }}
+                          class="flex-1 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/75 dark:bg-rose-950/35 py-2.5 items-center hover:opacity-90"
                         >
                           <Text class="text-[12px] font-medium text-rose-700 dark:text-rose-300">
                             {t("vocab.rateAgain")}
@@ -1096,8 +1098,9 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                         <View
                           onPress={() => void handleRate(2)}
                           role="button"
-                          style={{ cursor: ratingBusy() ? "default" : "pointer" }}
-                          class="flex-1 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/75 dark:bg-amber-950/35 py-2.5 items-center hover:opacity-90 active:opacity-75"
+                          activeStyle={sipPressStyle(ratingBusy(), 0.96)}
+                          style={{ cursor: ratingBusy() ? "default" : "pointer", ...sipButtonTransition() }}
+                          class="flex-1 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/75 dark:bg-amber-950/35 py-2.5 items-center hover:opacity-90"
                         >
                           <Text class="text-[12px] font-medium text-amber-800 dark:text-amber-300">
                             {t("vocab.rateHard")}
@@ -1106,8 +1109,9 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                         <View
                           onPress={() => void handleRate(3)}
                           role="button"
-                          style={{ cursor: ratingBusy() ? "default" : "pointer" }}
-                          class="flex-1 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/75 dark:bg-emerald-950/35 py-2.5 items-center hover:opacity-90 active:opacity-75"
+                          activeStyle={sipPressStyle(ratingBusy(), 0.96)}
+                          style={{ cursor: ratingBusy() ? "default" : "pointer", ...sipButtonTransition() }}
+                          class="flex-1 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/75 dark:bg-emerald-950/35 py-2.5 items-center hover:opacity-90"
                         >
                           <Text class="text-[12px] font-medium text-emerald-800 dark:text-emerald-300">
                             {t("vocab.rateGood")}
@@ -1116,8 +1120,9 @@ export function VocabView(props: { embedded?: boolean } = {}) {
                         <View
                           onPress={() => void handleRate(4)}
                           role="button"
-                          style={{ cursor: ratingBusy() ? "default" : "pointer" }}
-                          class="flex-1 rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/75 dark:bg-sky-950/35 py-2.5 items-center hover:opacity-90 active:opacity-75"
+                          activeStyle={sipPressStyle(ratingBusy(), 0.96)}
+                          style={{ cursor: ratingBusy() ? "default" : "pointer", ...sipButtonTransition() }}
+                          class="flex-1 rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/75 dark:bg-sky-950/35 py-2.5 items-center hover:opacity-90"
                         >
                           <Text class="text-[12px] font-medium text-sky-800 dark:text-sky-300">
                             {t("vocab.rateEasy")}

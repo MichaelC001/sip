@@ -399,7 +399,7 @@ export function DiscoverBooksPanel() {
                 style={{ cursor: "pointer" }}
                 class={
                   hbView() === k
-                    ? "rounded-md border border-sip-dot bg-sip-dot/10 px-2.5 py-1"
+                    ? "rounded-md border border-sip-dot/30 bg-sip-dot/[0.08] px-2.5 py-1"
                     : "rounded-md border border-border hover:bg-accent px-2.5 py-1 active:opacity-75"
                 }
               >

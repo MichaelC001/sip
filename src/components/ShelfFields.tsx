@@ -111,7 +111,7 @@ export function ShelfSearchButton(p: { finder: Finder }) {
 export function ShelfSearch(p: { finder: Finder }) {
   const f = p.finder;
   return (
-    <View class={`h-8 flex-row items-center gap-2 rounded-lg border pl-2.5 pr-1 ${f.focused() ? "border-sip-dot bg-card" : "border-border bg-muted/50"}`}>
+    <View class={`h-8 flex-row items-center gap-2 rounded-lg border pl-2.5 pr-1 ${f.focused() ? "border-sip-dot/35 bg-card" : "border-border bg-muted/50"}`}>
       <Ico icon={Search} size={14} class="text-muted-foreground" />
       <Input testID="shelf-search-input" ref={f.attach} value={f.query()} autoFocus
         accessibilityLabel={t("bookshelf.search")}

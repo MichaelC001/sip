@@ -15,6 +15,7 @@ import {isAnalyzableEnglishSentence,openSentenceAnalysis} from "./SentenceAnalys
 import {SipButton} from "./SipButton";
 import {SipDialog} from "./SipDialog";
 import {SipSpinner} from "./SipArt";
+import {sipButtonTransition,sipColorTransition,sipEnterMotion,sipIconPressStyle,sipPressStyle} from "../utils/motion";
 import {SIP_ACCENT} from "../utils/tokens";
 import {HIGHLIGHT_PALETTE} from "../utils/textHighlights";
 import {BookOpen,Bookmark,Copy,Ellipsis,Feather,GitBranch,Highlighter,Ico,ImageIcon,Languages,PenLine,RefreshCw,Settings,Volume2} from "./Icons";
@@ -23,38 +24,62 @@ const ink="text-[#322F2B] dark:text-[#F1EDE7]";
 const accent="text-[#AC4708] dark:text-[#FFAA68]";
 const muted="text-[12px] leading-[19px] text-[#756F68] dark:text-[#B6B0A7]";
 const surface="bg-card border border-border";
-const hover="rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.09] active:opacity-65";
+const hover="rounded-lg hover:bg-black/[0.05] dark:hover:bg-white/[0.09]";
 const icons={color:Highlighter,translate:Languages,analyze:GitBranch,quote:Bookmark,lookup:BookOpen,note:PenLine,ask:Feather,poster:ImageIcon,read:Volume2,copy:Copy};
 const places:Place[]=["bar","more","off"];
 const position={bar:"常用",more:"更多",off:"隐藏"};
 
 export function SelectionSettings(props:{embedded?:boolean}={}){
-  return <View class="gap-2.5">
+  const wide=signal(false);
+  const renderRow=(id:()=>Tool)=>(
+    <View class={props.embedded
+      ? "flex-row items-center gap-2"
+      : "flex-row items-center gap-2 rounded-lg border border-border/60 bg-sidebar/60 px-2.5 py-1.5"}>
+      <Ico icon={icons[id()]} size={14} class={ink}/>
+      <Text class={"text-[12.5px] flex-1 min-w-0 line-clamp-1 "+ink}>{toolLabel(id())}{id()==="read"?" · EPUB":""}</Text>
+      <View class="flex-row items-center rounded-lg p-0.5 bg-[#F4F2EE] dark:bg-[#343330]" style={{flexShrink:0}}>
+        <Each of={places}>{loc=>{
+          const active=()=>prefs[id()].place()===loc();
+          return <View role="button" accessibilityLabel={names[id()]+" · "+position[loc()]}
+            testID={"tool-"+id()+"-"+loc()} activeStyle={sipPressStyle(false, 0.96)}
+            style={{cursor:"pointer", ...sipColorTransition(120)}}
+            class={"rounded-md px-2.5 py-0.5 "+(active()?"bg-white shadow-sm dark:bg-[#514E49]":"hover:opacity-75")}
+            onPress={()=>prefs[id()].set(loc())}>
+            <Text class={"text-[11.5px] "+(active()?"font-semibold "+ink:"text-[#716C65] dark:text-[#C5BFB8]")}>{position[loc()]}</Text>
+          </View>;
+        }}</Each>
+      </View>
+    </View>
+  );
+  const half=Math.ceil(tools.length/2);
+  return <View class="gap-3" onLayout={e=>{if(!props.embedded)wide.set(e.bounds.size.width>=540);}}>
     <If when={!props.embedded}>
-      <View class="flex-row items-center">
-        <Text class={"flex-1 text-[15px] font-semibold "+ink}>选文工具栏</Text>
+      <View class="flex-row items-center justify-between gap-2">
+        <View class="flex-row items-center gap-2">
+          <Text class={"text-[14px] font-semibold "+ink}>选文工具栏</Text>
+          <Text class="text-[11.5px] text-muted-foreground">常用直接显示，其余收进「…」</Text>
+        </View>
         <SipButton label="恢复默认" size="xs" variant="ghost" testID="tools-reset" onPress={resetTools}/>
       </View>
     </If>
-    <Text class={muted}>常用工具直接显示，其余收进「…」。</Text>
-    <Each of={tools}>{id=>
-      <View class="flex-row items-center gap-2">
-        <Ico icon={icons[id()]} size={15} class={ink}/>
-        <Text class={"text-[13px] flex-1 "+ink}>{toolLabel(id())}{id()==="read"?" · EPUB":""}</Text>
-        <View class="flex-row items-center rounded-lg p-0.5 bg-[#F4F2EE] dark:bg-[#343330]">
-          <Each of={places}>{loc=>{
-            const active=()=>prefs[id()].place()===loc();
-            return <View role="button" accessibilityLabel={names[id()]+" · "+position[loc()]}
-              testID={"tool-"+id()+"-"+loc()} style={{cursor:"pointer"}}
-              class={"rounded-md px-3 py-1 "+(active()?"bg-white shadow-sm dark:bg-[#514E49]":"hover:opacity-75")}
-              onPress={()=>prefs[id()].set(loc())}>
-              <Text class={"text-[12px] "+(active()?"font-semibold "+ink:"text-[#716C65] dark:text-[#C5BFB8]")}>{position[loc()]}</Text>
-            </View>;
-          }}</Each>
+    <If when={props.embedded}>
+      <Text class={muted}>常用直接显示，其余收进「…」。</Text>
+    </If>
+    <If when={!props.embedded && wide()} else={
+      <View class="gap-2">
+        <Each of={tools}>{id=>renderRow(id)}</Each>
+      </View>
+    }>
+      <View class="flex-row gap-3">
+        <View class="flex-1 min-w-0 gap-2">
+          <Each of={tools.slice(0,half)}>{id=>renderRow(id)}</Each>
         </View>
-      </View>}
-    </Each>
-    <Text class={muted}>翻译时会把选文发给翻译服务。查词优先用本机词典。</Text>
+        <View class="flex-1 min-w-0 gap-2">
+          <Each of={tools.slice(half)}>{id=>renderRow(id)}</Each>
+        </View>
+      </View>
+    </If>
+    <Text class="text-[11.5px] text-muted-foreground">划词查词优先使用离线词典；翻译时发送所选文本至已选引擎。</Text>
   </View>;
 }
 
@@ -176,22 +201,26 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
     if(id==="quote"){void save("quote");return;}
     show(null);selectionAction(id,p);
   }
+  const barMotion=sipEnterMotion({scale:0.97,y:4,duration:130});
   function item(id:Tool,more=false){
     const active=()=>panel()===id;
     const tint=()=>id==="quote"||active()?accent:ink;
     return <View role="button" accessibilityLabel={toolLabel(id)} testID={p.prefix+"-"+id}
-      style={{cursor:"pointer",minHeight:32,...(more?{width:134}:{})}}
+      activeStyle={sipPressStyle(false, 0.96)}
+      style={{cursor:"pointer",minHeight:32,...(more?{width:134}:{}),...sipButtonTransition()}}
       class={"flex-row items-center gap-1.5 px-2 "+hover+(active()?" bg-sip-dot/12":"")}
       onPress={()=>run(id)}>
       <Ico icon={icons[id]} size={15} class={tint()}/>
       <Text class={"font-medium text-[12.5px] "+tint()}>{toolLabel(id)}</Text>
     </View>;
   }
-  return <View testID={p.prefix+"-bar"} class={surface+" rounded-xl p-1 "+(p.inline?"":"shadow-lg")} style={{maxWidth:p.inline?"100%":620}}>
+  return <View testID={p.prefix+"-bar"} class={surface+" rounded-xl p-1 "+(p.inline?"":"shadow-lg")} style={[barMotion.style,{maxWidth:p.inline?"100%":620,borderCurve:"continuous"}]}>
     <View class="flex-row flex-wrap items-center">
       <Each of={primary()}>{t=><If when={t()}>{id=>item(id())}</If>}</Each>
       <If when={primary().length>0}><View class="w-px h-4 mx-1 bg-border"/></If>
-      <View testID={p.prefix+"-more"} role="button" accessibilityLabel="更多选文工具" style={{cursor:"pointer"}}
+      <View testID={p.prefix+"-more"} role="button" accessibilityLabel="更多选文工具"
+        activeStyle={sipIconPressStyle(false)}
+        style={{cursor:"pointer",...sipButtonTransition()}}
         class={"h-8 flex-row items-center gap-1 justify-center px-2 "+hover} onPress={()=>show(panel()==="more"?null:"more")}>
         <Ico icon={Ellipsis} size={17} class={ink}/>
         <If when={!primary().length}><Text class={"text-[12px] "+ink}>更多</Text></If>
@@ -204,7 +233,8 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
             <Each of={extra()}>{t=><If when={t()}>{id=>item(id(),true)}</If>}</Each>
           </View>
           <View class={"flex-row items-center gap-1.5 px-2 py-2 "+hover} role="button" testID={p.prefix+"-settings"}
-            style={{cursor:"pointer"}} onPress={()=>{show(null);p.close();configuringTools.set(true);}}>
+            activeStyle={sipPressStyle(false, 0.97)}
+            style={{cursor:"pointer",...sipButtonTransition()}} onPress={()=>{show(null);p.close();configuringTools.set(true);}}>
             <Ico icon={Settings} size={14} class={muted}/><Text class={muted}>自定义工具栏</Text>
           </View>
         </If>
@@ -212,7 +242,8 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
           <View class="flex-row items-center justify-around px-1">
             <Each of={HIGHLIGHT_PALETTE}>{c=>
               <View class={"items-center gap-1 px-2 py-1.5 "+hover} role="button" accessibilityLabel={c().label}
-                style={{cursor:"pointer"}} testID={p.prefix+"-"+c().id} onPress={()=>void save("color",c().id)}>
+                activeStyle={sipPressStyle(false, 0.94)}
+                style={{cursor:"pointer",...sipButtonTransition()}} testID={p.prefix+"-"+c().id} onPress={()=>void save("color",c().id)}>
                 <View class="w-4 h-4 rounded-full border border-border" style={{backgroundColor:c().bg}}/>
                 <Text class={muted}>{c().label}</Text>
               </View>}
@@ -240,8 +271,10 @@ function HeaderSegment<T extends string>(p:{
   return <View class="flex-row items-center rounded-lg p-0.5 bg-[#F3F1ED] dark:bg-[#2B2926]">
     <Each of={p.options}>{opt=>{
       const active=()=>p.value()===opt().id;
-      return <View role="button" testID={`${p.prefix}-${opt().id}`} style={{cursor:"pointer"}}
-        class={`rounded-md px-2 py-0.5 ${active()?"bg-white dark:bg-[#46433E] shadow-xs":"hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-70"}`}
+      return <View role="button" testID={`${p.prefix}-${opt().id}`}
+        activeStyle={sipPressStyle(false, 0.96)}
+        style={{cursor:"pointer",...sipColorTransition(120)}}
+        class={`rounded-md px-2 py-0.5 ${active()?"bg-white dark:bg-[#46433E] shadow-xs":"hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"}`}
         onPress={()=>{if(!active())p.onSelect(opt().id);}}>
         <Text class={`text-[11.5px] leading-[16px] ${active()?"font-medium text-[#211E1A] dark:text-[#F4F1EC]":"text-[#767068] dark:text-[#A9A39A]"}`}>
           {opt().label}

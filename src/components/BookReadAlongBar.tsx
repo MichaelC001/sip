@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { toFileUrl } from "../utils/desktopFiles";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT } from "../utils/tokens";
 import { AudioPlayer, cleanup, effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -252,7 +253,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
               <View
                 onPress={() => props.onSmilCommand({ type: "mediaOverlayPrev" })}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class="h-8 w-8 rounded-lg border border-border bg-card items-center justify-center hover:bg-accent"
               >
                 <Ico icon={ChevronLeft} size={14} class="text-foreground" />
@@ -266,8 +268,9 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                   })
                 }
                 role="button"
-                style={{ cursor: "pointer" }}
-                class="h-8 px-3 rounded-lg bg-primary flex-row items-center gap-1.5 active:opacity-80"
+                activeStyle={sipPressStyle(false, 0.96)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
+                class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 flex-row items-center gap-1.5"
               >
                 <Ico
                   icon={props.smilPlaying() ? Pause : Play}
@@ -282,7 +285,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
               <View
                 onPress={() => props.onSmilCommand({ type: "mediaOverlayNext" })}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class="h-8 w-8 rounded-lg border border-border bg-card items-center justify-center hover:bg-accent"
               >
                 <Ico icon={ChevronRight} size={14} class="text-foreground" />
@@ -291,8 +295,9 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
               <View
                 onPress={cycleRate}
                 role="button"
-                style={{ cursor: "pointer" }}
-                class="h-8 px-2.5 rounded-lg border border-border bg-card items-center justify-center"
+                activeStyle={sipPressStyle(false, 0.95)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
+                class="h-8 px-2.5 rounded-lg border border-border bg-card hover:bg-accent items-center justify-center"
               >
                 <Text class="text-[12px] font-medium text-foreground">
                   {props.smilRate().toFixed(2).replace(/\.00$/, "")}x
@@ -315,7 +320,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                   props.onClose();
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class="h-8 w-8 rounded-lg items-center justify-center hover:bg-black/5 dark:hover:bg-white/10"
               >
                 <Ico icon={X} size={14} class="text-muted-foreground" />
@@ -357,7 +363,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={props.onClose}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class="h-8 w-8 rounded-lg items-center justify-center hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Ico icon={X} size={14} class="text-muted-foreground" />
@@ -370,7 +377,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={() => seekDelta(-15)}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class="h-8 w-8 rounded-lg border border-border bg-card items-center justify-center hover:bg-accent"
                 >
                   <Ico icon={SkipBack} size={13} class="text-foreground" />
@@ -379,8 +387,9 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={() => void toggleLocalAudio()}
                   role="button"
-                  style={{ cursor: "pointer" }}
-                  class="h-8 px-3 rounded-lg bg-primary flex-row items-center gap-1.5 active:opacity-80"
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
+                  class="h-8 px-3 rounded-lg bg-primary hover:opacity-90 flex-row items-center gap-1.5"
                 >
                   <Ico
                     icon={playing() ? Pause : Play}
@@ -395,7 +404,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={() => seekDelta(15)}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class="h-8 w-8 rounded-lg border border-border bg-card items-center justify-center hover:bg-accent"
                 >
                   <Ico icon={SkipForward} size={13} class="text-foreground" />
@@ -404,8 +414,9 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={cycleRate}
                   role="button"
-                  style={{ cursor: "pointer" }}
-                  class="h-8 px-2 rounded-lg border border-border bg-card items-center justify-center"
+                  activeStyle={sipPressStyle(false, 0.95)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
+                  class="h-8 px-2 rounded-lg border border-border bg-card hover:bg-accent items-center justify-center"
                 >
                   <Text class="text-[11.5px] font-medium text-foreground">
                     {rate().toFixed(2).replace(/\.00$/, "")}x
@@ -425,8 +436,9 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={() => followPages.update((v) => !v)}
                   role="button"
-                  style={{ cursor: "pointer" }}
-                  class="flex-row items-center gap-1 rounded-md px-2 h-7 border border-border bg-card"
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
+                  class="flex-row items-center gap-1 rounded-md px-2 h-7 border border-border bg-card hover:bg-accent"
                 >
                   <If when={followPages()}>
                     <Ico icon={Check} size={11} class={SIP_ACCENT.icon} />
@@ -444,7 +456,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                 <View
                   onPress={() => void handleDetachAudio()}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class="h-7 w-7 rounded-lg items-center justify-center hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Ico icon={Trash2} size={13} class="text-muted-foreground" />
@@ -457,7 +470,8 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                     props.onClose();
                   }}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class="h-7 w-7 rounded-lg items-center justify-center hover:bg-black/5 dark:hover:bg-white/10"
                 >
                   <Ico icon={X} size={14} class="text-muted-foreground" />

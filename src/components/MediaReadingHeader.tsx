@@ -8,10 +8,12 @@ import { computed, signal, Text, View, type ViewRef } from "nsh";
 import { companionPrefs } from "../store/appStore";
 import { MediaTabSettings, mediaTabItems as tabs } from "./ReadingTabSettings";
 import type { CompanionTab } from "../store/mediaReading";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { t } from "../utils/i18n";
 import { SIP_LAYOUT } from "../utils/tokens";
 import { ArrowLeftRight, Ico, Maximize2, Minimize2, PanelLeftClose, PanelRightClose, Plus } from "./Icons";
 import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
+import { SipWorkingDot } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
 function HeaderToolButton(p: {
@@ -33,11 +35,12 @@ function HeaderToolButton(p: {
       accessibilityState={{ selected: on() }}
       tooltip={<SipTooltip label={p.tooltip} shortcut={p.tooltipShortcut} />}
       onPress={p.onPress}
-      style={{ width: p.width ?? 26, height: 26, flexShrink: 0, cursor: "pointer" }}
+      activeStyle={sipIconPressStyle(false)}
+      style={{ width: p.width ?? 26, height: 26, flexShrink: 0, cursor: "pointer", ...sipButtonTransition() }}
       class={
         on()
-          ? "items-center justify-center rounded-md border border-border bg-card active:opacity-75"
-          : "items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
+          ? "items-center justify-center rounded-md border border-border/60 bg-card"
+          : "items-center justify-center rounded-md border border-transparent hover:bg-accent"
       }
     >
       <Ico icon={p.icon} size={p.iconSize} class={on() ? "text-foreground" : "text-muted-foreground"} />
@@ -47,6 +50,7 @@ function HeaderToolButton(p: {
 
 export function MediaReadingHeader(p: {
   active: () => CompanionTab;
+  busyTabs?: () => Partial<Record<CompanionTab, boolean>>;
   choose: (id: CompanionTab) => void;
   transcript: () => boolean;
   width: () => number;
@@ -100,6 +104,7 @@ export function MediaReadingHeader(p: {
       <View class={mode() === "text" ? "flex-row items-center gap-1" : "flex-row items-center gap-0.5"} style={{ flexShrink: 0 }}>
         <Each of={visible()} key={id => id}>{id => {
           const active = () => id() === p.active();
+          const tabBusy = () => Boolean(p.busyTabs?.()?.[id()]);
           const tab = tabs[id()];
           return (
             <View
@@ -109,32 +114,47 @@ export function MediaReadingHeader(p: {
               accessibilityState={{ selected: active() }}
               onPress={() => p.choose(id())}
               tooltip={<SipTooltip label={tab.label} disabled={() => !isIcons()} />}
+              activeStyle={sipPressStyle(false, isIcons() ? 0.92 : 0.96)}
               style={
                 isIcons()
-                  ? { width: 24, height: 26, flexShrink: 0, cursor: "pointer" }
-                  : { height: 28, paddingLeft: tabPadX(), paddingRight: tabPadX(), flexShrink: 0, cursor: "pointer" }
+                  ? { width: 24, height: 26, flexShrink: 0, cursor: "pointer", ...sipButtonTransition() }
+                  : { height: 28, paddingLeft: tabPadX(), paddingRight: tabPadX(), flexShrink: 0, cursor: "pointer", ...sipButtonTransition() }
               }
               class={
                 active()
-                  ? "items-center justify-center rounded-md border border-border bg-card active:opacity-75"
-                  : "items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
+                  ? isIcons()
+                    ? "items-center justify-center rounded-md border border-border/60 bg-card relative"
+                    : "flex-row items-center justify-center gap-1 rounded-md border border-border/60 bg-card"
+                  : isIcons()
+                    ? "items-center justify-center rounded-md border border-transparent hover:bg-accent relative"
+                    : "flex-row items-center justify-center gap-1 rounded-md border border-transparent hover:bg-accent"
               }
             >
               <If
                 when={isIcons()}
                 else={
-                  <Text
-                    class={
-                      active()
-                        ? "text-[12px] font-semibold text-foreground"
-                        : "text-[12px] font-medium text-muted-foreground"
-                    }
-                  >
-                    {tab.label()}
-                  </Text>
+                  <>
+                    <Text
+                      class={
+                        active()
+                          ? "text-[12px] font-semibold text-foreground"
+                          : "text-[12px] font-medium text-muted-foreground"
+                      }
+                    >
+                      {tab.label()}
+                    </Text>
+                    <If when={tabBusy()}>
+                      <SipWorkingDot size={9} />
+                    </If>
+                  </>
                 }
               >
                 <Ico icon={tab.icon} size={14} class={active() ? "text-foreground" : "text-muted-foreground"} />
+                <If when={tabBusy()}>
+                  <View class="absolute top-0.5 right-0.5">
+                    <SipWorkingDot size={7} />
+                  </View>
+                </If>
               </If>
             </View>
           );
@@ -147,11 +167,12 @@ export function MediaReadingHeader(p: {
             accessibilityState={{ selected: menu() }}
             tooltip={<SipTooltip label={() => t("media.readingTabs")} disabled={menu} />}
             onPress={() => menu.update(v => !v)}
-            style={{ width: isIcons() ? 22 : 24, height: 24, flexShrink: 0, cursor: "pointer" }}
+            activeStyle={sipIconPressStyle(false)}
+            style={{ width: isIcons() ? 22 : 24, height: 24, flexShrink: 0, cursor: "pointer", ...sipButtonTransition() }}
             class={
               menu()
-                ? "items-center justify-center rounded-md border border-border bg-card active:opacity-75"
-                : "items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
+                ? "items-center justify-center rounded-md border border-border/60 bg-card"
+                : "items-center justify-center rounded-md border border-transparent hover:bg-accent"
             }
           >
             <Ico icon={Plus} size={14} class={menu() ? "text-foreground" : "text-muted-foreground"} />
@@ -177,11 +198,12 @@ export function MediaReadingHeader(p: {
             accessibilityLabel={t("media.typography")}
             accessibilityState={{ selected: p.aaOpen() }}
             tooltip={<SipTooltip label={() => t("media.typography")} disabled={p.aaOpen} />}
-            style={{ width: isIcons() ? 26 : 28, height: 26, flexShrink: 0, cursor: "pointer" }}
+            activeStyle={sipIconPressStyle(false)}
+            style={{ width: isIcons() ? 26 : 28, height: 26, flexShrink: 0, cursor: "pointer", ...sipButtonTransition() }}
             class={
               p.aaOpen()
-                ? "items-center justify-center rounded-md border border-border bg-card active:opacity-75"
-                : "items-center justify-center rounded-md border border-transparent hover:bg-accent active:opacity-75"
+                ? "items-center justify-center rounded-md border border-border/60 bg-card"
+                : "items-center justify-center rounded-md border border-transparent hover:bg-accent"
             }
           >
             <Text class={p.aaOpen() ? "text-[12px] font-semibold text-foreground" : "text-[12px] font-semibold text-muted-foreground"}>Aa</Text>

@@ -1,7 +1,7 @@
 /**
  * [INPUT]: readingProgress 保存全局选择。ReadingProgress 提供阅读器使用的淡出时序和文字。
- * [OUTPUT]: ReadingProgressSettings 提供三种显示方式和可滚动的文章预览。
- * [POS]: 仅挂载在正文与字幕排版。预览用独立的滚动位置，不改阅读记录。
+ * [OUTPUT]: ReadingProgressSettings 提供三种显示方式和可滚动的文章预览。可选 borderedTop 控制外部分割线。
+ * [POS]: 挂载在「阅读与输出 › 正文与布局 › 阅读体验」顶部。预览用独立的滚动位置，不改阅读记录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { reduceMotion, Scroll, signal, Text, View, type ScrollRef } from "nsh";
@@ -16,7 +16,7 @@ import { SipSegmentedControl } from "./SipChrome";
 const lineHeight = 19;
 const previewHeight = 4 * lineHeight;
 
-export function ReadingProgressSettings() {
+export function ReadingProgressSettings(props: { borderedTop?: boolean } = {}) {
   const wide = signal(false);
   const pulse = createReadingPulse();
   const percent = signal(33);
@@ -55,7 +55,7 @@ export function ReadingProgressSettings() {
   return (
     <View ref={settingAnchor("reading-progress")} testID="settings-target-reading-progress"
       onLayout={e => wide.set(e.bounds.size.width >= 580)}
-      class={wide() ? "flex-row items-center gap-5 pt-3 border-t border-border" : "gap-3 pt-3 border-t border-border"}>
+      class={(wide() ? "flex-row items-center gap-5" : "gap-3") + (props.borderedTop ? " pt-3 border-t border-border" : "")}>
       <View class={wide() ? "flex-1 min-w-0 gap-2" : "gap-2"}>
         <View class="flex-row items-center justify-between gap-2 flex-wrap">
           <Text class="text-[13px] font-medium text-foreground">{t("readingProgress.title")}</Text>

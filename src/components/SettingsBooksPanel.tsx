@@ -85,7 +85,7 @@ export function SettingsBooksSection() {
                     style={{ cursor: "pointer" }}
                     class={
                       bookAppearance().importMode === mode
-                        ? "flex-1 rounded-xl border-2 border-sip-dot bg-muted p-3.5 gap-1 active:opacity-80"
+                        ? "flex-1 rounded-xl border border-sip-dot/30 bg-sip-dot/[0.06] p-3.5 gap-1 active:opacity-80"
                         : "flex-1 rounded-xl border-2 border-border bg-secondary/60 p-3.5 gap-1 hover:bg-accent active:opacity-80"
                     }
                   >

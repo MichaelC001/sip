@@ -51,6 +51,7 @@ test("目录与侧栏订阅分离，探索发现和设置页支持统一管理�
   await app.waitFor("id:saved-tab-x-bookmarks");
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-appearance");
+  await app.press("id:settings-tab-layout");
   await app.waitFor("id:toggle-show-x-bookmarks");
   await app.press("id:toggle-show-x-bookmarks");
   await app.wait(150);
@@ -59,6 +60,7 @@ test("目录与侧栏订阅分离，探索发现和设置页支持统一管理�
   expect(app.shows("id:saved-tab-x-bookmarks")).toBe(false);
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-appearance");
+  await app.press("id:settings-tab-layout");
   await app.waitFor("id:toggle-show-x-bookmarks");
   await app.press("id:toggle-show-x-bookmarks");
   await app.wait(150);

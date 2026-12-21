@@ -1051,6 +1051,7 @@ export type StreamSortMode = "latest" | "recommended";
 export type SidebarCollectionVisibility = "auto" | "show" | "hide";
 export type SidebarSubGrouping = "flat" | "kind";
 
+export type SipUiFontPresetId = "modern" | "editorial" | "custom";
 export type PdfFonts = Pick<SipSettings, "fontFamily" | "englishFontFamily">;
 
 export interface SipSettings {
@@ -1090,6 +1091,7 @@ export interface SipSettings {
   subtitleFontSize: number;
   videoSubtitleOverlay: boolean;
   audioSubtitles?: boolean;
+  audioSubtitlesShowNext?: boolean;
   sidebarWidth: number;
   streamWidth: number;
   mediaPanelWidth: number;
@@ -1117,6 +1119,11 @@ export interface SipSettings {
   themeId?: SipThemeId;
   colorMode?: SipColorMode;
   uiLanguage?: SipUiLanguage;
+  uiFontPreset?: SipUiFontPresetId;
+  uiFontZh?: string;
+  uiFontEn?: string;
+  uiFontMono?: string;
+  uiFontScale?: number;
   socialSidebarView?: "people" | "platform" | "group";
   socialOriginalOnly?: boolean;
   mutedSocialFeedIds?: string[];

@@ -62,6 +62,7 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   await app.waitFor("text:An old house.");
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-reading");
+  await app.press("id:settings-tab-export");
   await app.press("id:tool-lookup-off");
   await app.press("id:tool-poster-off");
   await app.press("id:tool-translate-off");
@@ -70,6 +71,7 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   expect(app.shows("id:walk-lookup")).toBe(false);
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-reading");
+  await app.press("id:settings-tab-export");
   await app.press("id:tool-lookup-more");
   await app.press("text:Random Walk");
   await app.waitFor("id:walk-lookup");
@@ -105,6 +107,7 @@ test("四类漫步、回看、键盘和阅读返回", async () => {
   expect(app.shows("id:subtitle-0-translate")).toBe(false);
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-reading");
+  await app.press("id:settings-tab-export");
   await app.press("id:tool-poster-more");
   await app.press("id:tool-translate-bar");
   await app.press("text:Random Walk");

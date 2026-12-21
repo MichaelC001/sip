@@ -248,6 +248,7 @@ test("书房聚合为三项，支持收藏/知识本内部分页切换，设置�
   // 3. 在设置关闭全部三个「知识本」子标签页后，侧栏隐藏「知识本」；重新开启任一项恢复显示
   await app.keyboard.press("mod+,");
   await app.press("id:settings-nav-appearance");
+  await app.press("id:settings-tab-layout");
   await app.waitFor("id:toggle-show-highlights");
   await app.press("id:toggle-show-highlights");
   await app.wait(80);

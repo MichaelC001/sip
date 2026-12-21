@@ -8,7 +8,7 @@ import { cleanup, type ScrollRef, type ViewRef } from "nsh";
 
 export type SettingAnchor =
   | "reading-progress" | "article-tabs"
-  | "language" | "sidebar" | "density" | "media-tabs" | "bilingual" | "selection" | "poster" | "prefetch"
+  | "language" | "ui-fonts" | "sidebar" | "density" | "media-tabs" | "bilingual" | "subtitles" | "selection" | "poster" | "prefetch"
   | "transfer" | "anki" | "mcp" | "doctor" | "youtube" | "bilibili" | "storage";
 
 const cards = new Map<SettingAnchor, ViewRef>();

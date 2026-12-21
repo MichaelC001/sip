@@ -9,6 +9,8 @@ import { companionPrefs, updateCompanionPrefs } from "../store/appStore";
 import { optionalArticleTabs, optionalMediaTabs } from "../store/mediaReading";
 import { t } from "../utils/i18n";
 import { BookOpen, Feather, Highlighter, Ico, Layers, MessageSquare, Subtitles } from "./Icons";
+import { SipSwitch } from "./SipMotion";
+import { sipColorTransition, sipPressStyle } from "../utils/motion";
 
 export const mediaTabItems = {
   transcript: { label: () => t("media.tabTranscript"), icon: Subtitles },
@@ -43,13 +45,12 @@ function TabOptions<T extends string>(p: {
       const item = p.items[id()];
       return <View role="switch" testID={p.group + "-option-" + id()}
         accessibilityLabel={item.label()} accessibilityState={{checked:on()}}
-        onPress={() => toggle(id())} class="flex-row items-center gap-2 py-1.5 rounded-md hover:bg-muted"
-        style={{cursor:"pointer"}}>
+        onPress={() => toggle(id())} activeStyle={sipPressStyle(false, 0.988)}
+        class="flex-row items-center gap-2 py-1.5 rounded-md hover:bg-muted"
+        style={{cursor:"pointer", ...sipColorTransition(120)}}>
         <Ico icon={item.icon} size={14} class="text-muted-foreground"/>
         <Text class="flex-1 text-[12px] text-foreground">{item.label()}</Text>
-        <View class={on() ? "rounded-full p-0.5 items-end bg-sip-dot" : "rounded-full p-0.5 items-start bg-border"} style={{width:32}}>
-          <View class="rounded-full bg-white" style={{width:15,height:15}}/>
-        </View>
+        <SipSwitch checked={on} size="sm" interactive={false}/>
       </View>;
     }}</Each>
   </View>;

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: transcribe.cpp 0.6.0 的 C 接口、Q8_0 权重和待识别音频。
- * [OUTPUT]: 以原生词时间切分字幕。按 SubCast 子进程协议输出语言、进度和带时间的句子。
+ * [OUTPUT]: 以原生词时间切分字幕。对高 token 密度语种（中日韩越阿）自适应收紧切片窗口（16–22s），对超长/截断/重复分段（17/18/19）按静音谷递归二分恢复，过短片段（21）自动跳过。按 SubCast 子进程协议输出语言、进度和带时间的句子。
  * [POS]: 分段前检查暂停标记。一次任务共用一个模型会话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,33 @@ use std::{
     ptr,
 };
 use subcast_core::{asr, transcript, vad};
+
+const SAMPLE_RATE: usize = 16_000;
+const MIN_SPLIT_SAMPLES: usize = 4 * SAMPLE_RATE;
+const MAX_SPLIT_DEPTH: u8 = 4;
+
+const STATUS_OK: i32 = 0;
+const STATUS_OUT_OF_MEMORY: i32 = 7;
+const STATUS_BACKEND_ERROR: i32 = 8;
+const STATUS_UNSUPPORTED_LANGUAGE: i32 = 10;
+const STATUS_AUDIO_TOO_LONG: i32 = 17;
+const STATUS_OUTPUT_TRUNCATED: i32 = 18;
+const STATUS_OUTPUT_REPETITION: i32 = 19;
+const STATUS_AUDIO_TOO_SHORT: i32 = 21;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DecodeOutcome {
+    Ok {
+        text: String,
+        language: String,
+    },
+    NeedsSplit {
+        rc: i32,
+        partial_text: String,
+        language: String,
+    },
+    TooShort,
+}
 
 // transcribe.h v0.6.0。初始化前逐一核对 C 结构大小。
 #[repr(C)]
@@ -84,6 +111,7 @@ struct Decoder {
     text: Read,
     language: Read,
     init: unsafe extern "C" fn(*mut Run),
+    status_string: Option<unsafe extern "C" fn(i32) -> *const c_char>,
     use_context: bool,
     _library: Library,
 }
@@ -135,14 +163,18 @@ impl Decoder {
             let infer = *lib.get::<Infer>(b"transcribe_run")?;
             let text = *lib.get::<Read>(b"transcribe_full_text")?;
             let language = *lib.get::<Read>(b"transcribe_detected_language")?;
+            let status_string = lib
+                .get::<unsafe extern "C" fn(i32) -> *const c_char>(b"transcribe_status_string")
+                .ok()
+                .map(|f| *f);
             let open = lib.get::<Open>(b"transcribe_open")?;
             let mut handle = ptr::null_mut();
             let mut rc = open(weights.as_ptr(), &load, &session, &mut handle);
-            if rc == 8 {
+            if rc == STATUS_BACKEND_ERROR {
                 load.backend = 1;
                 rc = open(weights.as_ptr(), &load, &session, &mut handle);
             }
-            ensure!(rc == 0 && !handle.is_null(), "无法打开 Cohere 模型（{rc}）");
+            ensure!(rc == STATUS_OK && !handle.is_null(), "无法打开 Cohere 模型（{rc}）");
             Ok(Self {
                 handle,
                 free,
@@ -150,6 +182,7 @@ impl Decoder {
                 infer,
                 text,
                 language,
+                status_string,
                 use_context: true,
                 _library: lib,
             })
@@ -191,13 +224,36 @@ impl Decoder {
         Ok(out)
     }
 
+    fn format_error(&self, rc: i32) -> String {
+        match rc {
+            STATUS_OUT_OF_MEMORY => format!("Cohere 内存不足（{rc}）"),
+            STATUS_BACKEND_ERROR => format!("Cohere Metal 加速后端错误（{rc}）"),
+            STATUS_UNSUPPORTED_LANGUAGE => format!("Cohere 不支持所选语言（{rc}）"),
+            _ => {
+                let detail = self.status_string.and_then(|f| unsafe {
+                    let ptr = f(rc);
+                    if ptr.is_null() {
+                        None
+                    } else {
+                        let s = CStr::from_ptr(ptr).to_string_lossy().trim().to_owned();
+                        (!s.is_empty()).then_some(s)
+                    }
+                });
+                match detail {
+                    Some(msg) => format!("Cohere 识别失败：{msg}（{rc}）"),
+                    None => format!("Cohere 识别失败（{rc}）"),
+                }
+            }
+        }
+    }
+
     fn decode(
         &mut self,
         pcm: &[f32],
         lang: Option<&CStr>,
         prompt: Option<&CStr>,
         vocab_ptrs: &[*const c_char],
-    ) -> Result<(String, String)> {
+    ) -> Result<DecodeOutcome> {
         let mut params = Run::default();
         // 只传入单声道 16 kHz 样本。下一次调用前复制会话持有的文本。
         // prompt/vocab 关联的 CString 必须在整个 infer 调用期间存活。
@@ -217,7 +273,14 @@ impl Decoder {
                 }
             }
             let mut rc = (self.infer)(self.handle, pcm.as_ptr(), pcm.len().try_into()?, &params);
-            if rc != 0 && using_ctx {
+            let is_recoverable_chunk_code = matches!(
+                rc,
+                STATUS_AUDIO_TOO_LONG
+                    | STATUS_OUTPUT_TRUNCATED
+                    | STATUS_OUTPUT_REPETITION
+                    | STATUS_AUDIO_TOO_SHORT
+            );
+            if rc != STATUS_OK && !is_recoverable_chunk_code && using_ctx {
                 eprintln!("[cohere] infer failed with context (rc={rc}), retrying without context");
                 self.use_context = false;
                 let mut plain = Run::default();
@@ -228,7 +291,6 @@ impl Decoder {
                 plain.language = lang.map_or(ptr::null(), CStr::as_ptr);
                 rc = (self.infer)(self.handle, pcm.as_ptr(), pcm.len().try_into()?, &plain);
             }
-            ensure!(rc == 0, "Cohere 识别失败（{rc}）");
             let read = |f: Read| {
                 let s = f(self.handle);
                 if s.is_null() {
@@ -237,7 +299,190 @@ impl Decoder {
                     CStr::from_ptr(s).to_string_lossy().trim().to_owned()
                 }
             };
-            Ok((read(self.text), read(self.language)))
+            match rc {
+                STATUS_OK => Ok(DecodeOutcome::Ok {
+                    text: read(self.text),
+                    language: read(self.language),
+                }),
+                STATUS_AUDIO_TOO_SHORT => Ok(DecodeOutcome::TooShort),
+                STATUS_AUDIO_TOO_LONG | STATUS_OUTPUT_TRUNCATED | STATUS_OUTPUT_REPETITION => {
+                    Ok(DecodeOutcome::NeedsSplit {
+                        rc,
+                        partial_text: read(self.text),
+                        language: read(self.language),
+                    })
+                }
+                _ => bail!("{}", self.format_error(rc)),
+            }
+        }
+    }
+}
+
+trait ChunkBackend {
+    fn decode_slice(&mut self, pcm: &[f32]) -> Result<DecodeOutcome>;
+    fn read_words(&self, start: f64, end: f64) -> Result<Vec<subcast_core::model::WordTiming>>;
+}
+
+struct DecoderBackend<'a> {
+    decoder: &'a mut Decoder,
+    hint: Option<&'a CStr>,
+    prompt: Option<&'a CStr>,
+    vocab_ptrs: &'a [*const c_char],
+}
+
+impl ChunkBackend for DecoderBackend<'_> {
+    fn decode_slice(&mut self, pcm: &[f32]) -> Result<DecodeOutcome> {
+        self.decoder
+            .decode(pcm, self.hint, self.prompt, self.vocab_ptrs)
+    }
+
+    fn read_words(&self, start: f64, end: f64) -> Result<Vec<subcast_core::model::WordTiming>> {
+        self.decoder.words(start, end)
+    }
+}
+
+fn find_split_index(pcm: &[f32]) -> usize {
+    vad::find_silence_midpoint(pcm, SAMPLE_RATE as u32)
+}
+
+fn is_dense_token_lang(code: &str) -> bool {
+    matches!(code, "zh" | "ja" | "ko" | "vi" | "ar")
+}
+
+fn chunk_window_for_lang(dense: bool) -> (f64, f64) {
+    if dense { (16.0, 22.0) } else { (24.0, 30.0) }
+}
+
+fn is_dense_cjk_text(text: &str) -> bool {
+    let mut total = 0usize;
+    let mut dense = 0usize;
+    for c in text.chars() {
+        if c.is_whitespace() || c.is_ascii_punctuation() {
+            continue;
+        }
+        total += 1;
+        if matches!(
+            c,
+            '\u{3040}'..='\u{30ff}'
+                | '\u{4e00}'..='\u{9fff}'
+                | '\u{ac00}'..='\u{d7af}'
+                | '\u{0600}'..='\u{06ff}'
+        ) {
+            dense += 1;
+        }
+    }
+    total >= 6 && dense * 10 >= total * 3
+}
+
+fn salvage_truncated_leaf(rc: i32, text: &str) -> Option<String> {
+    if rc != STATUS_OUTPUT_TRUNCATED {
+        return None;
+    }
+    let had_replacement = text.contains('\u{FFFD}');
+    let clean = text.split('\u{FFFD}').next().unwrap_or("").trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let char_count = clean.chars().count();
+    if had_replacement && char_count < 2 {
+        return None;
+    }
+    if char_count > 120 {
+        return None;
+    }
+    Some(clean.to_owned())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_chunk_resilient(
+    backend: &mut impl ChunkBackend,
+    pcm: &[f32],
+    start: f64,
+    end: f64,
+    depth: u8,
+    marker: &str,
+    on_language: &mut impl FnMut(&str),
+    on_segment: &mut impl FnMut(subcast_core::model::Segment),
+) -> Result<()> {
+    if pcm.is_empty() {
+        return Ok(());
+    }
+    wait_if_paused(marker);
+    match backend.decode_slice(pcm)? {
+        DecodeOutcome::TooShort => Ok(()),
+        DecodeOutcome::Ok { text, language } => {
+            if !text.is_empty() {
+                if !language.is_empty() {
+                    on_language(&language);
+                }
+                let words = backend.read_words(start, end)?;
+                let segments = subcast_core::wordalign::sentences_from_words(&text, &words)
+                    .unwrap_or_else(|| {
+                        if let (Some(first), Some(last)) = (words.first(), words.last()) {
+                            vec![subcast_core::model::Segment {
+                                start: first.s,
+                                end: last.e,
+                                text,
+                                words: Some(words),
+                                speaker: None,
+                            }]
+                        } else {
+                            transcript::split_timed(&text, start, end)
+                        }
+                    });
+                for seg in segments {
+                    on_segment(seg);
+                }
+            }
+            Ok(())
+        }
+        DecodeOutcome::NeedsSplit {
+            rc,
+            partial_text,
+            language,
+        } => {
+            if depth < MAX_SPLIT_DEPTH && pcm.len() >= MIN_SPLIT_SAMPLES {
+                let split = find_split_index(pcm);
+                let mid_sec = start + (end - start) * (split as f64 / pcm.len() as f64);
+                eprintln!(
+                    "[cohere] bisecting chunk [{start:.2}s..{end:.2}s] after rc={rc} (depth={depth}, split={mid_sec:.2}s)"
+                );
+                decode_chunk_resilient(
+                    backend,
+                    &pcm[..split],
+                    start,
+                    mid_sec,
+                    depth + 1,
+                    marker,
+                    on_language,
+                    on_segment,
+                )?;
+                decode_chunk_resilient(
+                    backend,
+                    &pcm[split..],
+                    mid_sec,
+                    end,
+                    depth + 1,
+                    marker,
+                    on_language,
+                    on_segment,
+                )?;
+            } else if let Some(clean) = salvage_truncated_leaf(rc, &partial_text) {
+                eprintln!(
+                    "[cohere] salvaging truncated leaf [{start:.2}s..{end:.2}s] after rc={rc} (depth={depth})"
+                );
+                if !language.is_empty() {
+                    on_language(&language);
+                }
+                for seg in transcript::split_timed(&clean, start, end) {
+                    on_segment(seg);
+                }
+            } else {
+                eprintln!(
+                    "[cohere] skipping unreadable leaf [{start:.2}s..{end:.2}s] after rc={rc} (depth={depth})"
+                );
+            }
+            Ok(())
         }
     }
 }
@@ -258,6 +503,7 @@ fn load_context() -> CohereContext {
 
 fn run(audio: &str, model: &str, lang: &str, marker: &str) -> Result<()> {
     let code = lang.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    let mut dense = is_dense_token_lang(&code);
     let hint = match code.as_str() {
         "" | "auto" => None,
         "en" | "de" | "fr" | "it" | "es" | "pt" | "el" | "nl" | "pl" | "zh" | "ja" | "ko"
@@ -286,42 +532,64 @@ fn run(audio: &str, model: &str, lang: &str, marker: &str) -> Result<()> {
         asr::decode_16k_mono(audio_path)?
     };
     let mut decoder = Decoder::open(Path::new(model))?;
+    let mut backend = DecoderBackend {
+        decoder: &mut decoder,
+        hint: hint.as_deref(),
+        prompt: prompt_c.as_deref(),
+        vocab_ptrs: &vocab_ptrs,
+    };
     let mut detected = false;
-    for (start, end, i, j) in vad::split_audio_chunks(&samples, 16000, 24., 30.) {
-        wait_if_paused(marker);
-        let (text, language) =
-            decoder.decode(&samples[i..j], hint.as_deref(), prompt_c.as_deref(), &vocab_ptrs)?;
-        if !text.is_empty() {
-            if !detected && !language.is_empty() {
-                println!("{}", json!({"type":"language","language":language}));
-                detected = true;
-            }
-            let words = decoder.words(start, end)?;
-            let segments = subcast_core::wordalign::sentences_from_words(&text, &words)
-                .unwrap_or_else(|| {
-                    if let (Some(first), Some(last)) = (words.first(), words.last()) {
-                        vec![subcast_core::model::Segment {
-                            start: first.s,
-                            end: last.e,
-                            text,
-                            words: Some(words),
-                            speaker: None,
-                        }]
-                    } else {
-                        transcript::split_timed(&text, start, end)
-                    }
-                });
-            for seg in segments {
+    let (target, max) = chunk_window_for_lang(dense);
+    let mut pending = vad::split_audio_chunks(&samples, SAMPLE_RATE as u32, target, max);
+    let mut idx = 0usize;
+    while idx < pending.len() {
+        let (start, end, i, j) = pending[idx];
+        idx += 1;
+        let mut chunk_lang_dense = false;
+        let mut chunk_text_dense = false;
+        decode_chunk_resilient(
+            &mut backend,
+            &samples[i..j],
+            start,
+            end,
+            0,
+            marker,
+            &mut |language| {
+                if is_dense_token_lang(language) {
+                    chunk_lang_dense = true;
+                }
+                if !detected {
+                    println!("{}", json!({"type":"language","language":language}));
+                    detected = true;
+                }
+            },
+            &mut |seg| {
+                if !dense && is_dense_cjk_text(&seg.text) {
+                    chunk_text_dense = true;
+                }
                 println!(
                     "{}",
                     json!({"type":"final_segment","text":seg.text,"start":seg.start,"end":seg.end,"words":seg.words})
                 );
-            }
-        }
+            },
+        )?;
         println!(
             "{}",
             json!({"type":"progress","p":j as f64/samples.len() as f64})
         );
+        if !dense && (chunk_lang_dense || chunk_text_dense) && j < samples.len() {
+            dense = true;
+            let base_sec = j as f64 / SAMPLE_RATE as f64;
+            eprintln!(
+                "[cohere] detected dense-token language at {base_sec:.2}s, tightening remaining chunks to 16-22s"
+            );
+            let (dt, dm) = chunk_window_for_lang(true);
+            pending = vad::split_audio_chunks(&samples[j..], SAMPLE_RATE as u32, dt, dm)
+                .into_iter()
+                .map(|(s, e, si, ei)| (base_sec + s, base_sec + e, j + si, j + ei))
+                .collect();
+            idx = 0;
+        }
     }
     wait_if_paused(marker);
     Ok(())
@@ -341,4 +609,200 @@ pub fn main(audio: &str, model: &str, lang: &str, marker: &str) -> i32 {
         return 1;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use subcast_core::model::{Segment, WordTiming};
+
+    struct FakeBackend {
+        handler: Box<dyn FnMut(&[f32]) -> Result<DecodeOutcome>>,
+        words: Vec<WordTiming>,
+    }
+
+    impl ChunkBackend for FakeBackend {
+        fn decode_slice(&mut self, pcm: &[f32]) -> Result<DecodeOutcome> {
+            (self.handler)(pcm)
+        }
+
+        fn read_words(&self, start: f64, end: f64) -> Result<Vec<WordTiming>> {
+            if !self.words.is_empty() {
+                return Ok(self.words.clone());
+            }
+            Ok(vec![WordTiming::new(start, end, "ok".into())])
+        }
+    }
+
+    #[test]
+    fn find_split_index_prefers_silence_valley_and_centers_flat_audio() {
+        let total = 30 * SAMPLE_RATE;
+        let mut pcm = vec![0.4f32; total];
+        // Put a 1.5s silence valley around 12s (40% of 30s).
+        let sil_start = 11 * SAMPLE_RATE + SAMPLE_RATE / 4;
+        let sil_end = 12 * SAMPLE_RATE + SAMPLE_RATE * 3 / 4;
+        for s in &mut pcm[sil_start..sil_end] {
+            *s = 0.0;
+        }
+        let split = find_split_index(&pcm);
+        assert!(
+            split >= sil_start && split <= sil_end,
+            "expected split inside silence valley [{sil_start}..{sil_end}], got {split}"
+        );
+
+        let flat = vec![0.0f32; total];
+        let flat_split = find_split_index(&flat);
+        let mid = total / 2;
+        assert!(
+            flat_split.abs_diff(mid) <= SAMPLE_RATE / 2,
+            "expected flat split near {mid}, got {flat_split}"
+        );
+    }
+
+    #[test]
+    fn bisects_on_truncation_and_repetition_preserving_order_and_timestamps() -> Result<()> {
+        let pcm = vec![0.0f32; 30 * SAMPLE_RATE];
+        let mut call_idx = 0usize;
+        let mut backend = FakeBackend {
+            handler: Box::new(move |slice| {
+                if slice.len() > 20 * SAMPLE_RATE {
+                    Ok(DecodeOutcome::NeedsSplit {
+                        rc: STATUS_OUTPUT_TRUNCATED,
+                        partial_text: "bad\u{FFFD}\u{FFFD}".into(),
+                        language: "zh".into(),
+                    })
+                } else if slice.len() > 10 * SAMPLE_RATE {
+                    Ok(DecodeOutcome::NeedsSplit {
+                        rc: STATUS_OUTPUT_REPETITION,
+                        partial_text: "dup dup dup".into(),
+                        language: "zh".into(),
+                    })
+                } else {
+                    call_idx += 1;
+                    Ok(DecodeOutcome::Ok {
+                        text: format!("part{call_idx}"),
+                        language: "zh".into(),
+                    })
+                }
+            }),
+            words: vec![],
+        };
+
+        let mut langs = Vec::new();
+        let mut segs: Vec<Segment> = Vec::new();
+        decode_chunk_resilient(
+            &mut backend,
+            &pcm,
+            100.0,
+            130.0,
+            0,
+            "",
+            &mut |lang| {
+                if langs.is_empty() {
+                    langs.push(lang.to_owned());
+                }
+            },
+            &mut |seg| segs.push(seg),
+        )?;
+
+        assert_eq!(langs, vec!["zh"]);
+        assert_eq!(segs.len(), 4);
+        assert_eq!(
+            segs.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+            vec!["part1", "part2", "part3", "part4"]
+        );
+        assert!((segs[0].start - 100.0).abs() < 1e-6);
+        assert!((segs[3].end - 130.0).abs() < 1e-6);
+        for w in segs.windows(2) {
+            assert!(w[0].end <= w[1].start + 1e-6);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn skips_too_short_and_corrupted_leaf_without_failing() -> Result<()> {
+        let short_pcm = vec![0.0f32; 2 * SAMPLE_RATE];
+
+        // rc=21 TooShort produces 0 segments and Ok.
+        let mut b_short = FakeBackend {
+            handler: Box::new(|_| Ok(DecodeOutcome::TooShort)),
+            words: vec![],
+        };
+        let mut segs = Vec::new();
+        decode_chunk_resilient(&mut b_short, &short_pcm, 0.0, 2.0, 0, "", &mut |_| {}, &mut |s| segs.push(s))?;
+        assert!(segs.is_empty());
+
+        // Leaf with rc=18 and valid short prefix before U+FFFD is salvaged.
+        let mut b_salvage = FakeBackend {
+            handler: Box::new(|_| {
+                Ok(DecodeOutcome::NeedsSplit {
+                    rc: STATUS_OUTPUT_TRUNCATED,
+                    partial_text: "刮刮\u{FFFD}\u{FFFD}\u{FFFD}".into(),
+                    language: "zh".into(),
+                })
+            }),
+            words: vec![],
+        };
+        let mut salvaged = Vec::new();
+        decode_chunk_resilient(&mut b_salvage, &short_pcm, 10.0, 12.0, 0, "", &mut |_| {}, &mut |s| salvaged.push(s))?;
+        assert_eq!(salvaged.len(), 1);
+        assert_eq!(salvaged[0].text, "刮刮");
+
+        // Pure replacement chars, >120-char loop, 1-char prefix before replacement, and rc=19 are dropped.
+        assert_eq!(salvage_truncated_leaf(STATUS_OUTPUT_TRUNCATED, "\u{FFFD}\u{FFFD}"), None);
+        assert_eq!(salvage_truncated_leaf(STATUS_OUTPUT_TRUNCATED, "啊\u{FFFD}\u{FFFD}"), None);
+        assert_eq!(salvage_truncated_leaf(STATUS_OUTPUT_TRUNCATED, &"啊".repeat(121)), None);
+        assert_eq!(salvage_truncated_leaf(STATUS_OUTPUT_REPETITION, "刮刮刮刮"), None);
+        assert_eq!(salvage_truncated_leaf(STATUS_AUDIO_TOO_LONG, "valid text"), None);
+        assert_eq!(
+            salvage_truncated_leaf(STATUS_OUTPUT_TRUNCATED, "正常一句"),
+            Some("正常一句".to_owned())
+        );
+
+        let mut b_rep = FakeBackend {
+            handler: Box::new(|_| {
+                Ok(DecodeOutcome::NeedsSplit {
+                    rc: STATUS_OUTPUT_REPETITION,
+                    partial_text: "重复重复重复".into(),
+                    language: "zh".into(),
+                })
+            }),
+            words: vec![],
+        };
+        let mut rep_segs = Vec::new();
+        decode_chunk_resilient(&mut b_rep, &short_pcm, 20.0, 22.0, 0, "", &mut |_| {}, &mut |s| rep_segs.push(s))?;
+        assert!(rep_segs.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn fatal_error_still_propagates() {
+        let pcm = vec![0.0f32; 10 * SAMPLE_RATE];
+        let mut backend = FakeBackend {
+            handler: Box::new(|_| bail!("Cohere 内存不足（7）")),
+            words: vec![],
+        };
+        let err = decode_chunk_resilient(&mut backend, &pcm, 0.0, 10.0, 0, "", &mut |_| {}, &mut |_| {})
+            .expect_err("fatal error must propagate");
+        assert!(err.to_string().contains("内存不足"));
+    }
+
+    #[test]
+    fn dense_token_lang_and_chunk_window_detection() {
+        assert!(is_dense_token_lang("zh"));
+        assert!(is_dense_token_lang("ja"));
+        assert!(is_dense_token_lang("ko"));
+        assert!(is_dense_token_lang("vi"));
+        assert!(is_dense_token_lang("ar"));
+        assert!(!is_dense_token_lang("en"));
+        assert!(!is_dense_token_lang("auto"));
+
+        assert_eq!(chunk_window_for_lang(true), (16.0, 22.0));
+        assert_eq!(chunk_window_for_lang(false), (24.0, 30.0));
+
+        assert!(is_dense_cjk_text("我们今天聊聊黄仁勋"));
+        assert!(is_dense_cjk_text("AI Agent 开发实战"));
+        assert!(!is_dense_cjk_text("Hello world, this is English."));
+        assert!(!is_dense_cjk_text("你好"));
+    }
 }

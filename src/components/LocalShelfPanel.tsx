@@ -18,8 +18,10 @@ import {
 } from "../store/bookStore";
 import type { BookItem } from "../types";
 import { ChevronDown, Columns2, Compass, Ico, LayoutList, RefreshCw, Upload, Wifi } from "./Icons";
+import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { SIP_LAYOUT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
+import { SipSegmentedControl } from "./SipChrome";
 import { SipEmptyState } from "./SipEmptyState";
 import { ShelfCover, ShelfGrid, shelfProgress } from "./ShelfGrid";
 import { t } from "../utils/i18n";
@@ -124,8 +126,9 @@ export function LocalShelfPanel(p: {
                     onPress={() => void openBookReader(b().id)}
                     onContextMenu={(e) => p.openBookContextMenu(b(), e.pagePosition)}
                     role="button"
-                    style={{ cursor: "pointer" }}
-                    class="flex-1 min-w-0 flex-row items-center gap-3"
+                    activeStyle={sipPressStyle(false, 0.985)}
+                    style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                    class="flex-1 min-w-0 flex-row items-center gap-3 rounded-md"
                   >
                     <ShelfCover book={b()} width={44} />
                     <View class="flex-1 min-w-0 gap-1">
@@ -149,48 +152,27 @@ export function LocalShelfPanel(p: {
         </If>
         {/* Filter & Format Strip */}
         <View class="flex-row items-center justify-between flex-wrap px-6 py-4 gap-2">
-          <View class="flex-row items-center gap-1 rounded-lg bg-muted p-0.5">
-            {(
-              [
-                ["all", t("stream.all")],
-                ["reading", t("bookshelf.reading")],
-                ["unread", t("bookshelf.unread")],
-                ["finished", t("bookshelf.finished")],
-                ["highlighted", t("bookshelf.highlighted")],
-              ] as const
-            ).map(([key, label]) => (
-              <View
-                testID={`shelf-status-${key}`}
-                  accessibilityState={{ selected: activeFilter() === key }}
-                  onPress={() => setStatusFilter(key)}
-                role="button"
-                style={{ cursor: "pointer", height: 28 }}
-                class={
-                  activeFilter() === key
-                    ? "justify-center rounded-md bg-background px-2.5 shadow-xs"
-                    : "justify-center rounded-md px-2.5 hover:bg-background/50 active:opacity-75"
-                }
-              >
-                <Text
-                  class={
-                    activeFilter() === key
-                      ? "text-[12.5px] font-medium text-foreground"
-                      : "text-[12.5px] font-medium text-muted-foreground"
-                  }
-                >
-                  {label}
-                </Text>
-              </View>
-            ))}
-          </View>
+          <SipSegmentedControl<typeof activeFilter extends () => infer U ? U : string>
+            size="sm"
+            options={() => [
+              { id: "all", label: t("stream.all"), testID: "shelf-status-all" },
+              { id: "reading", label: t("bookshelf.reading"), testID: "shelf-status-reading" },
+              { id: "unread", label: t("bookshelf.unread"), testID: "shelf-status-unread" },
+              { id: "finished", label: t("bookshelf.finished"), testID: "shelf-status-finished" },
+              { id: "highlighted", label: t("bookshelf.highlighted"), testID: "shelf-status-highlighted" },
+            ]}
+            value={activeFilter}
+            onChange={(key) => setStatusFilter(key)}
+          />
 
           <View class="flex-row items-center gap-1.5">
             <View
               testID="bookshelf-drop-strip"
               role="button"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.96)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               onPress={() => void p.handleImportPicker()}
-              class="py-1 px-2"
+              class="py-1 px-2 rounded-md hover:bg-accent"
             >
               <Text class="text-[11.5px] text-[#817B73] dark:text-[#B8B4AC]">
                 {bookAppearance().importMode === "link" ? "拖入以引用" : "拖入书籍即可导入"}
@@ -199,7 +181,8 @@ export function LocalShelfPanel(p: {
             <View
               testID="shelf-formats"
               role="button"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.96)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class="flex-row items-center gap-1 px-2 py-1 rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
               onPress={(e) =>
                 void Menu.popup(
@@ -316,7 +299,8 @@ export function LocalShelfPanel(p: {
                   role="button" accessibilityLabel={b().title}
                   testID={`local-open-${b().id}`}
                   accessibilityState={{ selected: shelves.local.cursor() === index() }}
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipPressStyle(false, 0.99)}
+                  style={{ cursor: "pointer", ...sipColorTransition(120) }}
                   onPress={() => void openBookReader(b().id)}
                 >
                   <ShelfCover book={b()} width={38} />
@@ -339,9 +323,10 @@ export function LocalShelfPanel(p: {
                 />
                 <View
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   onPress={() => kindleModalBookId.set(b().id)}
-                  class="p-1.5"
+                  class="p-1.5 rounded-md hover:bg-accent"
                 >
                   <Ico icon={Wifi} size={14} class="text-[#817B73]" />
                 </View>

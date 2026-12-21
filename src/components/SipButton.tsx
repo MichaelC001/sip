@@ -6,6 +6,7 @@
  */
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { cleanup, colorScheme, effect, signal, Text, View } from "nsh";
+import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { Check, Ico } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip, type SipTooltipProps } from "./SipTooltip";
@@ -82,7 +83,7 @@ function variantClasses(v: SipButtonVariant, inactive: boolean, isHardDisabled: 
   spinnerColor: string;
   spinnerTrack: string;
 } {
-  const interactive = isHardDisabled ? "opacity-45" : inactive ? "opacity-80" : "active:opacity-70";
+  const interactive = isHardDisabled ? "opacity-45" : inactive ? "opacity-80" : "";
   const pal = activeThemePalette(colorScheme());
   switch (v) {
     case "primary":
@@ -95,7 +96,7 @@ function variantClasses(v: SipButtonVariant, inactive: boolean, isHardDisabled: 
       };
     case "accent":
       return {
-        box: `border border-sip-dot/30 bg-sip-dot/10 ${inactive ? "" : "hover:bg-sip-dot/15"} ${interactive}`,
+        box: `border border-sip-dot/20 bg-sip-dot/10 ${inactive ? "" : "hover:bg-sip-dot/15"} ${interactive}`,
         text: `font-medium ${SIP_ACCENT.text}`,
         ico: SIP_ACCENT.icon,
         spinnerColor: SIP_ACCENT.mark,
@@ -103,7 +104,7 @@ function variantClasses(v: SipButtonVariant, inactive: boolean, isHardDisabled: 
       };
     case "success":
       return {
-        box: `border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 ${interactive}`,
+        box: `border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-950/50 ${interactive}`,
         text: "font-medium text-emerald-700 dark:text-emerald-300",
         ico: "text-emerald-600 dark:text-emerald-400",
         spinnerColor: "#059669",
@@ -111,7 +112,7 @@ function variantClasses(v: SipButtonVariant, inactive: boolean, isHardDisabled: 
       };
     case "danger":
       return {
-        box: `border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 ${inactive ? "" : "hover:bg-red-100/80 dark:hover:bg-red-950/70"} ${interactive}`,
+        box: `border border-red-200/70 dark:border-red-900/45 bg-red-50 dark:bg-red-950/40 ${inactive ? "" : "hover:bg-red-100/80 dark:hover:bg-red-950/70"} ${interactive}`,
         text: "font-medium text-red-700 dark:text-red-300",
         ico: "text-red-600 dark:text-red-400",
         spinnerColor: "#DC2626",
@@ -252,12 +253,14 @@ export function SipButton(props: SipButtonProps) {
         void props.onPress();
       }}
       class={`flex-row items-center justify-center ${sz.box} ${styleSet().box}`}
+      activeStyle={sipPressStyle(isDisabled(), 0.975)}
       style={{
         flexShrink: 0,
         ...(hasLabel() ? {} : { gap: 0 }),
         ...(props.fixedWidth ? { width: props.fixedWidth } : {}),
         ...(props.minWidth ? { minWidth: props.minWidth } : {}),
         cursor: isDisabled() ? "not-allowed" : "pointer",
+        ...sipButtonTransition(),
       }}
     >
       <If

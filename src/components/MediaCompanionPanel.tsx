@@ -10,6 +10,7 @@ import { colorScheme,Overlay,type Bounds } from "nsh";
 import {SelectionBar} from "./SelectionTools";
 import {companionPassage,type Passage} from "../store/selection";
 import {sentenceFor} from "./WordCard";
+import { sipButtonTransition, sipColorTransition, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { t } from "../utils/i18n";
 import { cleanup, Clipboard, computed, effect, signal, Text, View, type ViewRef } from "nsh";
@@ -20,6 +21,7 @@ import { pdfSavedMessage, pdfErrorMessage, buildChatPdfHtml, buildEpisodePdfHtml
 import { Input, TextView } from "nsh/base";
 import {
   activeEpisodeDetail,
+  activeTasks,
   askActiveEpisode,
   cancelEpisodeChatPrep,
   cancelMediaAiJob,
@@ -106,6 +108,8 @@ import { SipAiCraftStage } from "./SipAiCraftStage";
 import { SipPixelFriend } from "./SipPixelFriend";
 import { SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
+import { SipSegmentedControl } from "./SipChrome";
+import { SipSwitch } from "./SipMotion";
 
 export interface MediaCompanionPanelProps {
   detail: () => EpisodeDetail;
@@ -643,6 +647,31 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }
   });
 
+  const companionBusyTabs = computed<Partial<Record<CompanionTab, boolean>>>(() => {
+    const epId = props.detail().episode.id;
+    const tasks = activeTasks();
+    const subBusy =
+      props.autoFetchingSub() ||
+      tasks.some(
+        (t) =>
+          !t.done &&
+          (t.id === `transcribe:${epId}` ||
+            t.id === `translate:${epId}` ||
+            t.id === `proofread:${epId}`)
+      );
+    return {
+      transcript: subBusy,
+      deep: Boolean(activeDeepJob() || liveDeepStreamText()),
+      guide: Boolean(activeGuideJob() || liveGuideStreamText()),
+      chat: Boolean(
+        liveChatStream() ||
+          liveChatPrep() ||
+          mediaImageGen.busy() ||
+          mediaVideoGen.busy()
+      ),
+    };
+  });
+
   return (
     <View
       class="bg-background flex-col overflow-hidden relative"
@@ -655,7 +684,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             canLookup={/[a-zA-Z]/.test(sel().passage.quote.quoteOrig)}/>
         </Overlay>}
       </If>
-      <MediaReadingHeader active={shownTab} choose={props.setActiveTab} transcript={props.transcriptTab}
+      <MediaReadingHeader active={shownTab} busyTabs={companionBusyTabs} choose={props.setActiveTab} transcript={props.transcriptTab}
         width={props.width} focused={props.focused} reserveWindowButtons={props.reserveWindowButtons}
         aaRef={aaOpenAnchor.ref} aaOpen={aaOpen} toggleAa={() => aaOpen.update(v => !v)}
         swap={props.onSwap} toggleFocus={props.onFocus} collapse={props.onCollapse}/>
@@ -695,114 +724,84 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       ? { videoSubtitleOverlay: !captionsOn() }
                       : { audioSubtitles: !captionsOn() })}
                     role="button"
-                    style={{ cursor: "pointer" }}
-                    class="flex-row items-center gap-1.5"
+                    activeStyle={sipPressStyle(false, 0.96)}
+                    style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                    class="flex-row items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent"
                   >
                     <Text class="text-[11px] text-muted-foreground">
                       {captionsOn() ? "已开启" : "已关闭"}
                     </Text>
-                    <View
-                      class={
-                        captionsOn()
-                          ? "w-4 h-4 rounded bg-sip-dot items-center justify-center"
-                          : "w-4 h-4 rounded border border-[#D4D1CB] dark:border-[#3D3B37]"
-                      }
-                    >
-                      <If when={captionsOn()}>
-                        <Ico icon={Check} size={10} class="text-white" />
-                      </If>
-                    </View>
+                    <SipSwitch checked={captionsOn} size="sm" interactive={false} />
                   </View>
                 </View>
 
+                <If when={!video() && captionsOn()}>
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[11px] font-medium text-muted-foreground">显示下一句预读</Text>
+                    <View
+                      testID="settings-player-subtitles-next"
+                      accessibilityState={{ selected: sipSettings().audioSubtitlesShowNext !== false }}
+                      accessibilityLabel="显示下一句预读"
+                      onPress={() =>
+                        void updateSipTypography({
+                          audioSubtitlesShowNext: !(sipSettings().audioSubtitlesShowNext !== false),
+                        })
+                      }
+                      role="button"
+                      activeStyle={sipPressStyle(false, 0.96)}
+                      style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                      class="flex-row items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent"
+                    >
+                      <Text class="text-[11px] text-muted-foreground">
+                        {sipSettings().audioSubtitlesShowNext !== false ? "已开启" : "仅当前句"}
+                      </Text>
+                      <SipSwitch
+                        checked={() => sipSettings().audioSubtitlesShowNext !== false}
+                        size="sm"
+                        interactive={false}
+                      />
+                    </View>
+                  </View>
+                </If>
+
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">{t("media.subtitleLanguage")}</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { id: "bilingual" as const, label: () => t("reader.modeBilingual") },
-                        { id: "zh" as const, label: () => t("reader.modeZh") },
-                        { id: "en" as const, label: () => t("reader.modeOriginal") },
-                      ]}
-                    >
-                      {(m) => (
-                        <View
-                          onPress={() => void updateSipTypography({ subtitleMode: m().id })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            subMode() === m().id
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">{m().label()}</Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<"bilingual" | "zh" | "en">
+                    size="xs"
+                    options={() => [
+                      { id: "bilingual", label: t("reader.modeBilingual") },
+                      { id: "zh", label: t("reader.modeZh") },
+                      { id: "en", label: t("reader.modeOriginal") },
+                    ]}
+                    value={subMode}
+                    onChange={(subtitleMode) => void updateSipTypography({ subtitleMode })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">{t("media.bilingualOrder")}</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <View
-                      onPress={() => void updateSipTypography({ subtitleOrder: "zh-first" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        zhFirst()
-                          ? "rounded-md bg-background px-2.5 py-0.5"
-                          : "rounded-md px-2.5 py-0.5"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">{t("media.zhFirst")}</Text>
-                    </View>
-                    <View
-                      onPress={() => void updateSipTypography({ subtitleOrder: "orig-first" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        !zhFirst()
-                          ? "rounded-md bg-background px-2.5 py-0.5"
-                          : "rounded-md px-2.5 py-0.5"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">{t("media.origFirst")}</Text>
-                    </View>
-                  </View>
+                  <SipSegmentedControl<"zh-first" | "orig-first">
+                    size="xs"
+                    options={() => [
+                      { id: "zh-first", label: t("media.zhFirst") },
+                      { id: "orig-first", label: t("media.origFirst") },
+                    ]}
+                    value={() => (zhFirst() ? "zh-first" : "orig-first")}
+                    onChange={(subtitleOrder) => void updateSipTypography({ subtitleOrder })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">播放布局</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <View
-                      onPress={() => void updateSipTypography({ mediaLayout: "side" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        isSideLayout()
-                          ? "flex-row items-center gap-1 rounded-md bg-background px-2 py-0.5"
-                          : "flex-row items-center gap-1 rounded-md px-2 py-0.5"
-                      }
-                    >
-                      <Ico icon={Columns2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">{t("media.layoutSide")}</Text>
-                    </View>
-                    <View
-                      onPress={() => void updateSipTypography({ mediaLayout: "below" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        !isSideLayout()
-                          ? "flex-row items-center gap-1 rounded-md bg-background px-2 py-0.5"
-                          : "flex-row items-center gap-1 rounded-md px-2 py-0.5"
-                      }
-                    >
-                      <Ico icon={Rows2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">{t("media.layoutBelow")}</Text>
-                    </View>
-                  </View>
+                  <SipSegmentedControl<"side" | "below">
+                    size="xs"
+                    options={() => [
+                      { id: "side", label: t("media.layoutSide"), icon: Columns2 },
+                      { id: "below", label: t("media.layoutBelow"), icon: Rows2 },
+                    ]}
+                    value={() => (isSideLayout() ? "side" : "below")}
+                    onChange={(mediaLayout) => void updateSipTypography({ mediaLayout })}
+                  />
                 </View>
 
                 <FontChipStrip
@@ -822,7 +821,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         void updateSipTypography({ subtitleFontSize: Math.max(12, subFontSize() - 1) })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A-</Text>
@@ -835,7 +835,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         void updateSipTypography({ subtitleFontSize: Math.min(24, subFontSize() + 1) })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A+</Text>
@@ -845,32 +846,19 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">字幕行高</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 1.4, label: "紧凑" },
-                        { v: 1.6, label: "舒适" },
-                        { v: 1.85, label: "舒展" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ subtitleLineHeight: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().subtitleLineHeight - opt().v) < 0.08
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "1.4", label: "紧凑" },
+                      { id: "1.6", label: "舒适" },
+                      { id: "1.85", label: "舒展" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().subtitleLineHeight;
+                      return v < 1.5 ? "1.4" : v > 1.75 ? "1.85" : "1.6";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ subtitleLineHeight: Number(id) })}
+                  />
                 </View>
               </View>
             </If>
@@ -914,7 +902,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A-</Text>
@@ -929,7 +918,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A+</Text>
@@ -939,154 +929,79 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">行距</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 1.65, label: "紧凑" },
-                        { v: 1.88, label: "适中" },
-                        { v: 2.08, label: "舒展" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ readLineHeight: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().readLineHeight - opt().v) < 0.08
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "1.65", label: "紧凑" },
+                      { id: "1.88", label: "适中" },
+                      { id: "2.08", label: "舒展" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().readLineHeight;
+                      return v < 1.76 ? "1.65" : v > 1.98 ? "2.08" : "1.88";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ readLineHeight: Number(id) })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">段距</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 0.7, label: "紧凑" },
-                        { v: 1.1, label: "适中" },
-                        { v: 1.5, label: "宽裕" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ readParaSpacing: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().readParaSpacing - opt().v) < 0.1
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "0.7", label: "紧凑" },
+                      { id: "1.1", label: "适中" },
+                      { id: "1.5", label: "宽裕" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().readParaSpacing;
+                      return v < 0.9 ? "0.7" : v > 1.3 ? "1.5" : "1.1";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ readParaSpacing: Number(id) })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">字距</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 0, label: "标准" },
-                        { v: 0.4, label: "微松" },
-                        { v: 0.9, label: "舒展" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ readLetterSpacing: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().readLetterSpacing - opt().v) < 0.15
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "0", label: "标准" },
+                      { id: "0.4", label: "微松" },
+                      { id: "0.9", label: "舒展" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().readLetterSpacing;
+                      return v < 0.2 ? "0" : v > 0.65 ? "0.9" : "0.4";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ readLetterSpacing: Number(id) })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">纸面</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <View
-                      onPress={() => void updateCompanionPrefs({ readPaper: "default" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        companionPrefs().readPaper === "default"
-                          ? "rounded-md bg-background px-3 py-0.5"
-                          : "rounded-md px-3 py-0.5"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">默认</Text>
-                    </View>
-                    <View
-                      onPress={() => void updateCompanionPrefs({ readPaper: "paper" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        companionPrefs().readPaper === "paper"
-                          ? "rounded-md bg-background px-3 py-0.5"
-                          : "rounded-md px-3 py-0.5"
-                      }
-                    >
-                      <Text class="text-[11px] text-foreground">暖纸</Text>
-                    </View>
-                  </View>
+                  <SipSegmentedControl<"default" | "paper">
+                    size="xs"
+                    options={[
+                      { id: "default", label: "默认" },
+                      { id: "paper", label: "暖纸" },
+                    ]}
+                    value={() => (companionPrefs().readPaper === "paper" ? "paper" : "default")}
+                    onChange={(readPaper) => void updateCompanionPrefs({ readPaper })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between pt-1 border-t border-border">
                   <Text class="text-[11px] font-medium text-muted-foreground">播放布局</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <View
-                      onPress={() => void updateSipTypography({ mediaLayout: "side" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        isSideLayout()
-                          ? "flex-row items-center gap-1 rounded-md bg-background px-2 py-0.5"
-                          : "flex-row items-center gap-1 rounded-md px-2 py-0.5"
-                      }
-                    >
-                      <Ico icon={Columns2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">{t("media.layoutSide")}</Text>
-                    </View>
-                    <View
-                      onPress={() => void updateSipTypography({ mediaLayout: "below" })}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class={
-                        !isSideLayout()
-                          ? "flex-row items-center gap-1 rounded-md bg-background px-2 py-0.5"
-                          : "flex-row items-center gap-1 rounded-md px-2 py-0.5"
-                      }
-                    >
-                      <Ico icon={Rows2} size={11} class="text-muted-foreground" />
-                      <Text class="text-[11px] text-foreground">{t("media.layoutBelow")}</Text>
-                    </View>
-                  </View>
+                  <SipSegmentedControl<"side" | "below">
+                    size="xs"
+                    options={() => [
+                      { id: "side", label: t("media.layoutSide"), icon: Columns2 },
+                      { id: "below", label: t("media.layoutBelow"), icon: Rows2 },
+                    ]}
+                    value={() => (isSideLayout() ? "side" : "below")}
+                    onChange={(mediaLayout) => void updateSipTypography({ mediaLayout })}
+                  />
                 </View>
               </View>
             </If>
@@ -1130,7 +1045,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A-</Text>
@@ -1145,7 +1061,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                         })
                       }
                       role="button"
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipPressStyle(false, 0.94)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class="rounded-md border border-border hover:bg-accent px-2.5 py-0.5"
                     >
                       <Text class="text-[12px] text-foreground">A+</Text>
@@ -1155,92 +1072,53 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">行高</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 1.48, label: "紧凑" },
-                        { v: 1.68, label: "舒适" },
-                        { v: 1.92, label: "舒展" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ chatLineHeight: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().chatLineHeight - opt().v) < 0.08
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "1.48", label: "紧凑" },
+                      { id: "1.68", label: "舒适" },
+                      { id: "1.92", label: "舒展" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().chatLineHeight;
+                      return v < 1.58 ? "1.48" : v > 1.8 ? "1.92" : "1.68";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ chatLineHeight: Number(id) })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">段距</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 0.5, label: "紧凑" },
-                        { v: 0.8, label: "适中" },
-                        { v: 1.2, label: "宽裕" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ chatParaSpacing: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().chatParaSpacing - opt().v) < 0.1
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "0.5", label: "紧凑" },
+                      { id: "0.8", label: "适中" },
+                      { id: "1.2", label: "宽裕" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().chatParaSpacing;
+                      return v < 0.65 ? "0.5" : v > 1.0 ? "1.2" : "0.8";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ chatParaSpacing: Number(id) })}
+                  />
                 </View>
 
                 <View class="flex-row items-center justify-between">
                   <Text class="text-[11px] font-medium text-muted-foreground">字距</Text>
-                  <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
-                    <Each
-                      of={[
-                        { v: 0, label: "标准" },
-                        { v: 0.35, label: "微松" },
-                        { v: 0.8, label: "舒展" },
-                      ]}
-                    >
-                      {(opt) => (
-                        <View
-                          onPress={() => void updateCompanionPrefs({ chatLetterSpacing: opt().v })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class={
-                            Math.abs(companionPrefs().chatLetterSpacing - opt().v) < 0.15
-                              ? "rounded-md bg-background px-2.5 py-0.5"
-                              : "rounded-md px-2.5 py-0.5"
-                          }
-                        >
-                          <Text class="text-[11px] text-foreground">
-                            {opt().label}
-                          </Text>
-                        </View>
-                      )}
-                    </Each>
-                  </View>
+                  <SipSegmentedControl<string>
+                    size="xs"
+                    options={[
+                      { id: "0", label: "标准" },
+                      { id: "0.35", label: "微松" },
+                      { id: "0.8", label: "舒展" },
+                    ]}
+                    value={() => {
+                      const v = companionPrefs().chatLetterSpacing;
+                      return v < 0.18 ? "0" : v > 0.58 ? "0.8" : "0.35";
+                    }}
+                    onChange={(id) => void updateCompanionPrefs({ chatLetterSpacing: Number(id) })}
+                  />
                 </View>
               </View>
             </If>

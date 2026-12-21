@@ -189,7 +189,7 @@ export function SettingsAsrSection() {
           style={{ cursor: "pointer" }}
           class={
             viewMode() === "local"
-              ? "flex-1 rounded-2xl border-2 border-sip-dot bg-sip-dot/5 p-4 gap-1 active:opacity-80"
+              ? "flex-1 rounded-2xl border border-sip-dot/30 bg-sip-dot/[0.06] p-4 gap-1 active:opacity-80"
               : "flex-1 rounded-2xl border-2 border-border bg-card hover:bg-accent p-4 gap-1 active:opacity-80"
           }
         >
@@ -216,7 +216,7 @@ export function SettingsAsrSection() {
           style={{ cursor: "pointer" }}
           class={
             viewMode() === "cloud"
-              ? "flex-1 rounded-2xl border-2 border-sip-dot bg-sip-dot/5 p-4 gap-1 active:opacity-80"
+              ? "flex-1 rounded-2xl border border-sip-dot/30 bg-sip-dot/[0.06] p-4 gap-1 active:opacity-80"
               : "flex-1 rounded-2xl border-2 border-border bg-card hover:bg-accent p-4 gap-1 active:opacity-80"
           }
         >
@@ -347,7 +347,7 @@ export function SettingsAsrSection() {
                 <View
                   class={
                     active()
-                      ? "flex-row items-center justify-between rounded-xl border border-sip-dot/50 bg-sip-dot/10 px-4 py-3 gap-3"
+                      ? "flex-row items-center justify-between rounded-xl border border-sip-dot/25 bg-sip-dot/[0.08] px-4 py-3 gap-3"
                       : "flex-row items-center justify-between rounded-xl border border-border px-4 py-3 gap-3"
                   }
                 >
@@ -865,9 +865,9 @@ export function SettingsTtsSection() {
                       style={{ cursor: "pointer" }}
                       class={
                         isPlaying()
-                          ? "flex-row items-center gap-1.5 rounded-lg bg-sip-dot/18 border border-sip-dot px-2.5 py-1 active:opacity-75"
+                          ? "flex-row items-center gap-1.5 rounded-lg bg-sip-dot/15 border border-sip-dot/30 px-2.5 py-1 active:opacity-75"
                           : isSelected()
-                            ? "flex-row items-center gap-1.5 rounded-lg bg-sip-dot/12 border border-sip-dot/40 px-2.5 py-1 active:opacity-75"
+                            ? "flex-row items-center gap-1.5 rounded-lg bg-sip-dot/10 border border-sip-dot/22 px-2.5 py-1 active:opacity-75"
                             : "flex-row items-center gap-1.5 rounded-lg border border-border bg-card hover:bg-accent px-2.5 py-1 active:opacity-75"
                       }
                     >

@@ -359,7 +359,7 @@ export function KindleSendModal() {
                 style={{ cursor: "pointer" }}
                 class={
                   cfg().mode === m
-                    ? "flex-1 rounded-xl border-2 border-sip-dot bg-sip-dot/10 p-2.5"
+                    ? "flex-1 rounded-xl border border-sip-dot/30 bg-sip-dot/[0.08] p-2.5"
                     : "flex-1 rounded-xl border-2 border-border p-2.5 hover:bg-accent active:opacity-75"
                 }
               >

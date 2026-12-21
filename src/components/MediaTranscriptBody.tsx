@@ -336,12 +336,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
               <View
                 class={
                   target()===idx()
-                    ? "rounded-xl bg-sip-dot/15 px-3 py-2 gap-1.5"
+                    ? "rounded-xl bg-sip-dot/[0.08] dark:bg-sip-dot/[0.15] px-3 py-2 gap-1.5"
                     : isPlayingLine()
-                      ? "rounded-xl bg-sip-dot/10 px-3 py-2 gap-1.5"
+                      ? "rounded-xl bg-sip-dot/[0.045] dark:bg-sip-dot/[0.10] px-3 py-2 gap-1.5"
                       : isFocused()
-                        ? "rounded-xl bg-muted/70 px-3 py-2 gap-1.5"
-                        : "rounded-xl px-3 py-2 hover:bg-accent/70 gap-1.5"
+                        ? "rounded-xl bg-muted/45 dark:bg-muted/55 px-3 py-2 gap-1.5"
+                        : "rounded-xl px-3 py-2 hover:bg-accent/45 gap-1.5"
                 }
               >
                 <View class="flex-row gap-2.5 items-start">
@@ -464,7 +464,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                       style={{ cursor: "pointer" }}
                       class="flex-row items-center gap-1 rounded-md px-2 py-0.5 hover:bg-accent active:opacity-75"
                     >
-                      <Ico icon={RefreshCw} size={11} class={SIP_ACCENT.icon} />
+                      <If
+                        when={retranslatingIdx() === idx()}
+                        else={<Ico icon={RefreshCw} size={11} class={SIP_ACCENT.icon} />}
+                      >
+                        <SipSpinner size={11} color={SIP_ACCENT.mark} />
+                      </If>
                       <Text class="text-[11px] text-muted-foreground">
                         {retranslatingIdx() === idx() ? "翻译中…" : zhLine()?"重译":"补译"}
                       </Text>
@@ -812,7 +817,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                           void proofreadActiveEpisode(props.detail().episode.id);
                         }}
                       >
-                        <Ico icon={PenLine} size={13} class="text-muted-foreground" />
+                        <If
+                          when={Boolean(proofreadTask())}
+                          else={<Ico icon={PenLine} size={13} class="text-muted-foreground" />}
+                        >
+                          <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                        </If>
                         <Text class="text-[12px] text-foreground flex-1">
                           {proofreadTask() ? "正在语境精校…" : "AI 语境精校"}
                         </Text>
@@ -832,7 +842,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                           props.setEnginePickerOpen(true);
                         }}
                       >
-                        <Ico icon={RefreshCw} size={13} class="text-muted-foreground" />
+                        <If
+                          when={startingTranscribe()}
+                          else={<Ico icon={RefreshCw} size={13} class="text-muted-foreground" />}
+                        >
+                          <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                        </If>
                         <Text class="text-[12px] text-foreground flex-1">
                           {startingTranscribe() ? "正在启动识别…" : "重新识别字幕"}
                         </Text>
@@ -883,7 +898,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
           {/* Compact status banner: only visible during active streaming translation or when untranslated */}
           <If when={translateTask()}>
             {(task) => (
-              <View class="px-3 py-1.5 border-b border-border bg-sip-dot/10 gap-1" style={{ flexShrink: 0 }}>
+              <View class="px-3 py-1.5 border-b border-border bg-sip-dot/[0.05] dark:bg-sip-dot/[0.10] gap-1" style={{ flexShrink: 0 }}>
                 <View class="flex-row items-center justify-between gap-2">
                   <Text class="flex-1 min-w-0 line-clamp-1 text-[11.5px] font-medium text-sip-accent">
                     {task().stage === "queued"

@@ -72,11 +72,19 @@ import {
   applySipAppearance,
   currentColorMode,
   currentThemeId,
+  currentUiTypography,
   DEFAULT_SIP_COLOR_MODE,
   DEFAULT_SIP_THEME_ID,
   normalizeSipColorMode,
   normalizeSipThemeId,
 } from "../utils/tokens";
+import {
+  DEFAULT_UI_TYPOGRAPHY,
+  detectUiFontPreset,
+  normalizeUiTypography,
+  UI_FONT_PRESETS,
+  type SipUiTypography,
+} from "../utils/uiTypography";
 import {
   applySipUiLanguage,
   currentUiLanguage,
@@ -99,9 +107,12 @@ import {
   setPrefetchedArticle,
 } from "../utils/articlePrefetch";
 import {
+  ensureBuiltInFont,
   FOLLOW_ZH_FONT,
+  fontDisplayLabel,
   hydrateBuiltInFonts,
   isBuiltInFont,
+  isOptionalBuiltInFont,
   loadSystemFonts,
   syncCustomFontsToNative,
 } from "../utils/fonts";
@@ -154,6 +165,7 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
   subtitleFontSize: 15,
   videoSubtitleOverlay: true,
   audioSubtitles: true,
+  audioSubtitlesShowNext: true,
   sidebarWidth: 226,
   streamWidth: 320,
   mediaPanelWidth: 420,
@@ -167,6 +179,11 @@ const DEFAULT_SIP_SETTINGS: SipSettings = {
   autoFetchSubtitles: true,
   themeId: DEFAULT_SIP_THEME_ID,
   colorMode: DEFAULT_SIP_COLOR_MODE,
+  uiFontPreset: "modern",
+  uiFontZh: "",
+  uiFontEn: "",
+  uiFontMono: "",
+  uiFontScale: 1,
   hnOrigin: "https://hn.qiaomu.ai",
   hnSourceMode: "hybrid",
   sidebarSortMode: "manual",
@@ -686,6 +703,30 @@ export async function forgetImportedFontSettings(aliases: ReadonlySet<string>) {
   if (matches(sip.englishFontFamily)) {
     sip.englishFontFamily = "";
     patch.sip = sip;
+  }
+  let uiFontCleared = false;
+  if (matches(sip.uiFontZh)) {
+    sip.uiFontZh = "";
+    uiFontCleared = true;
+  }
+  if (matches(sip.uiFontEn)) {
+    sip.uiFontEn = "";
+    uiFontCleared = true;
+  }
+  if (matches(sip.uiFontMono)) {
+    sip.uiFontMono = "";
+    uiFontCleared = true;
+  }
+  if (uiFontCleared) {
+    sip.uiFontPreset = detectUiFontPreset({
+      zh: sip.uiFontZh ?? "",
+      en: sip.uiFontEn ?? "",
+      mono: sip.uiFontMono ?? "",
+    });
+    patch.sip = sip;
+    const nextTypo = extractUiTypography(sip);
+    applySipAppearance(currentThemeId(), currentColorMode(), nextTypo);
+    persistAppearanceCache(currentThemeId(), currentColorMode(), nextTypo);
   }
   for (const key of ["sipReadFont", "sipChatFont", "sipSubtitleFont"]) {
     if (!matches(subcast[key])) continue;
@@ -1827,20 +1868,24 @@ export async function reloadSettings() {
         sip: {
           ...s.sip,
           ...(appearanceTouchedByUser
-            ? { themeId: currentThemeId(), colorMode: currentColorMode() }
+            ? {
+                themeId: currentThemeId(),
+                colorMode: currentColorMode(),
+                ...uiTypographyToSipPatch(currentUiTypography()),
+              }
             : {}),
           ...(uiLanguageTouchedByUser ? { uiLanguage: currentUiLanguage() } : {}),
         },
       });
       if (!appearanceTouchedByUser) {
-        applySipAppearance(s.sip?.themeId, s.sip?.colorMode);
+        applySipAppearance(s.sip?.themeId, s.sip?.colorMode, extractUiTypography(s.sip));
       }
       if (!uiLanguageTouchedByUser) {
         applySipUiLanguage(s.sip?.uiLanguage);
       }
     } else {
       unifiedSettings.set(s);
-      applySipAppearance(s.sip?.themeId, s.sip?.colorMode);
+      applySipAppearance(s.sip?.themeId, s.sip?.colorMode, extractUiTypography(s.sip));
       applySipUiLanguage(s.sip?.uiLanguage);
     }
     syncChatModelFromSettings(s);
@@ -1976,6 +2021,8 @@ export async function switchChatModel(providerId: string, model = "") {
 }
 
 const DEFAULT_SETTINGS_SUBTAB: Partial<Record<SettingsPrimarySectionId, string>> = {
+  appearance: "theme",
+  reading: "typography",
   social: "x",
   books: "library",
   ai: "engines",
@@ -2718,22 +2765,31 @@ export async function bootstrapApp() {
       }
     }
     if (!appearanceTouchedByUser) {
-      applySipAppearance(data.settings?.sip?.themeId, data.settings?.sip?.colorMode);
-      void Storage.setItem(
-        "sip_appearance",
-        JSON.stringify({
-          themeId: normalizeSipThemeId(data.settings?.sip?.themeId),
-          colorMode: normalizeSipColorMode(data.settings?.sip?.colorMode),
-        })
-      ).catch(() => {});
+      const bootTypo = extractUiTypography(data.settings?.sip);
+      applySipAppearance(data.settings?.sip?.themeId, data.settings?.sip?.colorMode, bootTypo);
+      persistAppearanceCache(
+        normalizeSipThemeId(data.settings?.sip?.themeId),
+        normalizeSipColorMode(data.settings?.sip?.colorMode),
+        bootTypo
+      );
     } else {
       const wantTheme = currentThemeId();
       const wantMode = currentColorMode();
+      const wantTypo = currentUiTypography();
       if (
         data.settings?.sip?.themeId !== wantTheme ||
-        data.settings?.sip?.colorMode !== wantMode
+        data.settings?.sip?.colorMode !== wantMode ||
+        data.settings?.sip?.uiFontPreset !== wantTypo.preset ||
+        (data.settings?.sip?.uiFontZh ?? "") !== wantTypo.zh ||
+        (data.settings?.sip?.uiFontEn ?? "") !== wantTypo.en ||
+        (data.settings?.sip?.uiFontMono ?? "") !== wantTypo.mono ||
+        (data.settings?.sip?.uiFontScale ?? 1) !== wantTypo.scale
       ) {
-        void updateSipTypography({ themeId: wantTheme, colorMode: wantMode });
+        void updateSipTypography({
+          themeId: wantTheme,
+          colorMode: wantMode,
+          ...uiTypographyToSipPatch(wantTypo),
+        });
       }
     }
     hydrateBooksFromBootstrap(data);
@@ -2765,13 +2821,21 @@ export async function bootstrapApp() {
     setTimeout(() => {
       const activeFonts = [
         data.settings?.sip?.fontFamily,
+        data.settings?.sip?.uiFontZh,
         data.bookAppearance?.fontFamily,
       ].filter((f): f is string => Boolean(f));
-      void hydrateBuiltInFonts(activeFonts);
-      void syncCustomFontsToNative(
-        data.bookAppearance?.customFonts ?? [],
-        data.bookServer?.baseUrl
-      );
+      void Promise.all([
+        hydrateBuiltInFonts(activeFonts),
+        syncCustomFontsToNative(
+          data.bookAppearance?.customFonts ?? [],
+          data.bookServer?.baseUrl
+        ),
+      ]).then(() => {
+        const cur = currentUiTypography();
+        if (cur.zh || cur.en || cur.mono) {
+          applySipAppearance(currentThemeId(), currentColorMode(), cur);
+        }
+      });
       void loadHighlights();
       void loadVocabBook();
       void initialStream.then((result) => {
@@ -6717,19 +6781,59 @@ export async function setAppUiLanguage(lang: SipUiLanguage) {
   }
 }
 
+export const activeUiTypography = currentUiTypography;
+
+function extractUiTypography(sip?: Partial<SipSettings> | null): SipUiTypography {
+  return normalizeUiTypography({
+    zh: sip?.uiFontZh ?? "",
+    en: sip?.uiFontEn ?? "",
+    mono: sip?.uiFontMono ?? "",
+    scale: sip?.uiFontScale ?? 1,
+  });
+}
+
+function uiTypographyToSipPatch(typo: SipUiTypography): Partial<SipSettings> {
+  return {
+    uiFontPreset: typo.preset,
+    uiFontZh: typo.zh,
+    uiFontEn: typo.en,
+    uiFontMono: typo.mono,
+    uiFontScale: typo.scale,
+  };
+}
+
+function persistAppearanceCache(
+  themeId: SipThemeId,
+  colorMode: SipColorMode,
+  uiTypography: SipUiTypography
+) {
+  void Storage.setItem(
+    "sip_appearance",
+    JSON.stringify({ themeId, colorMode, uiTypography })
+  ).catch(() => {});
+}
+
 export async function initSavedAppearance() {
   try {
     const raw = await Storage.getItem("sip_appearance");
     if (appearanceTouchedByUser) return;
     if (!raw) {
-      applySipAppearance(DEFAULT_SIP_THEME_ID, DEFAULT_SIP_COLOR_MODE);
+      applySipAppearance(DEFAULT_SIP_THEME_ID, DEFAULT_SIP_COLOR_MODE, DEFAULT_UI_TYPOGRAPHY);
       return;
     }
-    const parsed = JSON.parse(raw) as { themeId?: string; colorMode?: string };
-    applySipAppearance(parsed.themeId, parsed.colorMode);
+    const parsed = JSON.parse(raw) as {
+      themeId?: string;
+      colorMode?: string;
+      uiTypography?: Partial<SipUiTypography>;
+    };
+    applySipAppearance(
+      parsed.themeId,
+      parsed.colorMode,
+      parsed.uiTypography ? normalizeUiTypography(parsed.uiTypography) : DEFAULT_UI_TYPOGRAPHY
+    );
   } catch {
     if (!appearanceTouchedByUser) {
-      applySipAppearance(DEFAULT_SIP_THEME_ID, DEFAULT_SIP_COLOR_MODE);
+      applySipAppearance(DEFAULT_SIP_THEME_ID, DEFAULT_SIP_COLOR_MODE, DEFAULT_UI_TYPOGRAPHY);
     }
   }
 }
@@ -6738,8 +6842,9 @@ export async function setAppTheme(themeId: SipThemeId) {
   appearanceTouchedByUser = true;
   const nextTheme = normalizeSipThemeId(themeId);
   const mode = currentColorMode();
-  applySipAppearance(nextTheme, mode);
-  void Storage.setItem("sip_appearance", JSON.stringify({ themeId: nextTheme, colorMode: mode })).catch(() => {});
+  const typo = currentUiTypography();
+  applySipAppearance(nextTheme, mode, typo);
+  persistAppearanceCache(nextTheme, mode, typo);
   if (unifiedSettings()) {
     await updateSipTypography({ themeId: nextTheme, colorMode: mode });
   }
@@ -6749,11 +6854,42 @@ export async function setAppColorMode(mode: SipColorMode) {
   appearanceTouchedByUser = true;
   const nextMode = normalizeSipColorMode(mode);
   const themeId = currentThemeId();
-  applySipAppearance(themeId, nextMode);
-  void Storage.setItem("sip_appearance", JSON.stringify({ themeId, colorMode: nextMode })).catch(() => {});
+  const typo = currentUiTypography();
+  applySipAppearance(themeId, nextMode, typo);
+  persistAppearanceCache(themeId, nextMode, typo);
   if (unifiedSettings()) {
     await updateSipTypography({ themeId, colorMode: nextMode });
   }
+}
+
+export async function setAppUiTypography(patch: Partial<SipUiTypography>): Promise<boolean> {
+  appearanceTouchedByUser = true;
+  const next = normalizeUiTypography({ ...currentUiTypography(), ...patch });
+  if (next.zh && isOptionalBuiltInFont(next.zh)) {
+    const ok = await ensureBuiltInFont(next.zh);
+    if (!ok) {
+      notify(t("fonts.downloadFailed", { name: fontDisplayLabel(next.zh) }), "error");
+      return false;
+    }
+  }
+  const themeId = currentThemeId();
+  const mode = currentColorMode();
+  applySipAppearance(themeId, mode, next);
+  persistAppearanceCache(themeId, mode, next);
+  if (unifiedSettings()) {
+    await updateSipTypography(uiTypographyToSipPatch(next));
+  }
+  return true;
+}
+
+export async function applyAppUiFontPreset(presetId: "modern" | "editorial"): Promise<boolean> {
+  const preset = UI_FONT_PRESETS.find((p) => p.id === presetId);
+  if (!preset) return false;
+  return setAppUiTypography({ zh: preset.zh, en: preset.en, mono: preset.mono });
+}
+
+export async function resetAppUiTypography(): Promise<boolean> {
+  return setAppUiTypography({ ...DEFAULT_UI_TYPOGRAPHY });
 }
 
 export async function toggleAppColorMode() {

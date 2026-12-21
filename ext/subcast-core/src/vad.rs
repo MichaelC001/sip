@@ -156,6 +156,55 @@ fn deepest_silence_in(vad: &VadResult, win_start: f64, win_end: f64, fallback: f
         .unwrap_or(fallback)
 }
 
+/// Finds a low-energy silence valley inside `[30%, 70%]` of `samples` for safe bisection,
+/// preferring the center on flat audio so chunks split evenly.
+pub fn find_silence_midpoint(samples: &[f32], rate: u32) -> usize {
+    if samples.len() <= 1 {
+        return 0;
+    }
+    let mid = samples.len() / 2;
+    let rate_u = rate.max(8000) as usize;
+    let frame_len = (rate_u * 20 / 1000).max(1);
+    let hop_len = (rate_u * 10 / 1000).max(1);
+    let win_start = (samples.len() as f64 * 0.30).floor() as usize;
+    let win_end = (samples.len() as f64 * 0.70).ceil() as usize;
+    if win_end <= win_start + frame_len {
+        return mid.clamp(1, samples.len() - 1);
+    }
+    let mut energies = Vec::new();
+    let mut pos = win_start;
+    while pos + frame_len <= win_end {
+        let sum_sq: f64 = samples[pos..pos + frame_len]
+            .iter()
+            .map(|&s| {
+                let v = s as f64;
+                v * v
+            })
+            .sum();
+        energies.push((pos + frame_len / 2, (sum_sq / frame_len as f64).sqrt()));
+        pos += hop_len;
+    }
+    if energies.is_empty() {
+        return mid.clamp(1, samples.len() - 1);
+    }
+    let mut best_center = mid;
+    let mut best_score = f64::INFINITY;
+    let mut best_dist = usize::MAX;
+    for i in 0..energies.len() {
+        let lo = i.saturating_sub(2);
+        let hi = (i + 2).min(energies.len() - 1);
+        let avg = energies[lo..=hi].iter().map(|e| e.1).sum::<f64>() / (hi - lo + 1) as f64;
+        let center = energies[i].0;
+        let dist = center.abs_diff(mid);
+        if avg + 1e-9 < best_score || ((avg - best_score).abs() <= 1e-9 && dist < best_dist) {
+            best_score = avg;
+            best_center = center;
+            best_dist = dist;
+        }
+    }
+    best_center.clamp(1, samples.len() - 1)
+}
+
 /// Splits audio into chunks of roughly `target_secs` (never exceeding `max_secs`) at natural silence valleys,
 /// skipping long leading/interior pure-silence stretches (> 4 s).
 /// Returns `(start_sec, end_sec, start_sample, end_sample)`.
@@ -386,5 +435,27 @@ mod tests {
         assert!(segs[0].end >= 11.8 && segs[0].end <= 15.2, "seg0={:?}", segs[0]);
         assert!(segs[1].start >= 11.8 && segs[1].start <= 15.5, "seg1={:?}", segs[1]);
         assert!(segs[0].words.as_ref().is_some_and(|w| !w.is_empty()));
+    }
+
+    #[test]
+    fn find_silence_midpoint_prefers_valley_and_centers_flat_audio() {
+        let rate = 16_000;
+        let total = 30 * rate;
+        let mut pcm = vec![0.4f32; total];
+        let sil_start = 11 * rate + rate / 4;
+        let sil_end = 12 * rate + rate * 3 / 4;
+        for s in &mut pcm[sil_start..sil_end] {
+            *s = 0.0;
+        }
+        let split = find_silence_midpoint(&pcm, rate as u32);
+        assert!(
+            split >= sil_start && split <= sil_end,
+            "expected split inside [{sil_start}..{sil_end}], got {split}"
+        );
+        let flat = vec![0.0f32; total];
+        let flat_split = find_silence_midpoint(&flat, rate as u32);
+        assert!(flat_split.abs_diff(total / 2) <= rate / 2);
+        assert_eq!(find_silence_midpoint(&[], rate as u32), 0);
+        assert_eq!(find_silence_midpoint(&[0.1], rate as u32), 0);
     }
 }

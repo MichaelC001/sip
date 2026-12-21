@@ -144,6 +144,7 @@ test("动态三栏精读、长引用折叠、卡片流切换、人物搜索订�
   await app.keyboard.press("mod+,");
   await app.waitFor("id:settings-nav-appearance");
   await app.press("id:settings-nav-appearance");
+  await app.press("id:settings-tab-layout");
   await app.waitFor("id:toggle-show-social");
   await app.press("id:toggle-show-social");
   await app.wait(250);

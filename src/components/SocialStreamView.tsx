@@ -7,6 +7,7 @@
 import { Clipboard, computed, effect, Image, List, openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Menu } from "nsh/desktop";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
@@ -80,7 +81,7 @@ import {
   Settings,
   X,
 } from "./Icons";
-import { SipListSkeleton, SipSpinner } from "./SipArt";
+import { SipListSkeleton, SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipPixelFriend } from "./SipPixelFriend";
 import { SipTooltip } from "./SipTooltip";
@@ -396,6 +397,7 @@ export function SocialStreamView() {
             >
               {(opt) => {
                 const active = () => streamBilingualMode() === opt().id;
+                const workingHere = () => Boolean(translatingId()) && active() && opt().id !== "orig";
                 return (
                   <View
                     onPress={() => streamBilingualMode.set(opt().id)}
@@ -403,10 +405,13 @@ export function SocialStreamView() {
                     style={{ cursor: "pointer" }}
                     class={
                       active()
-                        ? "rounded-md bg-background px-2 py-1"
-                        : "rounded-md px-2 py-1 hover:opacity-85 active:opacity-75"
+                        ? "flex-row items-center gap-1 rounded-md bg-background px-2 py-1"
+                        : "flex-row items-center gap-1 rounded-md px-2 py-1 hover:opacity-85 active:opacity-75"
                     }
                   >
+                    <If when={workingHere()}>
+                      <SipWorkingDot size={9} />
+                    </If>
                     <Text
                       class={
                         active()
@@ -470,7 +475,8 @@ export function SocialStreamView() {
             <View
               onPress={() => platformFilter.set("all")}
               role="button"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.95)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={
                 platformFilter() === "all"
                   ? "rounded-full border border-transparent bg-primary px-2.5 py-1 items-center justify-center"
@@ -495,7 +501,8 @@ export function SocialStreamView() {
                   <View
                     onPress={() => platformFilter.set(p())}
                     role="button"
-                    style={{ cursor: "pointer" }}
+                    activeStyle={sipPressStyle(false, 0.95)}
+                    style={{ cursor: "pointer", ...sipButtonTransition() }}
                     class={
                       on()
                         ? "rounded-full border border-transparent bg-primary px-2.5 py-1 flex-row items-center justify-center gap-1"
@@ -530,7 +537,8 @@ export function SocialStreamView() {
               })
             }
             role="button"
-            style={{ cursor: "pointer" }}
+            activeStyle={sipPressStyle(false, 0.96)}
+            style={{ cursor: "pointer", ...sipButtonTransition() }}
             class={
               sipSettings().socialOriginalOnly
                 ? "rounded-md bg-sip-dot/10 px-2.5 py-1"
@@ -559,7 +567,8 @@ export function SocialStreamView() {
                 <View
                   onPress={() => streamFilter.set(f().id)}
                   role="button"
-                  style={{ cursor: "pointer" }}
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
                   class={
                     on()
                       ? "rounded-md bg-sip-dot/10 px-2.5 py-1"
@@ -592,7 +601,13 @@ export function SocialStreamView() {
             />
           </View>
           <If when={localQuery() !== ""}>
-            <View onPress={() => localQuery.set("")} role="button" style={{ cursor: "pointer" }}>
+            <View
+              onPress={() => localQuery.set("")}
+              role="button"
+              activeStyle={sipIconPressStyle(false)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
+              class="p-0.5 rounded hover:bg-accent"
+            >
               <Ico icon={X} size={11} class="text-muted-foreground" />
             </View>
           </If>

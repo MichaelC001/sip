@@ -161,7 +161,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
         }}
         class={
           props.active()
-            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2.5 py-1 active:opacity-80"
+            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.065] dark:bg-sip-dot/[0.13] border border-transparent pr-2.5 py-1 active:opacity-80"
             : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2.5 py-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
         }
       >
@@ -786,7 +786,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                     }}
                     class={
                       bookFileDragOver()
-                        ? "rounded-lg border border-sip-dot bg-sip-dot/10"
+                        ? "rounded-lg border border-sip-dot/30 bg-sip-dot/[0.08]"
                         : "rounded-lg border border-transparent"
                     }
                   >
@@ -1032,7 +1032,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
         >
           <View
             testID="sidebar-update-ready"
-            class="mx-2.5 mb-1.5 px-2.5 py-2 rounded-xl border border-[#E5D6C0] dark:border-[#3D3124] bg-sip-dot/10 flex-row items-center justify-between gap-2"
+            class="mx-2.5 mb-1.5 px-2.5 py-2 rounded-xl border border-[#E5D6C0] dark:border-[#3D3124] bg-sip-dot/[0.05] dark:bg-sip-dot/[0.10] flex-row items-center justify-between gap-2"
           >
             <View
               role="button"

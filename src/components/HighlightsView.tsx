@@ -657,7 +657,7 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                     testID={`highlight-card-${h().id}`}
                     class={
                       isFocused()
-                        ? "rounded-xl border border-sip-dot bg-sip-dot/5 px-5 py-4 gap-2.5"
+                        ? "rounded-xl border border-sip-dot/25 bg-sip-dot/5 px-5 py-4 gap-2.5"
                         : "rounded-xl border border-border/75 bg-card px-5 py-4 gap-2.5"
                     }
                   >

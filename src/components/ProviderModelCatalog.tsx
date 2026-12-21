@@ -285,7 +285,7 @@ export function ProviderModelCatalog(props: ProviderModelCatalogProps) {
               <View
                 class={
                   active()
-                    ? "flex-row items-center gap-1 rounded-md bg-[#E96F1A]/12 border border-sip-dot/40 pl-2 pr-1 py-0.5"
+                    ? "flex-row items-center gap-1 rounded-md bg-[#E96F1A]/10 border border-sip-dot/25 pl-2 pr-1 py-0.5"
                     : "flex-row items-center gap-1 rounded-md border border-border bg-card hover:bg-accent pl-2 pr-1 py-0.5"
                 }
               >

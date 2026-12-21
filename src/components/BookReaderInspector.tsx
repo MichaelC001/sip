@@ -6,6 +6,7 @@
  */
 import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
+import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { cleanup, Clipboard, computed, effect, openUrl, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Input, TextView } from "nsh/base";
@@ -1198,14 +1199,22 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                       <View
                         onPress={() => contextExpanded.update((v) => !v)}
                         role="button"
-                        style={{ cursor: "pointer" }}
+                        activeStyle={sipPressStyle(false, 0.95)}
+                        style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                        class="rounded px-1 py-0.5 hover:bg-accent"
                       >
                         <Text class="text-[10.5px] text-muted-foreground">
                           {contextExpanded() ? "收起" : "展开"}
                         </Text>
                       </View>
                     </If>
-                    <View onPress={props.onDetachAiContext} role="button" style={{ cursor: "pointer" }}>
+                    <View
+                      onPress={props.onDetachAiContext}
+                      role="button"
+                      activeStyle={sipIconPressStyle(false)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
+                      class="rounded p-0.5 hover:bg-accent"
+                    >
                       <Ico icon={X} size={12} class="text-muted-foreground" />
                     </View>
                   </View>
@@ -1243,7 +1252,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               <View
                 onPress={() => morePromptsOpen.update((v) => !v)}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.96)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class="rounded-lg border border-border bg-white dark:bg-[#1B1A18] hover:bg-accent px-2 py-1"
               >
                 <Text class="text-[11.5px] text-muted-foreground">更多 ({bookQuickPrompts().length - 3})</Text>
@@ -1255,7 +1265,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 promptManagerOpen.set(true);
               }}
               role="button"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.96)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class="rounded-lg px-2 py-1 hover:bg-accent"
             >
               <Text class="text-[11.5px] text-muted-foreground">管理</Text>
@@ -1274,7 +1285,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                       void sendQuestion(qp().prompt);
                     }}
                     role="button"
-                    style={{ cursor: "pointer" }}
+                    activeStyle={sipPressStyle(false, 0.985)}
+                    style={{ cursor: "pointer", ...sipColorTransition(120) }}
                     class="rounded-lg px-2.5 py-1.5 hover:bg-accent"
                   >
                     <Text class="text-[12px] font-medium text-foreground">{qp().name}</Text>
@@ -1623,7 +1635,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             <View
               onPress={() => colorFilter.set("all")}
               role="button"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.94)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={
                 colorFilter() === "all"
                   ? "rounded-md bg-primary px-2 py-0.5"
@@ -1638,6 +1651,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               <View
                 onPress={() => colorFilter.set(c.id)}
                 role="button"
+                activeStyle={sipPressStyle(false, 0.88)}
                 style={{
                   cursor: "pointer",
                   width: 16,
@@ -1649,6 +1663,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                     colorFilter() === c.id
                       ? activeThemePalette(colorScheme()).ink
                       : "transparent",
+                  ...sipButtonTransition(),
                 }}
               />
             ))}
@@ -1702,7 +1717,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             }
                           }}
                           role="button"
-                          style={{ cursor: "pointer" }}
+                          activeStyle={sipPressStyle(false, 0.94)}
+                          style={{ cursor: "pointer", ...sipButtonTransition() }}
                           class="rounded px-1.5 py-0.5 hover:bg-accent"
                         >
                           <Text class="text-[11px] font-medium text-sip-accent">↩ 原文</Text>
@@ -1720,7 +1736,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             })
                           }
                           role="button"
-                          style={{ cursor: "pointer" }}
+                          activeStyle={sipIconPressStyle(false)}
+                          style={{ cursor: "pointer", ...sipButtonTransition() }}
                           class="p-1 rounded hover:bg-accent"
                         >
                           <Ico icon={ImageIcon} size={11.5} class="text-muted-foreground" />
@@ -1728,7 +1745,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                         <If when={hl().sourceKind==="book"}><View
                           onPress={() => void deleteHighlightById(hl().id)}
                           role="button"
-                          style={{ cursor: "pointer" }}
+                          activeStyle={sipIconPressStyle(false)}
+                          style={{ cursor: "pointer", ...sipButtonTransition() }}
                           class="p-1 rounded hover:bg-accent"
                         >
                           <Ico icon={Trash2} size={11.5} class="text-muted-foreground" />
@@ -1778,7 +1796,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           editingNoteVal.set(cleanNote());
                         }}
                         role="button"
-                        style={{ cursor: "pointer" }}
+                        activeStyle={sipPressStyle(false, 0.985)}
+                        style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                        class="rounded-md px-1 py-0.5 hover:bg-accent/70"
                       >
                         <If
                           when={Boolean(cleanNote())}

@@ -10,6 +10,7 @@ import { StudyDialog } from "./StudyDialog";
 import { LookupSentence, wordCardsEnabled, wordCardVisible, type WordSource } from "./WordCard";
 import { listeningSession } from "../store/listening";
 import { timedLines,upNext,pane,editLine,playhead,findTick,finding,loopLine } from "../store/study";
+import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import {
   AudioPlayer,
@@ -2465,13 +2466,14 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                       accessibilityLabel={t(det().isFavorite ? "media.unsaveEpisode" : "media.saveEpisode")}
                       accessibilityState={{ selected: det().isFavorite, disabled: favSaving() }}
                       tooltip={<SipTooltip label={() => t(det().isFavorite ? "media.unsaveEpisode" : "media.saveEpisode")} />}
-                      style={{ cursor: favSaving() ? "not-allowed" : "pointer" }}
+                      activeStyle={sipIconPressStyle(favSaving())}
+                      style={{ cursor: favSaving() ? "not-allowed" : "pointer", ...sipButtonTransition() }}
                       class={
                         favSaving()
                           ? "p-1.5 rounded-md opacity-55"
                           : det().isFavorite
-                            ? "p-1.5 rounded-md bg-muted hover:bg-accent active:opacity-75"
-                            : "p-1.5 rounded-md hover:bg-accent active:opacity-75"
+                            ? "p-1.5 rounded-md bg-muted hover:bg-accent"
+                            : "p-1.5 rounded-md hover:bg-accent"
                       }
                     >
                       <If
@@ -2496,11 +2498,12 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                       onPress={() => moreMenuOpen.update((v) => !v)}
                       role="button"
                       tooltip={<SipTooltip label="单集更多操作" disabled={moreMenuOpen} />}
-                      style={{ cursor: "pointer" }}
+                      activeStyle={sipIconPressStyle(false)}
+                      style={{ cursor: "pointer", ...sipButtonTransition() }}
                       class={
                         moreMenuOpen()
                           ? "p-1.5 rounded-md bg-muted"
-                          : "p-1.5 rounded-md hover:bg-accent active:opacity-75"
+                          : "p-1.5 rounded-md hover:bg-accent"
                       }
                     >
                       <Ico icon={Ellipsis} size={15} class="text-muted-foreground" />
@@ -2510,8 +2513,9 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                       <View
                         onPress={() => panelOpen.set(true)}
                         role="button"
-                        style={{ cursor: "pointer" }}
-                        class="flex-row items-center gap-1 rounded-md border border-border px-2 py-1 hover:bg-accent active:opacity-75"
+                        activeStyle={sipPressStyle(false, 0.96)}
+                        style={{ cursor: "pointer", ...sipButtonTransition() }}
+                        class="flex-row items-center gap-1 rounded-md border border-border px-2 py-1 hover:bg-accent"
                       >
                         <Ico icon={left()?PanelLeftOpen:PanelRightOpen} size={13} class="text-muted-foreground" />
                         <Text class="text-[11px] text-muted-foreground">字幕栏</Text>
@@ -2722,8 +2726,9 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                         testID="media-episode-notes"
                         onPress={() => notesOpen.update((v) => !v)}
                         role="button"
-                        style={{ cursor: "pointer" }}
-                        class="flex-row items-center justify-between px-3.5 py-2.5 hover:bg-accent active:opacity-75"
+                        activeStyle={sipPressStyle(false, 0.99)}
+                        style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                        class="flex-row items-center justify-between px-3.5 py-2.5 hover:bg-accent"
                       >
                         <Text class="text-[12px] font-medium text-muted-foreground">
                           本集简介

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SettingsView 请求原位编辑侧栏。SettingsJump 接收设置卡片位置。SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, sipSettings, updateSipTypography), SettingsSwitchRow, Icons
- * [OUTPUT]: exports SettingsAppearanceSection managing 5 four-character themes (5-column mini-window gallery with hover/active inspector strip), Light/Dark/System mode, 书房与侧栏栏目开关（收藏内 X 书签标签页、知识本金句/生词本/学习统计子标签页与动态开关）, and stream list density/thumbnail/summary display
+ * [INPUT]: SettingsView 请求原位编辑侧栏。SettingsJump 接收设置卡片位置。SIP_ACCENT 与 SIP_THEMES 提供外观与主题预设。depends on nsh primitives (colorScheme, signal, Text, View), appStore (activeChannel, activeColorMode, activeThemeId, navigateSettings, openKnowledgeHub, selectChannel, setAppColorMode, setAppTheme, settingsSubTab, sipSettings, updateSipTypography), SettingsSegmentedTabs, SettingsSwitchRow, SipSegmentedControl, Icons
+ * [OUTPUT]: exports SettingsAppearanceSection with 2 segmented sub-tabs (主题与字体 / 侧栏与列表) managing 5 four-character themes, Light/Dark/System mode, collapsible UI fonts, compact interface language, grouped sidebar module toggles, and stream list density segmented control + preview
  * [POS]: Mounted as Settings › 外观与界面 inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,12 +11,14 @@ import {
   activeColorMode,
   activeThemeId,
   activeUiLanguage,
+  navigateSettings,
   notify,
   openKnowledgeHub,
   selectChannel,
   setAppColorMode,
   setAppTheme,
   setAppUiLanguage,
+  settingsSubTab,
   sipSettings,
   updateSipTypography,
 } from "../store/appStore";
@@ -29,17 +31,259 @@ import {
 } from "../utils/i18n";
 import { getSipTheme, SIP_ACCENT, SIP_THEMES, type SipThemeId } from "../utils/tokens";
 import { Check, Globe, Ico, LayoutList, Monitor, Moon, Palette, SlidersHorizontal, Sun } from "./Icons";
-import { SettingsSwitchRow } from "./SettingsPrimitives";
+import { SettingsSegmentedTabs, SettingsSwitchRow } from "./SettingsPrimitives";
+import { SettingsUiFontCard } from "./SettingsUiFontCard";
+import { SipSegmentedControl } from "./SipChrome";
 
 export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
   const s = sipSettings;
+  const activeTab = () => (settingsSubTab() === "layout" ? "layout" : "theme");
   const hoveredThemeId = signal<SipThemeId | null>(null);
   const inspectedTheme = () => getSipTheme(hoveredThemeId() ?? activeThemeId());
   const inspectedPalette = () => inspectedTheme()[colorScheme()];
   const isInspectingActive = () => inspectedTheme().id === activeThemeId();
 
   return (
-    <View class="gap-5">
+    <View class="gap-4">
+      <SettingsSegmentedTabs
+        tabs={[
+          { id: "theme", label: t("settings.tabs.appearanceTheme") },
+          { id: "layout", label: t("settings.tabs.appearanceLayout") },
+        ]}
+        value={activeTab}
+        onChange={(id) => settingsSubTab.set(id)}
+      />
+
+      <If
+        when={activeTab() === "theme"}
+        else={
+          <View class="gap-5">
+            {/* Sidebar & Study Hub Modules Card */}
+            <View testID="settings-target-sidebar" ref={settingAnchor("sidebar")} class="rounded-2xl border border-border bg-card p-5 gap-4">
+              <View class="flex-row items-center justify-between gap-2">
+                <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                  <Ico icon={SlidersHorizontal} size={14} class={SIP_ACCENT.icon} />
+                  <Text class="text-[14px] font-semibold text-foreground">
+                    {t("appearance.sidebarModulesTitle")}
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground line-clamp-1">
+                    {`· ${t("appearance.sidebarModulesHint")}`}
+                  </Text>
+                </View>
+                <View
+                  testID="settings-edit-sidebar-btn"
+                  role="button"
+                  accessibilityLabel={t("settings.editSidebar")}
+                  onPress={props.editSidebar}
+                  style={{ cursor: "pointer", flexShrink: 0 }}
+                  class="rounded-lg border border-border bg-sidebar hover:bg-accent px-3 py-1.5 active:opacity-75"
+                >
+                  <Text class="text-[12px] font-medium text-foreground">{t("settings.editSidebar")}</Text>
+                </View>
+              </View>
+
+              <View class="gap-1.5">
+                <Text class="px-1 text-[11px] font-medium text-muted-foreground">
+                  {t("appearance.sidebarGroupKnowledge")}
+                </Text>
+                <View class="rounded-xl border border-border bg-sidebar/60 overflow-hidden">
+                  <SettingsSwitchRow
+                    testID="toggle-show-highlights"
+                    title={t("appearance.showHighlightsTitle")}
+                    desc={t("appearance.showHighlightsDesc")}
+                    checked={() => s().showHighlights}
+                    onToggle={() => {
+                      const next = !s().showHighlights;
+                      void updateSipTypography({ showHighlights: next });
+                      if (!next && activeChannel().mode === "highlights") {
+                        if (s().showVocab || s().showStats !== false) {
+                          void openKnowledgeHub();
+                        } else {
+                          void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
+                        }
+                      }
+                    }}
+                  />
+                  <SettingsSwitchRow
+                    testID="toggle-show-vocab"
+                    borderedTop
+                    title={t("appearance.showVocabTitle")}
+                    desc={t("appearance.showVocabDesc")}
+                    checked={() => s().showVocab}
+                    onToggle={() => {
+                      const next = !s().showVocab;
+                      void updateSipTypography({ showVocab: next });
+                      if (!next && activeChannel().mode === "vocab") {
+                        if (s().showHighlights || s().showStats !== false) {
+                          void openKnowledgeHub();
+                        } else {
+                          void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
+                        }
+                      }
+                    }}
+                  />
+                  <SettingsSwitchRow
+                    testID="toggle-show-stats"
+                    borderedTop
+                    title={t("appearance.showStatsTitle")}
+                    desc={t("appearance.showStatsDesc")}
+                    checked={() => s().showStats !== false}
+                    onToggle={() => {
+                      const next = !(s().showStats !== false);
+                      void updateSipTypography({ showStats: next });
+                      if (!next && activeChannel().mode === "stats") {
+                        if (s().showHighlights || s().showVocab) {
+                          void openKnowledgeHub();
+                        } else {
+                          void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
+                        }
+                      }
+                    }}
+                  />
+                </View>
+              </View>
+
+              <View class="gap-1.5">
+                <Text class="px-1 text-[11px] font-medium text-muted-foreground">
+                  {t("appearance.sidebarGroupMore")}
+                </Text>
+                <View class="rounded-xl border border-border bg-sidebar/60 overflow-hidden">
+                  <SettingsSwitchRow
+                    testID="toggle-show-x-bookmarks"
+                    title={t("appearance.showXBookmarksTitle")}
+                    desc={t("appearance.showXBookmarksDesc")}
+                    checked={() => s().showXBookmarks !== false}
+                    onToggle={() => {
+                      const next = !(s().showXBookmarks !== false);
+                      void updateSipTypography({ showXBookmarks: next });
+                      if (!next && activeChannel().mode === "x_bookmarks") {
+                        void selectChannel({ mode: "bookmarks", label: t("nav.saved") });
+                      }
+                    }}
+                  />
+                  <SettingsSwitchRow
+                    testID="toggle-show-social"
+                    borderedTop
+                    title={t("appearance.showSocialTitle")}
+                    desc={t("appearance.showSocialDesc")}
+                    checked={() => s().showSocial !== false}
+                    onToggle={() => {
+                      const next = !(s().showSocial !== false);
+                      void updateSipTypography({ showSocial: next });
+                      if (!next && activeChannel().mode === "social") {
+                        void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
+                      }
+                    }}
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Stream List Appearance Card */}
+            <View testID="settings-target-density" ref={settingAnchor("density")} class="rounded-2xl border border-border bg-card p-5 gap-3.5">
+              <View class="flex-row items-center gap-2">
+                <Ico icon={LayoutList} size={14} class={SIP_ACCENT.icon} />
+                <Text class="text-[14px] font-semibold text-foreground">
+                  {t("appearance.streamStyleTitle")}
+                </Text>
+              </View>
+
+              <View class="rounded-xl border border-border bg-sidebar/60 overflow-hidden">
+                <View class="flex-row items-center justify-between gap-4 px-3.5 py-2.5">
+                  <View class="flex-1 min-w-0 gap-0.5">
+                    <Text class="text-[13px] font-medium text-foreground">
+                      {t("appearance.listDensityTitle")}
+                    </Text>
+                    <Text class="text-[11.5px] text-muted-foreground">
+                      {t("appearance.listDensityDesc")}
+                    </Text>
+                  </View>
+                  <SipSegmentedControl<"comfortable" | "compact">
+                    testID="settings-list-density-seg"
+                    size="xs"
+                    options={[
+                      { id: "comfortable", label: t("appearance.densityComfortable"), testID: "density-comfortable" },
+                      { id: "compact", label: t("appearance.densityCompact"), testID: "density-compact" },
+                    ]}
+                    value={() => (s().listDensity === "compact" ? "compact" : "comfortable")}
+                    onChange={(listDensity) => void updateSipTypography({ listDensity })}
+                  />
+                </View>
+                <SettingsSwitchRow
+                  borderedTop
+                  title={t("appearance.showThumbnailsTitle")}
+                  desc={t("appearance.showThumbnailsDesc")}
+                  checked={() => s().showThumbnails}
+                  onToggle={() => void updateSipTypography({ showThumbnails: !s().showThumbnails })}
+                />
+                <SettingsSwitchRow
+                  borderedTop
+                  title={t("appearance.showSummaryTitle")}
+                  desc={t("appearance.showSummaryDesc")}
+                  checked={() => s().showSummary}
+                  onToggle={() => void updateSipTypography({ showSummary: !s().showSummary })}
+                />
+              </View>
+
+              {/* Live Stream List Preview */}
+              <View
+                testID="settings-stream-list-preview"
+                class="rounded-xl border border-border bg-sidebar/70 overflow-hidden"
+              >
+                <View class="px-3.5 py-2 border-b border-border/60">
+                  <Text class="text-[11px] font-medium text-muted-foreground">
+                    {t("appearance.streamPreviewLabel")}
+                  </Text>
+                </View>
+                {[
+                  {
+                    source: "Simon Willison's Weblog",
+                    time: "1 小时前",
+                    title: "How sandboxes unlock faster AI agent workflows",
+                    summary: "A closer look at lightweight isolation, instant startup, and safe code execution.",
+                  },
+                  {
+                    source: "少数派",
+                    time: "3 小时前",
+                    title: "把阅读器打磨得顺手：排版、对比度与信息密度",
+                    summary: "好的列表应当在扫读效率与呼吸感之间找到恰当的平衡。",
+                  },
+                ].map((item, idx) => (
+                  <View
+                    class={
+                      (idx > 0 ? "border-t border-border/60 " : "") +
+                      (s().listDensity === "compact"
+                        ? "flex-row items-start justify-between gap-3 px-3.5 py-2"
+                        : "flex-row items-start justify-between gap-3 px-3.5 py-3.5")
+                    }
+                  >
+                    <View class="flex-1 min-w-0 gap-1">
+                      <Text class="text-[11px] text-muted-foreground">{`${item.source} · ${item.time}`}</Text>
+                      <Text class="text-[13px] font-semibold text-foreground line-clamp-1">
+                        {item.title}
+                      </Text>
+                      <If when={s().showSummary}>
+                        <Text class="text-[12px] text-muted-foreground line-clamp-2">{item.summary}</Text>
+                      </If>
+                    </View>
+                    <If when={s().showThumbnails}>
+                      <View
+                        class="rounded-lg border border-border/70 bg-muted items-center justify-center"
+                        style={{ width: 52, height: 52, flexShrink: 0 }}
+                      >
+                        <Text class="text-[10px] text-muted-foreground">
+                          {t("appearance.streamPreviewThumb")}
+                        </Text>
+                      </View>
+                    </If>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </View>
+        }
+      >
+        <View class="gap-5">
       {/* Appearance & Theme Card */}
       <View
         testID="settings-appearance-card"
@@ -357,10 +601,13 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
         </View>
       </View>
 
-      {/* Interface Language Card */}
+      {/* Interface Typography Card */}
+      <SettingsUiFontCard />
+
+      {/* Interface Language Card (compact) */}
       <View
         testID="settings-language-card" ref={settingAnchor("language")}
-        class="rounded-2xl border border-border bg-card p-5 gap-3.5"
+        class="rounded-2xl border border-border bg-card px-5 py-4 gap-3"
       >
         <View class="flex-row flex-wrap items-center justify-between gap-2">
           <View class="flex-row items-center gap-2">
@@ -374,17 +621,30 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
                 : `· ${getUiLanguageAutonym(resolvedUiLocale())}`}
             </Text>
           </View>
-          <Text class="text-[11.5px] text-muted-foreground">
-            {t("appearance.languageSubtitle")}
-          </Text>
+          <View class="flex-row items-center gap-1.5">
+            <Text class="text-[11px] text-muted-foreground">
+              {t("appearance.languageNote")}
+            </Text>
+            <View
+              testID="appearance-goto-bilingual"
+              role="button"
+              style={{ cursor: "pointer" }}
+              onPress={() => navigateSettings("reading", "bilingual")}
+              class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+            >
+              <Text class="text-[11px] font-medium text-sip-accent">
+                {t("settings.tabs.readingBilingual")}
+              </Text>
+            </View>
+          </View>
         </View>
 
-        <View class="flex-row flex-wrap gap-2">
+        <View class="flex-row flex-wrap gap-1.5">
           {/* Follow System Option */}
           <View
             testID="settings-lang-system"
             role="button"
-            style={{ cursor: "pointer", minHeight: 38 }}
+            style={{ cursor: "pointer", minHeight: 34 }}
             onPress={() => {
               void setAppUiLanguage("system").then(() => {
                 notify(
@@ -396,30 +656,30 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
             }}
             class={
               activeUiLanguage() === "system"
-                ? "flex-row items-center gap-2 rounded-xl border border-sip-dot/60 bg-sip-dot/10 px-3 py-2 active:opacity-75"
-                : "flex-row items-center gap-2 rounded-xl border border-border bg-sidebar/60 px-3 py-2 hover:bg-accent active:opacity-75"
+                ? "flex-row items-center gap-1.5 rounded-lg border border-sip-dot/28 bg-sip-dot/[0.08] px-2.5 py-1.5 active:opacity-75"
+                : "flex-row items-center gap-1.5 rounded-lg border border-border bg-sidebar/60 px-2.5 py-1.5 hover:bg-accent active:opacity-75"
             }
           >
             <Ico
               icon={Monitor}
-              size={13.5}
+              size={13}
               class={activeUiLanguage() === "system" ? SIP_ACCENT.text : "text-muted-foreground"}
             />
             <Text
               class={
                 activeUiLanguage() === "system"
-                  ? "text-[12.5px] font-medium text-foreground"
-                  : "text-[12.5px] text-foreground"
+                  ? "text-[12px] font-medium text-foreground"
+                  : "text-[12px] text-foreground"
               }
             >
               {t("appearance.languageFollowSystem")}
             </Text>
-            <Text class="text-[11px] text-muted-foreground">
+            <Text class="text-[10.5px] text-muted-foreground">
               {getUiLanguageAutonym(resolvedUiLocale())}
             </Text>
-            <View style={{ width: 14, height: 14 }} class="items-center justify-center">
+            <View style={{ width: 13, height: 13 }} class="items-center justify-center">
               <If when={activeUiLanguage() === "system"}>
-                <Ico icon={Check} size={13} class={SIP_ACCENT.text} />
+                <Ico icon={Check} size={12} class={SIP_ACCENT.text} />
               </If>
             </View>
           </View>
@@ -432,7 +692,7 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
                 <View
                   testID={`settings-lang-${opt().id}`}
                   role="button"
-                  style={{ cursor: "pointer", minHeight: 38 }}
+                  style={{ cursor: "pointer", minHeight: 34 }}
                   onPress={() => {
                     const id: SipUiLanguage = opt().id;
                     const label = opt().autonym;
@@ -442,27 +702,27 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
                   }}
                   class={
                     active()
-                      ? "flex-row items-center gap-2 rounded-xl border border-sip-dot/60 bg-sip-dot/10 px-3 py-2 active:opacity-75"
-                      : "flex-row items-center gap-2 rounded-xl border border-border bg-sidebar/60 px-3 py-2 hover:bg-accent active:opacity-75"
+                      ? "flex-row items-center gap-1.5 rounded-lg border border-sip-dot/28 bg-sip-dot/[0.08] px-2.5 py-1.5 active:opacity-75"
+                      : "flex-row items-center gap-1.5 rounded-lg border border-border bg-sidebar/60 px-2.5 py-1.5 hover:bg-accent active:opacity-75"
                   }
                 >
-                  <View class="rounded bg-muted px-1.5 py-0.5">
-                    <Text class="text-[10px] font-mono font-medium text-muted-foreground">
+                  <View class="rounded bg-muted px-1 py-0.5">
+                    <Text class="text-[9.5px] font-mono font-medium text-muted-foreground">
                       {opt().badge}
                     </Text>
                   </View>
                   <Text
                     class={
                       active()
-                        ? "text-[12.5px] font-medium text-foreground"
-                        : "text-[12.5px] text-foreground"
+                        ? "text-[12px] font-medium text-foreground"
+                        : "text-[12px] text-foreground"
                     }
                   >
                     {opt().autonym}
                   </Text>
-                  <View style={{ width: 14, height: 14 }} class="items-center justify-center">
+                  <View style={{ width: 13, height: 13 }} class="items-center justify-center">
                     <If when={active()}>
-                      <Ico icon={Check} size={13} class={SIP_ACCENT.text} />
+                      <Ico icon={Check} size={12} class={SIP_ACCENT.text} />
                     </If>
                   </View>
                 </View>
@@ -470,212 +730,9 @@ export function SettingsAppearanceSection(props: { editSidebar: () => void }) {
             }}
           </Each>
         </View>
-
-        <Text class="text-[11.5px] leading-[18px] text-muted-foreground">
-          {t("appearance.languageNote")}
-        </Text>
       </View>
-
-      {/* Sidebar & Study Hub Modules Card */}
-      <View testID="settings-target-sidebar" ref={settingAnchor("sidebar")} class="rounded-2xl border border-border bg-card p-5 gap-2">
-        <View class="flex-row items-center justify-between gap-2 pb-1">
-          <View class="flex-row items-center gap-2 flex-1 min-w-0">
-            <Ico icon={SlidersHorizontal} size={14} class={SIP_ACCENT.icon} />
-            <Text class="text-[14px] font-semibold text-foreground">
-              {t("appearance.sidebarModulesTitle")}
-            </Text>
-            <Text class="text-[12px] text-muted-foreground line-clamp-1">
-              {t("appearance.sidebarModulesHint")}
-            </Text>
-          </View>
-          <View
-            testID="settings-edit-sidebar-btn"
-            role="button"
-            accessibilityLabel={t("settings.editSidebar")}
-            onPress={props.editSidebar}
-            style={{ cursor: "pointer", flexShrink: 0 }}
-            class="rounded-lg border border-border bg-sidebar hover:bg-accent px-3 py-1.5 active:opacity-75"
-          >
-            <Text class="text-[12px] font-medium text-foreground">{t("settings.editSidebar")}</Text>
-          </View>
         </View>
-
-        <View class="border-t border-border/60">
-          <SettingsSwitchRow
-            testID="toggle-show-x-bookmarks"
-            title={t("appearance.showXBookmarksTitle")}
-            desc={t("appearance.showXBookmarksDesc")}
-            checked={() => s().showXBookmarks !== false}
-            onToggle={() => {
-              const next = !(s().showXBookmarks !== false);
-              void updateSipTypography({ showXBookmarks: next });
-              if (!next && activeChannel().mode === "x_bookmarks") {
-                void selectChannel({ mode: "bookmarks", label: t("nav.saved") });
-              }
-            }}
-          />
-          <SettingsSwitchRow
-            testID="toggle-show-highlights"
-            borderedTop
-            title={t("appearance.showHighlightsTitle")}
-            desc={t("appearance.showHighlightsDesc")}
-            checked={() => s().showHighlights}
-            onToggle={() => {
-              const next = !s().showHighlights;
-              void updateSipTypography({ showHighlights: next });
-              if (!next && activeChannel().mode === "highlights") {
-                if (s().showVocab || s().showStats !== false) {
-                  void openKnowledgeHub();
-                } else {
-                  void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
-                }
-              }
-            }}
-          />
-          <SettingsSwitchRow
-            testID="toggle-show-vocab"
-            borderedTop
-            title={t("appearance.showVocabTitle")}
-            desc={t("appearance.showVocabDesc")}
-            checked={() => s().showVocab}
-            onToggle={() => {
-              const next = !s().showVocab;
-              void updateSipTypography({ showVocab: next });
-              if (!next && activeChannel().mode === "vocab") {
-                if (s().showHighlights || s().showStats !== false) {
-                  void openKnowledgeHub();
-                } else {
-                  void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
-                }
-              }
-            }}
-          />
-          <SettingsSwitchRow
-            testID="toggle-show-stats"
-            borderedTop
-            title={t("appearance.showStatsTitle")}
-            desc={t("appearance.showStatsDesc")}
-            checked={() => s().showStats !== false}
-            onToggle={() => {
-              const next = !(s().showStats !== false);
-              void updateSipTypography({ showStats: next });
-              if (!next && activeChannel().mode === "stats") {
-                if (s().showHighlights || s().showVocab) {
-                  void openKnowledgeHub();
-                } else {
-                  void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
-                }
-              }
-            }}
-          />
-          <SettingsSwitchRow
-            testID="toggle-show-social"
-            borderedTop
-            title={t("appearance.showSocialTitle")}
-            desc={t("appearance.showSocialDesc")}
-            checked={() => s().showSocial !== false}
-            onToggle={() => {
-              const next = !(s().showSocial !== false);
-              void updateSipTypography({ showSocial: next });
-              if (!next && activeChannel().mode === "social") {
-                void selectChannel({ mode: "qiaomu", label: t("nav.featured") });
-              }
-            }}
-          />
-        </View>
-      </View>
-
-      {/* Stream List Appearance Card */}
-      <View testID="settings-target-density" ref={settingAnchor("density")} class="rounded-2xl border border-border bg-card p-5 gap-3.5">
-        <View class="flex-row items-center gap-2">
-          <Ico icon={LayoutList} size={14} class={SIP_ACCENT.icon} />
-          <Text class="text-[14px] font-semibold text-foreground">
-            {t("appearance.streamStyleTitle")}
-          </Text>
-        </View>
-
-        <View class="rounded-xl border border-border bg-sidebar overflow-hidden">
-          <SettingsSwitchRow
-            title={t("appearance.showThumbnailsTitle")}
-            desc={t("appearance.showThumbnailsDesc")}
-            checked={() => s().showThumbnails}
-            onToggle={() => void updateSipTypography({ showThumbnails: !s().showThumbnails })}
-          />
-          <SettingsSwitchRow
-            borderedTop
-            title={t("appearance.showSummaryTitle")}
-            desc={t("appearance.showSummaryDesc")}
-            checked={() => s().showSummary}
-            onToggle={() => void updateSipTypography({ showSummary: !s().showSummary })}
-          />
-          <SettingsSwitchRow
-            borderedTop
-            title={t("appearance.compactDensityTitle")}
-            desc={t("appearance.compactDensityDesc")}
-            checked={() => s().listDensity === "compact"}
-            onToggle={() =>
-              void updateSipTypography({
-                listDensity: s().listDensity === "compact" ? "comfortable" : "compact",
-              })
-            }
-          />
-        </View>
-
-        {/* Live Stream List Preview */}
-        <View
-          testID="settings-stream-list-preview"
-          class="rounded-xl border border-border bg-sidebar/70 overflow-hidden"
-        >
-          <View class="px-3.5 py-2 border-b border-border/60">
-            <Text class="text-[11px] font-medium text-muted-foreground">
-              {t("appearance.streamPreviewLabel")}
-            </Text>
-          </View>
-          {[
-            {
-              source: "Simon Willison's Weblog",
-              time: "1 小时前",
-              title: "How sandboxes unlock faster AI agent workflows",
-              summary: "A closer look at lightweight isolation, instant startup, and safe code execution.",
-            },
-            {
-              source: "少数派",
-              time: "3 小时前",
-              title: "把阅读器打磨得顺手：排版、对比度与信息密度",
-              summary: "好的列表应当在扫读效率与呼吸感之间找到恰当的平衡。",
-            },
-          ].map((item, idx) => (
-            <View
-              class={
-                (idx > 0 ? "border-t border-border/60 " : "") +
-                (s().listDensity === "compact"
-                  ? "flex-row items-start justify-between gap-3 px-3.5 py-2"
-                  : "flex-row items-start justify-between gap-3 px-3.5 py-3.5")
-              }
-            >
-              <View class="flex-1 min-w-0 gap-1">
-                <Text class="text-[11px] text-muted-foreground">{`${item.source} · ${item.time}`}</Text>
-                <Text class="text-[13px] font-semibold text-foreground line-clamp-1">
-                  {item.title}
-                </Text>
-                <If when={s().showSummary}>
-                  <Text class="text-[12px] text-muted-foreground line-clamp-2">{item.summary}</Text>
-                </If>
-              </View>
-              <If when={s().showThumbnails}>
-                <View
-                  class="rounded-lg border border-border/70 bg-muted items-center justify-center"
-                  style={{ width: 52, height: 52, flexShrink: 0 }}
-                >
-                  <Text class="text-[10px] text-muted-foreground">
-                    {t("appearance.streamPreviewThumb")}
-                  </Text>
-                </View>
-              </If>
-            </View>
-          ))}
-        </View>
-      </View>
+      </If>
     </View>
   );
 }

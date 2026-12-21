@@ -4,9 +4,10 @@
  * [POS]: 全局统一弹窗容器。收敛遮罩点击关闭、Esc 退出、顶部图标关闭和底栏左辅右主动作层级。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { colorScheme, createMotion, effect, signal, Text, View, type ViewStyle } from "nsh";
+import { colorScheme, createMotion, effect, reduceMotion, signal, Text, View, type ViewStyle } from "nsh";
 import { Dialog } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
+import { SIP_EASE_BEZIER, SIP_EASE_SNAPPY, sipButtonTransition, sipIconPressStyle } from "../utils/motion";
 import { activeThemePalette } from "../utils/tokens";
 import { Ico, X } from "./Icons";
 
@@ -53,6 +54,7 @@ export function SipToastLayer(props: {
               {
                 bottom: props.bottomOffset ?? 20,
                 maxWidth: "70%",
+                borderCurve: "continuous",
                 opacity: isDimmed() ? 0.42 : 1,
                 pointerEvents: isDimmed()
                   ? "none"
@@ -63,6 +65,9 @@ export function SipToastLayer(props: {
                 borderColor: isError()
                   ? "rgba(248, 113, 113, 0.35)"
                   : pal().border,
+                transitionProperty: reduceMotion() ? "none" : "opacity",
+                transitionDuration: 150,
+                transitionTimingFunction: SIP_EASE_SNAPPY,
               },
             ]}
           >
@@ -153,11 +158,13 @@ export function SipDialogCloseButton(props: SipDialogCloseButtonProps) {
       class={`w-7 h-7 rounded-lg items-center justify-center ${
         isDisabled()
           ? "opacity-40"
-          : "hover:bg-accent active:opacity-65"
+          : "hover:bg-accent"
       }`}
+      activeStyle={sipIconPressStyle(isDisabled())}
       style={{
         flexShrink: 0,
         cursor: isDisabled() ? "not-allowed" : "pointer",
+        ...sipButtonTransition(),
       }}
     >
       <Ico
@@ -256,6 +263,35 @@ export function SipDialog(props: SipDialogProps) {
     };
   });
 
+  const cardMotion = createMotion({
+    initial: reduceMotion()
+      ? { opacity: 1, translateY: 0, scale: 1 }
+      : { opacity: 0, translateY: 8, scale: 0.968 },
+  });
+  let wasOpen = false;
+  effect(() => {
+    const open = isOpen();
+    if (open && !wasOpen) {
+      if (reduceMotion()) {
+        cardMotion.reset();
+      } else {
+        cardMotion.opacity.set(0);
+        cardMotion.translateY.set(8);
+        cardMotion.scale.set(0.968);
+        void cardMotion.play({
+          keyframes: {
+            opacity: [0, 1],
+            translateY: [8, 0],
+            scale: [0.968, 1],
+          },
+          duration: 185,
+          easing: SIP_EASE_BEZIER,
+        });
+      }
+    }
+    wasOpen = open;
+  });
+
   const resolvedTitle = () =>
     typeof props.title === "function" ? props.title() : (props.title ?? "");
   const resolvedSubtitle = () =>
@@ -298,12 +334,16 @@ export function SipDialog(props: SipDialogProps) {
         testID={props.testID}
         focusable={false}
         onPress={() => {}}
-        style={{
-          width: cardWidth(),
-          maxWidth: props.maxWidth ?? "92%",
-          maxHeight: props.maxHeight ?? "90%",
-          ...(props.height ? { height: props.height } : {}),
-        }}
+        style={[
+          cardMotion.style,
+          {
+            width: cardWidth(),
+            maxWidth: props.maxWidth ?? "92%",
+            maxHeight: props.maxHeight ?? "90%",
+            borderCurve: "continuous",
+            ...(props.height ? { height: props.height } : {}),
+          },
+        ]}
         class="bg-popover border border-border rounded-2xl shadow-2xl overflow-hidden"
       >
         <If when={hasHeader()}>

@@ -4,6 +4,7 @@
  * [POS]: 本地与云端书架共用。书摘交互交给 ShelfQuote，排版交给 ReadingType。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { Popup, popupAnchor } from "./Popup";
 import { computed, effect, List, signal, Storage, Text, untracked, View } from "nsh";
 import { sipApi } from "../api/client";
@@ -259,7 +260,8 @@ export function ShelfNotes(p: {
             <View
               role="button"
               testID="shelf-mine"
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.97)}
+              style={{ cursor: "pointer", ...sipColorTransition(120) }}
               class={tabStyle(!p.popular)}
               onPress={() => {
                 p.onTab?.(false);
@@ -273,7 +275,8 @@ export function ShelfNotes(p: {
               <View
                 role="button"
                 testID="shelf-popular"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.97)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
                 class={tabStyle(!!p.popular)}
                 onPress={() => {
                   p.onTab?.(true);
@@ -292,7 +295,8 @@ export function ShelfNotes(p: {
                 chooser.set(false);
                 showType.update((v) => !v);
               }}
-              style={{ cursor: "pointer" }}
+              activeStyle={sipIconPressStyle(false)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class="rounded-md px-2 py-1 mb-1 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
               <Text class="text-[13px] font-semibold text-[#625E58] dark:text-[#C7C2BA]">Aa</Text>
@@ -314,8 +318,9 @@ export function ShelfNotes(p: {
                 testID="shelf-chapters"
                 role="button"
                 onPress={() => (chooser() ? chooser.set(false) : void showChapters())}
-                style={{ cursor: "pointer" }}
-                class="flex-row items-center gap-1 flex-1 min-w-0 py-1"
+                activeStyle={sipPressStyle(false, 0.985)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
+                class="flex-row items-center gap-1 flex-1 min-w-0 py-1 rounded-md px-1 -ml-1 hover:bg-accent/70"
               >
                 <Text
                   class="text-[12px] font-medium line-clamp-1 text-[#58544F] dark:text-[#CBC6BF]"

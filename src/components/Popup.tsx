@@ -6,6 +6,7 @@
  */
 import { cleanup, Overlay, signal, View, type ViewRef, type ViewStyle } from "nsh";
 import type { JSX } from "nsh/jsx-runtime";
+import { sipEnterMotion } from "../utils/motion";
 import { SIP_BACKDROP } from "../utils/tokens";
 
 const popupClosers: (() => void)[] = [];
@@ -34,7 +35,7 @@ export function SipPopoverCard(p: {
       testID={p.testID}
       macos={SIP_BACKDROP.popover}
       class={`rounded-xl border border-border bg-popover shadow-lg ${p.class ?? "p-1.5"}`}
-      style={p.style}
+      style={{ borderCurve: "continuous", ...(p.style ?? {}) }}
     >
       {p.children}
     </View>
@@ -50,13 +51,14 @@ export function Popup(p:{anchor:ReturnType<typeof popupAnchor>;close:()=>void;ab
     if (idx >= 0) popupClosers.splice(idx, 1);
     openPopupCount.set(popupClosers.length);
   });
+  const enterMotion = sipEnterMotion({ scale: 0.97, y: p.above ? 4 : -4, duration: 140 });
   return <>
     <Overlay class="absolute inset-0">
       <View testID="popup-dismiss" accessibilityLabel="关闭菜单" class="flex-1" role="button" focusable={false} onPress={p.close}/>
     </Overlay>
     <Overlay anchor={p.anchor.current()} placement={p.above?"top":"bottom"} align={p.align??(p.above?"start":"end")}
       margin={10} offset={7} onCancel={p.close}>
-      <View testID="popup-content" focusable={false} onPress={()=>{}}>{p.children}</View>
+      <View testID="popup-content" focusable={false} onPress={()=>{}} style={enterMotion.style}>{p.children}</View>
     </Overlay>
   </>;
 }

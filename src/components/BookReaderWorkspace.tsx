@@ -4,6 +4,7 @@
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
@@ -124,7 +125,7 @@ import {
   Wifi,
   X,
 } from "./Icons";
-import { SipSpinner } from "./SipArt";
+import { SipLiveEq, SipSpinner } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { Splitter } from "./Splitter";
@@ -1233,7 +1234,8 @@ export function BookReaderWorkspace() {
                   else openBookshelf("all");
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.96)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={`flex-row items-center gap-1 rounded-lg px-2 py-1.5 ${hudHoverClass()}`}
               >
                 <Ico icon={ArrowLeft} size={14} class={hudMutedClass()} />
@@ -1258,7 +1260,8 @@ export function BookReaderWorkspace() {
                 role="button"
                 accessibilityLabel={sidebarVisible() ? "收起侧栏" : "展开侧栏"}
                 tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起侧栏" : "展开侧栏")} />}
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={`p-1.5 rounded-lg ${hudHoverClass()}`}
               >
                 <Ico
@@ -1298,13 +1301,15 @@ export function BookReaderWorkspace() {
                     <View
                       onPress={() => switchPdfViewMode(item.id)}
                       role="button"
+                      activeStyle={sipPressStyle(false, 0.96)}
                       style={{
                         cursor: "pointer",
                         backgroundColor: pdfViewMode() === item.id ? hudPillActiveBg() : "transparent",
+                        ...sipColorTransition(120),
                       }}
                       class={
                         pdfViewMode() === item.id
-                          ? "px-2 py-0.5 rounded-md active:opacity-75"
+                          ? "px-2 py-0.5 rounded-md"
                           : `px-2 py-0.5 rounded-md ${hudHoverClass()}`
                       }
                     >
@@ -1334,7 +1339,8 @@ export function BookReaderWorkspace() {
                     role="button"
                     accessibilityLabel="缩小"
                     tooltip={<SipTooltip label="缩小" shortcut="Mod+-" />}
-                    style={{ cursor: "pointer" }}
+                    activeStyle={sipIconPressStyle(false)}
+                    style={{ cursor: "pointer", ...sipButtonTransition() }}
                     class={`px-1.5 py-0.5 rounded ${hudHoverClass()}`}
                   >
                     <Text class="text-[13px] font-semibold" style={{ color: hudMuted() }}>−</Text>
@@ -1347,7 +1353,8 @@ export function BookReaderWorkspace() {
                     role="button"
                     accessibilityLabel="重置缩放"
                     tooltip={<SipTooltip label="重置缩放" shortcut="Mod+0" />}
-                    style={{ cursor: "pointer" }}
+                    activeStyle={sipPressStyle(false, 0.94)}
+                    style={{ cursor: "pointer", ...sipButtonTransition() }}
                     class={`px-1.5 py-0.5 rounded ${hudHoverClass()}`}
                   >
                     <Text class="text-[11px] font-medium" style={{ color: hudMuted() }}>
@@ -1363,7 +1370,8 @@ export function BookReaderWorkspace() {
                     role="button"
                     accessibilityLabel="放大"
                     tooltip={<SipTooltip label="放大" shortcut="Mod+=" />}
-                    style={{ cursor: "pointer" }}
+                    activeStyle={sipIconPressStyle(false)}
+                    style={{ cursor: "pointer", ...sipButtonTransition() }}
                     class={`px-1.5 py-0.5 rounded ${hudHoverClass()}`}
                   >
                     <Text class="text-[13px] font-semibold" style={{ color: hudMuted() }}>+</Text>
@@ -1402,7 +1410,8 @@ export function BookReaderWorkspace() {
                 role="button"
                 accessibilityLabel="全书搜索"
                 tooltip={<SipTooltip label="全书搜索" />}
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={`h-7 w-7 rounded-lg items-center justify-center ${hudHoverClass()}`}
               >
                 <Ico icon={Search} size={14} class={hudMutedClass()} />
@@ -1491,13 +1500,33 @@ export function BookReaderWorkspace() {
                     : "h-7 w-7 rounded-lg items-center justify-center hover:bg-accent active:opacity-75"
                 }
               >
-                <Ico
-                  icon={Volume2}
-                  size={14}
-                  class={ttsOpen() ? SIP_ACCENT.text : "text-muted-foreground"}
-                />
+                <If
+                  when={ttsOpen() && sipTts.isOwner(BOOK_TTS_OWNER) && sipTts.state() === "loading"}
+                  else={
+                    <If
+                      when={ttsOpen() && sipTts.isOwner(BOOK_TTS_OWNER) && sipTts.state() === "playing"}
+                      else={
+                        <Ico
+                          icon={Volume2}
+                          size={14}
+                          class={ttsOpen() ? SIP_ACCENT.text : "text-muted-foreground"}
+                        />
+                      }
+                    >
+                      <SipLiveEq playing={() => true} />
+                    </If>
+                  }
+                >
+                  <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                </If>
                 <If when={ttsOpen()}>
-                  <Text class="text-[11px] font-semibold text-sip-accent">朗读中</Text>
+                  <Text class="text-[11px] font-semibold text-sip-accent">
+                    {sipTts.isOwner(BOOK_TTS_OWNER) && sipTts.state() === "loading"
+                      ? "合成中…"
+                      : sipTts.isOwner(BOOK_TTS_OWNER) && sipTts.state() === "playing"
+                        ? "朗读中"
+                        : "已暂停"}
+                  </Text>
                 </If>
               </View>
 
@@ -1966,7 +1995,8 @@ export function BookReaderWorkspace() {
                   if (b) metaScraperBookId.set(b.id);
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.985)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
                 class="rounded-lg px-3 py-2 hover:bg-accent"
               >
                 <Text class="text-[12.5px] text-foreground">
@@ -1979,7 +2009,8 @@ export function BookReaderWorkspace() {
                   readAlongOpen.set(true);
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.985)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
                 class="rounded-lg px-3 py-2 hover:bg-accent"
               >
                 <Text class="text-[12.5px] text-foreground">
@@ -1993,7 +2024,8 @@ export function BookReaderWorkspace() {
                   if (b) kindleModalBookId.set(b.id);
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.985)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
                 class="rounded-lg px-3 py-2 hover:bg-accent"
               >
                 <Text class="text-[12.5px] text-foreground">
@@ -2008,7 +2040,8 @@ export function BookReaderWorkspace() {
                   notify("已标记本书为「已读」");
                 }}
                 role="button"
-                style={{ cursor: "pointer" }}
+                activeStyle={sipPressStyle(false, 0.985)}
+                style={{ cursor: "pointer", ...sipColorTransition(120) }}
                 class="rounded-lg px-3 py-2 hover:bg-accent"
               >
                 <Text class="text-[12.5px] text-foreground">标记为已读</Text>
@@ -2035,7 +2068,8 @@ export function BookReaderWorkspace() {
               role="button"
               accessibilityLabel="上一页"
               tooltip={<SipTooltip label="上一页" shortcut="← / ↑ / K / ⇧Space" placement="top" />}
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.95)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
               <Ico icon={ChevronLeft} size={14} class={hudMutedClass()} />
@@ -2070,7 +2104,8 @@ export function BookReaderWorkspace() {
               role="button"
               accessibilityLabel="下一页"
               tooltip={<SipTooltip label="下一页" shortcut="→ / ↓ / J / Space" placement="top" />}
-              style={{ cursor: "pointer" }}
+              activeStyle={sipPressStyle(false, 0.95)}
+              style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
               <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>下一页</Text></If>

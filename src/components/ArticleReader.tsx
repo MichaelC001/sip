@@ -10,6 +10,7 @@ import { createReadingPosition, ReadingProgress } from "./ReadingProgress";
 import { readingProgressMode } from "../store/readingProgress";
 import { ArticleHeading, ArticleEnd } from "./ArticleFlow";
 import { noteReadingPosition } from "../store/navigation";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { Popup, popupAnchor } from "./Popup";
 import {
   AudioPlayer,
@@ -277,7 +278,7 @@ import { MediaCardDeckPanel } from "./MediaCardDeckPanel";
 import { SocialVideoPlayer } from "./SocialVideoPlayer";
 import { AdaptiveMediaGrid } from "./AdaptiveMediaGrid";
 import { SipPixelFriend } from "./SipPixelFriend";
-import { SipArticleSkeleton, SipLiveEq, SipSpinner } from "./SipArt";
+import { SipArticleSkeleton, SipLiveEq, SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { Splitter } from "./Splitter";
@@ -475,6 +476,7 @@ export function ArticleReader(props: {
   const bilingualMode = signal<BilingualMode>("bilingual");
   const bilingualMap = signal<Record<string, string>>({});
   const bilingualBusy = signal(false);
+  const bilingualProgress = signal<{ done: number; total: number } | null>(null);
   const bilingualError = signal<string | null>(null);
   const quotedZhMap = signal<Record<string, string>>({});
   const expandedLinkUrl = signal<string | null>(null);
@@ -720,6 +722,7 @@ export function ArticleReader(props: {
     if (bilingualJob?.id !== nextId) {
       bilingualJob = null;
       bilingualBusy.set(false);
+      bilingualProgress.set(null);
     }
     bilingualMap.set(art?.id ? (getPrefetchedBilingual(art.id) ?? {}) : {});
     bilingualError.set(null);
@@ -1126,10 +1129,12 @@ export function ArticleReader(props: {
     const missing = [...pending];
     if (!missing.length) {
       bilingualBusy.set(false);
+      bilingualProgress.set(null);
       bilingualError.set(null);
       return;
     }
     bilingualBusy.set(true);
+    bilingualProgress.set({ done: alreadyTranslatedCount, total: allTargets.size });
     bilingualError.set(null);
     const isCurrent = () => bilingualJob === job && activeArticle()?.id === targetId
       && bilingualMode() !== "orig" && isForeignBody();
@@ -1140,6 +1145,7 @@ export function ArticleReader(props: {
       isCurrent,
       (nextMap) => {
         for (const text of Object.keys(nextMap)) pending.delete(text);
+        bilingualProgress.set({ done: Math.max(0, allTargets.size - pending.size), total: allTargets.size });
         mergePrefetchedBilingual(targetId, nextMap);
         bilingualMap.update((prev) => ({ ...prev, ...nextMap }));
         if (needQuote && nextMap[qText]) {
@@ -1188,7 +1194,10 @@ export function ArticleReader(props: {
         }
       })
       .finally(() => {
-        if (bilingualJob === job) bilingualBusy.set(false);
+        if (bilingualJob === job) {
+          bilingualBusy.set(false);
+          bilingualProgress.set(null);
+        }
       });
   }
 
@@ -1226,6 +1235,7 @@ export function ArticleReader(props: {
     if (mode === "orig" || !isForeignBody()) {
       bilingualJob = null;
       bilingualBusy.set(false);
+      bilingualProgress.set(null);
       return;
     }
     untracked(() => runBilingualTranslation("auto"));
@@ -1648,6 +1658,7 @@ export function ArticleReader(props: {
     label: string;
     icon: string;
     badge?: () => number;
+    busy?: () => boolean;
   }) {
     const active = () => inspectorPage() === props.id;
     return (
@@ -1673,6 +1684,9 @@ export function ArticleReader(props: {
         >
           {props.label}
         </Text>
+        <If when={Boolean(props.busy?.())}>
+          <SipWorkingDot size={9} />
+        </If>
         <If when={(props.badge?.() ?? 0) > 0}>
           <Text class="text-[10.5px] tabular-nums text-muted-foreground/85">
             {props.badge?.()}
@@ -2013,6 +2027,11 @@ export function ArticleReader(props: {
             >
               {(["bilingual", "zh", "orig"] as BilingualMode[]).map((mode) => {
                 const active = () => bilingualMode() === mode;
+                const workingHere = () => bilingualBusy() && active() && mode !== "orig";
+                const progressText = () => {
+                  const p = bilingualProgress();
+                  return p && p.total > 1 ? `${p.done}/${p.total}` : "";
+                };
                 const label = () =>
                   mode === "bilingual"
                     ? t("reader.modeBilingual")
@@ -2026,13 +2045,29 @@ export function ArticleReader(props: {
                     accessibilityState={{ selected: active() }}
                     onPress={() => bilingualMode.set(mode)}
                     role="button"
+                    tooltip={
+                      <SipTooltip
+                        label={() => {
+                          const p = bilingualProgress();
+                          return p && p.total > 1
+                            ? `AI 正在翻译双语对照 (${p.done}/${p.total})…`
+                            : "AI 正在翻译双语对照…";
+                        }}
+                        disabled={() => !workingHere()}
+                      />
+                    }
                     style={{ cursor: "pointer", height: 24 }}
                     class={
                       active()
-                        ? "flex-row items-center gap-1 rounded-md bg-white dark:bg-[#2B2926] border border-[#E5E3DD] dark:border-[#393631] px-2"
+                        ? workingHere()
+                          ? "flex-row items-center gap-1 rounded-md bg-white dark:bg-[#2B2926] border border-sip-dot/28 px-2"
+                          : "flex-row items-center gap-1 rounded-md bg-white dark:bg-[#2B2926] border border-[#E5E3DD] dark:border-[#393631] px-2"
                         : "flex-row items-center gap-1 rounded-md border border-transparent px-2 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:opacity-75"
                     }
                   >
+                    <If when={workingHere()}>
+                      <SipSpinner size={10} color={SIP_ACCENT.mark} strokeWidth={1.6} />
+                    </If>
                     <Text
                       class={
                         active()
@@ -2042,6 +2077,11 @@ export function ArticleReader(props: {
                     >
                       {label()}
                     </Text>
+                    <If when={workingHere() && progressText() !== ""}>
+                      <Text class="text-[10px] tabular-nums text-sip-accent/85">
+                        {progressText()}
+                      </Text>
+                    </If>
                   </View>
                 );
               })}
@@ -2053,11 +2093,26 @@ export function ArticleReader(props: {
                   runBilingualTranslation("refresh");
                 }}
                 role="button"
-                tooltip={<SipTooltip label="重新翻译全文" />}
+                tooltip={
+                  <SipTooltip
+                    label={() => {
+                      if (!bilingualBusy()) return "重新翻译全文";
+                      const p = bilingualProgress();
+                      return p && p.total > 1
+                        ? `AI 正在翻译双语对照 (${p.done}/${p.total})…`
+                        : "AI 正在翻译双语对照…";
+                    }}
+                  />
+                }
                 style={{ cursor: bilingualBusy() ? "default" : "pointer", height: 24, width: 24 }}
                 class="items-center justify-center rounded-md hover:bg-black/[0.05] dark:hover:bg-white/[0.07] active:opacity-75"
               >
-                <Ico icon={RefreshCw} size={11} class="text-muted-foreground" />
+                <If
+                  when={bilingualBusy()}
+                  else={<Ico icon={RefreshCw} size={11} class="text-muted-foreground" />}
+                >
+                  <SipSpinner size={11} color={SIP_ACCENT.mark} strokeWidth={1.7} />
+                </If>
               </View>
             </View>
           </If>
@@ -2161,8 +2216,9 @@ export function ArticleReader(props: {
           <View testID="article-title-top" role="button" onPress={scrollToTop}
             accessibilityLabel={t("reader.top")}
             tooltip={<SipTooltip label={() => t("reader.top")} />}
-            style={{ height: 28, cursor: "pointer" }}
-            class="flex-row items-center justify-center gap-2 rounded-md px-2 flex-1 min-w-0 hover:bg-accent active:opacity-75">
+            activeStyle={sipPressStyle(false, 0.985)}
+            style={{ height: 28, cursor: "pointer", ...sipButtonTransition() }}
+            class="flex-row items-center justify-center gap-2 rounded-md px-2 flex-1 min-w-0 hover:bg-accent">
             <Text class="text-[12px] text-muted-foreground line-clamp-1">{displayTitle()}</Text>
             <Ico icon={ChevronUp} size={12} class="text-muted-foreground" />
           </View>
@@ -2177,11 +2233,12 @@ export function ArticleReader(props: {
                 onPress={() => void toggleReadAloud()}
                 role="button"
                 tooltip={<SipTooltip label={() => (ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloudTooltip"))} shortcut="R" />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: narrow() ? 32 : 74 }}
+                activeStyle={sipPressStyle(false, 0.96)}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: narrow() ? 32 : 74, ...sipButtonTransition() }}
                 class={
                   ttsPlaying() || ttsLoading()
-                    ? "flex-row items-center justify-center gap-1.5 rounded-md bg-sip-dot/10 border border-sip-dot/30 px-2.5 active:opacity-80"
-                    : "flex-row items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 hover:bg-accent active:opacity-75"
+                    ? "flex-row items-center justify-center gap-1.5 rounded-md bg-sip-dot/10 border border-sip-dot/30 px-2.5"
+                    : "flex-row items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 hover:bg-accent"
                 }
               >
                 <If
@@ -2226,11 +2283,12 @@ export function ArticleReader(props: {
                 }}
                 role="button"
                 tooltip={<SipTooltip label={() => t("reader.typographyTooltip")} disabled={typoOpen} />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
                 class={
                   typoOpen()
                     ? "items-center justify-center rounded-md bg-[#F2F1EE] dark:bg-[#252421] px-2"
-                    : "items-center justify-center rounded-md px-2 hover:bg-accent active:opacity-75"
+                    : "items-center justify-center rounded-md px-2 hover:bg-accent"
                 }
               >
                 <Text class="text-[12px] font-semibold text-muted-foreground">Aa</Text>
@@ -2244,8 +2302,9 @@ export function ArticleReader(props: {
                 onPress={() => void toggleArticleBookmark(art())}
                 role="button"
                 tooltip={<SipTooltip label={() => (t(art().isBookmarked ? "reader.unsave" : "reader.save"))} shortcut="S" />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
+                class="items-center justify-center rounded-md hover:bg-accent"
               >
                 <Ico
                   icon={Bookmark}
@@ -2265,8 +2324,9 @@ export function ArticleReader(props: {
                   onPress={() => xDeleteDialogTarget.set(art())}
                   role="button"
                   tooltip={<SipTooltip label="移除或取消 X 书签" />}
-                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                  class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+                  activeStyle={sipIconPressStyle(false)}
+                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
+                  class="items-center justify-center rounded-md hover:bg-accent"
                 >
                   <Ico icon={Trash2} size={14} class="text-muted-foreground" />
                 </View>
@@ -2275,42 +2335,71 @@ export function ArticleReader(props: {
               {/* Control 3: Overflow More Menu (Archive / Read / Copy / Open URL) */}
               <View ref={moreOpenAnchor.ref}
                 testID="article-more"
-                accessibilityLabel="更多操作"
+                accessibilityLabel={fulltextLoadingArticleId() === art().id ? "正在抓取原文全文…" : "更多操作"}
                 onPress={() => {
                   typoOpen.set(false);
                   moreOpen.update((v) => !v);
                 }}
                 role="button"
-                tooltip={<SipTooltip label="更多操作" disabled={moreOpen} />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
+                tooltip={
+                  <SipTooltip
+                    label={() => (fulltextLoadingArticleId() === art().id ? "正在抓取原文全文…" : "更多操作")}
+                    disabled={moreOpen}
+                  />
+                }
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
                 class={
                   moreOpen()
                     ? "items-center justify-center rounded-md bg-[#F2F1EE] dark:bg-[#252421]"
-                    : "items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+                    : "items-center justify-center rounded-md hover:bg-accent"
                 }
               >
-                <Ico icon={Ellipsis} size={15} class="text-muted-foreground" />
+                <If
+                  when={fulltextLoadingArticleId() === art().id}
+                  else={<Ico icon={Ellipsis} size={15} class="text-muted-foreground" />}
+                >
+                  <SipSpinner size={13} color={SIP_ACCENT.mark} />
+                </If>
               </View>
 
               {/* Control 4: Expand Right AI Assistant (shown ONLY when right column is collapsed; close button lives inside right column!) */}
               <If when={!inspectorVisible()}>
                 <View
                   testID="article-inspector-open"
-                  accessibilityLabel="展开 AI 伴读助手"
+                  accessibilityLabel={isThisArticleChatBusy() ? "AI 思考中" : "展开 AI 伴读助手"}
                   onPress={() => inspectorVisible.set(true)}
                   role="button"
-                  tooltip={<SipTooltip label="展开 AI 伴读助手" />}
-                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                  class="flex-row items-center gap-1.5 rounded-md border border-border hover:bg-accent active:opacity-75 px-2.5 ml-0.5"
+                  tooltip={<SipTooltip label={() => (isThisArticleChatBusy() ? "AI 正在回复，点击展开查看" : "展开 AI 伴读助手")} />}
+                  activeStyle={sipPressStyle(false, 0.96)}
+                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, ...sipButtonTransition() }}
+                  class={
+                    isThisArticleChatBusy()
+                      ? "flex-row items-center gap-1.5 rounded-md border border-sip-dot/28 bg-sip-dot/[0.06] hover:bg-sip-dot/[0.11] px-2.5 ml-0.5"
+                      : "flex-row items-center gap-1.5 rounded-md border border-border hover:bg-accent px-2.5 ml-0.5"
+                  }
                 >
-                  <Ico
-                    icon={inspectorLeft() ? PanelLeftOpen : PanelRightOpen}
-                    size={13}
-                    class="text-muted-foreground"
-                  />
+                  <If
+                    when={isThisArticleChatBusy()}
+                    else={
+                      <Ico
+                        icon={inspectorLeft() ? PanelLeftOpen : PanelRightOpen}
+                        size={13}
+                        class="text-muted-foreground"
+                      />
+                    }
+                  >
+                    <SipSpinner size={12} color={SIP_ACCENT.mark} />
+                  </If>
                   <If when={!narrow()}>
-                    <Text class="text-[12px] font-medium text-muted-foreground">
-                      AI 助手
+                    <Text
+                      class={
+                        isThisArticleChatBusy()
+                          ? "text-[12px] font-medium text-sip-accent"
+                          : "text-[12px] font-medium text-muted-foreground"
+                      }
+                    >
+                      {isThisArticleChatBusy() ? "AI 思考中" : "AI 助手"}
                     </Text>
                   </If>
                 </View>
@@ -3899,7 +3988,7 @@ export function ArticleReader(props: {
             }}
           >
             <View class="flex-row items-center gap-1 flex-1 min-w-0 overflow-hidden">
-              <InspectorTabBtn id="ai" label={t("reader.tabAi")} icon={Feather} />
+              <InspectorTabBtn id="ai" label={t("reader.tabAi")} icon={Feather} busy={isThisArticleChatBusy} />
               <If when={cardsEnabled()}>
                 <InspectorTabBtn id="cards" label={t("reader.tabCards")} icon={Layers} />
               </If>
@@ -4558,7 +4647,7 @@ export function ArticleReader(props: {
 
                             {/* State 2: Editing — auto-saving draft + explicit 完成 */}
                             <If when={docNoteEditing()}>
-                              <View class="rounded-xl border border-sip-dot/60 bg-card p-3 gap-2.5">
+                              <View class="rounded-xl border border-sip-dot/28 bg-card p-3 gap-2.5">
                                 <View class="rounded-lg bg-background px-2.5 py-2">
                                   <Input
                                     testID="doc-note-editor-input"
@@ -4960,7 +5049,7 @@ export function ArticleReader(props: {
                                   </If>
                                 }
                               >
-                                <View class="rounded-lg border border-sip-dot/50 bg-background px-2.5 py-2 gap-2">
+                                <View class="rounded-lg border border-sip-dot/25 bg-background px-2.5 py-2 gap-2">
                                   <Input
                                     value={editingHighlightDraft()}
                                     multiline

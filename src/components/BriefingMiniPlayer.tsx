@@ -74,6 +74,7 @@ import {
   SkipForward,
   X,
 } from "./Icons";
+import { sipButtonTransition, sipIconPressStyle } from "../utils/motion";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
@@ -397,7 +398,7 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
         })()}
         class={
           draggingPos()
-            ? "absolute z-40 border-sip-dot/50 bg-popover/95 shadow-2xl"
+            ? "absolute z-40 border-sip-dot/28 bg-popover/95 shadow-2xl"
             : "absolute z-40 border-border/80 bg-popover/95 shadow-2xl"
         }
       >
@@ -661,7 +662,8 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={iconBtnClass}
               >
                 <Ico icon={Maximize2} size={12.5} class="text-foreground" />
@@ -687,7 +689,8 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={iconBtnClass}
               >
                 <Ico
@@ -728,7 +731,8 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={iconBtnClass}
               >
                 <If
@@ -758,9 +762,11 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
+                activeStyle={sipIconPressStyle(idx() <= 0)}
                 style={{
                   cursor: idx() > 0 ? "pointer" : "default",
                   opacity: idx() > 0 ? 1 : 0.35,
+                  ...sipButtonTransition(),
                 }}
                 class={iconBtnClass}
               >
@@ -779,9 +785,11 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
+                activeStyle={sipIconPressStyle(idx() + 1 >= total())}
                 style={{
                   cursor: idx() + 1 < total() ? "pointer" : "default",
                   opacity: idx() + 1 < total() ? 1 : 0.35,
+                  ...sipButtonTransition(),
                 }}
                 class={iconBtnClass}
               >
@@ -800,7 +808,8 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={iconBtnClass}
               >
                 <Ico icon={Minimize2} size={13} class="text-muted-foreground" />
@@ -818,7 +827,8 @@ export function BriefingMiniPlayer(props: { walking: () => boolean }) {
                     disabled={controlsTooltipDisabled}
                   />
                 }
-                style={{ cursor: "pointer" }}
+                activeStyle={sipIconPressStyle(false)}
+                style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={iconBtnClass}
               >
                 <Ico icon={X} size={13} class="text-muted-foreground" />

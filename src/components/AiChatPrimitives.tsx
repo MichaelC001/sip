@@ -4,6 +4,7 @@
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT } from "../utils/tokens";
 import { cleanup, Clipboard, computed, effect, keymap, Scroll, signal, Text, View, type ScrollEvent, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
@@ -475,7 +476,7 @@ export function AiQuestionNavRail(props: {
                   style={{ cursor: "pointer" }}
                   class={
                     active()
-                      ? "h-5 px-2 rounded-full bg-sip-dot/15 border border-sip-dot/40 items-center justify-center active:opacity-75"
+                      ? "h-5 px-2 rounded-full bg-sip-dot/12 border border-sip-dot/25 items-center justify-center active:opacity-75"
                       : "h-5 px-2 rounded-full bg-muted/70 border border-transparent hover:bg-accent items-center justify-center active:opacity-75"
                   }
                 >
@@ -885,8 +886,9 @@ export function AiAnswerActionBar(props: {
         <View
           onPress={handleCopy}
           role="button"
-          style={{ cursor: "pointer" }}
-          class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+          activeStyle={sipPressStyle(false, 0.94)}
+          style={{ cursor: "pointer", ...sipButtonTransition() }}
+          class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
         >
           <Ico
             icon={copied() ? Check : Copy}

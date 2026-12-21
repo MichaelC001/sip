@@ -314,7 +314,7 @@ export function SystemFontModal() {
                   return (
                     <View class="px-5 py-1">
                       <View class={active()
-                        ? "rounded-xl border border-sip-dot bg-accent px-3.5 py-2.5 flex-row items-center gap-3"
+                        ? "rounded-xl border border-sip-dot/28 bg-accent px-3.5 py-2.5 flex-row items-center gap-3"
                         : "rounded-xl border border-border bg-background hover:bg-accent px-3.5 py-2.5 flex-row items-center gap-3"}>
                         <View testID={`font-row-${row().family}`} onPress={() => void select(row())} role="button"
                           style={{ cursor: row().missing ? "default" : "pointer" }}

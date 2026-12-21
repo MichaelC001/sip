@@ -4,10 +4,17 @@
  * [POS]: Shared presentation primitives across all SettingsView panels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import {
+  SIP_SPRING_PILL,
+  sipColorTransition,
+  sipPressStyle,
+  sipSpringTransition,
+} from "../utils/motion";
 import { Check, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
+import { SipSwitch } from "./SipMotion";
 
 export interface SegmentedTabItem {
   id: string;
@@ -20,43 +27,81 @@ export function SettingsSegmentedTabs(props: {
   value: () => string;
   onChange: (id: string) => void;
 }) {
+  const rects = signal<Record<string, { x: number; width: number }>>({});
+  const pillReady = signal(false);
+
+  const activeRect = () => rects()[props.value()];
+  const hasPill = () => Boolean(activeRect() && activeRect()!.width > 0);
+
   return (
-    <View class="flex-row items-center self-start rounded-xl border border-border bg-muted p-1 gap-1">
-      <Each of={props.tabs}>
-        {(tab) => {
-          const active = () => props.value() === tab().id;
-          return (
-            <View
-              testID={`settings-tab-${tab().id}`}
-              onPress={() => props.onChange(tab().id)}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class={
-                active()
-                  ? "flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 active:opacity-80"
-                  : "flex-row items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5 hover:bg-accent active:opacity-80"
-              }
-            >
-              <Text
+    <View
+      class="self-start rounded-xl border border-border/55 bg-muted p-1"
+      style={{ borderCurve: "continuous" }}
+    >
+      <View class="relative flex-row items-center gap-1">
+        <If when={hasPill()}>
+          <View
+            class="absolute top-0 bottom-0 left-0 rounded-lg border border-border/50 bg-card shadow-xs"
+            style={{
+              pointerEvents: "none",
+              width: activeRect()?.width ?? 0,
+              transform: [{ translateX: activeRect()?.x ?? 0 }],
+              borderCurve: "continuous",
+              ...(pillReady() ? sipSpringTransition("transform", SIP_SPRING_PILL) : {}),
+            }}
+          />
+        </If>
+        <Each of={props.tabs}>
+          {(tab) => {
+            const active = () => props.value() === tab().id;
+            return (
+              <View
+                testID={`settings-tab-${tab().id}`}
+                onPress={() => {
+                  if (hasPill() && !pillReady()) pillReady.set(true);
+                  props.onChange(tab().id);
+                }}
+                onLayout={(e) => {
+                  const id = tab().id;
+                  const x = e.bounds.origin.x;
+                  const width = e.bounds.size.width;
+                  if (width <= 0) return;
+                  const prev = rects()[id];
+                  if (prev && Math.abs(prev.x - x) < 0.5 && Math.abs(prev.width - width) < 0.5) return;
+                  rects.update((m) => ({ ...m, [id]: { x, width } }));
+                }}
+                role="button"
+                activeStyle={sipPressStyle(false, 0.97)}
+                style={{ cursor: "pointer", borderCurve: "continuous", ...sipColorTransition(120) }}
                 class={
                   active()
-                    ? "text-[12.5px] font-medium text-foreground"
-                    : "text-[12.5px] text-muted-foreground"
+                    ? hasPill()
+                      ? "flex-row items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5"
+                      : "flex-row items-center gap-1.5 rounded-lg border border-border/50 bg-card px-3 py-1.5"
+                    : "flex-row items-center gap-1.5 rounded-lg border border-transparent px-3 py-1.5 hover:bg-accent"
                 }
               >
-                {tab().label}
-              </Text>
-              <If when={tab().badge !== undefined && tab().badge !== ""}>
-                <View class="rounded-full bg-secondary px-1.5 py-0.5">
-                  <Text class="text-[10px] font-mono text-muted-foreground">
-                    {String(tab().badge)}
-                  </Text>
-                </View>
-              </If>
-            </View>
-          );
-        }}
-      </Each>
+                <Text
+                  class={
+                    active()
+                      ? "text-[12.5px] font-medium text-foreground"
+                      : "text-[12.5px] font-medium text-muted-foreground"
+                  }
+                >
+                  {tab().label}
+                </Text>
+                <If when={tab().badge !== undefined && tab().badge !== ""}>
+                  <View class="rounded-full bg-secondary px-1.5 py-0.5">
+                    <Text class="text-[10px] font-mono text-muted-foreground">
+                      {String(tab().badge)}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
     </View>
   );
 }
@@ -74,11 +119,12 @@ export function SettingsSwitchRow(props: {
       testID={props.testID}
       onPress={props.onToggle}
       role="button"
-      style={{ cursor: "pointer" }}
+      activeStyle={{ opacity: 0.85 }}
+      style={{ cursor: "pointer", ...sipColorTransition(120) }}
       class={
         props.borderedTop
-          ? "flex-row items-center justify-between gap-4 border-t border-border px-3.5 py-2.5 hover:bg-accent active:opacity-80"
-          : "flex-row items-center justify-between gap-4 px-3.5 py-2.5 hover:bg-accent active:opacity-80"
+          ? "flex-row items-center justify-between gap-4 border-t border-border px-3.5 py-2.5 hover:bg-accent"
+          : "flex-row items-center justify-between gap-4 px-3.5 py-2.5 hover:bg-accent"
       }
     >
       <View class="flex-1 min-w-0 gap-0.5">
@@ -87,21 +133,7 @@ export function SettingsSwitchRow(props: {
           <Text class="text-[11.5px] text-muted-foreground">{props.desc}</Text>
         </If>
       </View>
-      <View
-        class={
-          props.checked()
-            ? "rounded-full bg-sip-dot justify-center px-0.5"
-            : "rounded-full bg-border justify-center px-0.5"
-        }
-        style={{
-          width: 34,
-          height: 20,
-          flexShrink: 0,
-          alignItems: props.checked() ? "flex-end" : "flex-start",
-        }}
-      >
-        <View class="rounded-full bg-white shadow-sm" style={{ width: 16, height: 16 }} />
-      </View>
+      <SipSwitch checked={props.checked} interactive={false} />
     </View>
   );
 }

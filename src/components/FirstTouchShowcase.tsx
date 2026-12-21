@@ -99,7 +99,7 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
         }}
         class={
           active()
-            ? "rounded-xl border border-sip-dot/45 bg-sip-dot/[0.06] px-3.5 py-3 gap-2 active:opacity-80"
+            ? "rounded-xl border border-sip-dot/25 bg-sip-dot/[0.05] px-3.5 py-3 gap-2 active:opacity-80"
             : "rounded-xl border border-border bg-card px-3.5 py-3 gap-2 hover:bg-secondary/50 hover:border-foreground/15 active:opacity-80"
         }
       >

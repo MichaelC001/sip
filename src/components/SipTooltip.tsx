@@ -4,9 +4,10 @@
  * [POS]: Shared custom tooltip primitive replacing native OS/browser tooltips across all icon-only toolbar controls, collapsed navigation rails, and compact icon buttons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Text, View } from "nsh";
+import { reduceMotion, Text, View } from "nsh";
 import { Tooltip, type TooltipProps } from "nsh/base";
 import { isMacPlatform } from "../utils/desktopPlatform";
+import { SIP_EASE_SNAPPY } from "../utils/motion";
 export { isMacPlatform };
 
 /**
@@ -90,6 +91,14 @@ export function SipTooltip(props: SipTooltipProps) {
       margin={8}
       delay={props.delay ?? 260}
       disabled={resolvedDisabled()}
+      startingStyle={reduceMotion() ? undefined : { opacity: 0, scale: 0.96 }}
+      endingStyle={reduceMotion() ? undefined : { opacity: 0, scale: 0.96 }}
+      style={{
+        borderCurve: "continuous",
+        transitionProperty: reduceMotion() ? "none" : "opacity, transform",
+        transitionDuration: reduceMotion() ? 0 : 120,
+        transitionTimingFunction: SIP_EASE_SNAPPY,
+      }}
       class="flex-row items-center gap-1.5 rounded-lg border border-transparent dark:border-border bg-primary dark:bg-popover px-2.5 py-1 shadow-md"
     >
       <Text class="text-[11.5px] leading-[16px] font-medium text-primary-foreground dark:text-foreground">

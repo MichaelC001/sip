@@ -26,8 +26,12 @@ export function AudioSubtitles(props: {
   const height = signal(360);
   const compact = computed(() => width() < 510 || height() < 255);
   const currentHeight = signal(140);
-  // 以排版后的实际高度为准。先隐藏预读，再缩小当前句。
-  const showNext = computed(() => height() - currentHeight() >= (width() < 460 ? 208 : 178));
+  // 以排版后的实际高度为准。先尊重用户开关，再在空间足够时展示下一句预读。
+  const showNext = computed(
+    () =>
+      sipSettings().audioSubtitlesShowNext !== false &&
+      height() - currentHeight() >= (width() < 460 ? 208 : 178)
+  );
   const font = computed(() => resolveFontFamily(companionPrefs().subtitleFont));
   const latin = computed(() => resolveEnglishFontFamily(
     sipSettings().englishFontFamily, companionPrefs().subtitleFont,
@@ -127,14 +131,18 @@ export function AudioSubtitles(props: {
     </View>;
   }
 
-  return <View testID="audio-subtitles" class="flex-1 min-h-0 items-center justify-center overflow-hidden"
+  return <View testID="audio-subtitles" class="flex-1 min-h-0 items-center justify-start overflow-hidden"
+    style={{
+      paddingTop: Math.min(36, Math.max(10, Math.round(height() * 0.075))),
+      paddingBottom: 12,
+    }}
     onLayout={e => {
       width.set(Math.round(e.bounds.size.width));
       height.set(Math.round(e.bounds.size.height));
     }}>
     <If when={now()}>{cue => <Caption cue={cue} />}</If>
     <If when={showNext() && !waiting() && now() ? next() : null}>{cue =>
-      <View class="w-full items-center" style={{ marginTop: Math.min(36, height() * 0.055) }}>
+      <View class="w-full items-center" style={{ marginTop: Math.min(22, Math.max(10, Math.round(height() * 0.04))) }}>
         <Caption cue={cue} preview />
       </View>
     }</If>
