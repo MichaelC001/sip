@@ -1,8 +1,8 @@
 /**
  * [INPUT]: depends on HighlightItem.id / quoteOrig / anchorJson / positionOrder (structural typing, zero DOM or NSH runtime dependencies)
- * [OUTPUT]: exports CONTEXT_LENGTH, FUZZY_THRESHOLD, normalizeText, foldTypography, contentVersionDigest, snapToWords, createHighlightAnchor, parseHighlightAnchor, anchorHighlight, bigramDice
+ * [OUTPUT]: createDocumentMatcher 按文档延迟折叠标点与构造宽松索引。exports CONTEXT_LENGTH, FUZZY_THRESHOLD, normalizeText, foldTypography, contentVersionDigest, snapToWords, createHighlightAnchor, parseHighlightAnchor, anchorHighlight, bigramDice
  * [POS]: Pure W3C Web Annotation selector builder and 4-level progressive re-anchoring engine (position -> quote -> loose -> fuzzy -> orphaned) shared by ArticleReader, selection store, and tests
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 
 export const CONTEXT_LENGTH = 32;
@@ -493,92 +493,112 @@ export function anchorHighlight(
   contentVersion: string,
   highlight: AnchorableHighlight
 ): AnchorResult {
-  const anchor = parseHighlightAnchor(highlight.anchorJson);
-  const exact = normalizeText(anchor.quote?.exact || highlight.quoteOrig || "");
-  if (!exact || !normalizedText) return { orphaned: true };
+  return createDocumentMatcher(normalizedText, contentVersion)(highlight);
+}
 
-  const hintStart =
-    anchor.position?.start ??
-    anchor.legacyStart ??
-    (typeof highlight.positionOrder === "number" && Number.isFinite(highlight.positionOrder)
-      ? highlight.positionOrder
-      : NaN);
+// == 每个版本只折叠一次正文。精确位置命中时不分配额外文本。 ==
+export function createDocumentMatcher(normalizedText:string, contentVersion:string) {
+  let folded: string | undefined;
+  let loose: ReturnType<typeof buildLooseForm> | undefined;
+  // 重绘常常只改变主题或颜色。复用未改动的锚点，允许编辑同一对象的原文与位置。
+  const prior = new WeakMap<AnchorableHighlight, { quote:string; anchor?:string|null; hint?:number|null; result:AnchorResult }>();
+  return (highlight: AnchorableHighlight): AnchorResult => {
+    const memo = prior.get(highlight);
+    const { quoteOrig:quote, anchorJson:anchor, positionOrder:hint } = highlight;
+    if (memo && memo.quote === quote && memo.anchor === anchor && memo.hint === hint) return {...memo.result};
+    const result = locate(highlight);
+    prior.set(highlight, {quote,anchor,hint,result:{...result}});
+    return result;
+  };
 
-  // Level 1: Direct position hit when contentVersion matches
-  if (
-    anchor.position &&
-    anchor.contentVersion &&
-    anchor.contentVersion === contentVersion
-  ) {
-    const { start, end } = anchor.position;
-    if (start >= 0 && end <= normalizedText.length) {
-      const slice = normalizedText.slice(start, end);
-      if (slice === exact || foldTypography(slice) === foldTypography(exact)) {
-        return { start, end, method: "position" };
+  function locate(highlight: AnchorableHighlight): AnchorResult {
+    const anchor = parseHighlightAnchor(highlight.anchorJson);
+    const exact = normalizeText(anchor.quote?.exact || highlight.quoteOrig || "");
+    if (!exact || !normalizedText) return { orphaned: true };
+
+    const hintStart =
+      anchor.position?.start ??
+      anchor.legacyStart ??
+      (typeof highlight.positionOrder === "number" && Number.isFinite(highlight.positionOrder)
+        ? highlight.positionOrder
+        : NaN);
+
+    // Level 1: Direct position hit when contentVersion matches
+    if (
+      anchor.position &&
+      anchor.contentVersion &&
+      anchor.contentVersion === contentVersion
+    ) {
+      const { start, end } = anchor.position;
+      if (start >= 0 && end <= normalizedText.length) {
+        const slice = normalizedText.slice(start, end);
+        if (slice === exact || foldTypography(slice) === foldTypography(exact)) {
+          return { start, end, method: "position" };
+        }
       }
     }
-  }
 
-  const foldedText = foldTypography(normalizedText);
-  const foldedExact = foldTypography(exact);
-  const foldedPrefix = foldTypography(anchor.quote?.prefix || "");
-  const foldedSuffix = foldTypography(anchor.quote?.suffix || "");
+    const foldedText = folded ??= foldTypography(normalizedText);
+    const foldedExact = foldTypography(exact);
+    const foldedPrefix = foldTypography(anchor.quote?.prefix || "");
+    const foldedSuffix = foldTypography(anchor.quote?.suffix || "");
 
-  // Level 2: Exact typography-folded quote search with context disambiguation
-  const quoteHits = findAllOccurrences(foldedText, foldedExact);
-  if (quoteHits.length > 0) {
-    const start = pickBestOccurrence(
+    // Level 2: Exact typography-folded quote search with context disambiguation
+    const quoteHits = findAllOccurrences(foldedText, foldedExact);
+    if (quoteHits.length > 0) {
+      const start = pickBestOccurrence(
+        foldedText,
+        quoteHits,
+        foldedExact.length,
+        foldedPrefix,
+        foldedSuffix,
+        hintStart
+      );
+      return { start, end: start + foldedExact.length, method: "quote" };
+    }
+
+    // Level 3: Loose letters+digits match
+    const looseNeedle = buildLooseForm(exact).text;
+    const looseMin = containsCjk(exact) ? 2 : 4;
+    if (looseNeedle.length >= looseMin) {
+      const looseHay = loose ??= buildLooseForm(normalizedText);
+      const looseHits = findAllOccurrences(looseHay.text, looseNeedle);
+      if (looseHits.length > 0) {
+        let bestHit = looseHits[0];
+        if (looseHits.length > 1) {
+          const mappedStarts = looseHits.map((li) => looseHay.offsets[li]);
+          const chosenStart = pickBestOccurrence(
+            foldedText,
+            mappedStarts,
+            exact.length,
+            foldedPrefix,
+            foldedSuffix,
+            hintStart
+          );
+          bestHit = looseHits[mappedStarts.indexOf(chosenStart)] ?? looseHits[0];
+        }
+        const start = looseHay.offsets[bestHit];
+        const end = looseHay.offsets[bestHit + looseNeedle.length - 1] + 1;
+        if (end > start) {
+          return { start, end, method: "loose" };
+        }
+      }
+    }
+
+    // Level 4: Fuzzy bigram Dice similarity (>= 0.75)
+    const fuzzy = findFuzzyAnchor(
+      normalizedText,
       foldedText,
-      quoteHits,
-      foldedExact.length,
+      foldedExact,
       foldedPrefix,
       foldedSuffix,
       hintStart
     );
-    return { start, end: start + foldedExact.length, method: "quote" };
-  }
-
-  // Level 3: Loose letters+digits match
-  const looseNeedle = buildLooseForm(exact).text;
-  const looseMin = containsCjk(exact) ? 2 : 4;
-  if (looseNeedle.length >= looseMin) {
-    const looseHay = buildLooseForm(normalizedText);
-    const looseHits = findAllOccurrences(looseHay.text, looseNeedle);
-    if (looseHits.length > 0) {
-      let bestHit = looseHits[0];
-      if (looseHits.length > 1) {
-        const mappedStarts = looseHits.map((li) => looseHay.offsets[li]);
-        const chosenStart = pickBestOccurrence(
-          foldedText,
-          mappedStarts,
-          exact.length,
-          foldedPrefix,
-          foldedSuffix,
-          hintStart
-        );
-        bestHit = looseHits[mappedStarts.indexOf(chosenStart)] ?? looseHits[0];
-      }
-      const start = looseHay.offsets[bestHit];
-      const end = looseHay.offsets[bestHit + looseNeedle.length - 1] + 1;
-      if (end > start) {
-        return { start, end, method: "loose" };
-      }
+    if (fuzzy) {
+      return { start: fuzzy.start, end: fuzzy.end, method: "fuzzy" };
     }
-  }
 
-  // Level 4: Fuzzy bigram Dice similarity (>= 0.75)
-  const fuzzy = findFuzzyAnchor(
-    normalizedText,
-    foldedText,
-    foldedExact,
-    foldedPrefix,
-    foldedSuffix,
-    hintStart
-  );
-  if (fuzzy) {
-    return { start: fuzzy.start, end: fuzzy.end, method: "fuzzy" };
+    // Level 5: Orphaned — preserved in list, never silently discarded
+    return { orphaned: true };
   }
-
-  // Level 5: Orphaned — preserved in list, never silently discarded
-  return { orphaned: true };
 }

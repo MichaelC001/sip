@@ -1,13 +1,13 @@
 /**
- * [INPUT]: depends on TextViewDocument, TextViewBlock, TextViewInline from "nsh/base", HighlightItem from "../types", and highlightAnchor helpers
- * [OUTPUT]: exports HIGHLIGHT_PALETTE, parseHighlightColor, stripHighlightColorTag, extractDocumentPlainText, applyHighlightsWithReport, and applyHighlightsToDocument
+ * [INPUT]: 按版本读取不可变正文。depends on TextViewDocument, TextViewBlock, TextViewInline from "nsh/base", HighlightItem from "../types", and highlightAnchor helpers
+ * [OUTPUT]: 弱引用复用正文索引。按顺序跳过无交集的已排范围。exports HIGHLIGHT_PALETTE, parseHighlightColor, stripHighlightColorTag, extractDocumentPlainText, applyHighlightsWithReport, and applyHighlightsToDocument
  * [POS]: Pure AST utility building a normalized DocumentTextIndex over TextViewDocument and injecting 4-level anchored user highlights as native TextView `{ type: "highlight", color }` spans without flattening inline formatting
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { TextViewBlock, TextViewDocument, TextViewInline } from "nsh/base";
 import type { HighlightItem } from "../types";
 import {
-  anchorHighlight,
+  createDocumentMatcher,
   contentVersionDigest,
   type AnchorResult,
 } from "./highlightAnchor";
@@ -156,8 +156,7 @@ interface DocumentTextIndex {
   contentVersion: string;
   /** Maps text node ordinal -> list of char-range mappings from norm offset to raw offset */
   spansByNode: Map<number, TextSpanEntry[]>;
-  /** Exact normalized length computed for each inline text node id */
-  nodeIdSeq: number;
+  match: ReturnType<typeof createDocumentMatcher>;
 }
 
 function isWsCode(code: number): boolean {
@@ -210,6 +209,19 @@ class IndexBuilder {
   private recordText(nodeId: number, raw: string) {
     const rawLen = raw.length;
     if (rawLen === 0) return;
+    // 普通段落中的单个半角空格无需折叠。整段只保存一个偏移区间。
+    if (!/(?:^ | $|  |[\t-\r\u00a0])/.test(raw)) {
+      if (this.pendingSpace && this.totalLen > 0) {
+        this.chunks.push(" ");
+        this.totalLen++;
+        this.pendingSpace = false;
+      }
+      const normStart = this.totalLen;
+      this.totalLen += rawLen;
+      this.chunks.push(raw);
+      this.spansByNode.set(nodeId, [{nodeId, rawStart:0, rawEnd:rawLen, normStart, normEnd:this.totalLen}]);
+      return;
+    }
     const entries: TextSpanEntry[] = [];
     let i = 0;
     while (i < rawLen) {
@@ -294,19 +306,26 @@ class IndexBuilder {
 
   finish(): DocumentTextIndex {
     const normalizedText = this.chunks.join("");
+    const contentVersion = contentVersionDigest(normalizedText);
     return {
-      normalizedText,
-      contentVersion: contentVersionDigest(normalizedText),
+      normalizedText, contentVersion,
       spansByNode: this.spansByNode,
-      nodeIdSeq: this.nextId,
+      match: createDocumentMatcher(normalizedText, contentVersion),
     };
   }
 }
 
+// TextView 每次解析返回新文档。索引随原文回收，不保存选色或划线结果。
+const indexes = new WeakMap<TextViewDocument, { blocks: TextViewBlock[]; index: DocumentTextIndex }>();
+
 function buildDocumentIndex(doc: TextViewDocument): DocumentTextIndex {
+  const cached = indexes.get(doc);
+  if (cached && cached.blocks === doc.blocks) return cached.index;
   const b = new IndexBuilder();
   b.visitBlocks(doc.blocks);
-  return b.finish();
+  const index = b.finish();
+  indexes.set(doc, { blocks: doc.blocks, index });
+  return index;
 }
 
 export function extractDocumentPlainText(doc: TextViewDocument): string {
@@ -322,13 +341,20 @@ interface PaintedRange {
 function mapRawSlicesForNode(
   entries: TextSpanEntry[],
   rawText: string,
-  painted: PaintedRange[]
+  painted: PaintedRange[],
+  first: number,
 ): Array<{ start: number; end: number; bg: string }> {
   const rawRanges: Array<{ start: number; end: number; bg: string }> = [];
-  for (const range of painted) {
+  const limit = entries[entries.length - 1].normEnd;
+  for (let i = first; i < painted.length; i++) {
+    const range = painted[i];
+    if (range.start >= limit) break;
+    if (range.end <= entries[0].normStart) continue;
     let minRaw = Infinity;
     let maxRaw = -1;
     for (const seg of entries) {
+      if (seg.normStart >= range.end) break;
+      if (seg.normEnd <= range.start) continue;
       const ovStart = Math.max(seg.normStart, range.start);
       const ovEnd = Math.min(seg.normEnd, range.end);
       if (ovEnd <= ovStart) continue;
@@ -385,7 +411,17 @@ class AstPainter {
     private readonly painted: PaintedRange[]
   ) {}
 
+  private first = 0;
+
+  private slices(entries: TextSpanEntry[], text: string) {
+    const start = entries[0].normStart;
+    while (this.first < this.painted.length && this.painted[this.first].end <= start) this.first++;
+    if (this.first === this.painted.length || this.painted[this.first].start >= entries[entries.length-1].normEnd) return null;
+    return mapRawSlicesForNode(entries, text, this.painted, this.first);
+  }
+
   paintInlines(inlines: TextViewInline[]): TextViewInline[] {
+    if (this.first === this.painted.length) return inlines;
     let changed = false;
     const result: TextViewInline[] = [];
 
@@ -394,8 +430,8 @@ class AstPainter {
         const id = this.nextId++;
         const entries = this.index.spansByNode.get(id);
         if (entries && entries.length > 0) {
-          const ranges = mapRawSlicesForNode(entries, node.text, this.painted);
-          if (ranges.length > 0) {
+          const ranges = this.slices(entries, node.text);
+          if (ranges && ranges.length > 0) {
             result.push(...splitTextByRawRanges(node.text, ranges));
             changed = true;
             continue;
@@ -408,8 +444,8 @@ class AstPainter {
         const entries = this.index.spansByNode.get(id);
         const textVal = node.type === "code" ? node.code : node.text;
         if (entries && entries.length > 0) {
-          const ranges = mapRawSlicesForNode(entries, textVal, this.painted);
-          if (ranges.length > 0) {
+          const ranges = this.slices(entries, textVal);
+          if (ranges && ranges.length > 0) {
             result.push({
               type: "highlight",
               color: ranges[0].bg,
@@ -535,7 +571,7 @@ export function applyHighlightsWithReport(
     const color = parseHighlightColor(h.color, h.note || "");
     const bg = isDark ? color.darkBg : color.bg;
 
-    const primary = anchorHighlight(index.normalizedText, index.contentVersion, h);
+    const primary = index.match(h);
     if (!primary.orphaned) {
       results.set(h.id, primary);
       painted.push({ start: primary.start, end: primary.end, bg });
@@ -550,7 +586,7 @@ export function applyHighlightsWithReport(
     if (lines.length > 1) {
       let firstLineRes: AnchorResult | null = null;
       for (const line of lines) {
-        const lineRes = anchorHighlight(index.normalizedText, index.contentVersion, {
+        const lineRes = index.match({
           id: h.id,
           quoteOrig: line,
           anchorJson: undefined,
@@ -601,5 +637,6 @@ export function applyHighlightsToDocument(
   items: HighlightItem[],
   scheme: "light" | "dark" = "light"
 ): TextViewDocument {
+  if (!items.length) return doc;
   return applyHighlightsWithReport(doc, items, scheme).doc;
 }

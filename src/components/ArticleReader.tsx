@@ -1,6 +1,6 @@
 /**
- * [INPUT]: ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 长文显示可返回顶部的阅读进度。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [INPUT]: 空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 只在正文、解析方式或基准网址变化时重建文档。长文显示可返回顶部的阅读进度。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1157,31 +1157,28 @@ export function ArticleReader(props: {
     untracked(() => runBilingualTranslation("auto"));
   });
 
-  // Prepared TextViewDocument with normalized image URLs & extracted gallery
+  // == 只复用当前文章的正文。收藏、已读和侧栏变化不重新解析。 ==
+  let lastDoc: {
+    id: string; link: string; body: string; html: boolean;
+    value: ReturnType<typeof prepareDocumentImages>;
+  } | null = null;
   const preparedArticleDoc = computed(() => {
     const art = activeArticle();
-    if (!art) return null;
+    if (!art) { lastDoc = null; return null; }
     const ver = articleVersion();
-    let baseDoc;
-    if (ver === "rewrite" && art.rewriteBody) {
-      baseDoc = TextView.parse(art.rewriteBody);
-    } else if (ver === "translation" && art.translationMd) {
-      const raw = art.translationMd;
-      baseDoc = /<[a-z][\s\S]*>/i.test(raw) ? TextView.parseHtml(raw) : TextView.parse(raw);
-    } else if (isHnArticle()) {
-      const raw = rawOriginalHtml();
-      baseDoc = /<[a-z][\s\S]*>/i.test(raw) ? TextView.parseHtml(raw) : TextView.parse(raw);
-    } else if (isSocialArticle() && socialPrepared()) {
-      const raw = socialPrepared()!.bodyForTextView;
-      baseDoc = /<[a-z][\s\S]*>/i.test(raw) ? TextView.parseHtml(raw) : TextView.parse(raw);
-    } else {
-      const raw = rawOriginalHtml();
-      baseDoc =
-        art.origin !== "obsidian" && /<[a-z][\s\S]*>/i.test(raw)
-          ? TextView.parseHtml(raw)
-          : TextView.parse(raw);
+    const rewrite = ver === "rewrite" && art.rewriteBody;
+    const translation = ver === "translation" && art.translationMd;
+    const social = !rewrite && !translation && !isHnArticle() && isSocialArticle() ? socialPrepared() : null;
+    const body = rewrite || translation || (social ? social.bodyForTextView : rawOriginalHtml());
+    const html = !rewrite && (Boolean(translation || social) || isHnArticle() || art.origin !== "obsidian")
+      && /<[a-z][\s\S]*>/i.test(body);
+    const link = art.link || "";
+    if (lastDoc && lastDoc.id === art.id && lastDoc.link === link && lastDoc.body === body && lastDoc.html === html) {
+      return lastDoc.value;
     }
-    return prepareDocumentImages(baseDoc, { baseUrl: art.link });
+    const value = prepareDocumentImages(html ? TextView.parseHtml(body) : TextView.parse(body), { baseUrl:link });
+    lastDoc = { id:art.id, link, body, html, value };
+    return value;
   });
 
   // Offline difficult-word & vocab-book recall scanner (zero-latency local SQLite dict)
@@ -1225,8 +1222,9 @@ export function ArticleReader(props: {
   const highlightRenderState = computed(() => {
     const prepared = preparedArticleDoc();
     if (!prepared) return null;
-    const scheme = colorScheme();
-    return applyHighlightsWithReport(prepared.doc, articleHighlights(), scheme);
+    const items = articleHighlights();
+    if (!items.length) return { doc:prepared.doc, orphanedIds:new Set<string>() };
+    return applyHighlightsWithReport(prepared.doc, items, colorScheme());
   });
 
   const orphanedHighlightIds = computed(

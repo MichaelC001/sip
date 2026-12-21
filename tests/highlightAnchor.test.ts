@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", highlightAnchor helpers, and applyHighlightsWithReport from ../src/utils/textHighlights
- * [OUTPUT]: verifies 4-level progressive highlight re-anchoring (position/quote/loose/fuzzy/orphaned), typography folding, CJK/EN snapToWords, and cross-inline AST painting without losing formatting or hitting wrong duplicates
+ * [OUTPUT]: 检查跨段重叠、编辑、换色和换文后的索引边界。verifies 4-level progressive highlight re-anchoring (position/quote/loose/fuzzy/orphaned), typography folding, CJK/EN snapToWords, and cross-inline AST painting without losing formatting or hitting wrong duplicates
  * [POS]: Automated regression suite for Sip resilient highlight anchoring
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -217,4 +217,43 @@ test("applyHighlightsWithReport paints exact duplicate and preserves bold/link b
   if (p0.type === "paragraph") {
     expect(p0.content.some((n) => n.type === "strong")).toBe(true);
   }
+});
+
+test("连续划线跨段与重叠时保留原文空格，换色与移除不改原树", () => {
+  const doc:TextViewDocument={ blocks:[
+    {type:"paragraph",content:[{type:"text",text:"Alpha has a  river"}]},
+    {type:"paragraph",content:[{type:"strong",content:[{type:"text",text:"Over two hills"}]}]},
+    {type:"paragraph",content:[{type:"text",text:"End of trail"}]},
+  ] };
+  const hits=[makeHl({id:"a",quoteOrig:"has a river Over two",color:"rose"}),
+    makeHl({id:"b",quoteOrig:"two hills",color:"sky"})];
+  const original=JSON.stringify(doc);
+  const light=applyHighlightsWithReport(doc,hits,"light");
+  expect(light.normalizedText).toBe("Alpha has a river Over two hills End of trail");
+  expect(light.orphanedIds.size).toBe(0);
+  expect(JSON.stringify(light.doc.blocks[0])).toContain("has a  river");
+  expect(JSON.stringify(light.doc.blocks[1])).toContain("Over two");
+  expect(light.doc.blocks[2]).toBe(doc.blocks[2]);
+  const dark=applyHighlightsWithReport(doc,hits,"dark");
+  expect(JSON.stringify(light.doc)===JSON.stringify(dark.doc)).toBe(false);
+  expect(applyHighlightsWithReport(doc,[]).doc).toBe(doc);
+  expect(JSON.stringify(doc)).toBe(original);
+});
+
+test("同一划线对象修改选文或位置时重新定位，同一文档替换区块时旧索引失效",()=>{
+  const doc:TextViewDocument={blocks:[
+    {type:"paragraph",content:[{type:"text",text:"One day. Two days. One day."}]},
+  ]};
+  const item=makeHl({id:"move",quoteOrig:"One day."});
+  const locate=()=>applyHighlightsWithReport(doc,[item]).results.get("move")!;
+  const first=locate();
+  expect(!first.orphaned && first.start===0).toBe(true);
+  item.positionOrder=19;
+  const moved=locate();
+  expect(!moved.orphaned && moved.start===19).toBe(true);
+  item.quoteOrig="Two days.";
+  const changed=locate();
+  expect(!changed.orphaned && changed.start===9).toBe(true);
+  doc.blocks=[{type:"paragraph",content:[{type:"text",text:"Another season."}]}];
+  expect(locate().orphaned).toBe(true);
 });

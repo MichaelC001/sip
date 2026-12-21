@@ -19,7 +19,7 @@ utils/tokens.ts: 导出五套四字界面主题 `SIP_THEMES`（默认「霜银�
 utils/i18n.ts: 基于 NSH 原生 `nsh/i18n`（`locales/{zh-CN,en,zh-TW,ja}.json` 编译期类型安全词典）的多语言界面管理模块，提供 `SipUiLanguage`/`ResolvedUiLocale`、`SIP_UI_LANGUAGE_OPTIONS`（含原生自称 autonym）、macOS/Windows BCP 47 系统语种匹配（`matchBcp47ToSupported`/`resolveSystemUiLocale`）、响应式 `currentUiLanguage`/`resolvedUiLocale`、`applySipUiLanguage` 与类型安全 `t`。
 utils/sidebarOrder.ts: 纯排序与侧栏拖拽命中计算模块，提供四维排序（`manual`/`unread`/`name`/`recent`）、分组与跨模态订阅成员桶排序、以及同组重排/跨组移入/移出分组的 `resolveSidebarDrop` 解析。
 utils/sidebarVisibility.ts: 纯侧栏模块全量显隐规则（含 `linkImports`/`localFiles` 的 `auto` 空集合隐藏、`showHn` 继承 `showSocial` 与独立覆盖、空分区收起、`resolveFallbackChannel` 与隐藏/撤销补丁）。
-utils/textHighlights.ts: Pure TextViewDocument AST injector that paints saved user highlights directly inside article paragraphs with 4 palette colors and strips raw color tags for note cards.
+utils/textHighlights.ts: 文档复用位置索引。只对相交范围上色。Pure TextViewDocument AST injector that paints saved user highlights directly inside article paragraphs with 4 palette colors and strips raw color tags for note cards.
 utils/difficultWords.ts: 100% 离线难词与生词本回显 AST 注入器（`applyDifficultWordsToDocument`）及 8 级英文水平配置（`ENGLISH_LEVEL_OPTIONS`）与 `knownWordsTick` 刷新信号，始终在用户手动划线之后注入以避免覆盖。
 utils/subtitleText.ts: 中文词边界（`Intl.Segmenter`）均衡折行与字幕标点清理（`tidyLine`、`splitCjk`、`pairBySentence`）。
 utils/subtitlePieces.ts: 词级时间推进（`segmentProgress`）、字幕分片（`pieceAt`）、中文双行均衡折行（`wrapCjkLines`）、并发云转写空洞检测（`isLiveGap`）及直播/首映未开播识别（`isUpcomingOrLiveError`）。
@@ -63,7 +63,7 @@ utils/storeSelectors.ts: 按条目标识订阅状态，避免整列字幕刷新�
 utils/mediaContextMenu.ts: 为图片和单集菜单生成复制及保存动作。
 utils/kubaiIconsData.ts: 向 KubaiIcon 提供双色图标数据。
 utils/ttsText.ts: 清理朗读文本。按合成引擎分句。
-utils/highlightAnchor.ts: 生成选文锚点。原文修改后按位置和上下文重定位。
+utils/highlightAnchor.ts: 同版正文按需构建折叠和宽松索引。生成选文锚点。原文修改后按位置和上下文重定位。
 utils/ttsController.ts: 协调文章、精读和书籍的语音播放。
 utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
