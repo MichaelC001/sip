@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh (View, Text, If), appStore (commandOpen, selectChannel), featureTips (isFeatureTipDismissed, dismissFeatureTip), firstTouch (openShowcasePodcast, openShowcasePoster, markShowcaseDone, isShowcaseDone, completedShowcaseCount, showcaseLoadingId), tokens (SIP_ACCENT), Icons, SipArt (SipSpinner), SipTooltip
- * [OUTPUT]: exports FirstTouchShowcase (4-card zero-setup value showcase for DailyBriefingPanel) and FirstTouchQuickBar (compact single-line entry bar for default stream reader)
+ * [OUTPUT]: 简报有内容时只展示一行体验入口。exports FirstTouchShowcase (4-card zero-setup value showcase for DailyBriefingPanel) and FirstTouchQuickBar (compact single-line entry bar for default stream reader)
  * [POS]: High-leverage first-touch experience surfaces letting new users experience Sip's signature capabilities in 30 seconds with zero API key setup
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -35,6 +35,7 @@ import { SipTooltip } from "./SipTooltip";
 export const FIRST_TOUCH_TIP_ID = "first_touch_showcase";
 
 export interface FirstTouchShowcaseProps {
+  compact?: boolean;
   onToggleAudioBriefing?: () => void;
   isSpeakingBriefing?: () => boolean;
   hasBriefingContent?: () => boolean;
@@ -66,6 +67,20 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
     const done = () => isShowcaseDone(cfg.id);
     const active = () => Boolean(cfg.active && cfg.active());
 
+    if (props.compact) {
+      return (
+        <View testID={`first-touch-card-${cfg.id}`} role="button" accessibilityLabel={cfg.title}
+          tooltip={<SipTooltip label={cfg.title}/>}
+          onPress={() => { if (!anyBusy() || active()) cfg.onPress(); }}
+          style={{height:30,cursor:"pointer",opacity:anyBusy()&&!busy()&&!active()?0.6:1}}
+          class="flex-row items-center gap-1.5 rounded-lg px-2 hover:bg-secondary active:opacity-75">
+          <If when={busy()} else={<Ico icon={active()?Square:done()?Check:cfg.icon} size={14} class={active()?SIP_ACCENT.text:"text-muted-foreground"}/>}>
+            <SipSpinner size={13}/>
+          </If>
+          <Text class="text-[12.5px] font-medium text-foreground/85">{cfg.id==="zhangxiaojun"?"张小珺精读":cfg.id==="lex"?"Lex 双语精听":cfg.id==="poster"?"金句海报":active()?"停止播报":"听早报"}</Text>
+        </View>
+      );
+    }
     return (
       <View
         testID={`first-touch-card-${cfg.id}`}
@@ -139,12 +154,13 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
     <If when={!isFeatureTipDismissed(FIRST_TOUCH_TIP_ID)}>
       <View
         testID="first-touch-showcase"
-        class="rounded-2xl border border-border bg-muted/40 px-4 py-3.5 gap-3"
+        class={props.compact ? "flex-row items-center flex-wrap rounded-xl bg-muted/45 px-3 py-1.5 gap-2" : "rounded-2xl border border-border bg-muted/40 px-4 py-3.5 gap-3"}
       >
         {/* Header */}
         <View class="flex-row items-center justify-between gap-2">
           <View class="flex-row items-center gap-2 flex-wrap">
             <Text class={`text-[11.5px] font-semibold ${SIP_ACCENT.text}`}>初见细品</Text>
+            <If when={!props.compact}>
             <Text class="text-[11px] text-muted-foreground">·</Text>
             <Text class="text-[12px] text-foreground/85">
               免配置开箱即用，试试这些高频体验
@@ -156,8 +172,10 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
                 </Text>
               </View>
             </If>
+            </If>
           </View>
 
+          <If when={!props.compact}>
           <View
             role="button"
             accessibilityLabel="收起初见体验"
@@ -168,10 +186,10 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
           >
             <Ico icon={X} size={13} class="text-muted-foreground" />
           </View>
+          </If>
         </View>
 
-        {/* 4 Zero-Setup Signature Cards */}
-        <View class="flex-row flex-wrap gap-2.5">
+        <View class={props.compact?"flex-1 flex-row flex-wrap gap-1":"flex-row flex-wrap gap-2.5"}>
           {renderCard({
             id: "zhangxiaojun",
             tag: "中文播客 · 零等待精读",
@@ -210,6 +228,15 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
         </View>
 
         {/* Universal Paste-Link Promise */}
+        <If when={!props.compact} else={
+          <View testID="first-touch-dismiss" role="button" accessibilityLabel="收起初见体验"
+            tooltip={<SipTooltip label="收起（可在设置中重置提示）" />}
+            onPress={() => void dismissFeatureTip(FIRST_TOUCH_TIP_ID)}
+            style={{ width: 28, height: 28, cursor: "pointer" }}
+            class="rounded-lg items-center justify-center hover:bg-secondary active:opacity-70">
+            <Ico icon={X} size={14} class="text-muted-foreground" />
+          </View>
+        }>
         <View class="flex-row items-center justify-between gap-2 pt-0.5">
           <View
             role="button"
@@ -224,6 +251,7 @@ export function FirstTouchShowcase(props: FirstTouchShowcaseProps) {
             </Text>
           </View>
         </View>
+        </If>
       </View>
     </If>
   );

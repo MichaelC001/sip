@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 RssDb、临时文件和固定的合成文章。
- * [OUTPUT]: 验证中英混排、检索字面量、跨页同步和重复内容的写入列。分别计时入库、重复同步、标题变更、单源统计和首页查询。
+ * [OUTPUT]: 对比简报已读两种查询并验证往期召回。验证中英混排、检索字面量、跨页同步和重复内容的写入列。分别计时入库、重复同步、标题变更、单源统计和首页查询。
  * [POS]: 本地索引迁移、分页和性能回归。每次从空库开始。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -68,6 +68,53 @@ fn rss_library_scale() -> Result<()> {
             search.as_secs_f64() * 1000.0
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "对比简报进度查询。使用 --ignored --nocapture 单独计时"]
+fn briefing_read_progress_scale() -> Result<()> {
+    use std::collections::HashSet;
+    let dir = tempfile::tempdir()?;
+    let db = RssDb::open(&dir.path().join("issues.db"))?;
+    db.conn().execute_batch(
+        "INSERT INTO personal_feeds(id,title,url) VALUES ('demo','城市通讯','test:demo');
+         WITH RECURSIVE i(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM i WHERE n<10000)
+         INSERT INTO articles(id,source_id,origin,title,published_ts,summary)
+         SELECT 'a'||n,'demo','personal','本周散步 '||n,n,'从市集到河边的步行路线' FROM i;
+         INSERT INTO read_state(article_id,read_at) SELECT id,12345 FROM articles WHERE published_ts%2=0;",
+    )?;
+    let targets: Vec<_> = (9988..=10000).map(|n| format!("a{n}")).collect();
+    let ids: Vec<_> = targets.iter().map(String::as_str).collect();
+    let old = || -> Result<HashSet<String>> {
+        Ok(db.list_articles(None, None, None, None, false, false, None, 1000)?
+            .into_iter().filter(|a| a.is_read).map(|a| a.id).collect())
+    };
+    let profile = |list: &HashSet<String>| ids.iter().map(|id| list.contains(*id)).collect::<Vec<_>>();
+    let expected = profile(&old()?);
+    assert_eq!(expected.iter().filter(|v| **v).count(), 7);
+    assert_eq!(profile(&db.briefing_read_ids(&ids)?), expected);
+    let mut previous = Vec::new();
+    let mut current = Vec::new();
+    // 奇偶轮次交换先后顺序。两条路径都读取同一库的 13 篇，核对每篇的结果。
+    for round in 0..32 {
+        for pass in 0..2 {
+            let before = (round + pass) % 2 == 0;
+            let start = Instant::now();
+            let values = if before { old()? } else { db.briefing_read_ids(&ids)? };
+            assert_eq!(profile(&values), expected);
+            let micros = start.elapsed().as_secs_f64() * 1e6;
+            if before { previous.push(micros); } else { current.push(micros); }
+        }
+    }
+    previous.sort_by(f64::total_cmp);
+    current.sort_by(f64::total_cmp);
+    let median = |v: &[f64]| (v[15]+v[16])/2.0;
+    println!("SIP_ISSUE n=32 rows=10000 ids=13 old_us={:.3} new_us={:.3} ratio={:.2} p95_old_us={:.3} p95_new_us={:.3}",
+        median(&previous), median(&current), median(&previous)/median(&current), previous[30], current[30]);
+    db.set_read("public", true)?;
+    assert!(!old()?.contains("a2"));
+    assert_eq!(db.briefing_read_ids(&["a2", "public"])?.len(), 2);
     Ok(())
 }
 

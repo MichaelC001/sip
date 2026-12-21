@@ -11,7 +11,7 @@ SipEmptyState.tsx: 组合像素书友、业务标题、说明、标准化直达�
 ActivityCenterDialog.tsx: 双 Tab「生成产出 / 后台任务」中心弹窗（`⌘⇧A`）；「生成产出」带视频封面/图片缩略图、时长/比例/大小元数据、一键另存为 MP4/保存图片到下载目录（含就近已保存反馈与打开链接）、资料包与 Finder 定位；「后台任务」清洗原始 CLI 报错、给 WebDAV 同步报错直达设置页、每条报错支持 `×` 单条忽略，并以 `Trash2` 图标 + 自定义 `SipDialog` 二次确认仅清空后台任务记录而不影响产出与本地文件。
 AiMemoryDialog.tsx: 双模式 AI 阅读记忆（`MEMORY.md`）弹窗编辑器，支持「快捷引导（点选关注话题/伴读风格/降权方向/术语偏好 + 可选结合本机阅读足迹由 AI 优化生成 + 一键撤销）」与「Markdown 源码」自由编辑双向同步。
 FeatureTipBanner.tsx: 克制、可永久关闭的语境式轻提示横幅，替代阻断式新手弹窗。
-FirstTouchShowcase.tsx: 「初见细品」零配置 30 秒高光体验卡片带（挂于今日细品，含离线内置张小珺完整精读/导读、Lex Fridman 英文视频点词、听早报、48 款金句海报工坊与 ⌘K 粘贴任意链接提示）及默认精选阅读区单行直达条 `FirstTouchQuickBar`，均支持一键收起并在设置中重置。
+FirstTouchShowcase.tsx: 有内容时在精读后显示单行入口。空刊显示四张体验卡。FirstTouchQuickBar 提供列表捷径。
 SipAiCraftStage.tsx: Shared 60fps AI crafting theater (bespoke Canvas animations, 4-step live pipeline checklist, queue-state banner, task cancellation, asymptotic progress bar, and clickable rotating reading aphorisms) for Cards, Deep Read, and Guide processing.
 SipButton.tsx: 无文字按钮收紧图标间距。加载结束才重置计时。Shared 5-state interactive button primitive enforcing pointer cursor, hover/active press feedback, 60fps SipSpinner loading lock with 4s slow-network tabular-nums elapsed cue and 45s safety-timeout unlock, danger variant, inline confirmation state, distinct disabled/loading opacity, and optional custom SipTooltip with zero layout jitter.
 SipChrome.tsx: 动态提示同步为按钮的辅助功能名称。Shared chrome primitives (`SipPageHeader` locking TOP_BAR_H: 48, `SipSegmentedControl` with fixed font-medium anti-jitter, and `SipIconButton` with uniform 28/24pt sizing and custom SipTooltip).
@@ -47,8 +47,9 @@ BookReadAlongBar.tsx: Modular Read-Along synchronization bar supporting native E
 BookMetaScraperModal.tsx: 使用统一 SipDialog。Multi-source metadata enrichment modal querying Douban, Google Books, and Open Library concurrently to apply high-res covers, author, publisher, ISBN, description, and tags.
 BookReaderInspector.tsx: 区分尚未搜索与搜索无结果。视频优先使用选文、已附 PDF 或当前章。Resizable 4-tab book reading companion (AI 伴读 with full Markdown TextView rendering + live streaming caret + 20 custom quick prompts + `/` slash menu + per-book chats/drafts & save-as-note | 目录·书签·全书搜索 | 本书笔记 with Markdown TextView + Obsidian MD 导出 | 读书知识卡片).
 WalkView.tsx: 页签保留固定点击区域与字重。收藏词、例句以及文章/播客的英文标题与摘要均支持英文单词直点查词与加生词本，全部中英文段落支持划词弹出 SelectionBar（翻译/查词/析句/收金句/复制）。查词保留自测状态。单条漫步、分类、双向历史游标与原文查词；底栏区分「下一条」与「换一条」并提示 `← → / J K / 空格 切换`。WalkTab 统一选项尺寸。WalkReturn 内嵌阅读器顶栏。英文标题和摘要支持原文、中文和对照。
-ForYouView.tsx: 「今日细品」主视图，默认展示每日 3+10 简报（DailyBriefingPanel），顶栏支持一键切换回「更多推荐」跨模态推荐流（RSS/播客/视频/电子书），并提供「阅读记忆」与「重新编排 / 换一批」控制。
-DailyBriefingPanel.tsx: 「今日细品」精致杂志风每日简报面板：左对齐双线报头（含往期合订本 `<` / `>` 翻期、一键「听早报」播客化自然口播与离页不断播、一键「下载完整早报音频」、视频早报制片/进度/放映室胶囊、声文同步卡片高亮、2px 实时暖橙进度丝线与 3 颗精读圆点）、1+2 非对称精致圆角卡片头版（全出血 244px 封面 / 无图排印封面块、整卡点击直达细品、单篇制作短视频入口、去框化幽灵操作）、委托 `BriefingQuickSection` 渲染双栏杂志短波卡片、24 小时热点列表，以及全阅毕收尾横幅。
+ForYouView.tsx: 今日细品与更多推荐。原位阅读打开后才计入进度。保持简报位置和模式。
+BriefingSpread.tsx: 精读按可用宽度选择单列或双列。先显示标题，封面加载时保留导读。
+DailyBriefingPanel.tsx: 期次切换、进度、音视频早报和热点。精读与速览共用简报会话。
 BriefingVideoDefaults.tsx: 保存日报默认风格和自动预制设置。音色与片尾的输入草稿交给制片页。
 BriefingVideoSetupDialog.tsx: 新建整期与单篇。切换文章或关闭时清除本次风格。设置区滚动，保留确认按钮。高级设置修改日报默认。显示首镜与进度。
 BriefingVideoStyles.tsx: BRIEFING_CHOICES 供新建与重绘共用。briefingPreset 区分日报预设与自由定制。放映室可编辑提示，确认后才提交。
@@ -56,7 +57,7 @@ BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按�
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
 BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
 AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
-BriefingQuickSection.tsx: 每日简报 Section 02「速览摘要」独立模块：罗马数字分节头、精致圆角 2 列杂志短波卡片（整卡可点 + 100×72 配图）与极简目录微图模式一键切换。
+BriefingQuickSection.tsx: 按来源组合速览卡片与目录。只看未读时提供返回全部。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
 DiscoverBooksPanel.tsx: 切词使旧请求失效。清单为空时可返回榜单。本地封面由 bookServer 提供。书目下展开详情，支持 `pendingDiscoverBookQuery` 外部带词直达 Hacker Books 检索。 Three-source book discovery panel shared by BookshelfView and DiscoverView uniting Hacker Books (rankings, local recommendations, want/read lists, HN reviews), Project Gutenberg OPDS search/download + external catalogs, and opt-in Qiaomu Ebook Library (ebook-mcp.qiaomu.ai).

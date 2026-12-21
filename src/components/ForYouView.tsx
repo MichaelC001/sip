@@ -1,15 +1,18 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (List), Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
- * [OUTPUT]: exports ForYouView unified cross-media recommendation studio (RSS + Video/Podcast + Ebooks) with local privacy-first scoring transparency, explainable reason pills, media-type filters, and More-Like / Not-Interested feedback loop
+ * [INPUT]: briefingSession 提供期次、进度和偏移。SIP_ACCENT 提供品牌橙。depends on nsh primitives (List), Menu from "nsh/desktop", sipApi, appStore, bookStore, tokens, format, Icons, SipButton, SipArt
+ * [OUTPUT]: 正文成功打开后再更新简报进度。exports ForYouView unified cross-media recommendation studio (RSS + Video/Podcast + Ebooks) with local privacy-first scoring transparency, explainable reason pills, media-type filters, and More-Like / Not-Interested feedback loop
  * [POS]: Full-width smart editorial feed mounted in SipShell when activeChannel().mode === "recommend"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT } from "../utils/tokens";
 import { Clipboard, computed, effect, Image, List, openUrl, signal, Text, View } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
+import { createBriefingSession } from "../store/briefingSession";
 import { sipApi } from "../api/client";
 import {
+  activeArticle,
   activeChannel,
+  articleError,
   activeForYouReadingTarget,
   clearReaderReturnStack,
   escapeDismissTick,
@@ -23,7 +26,6 @@ import {
 import { openBookReader } from "../store/bookStore";
 import { getAiMemoryMarkdown, openAiMemoryModal } from "../store/aiMemory";
 import type {
-  DailyBriefingPayload,
   DiscoverPreviewTarget,
   RecommendFeedPayload,
   RecommendedItem,
@@ -63,14 +65,13 @@ type StudioTab = "briefing" | "feed";
 
 export function ForYouView() {
   const studioTab = signal<StudioTab>("briefing");
-  const briefing = signal<DailyBriefingPayload | null>(null);
-  const briefingDate = signal<string | null>(null);
-  const briefingLoading = signal(false);
-  const briefingAiUpgrading = signal(false);
+  const session = createBriefingSession();
+  const { issue: briefing, loading: briefingLoading, load: loadBriefing } = session;
   const readingTarget = activeForYouReadingTarget;
   const kindFilter = signal<KindFilter>("all");
   const loading = signal(false);
   const data = signal<RecommendFeedPayload | null>(null);
+  const feedFailed = signal(false);
   const dismissedIds = signal<Record<string, boolean>>({});
   const likedIds = signal<Record<string, boolean>>({});
   const hiddenFeedCovers = signal<Record<string, boolean>>({});
@@ -97,59 +98,13 @@ export function ForYouView() {
   };
 
   let loadSeq = 0;
-  let briefingSeq = 0;
-
-  async function loadBriefing(force = false, targetDate?: string | null) {
-    if (force && briefingLoading()) return;
-    const seq = ++briefingSeq;
-    const dateParam = targetDate !== undefined ? targetDate : briefingDate();
-    if (targetDate !== undefined) briefingDate.set(targetDate);
-    briefingLoading.set(true);
-    try {
-      // Phase 1: Instant cached or local-scored 3+10 briefing (< 30ms)
-      const res = await sipApi.getDailyBriefing({
-        force,
-        useAi: force,
-        date: dateParam || undefined,
-      });
-      if (seq !== briefingSeq) return;
-      briefing.set(res);
-      briefingLoading.set(false);
-      if (force) {
-        notify(res.generatedByAi ? "已用 AI 重新编排今日细品" : "已为你重新编排今日细品");
-        return;
-      }
-      // Phase 2: Only auto-upgrade today's edition in background (past issues are read-only archive)
-      const isViewingPast = Boolean(dateParam && res.availableDates && dateParam !== res.availableDates[res.availableDates.length - 1]);
-      if (!isViewingPast && !res.generatedByAi && (res.deepReads.length > 0 || res.briefs.length > 0)) {
-        briefingAiUpgrading.set(true);
-        void sipApi
-          .getDailyBriefing({ force: false, useAi: true, date: dateParam || undefined })
-          .then((aiRes) => {
-            if (seq === briefingSeq && aiRes.generatedByAi) {
-              briefing.set(aiRes);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (seq === briefingSeq) {
-              briefingAiUpgrading.set(false);
-            }
-          });
-      }
-    } catch (e) {
-      if (seq === briefingSeq) {
-        notify(`加载今日细品失败：${String(e)}`, "error");
-        briefingLoading.set(false);
-      }
-    }
-  }
-
   async function loadFeed(isNextBatch = false) {
     if (isNextBatch && loading()) return;
+    feedFailed.set(false);
     const seq = ++loadSeq;
     loading.set(true);
     const kf = kindFilter();
+    if (!isNextBatch) data.set(null);
     const seen = seenIdsByKind[kf];
     try {
       if (isNextBatch) {
@@ -176,6 +131,7 @@ export function ForYouView() {
       }
     } catch (e) {
       if (seq === loadSeq) {
+        feedFailed.set(true);
         notify(`加载推荐失败：${String(e)}`, "error");
       }
     } finally {
@@ -199,7 +155,7 @@ export function ForYouView() {
           lastTab = tab;
           void loadBriefing(false);
         }
-      } else if (mode !== lastMode || tab !== lastTab || kf !== lastFilter || !data()) {
+      } else if (mode !== lastMode || tab !== lastTab || kf !== lastFilter) {
         lastMode = mode;
         lastTab = tab;
         lastFilter = kf;
@@ -212,31 +168,10 @@ export function ForYouView() {
   });
 
   const readingNavList = computed(() => {
-    const cur = briefing();
     const target = readingTarget();
-    if (!cur || !target) return [] as BriefingOpenTarget[];
-    if (target.kind === "deep") {
-      return cur.deepReads.map((d) => ({
-        kind: "deep" as const,
-        id: d.id,
-        title: d.title,
-        badge: d.tag || d.slotNote || "必精读",
-      }));
-    }
-    if (target.kind === "hot") {
-      return (cur.hotNews ?? []).map((h) => ({
-        kind: "hot" as const,
-        id: h.id,
-        title: h.headline,
-        badge: "24 小时热点",
-      }));
-    }
-    return cur.briefs.map((b) => ({
-      kind: "brief" as const,
-      id: b.id,
-      title: b.headline,
-      badge: b.group || "速览展开",
-    }));
+    if (!target) return [];
+    const fixed = session.readingOrder();
+    return fixed.some(item=>item.id===target.id && item.kind===target.kind) ? fixed : session.order(target);
   });
 
   const readingNavIndex = computed(() => {
@@ -245,33 +180,25 @@ export function ForYouView() {
     return readingNavList().findIndex((it) => it.id === target.id);
   });
 
+  const canAdvance = () => readingNavIndex() >= 0 && readingNavIndex() < readingNavList().length - 1;
   async function openBriefingTargetInPlace(target: BriefingOpenTarget) {
+    const initial = briefing();
+    session.keepIssue();
+    if (!readingTarget()) session.readingOrder.set(session.order(target));
     readingTarget.set(target);
-    // Mark read locally in briefing state immediately
-    const cur = briefing();
-    if (cur) {
-      if (target.kind === "deep") {
-        briefing.set({
-          ...cur,
-          deepReads: cur.deepReads.map((d) => (d.id === target.id ? { ...d, isRead: true } : d)),
-        });
-        void sipApi.markBriefingItemsRead([target.id], true).catch(() => {});
-      } else if (target.kind === "brief") {
-        const hit = cur.briefs.find((b) => b.id === target.id);
-        const ids = hit && hit.articleIds.length > 0 ? hit.articleIds : [target.id];
-        briefing.set({
-          ...cur,
-          briefs: cur.briefs.map((b) => (b.id === target.id ? { ...b, isRead: true } : b)),
-        });
-        void sipApi.markBriefingItemsRead(ids, true).catch(() => {});
-      }
-    }
     await openArticle(target.id);
+    const latest = briefing();
+    if (!initial || !latest || latest.date !== initial.date || readingTarget()?.id !== target.id) return;
+    if (articleError() || activeArticle()?.id !== target.id || target.kind === "hot") return;
+    const items = target.kind === "deep" ? latest.deepReads : latest.briefs;
+    const item = items.find(d => d.id === target.id);
+    if (item && !item.isRead) void session.mark([item],true);
   }
 
   function stepBriefingReader(delta: -1 | 1) {
     const list = readingNavList();
     const idx = readingNavIndex();
+    if (idx<0) return;
     const next = list[idx + delta];
     if (next) {
       void openBriefingTargetInPlace(next);
@@ -335,39 +262,25 @@ export function ForYouView() {
     await openArticle(it.id);
   }
 
-  async function markMoreLike(it: RecommendedItem) {
-    likedIds.update((m) => ({ ...m, [it.id]: true }));
+  async function submitPreference(item: RecommendedItem, more: boolean) {
+    const flags = more ? likedIds : dismissedIds;
+    if (flags()[item.id]) return;
+    flags.update(m => ({...m, [item.id]:true}));
     try {
-      await sipApi.recordBehaviorEvent({
-        itemId: it.id,
-        itemKind: it.kind,
-        sourceId: it.sourceId,
-        eventType: "more_like",
-        value: 1,
-        metaText: `${it.title} ${it.summary.slice(0, 160)}`,
+      const saved = await sipApi.recordBehaviorEvent({
+        itemId:item.id, itemKind:item.kind, sourceId:item.sourceId,
+        eventType:more ? "more_like" : "not_interested", value:1,
+        metaText:more ? `${item.title} ${item.summary.slice(0,160)}` : item.title,
       });
-      notify("已记住你的偏好，将推荐更多类似内容");
+      if (!saved.ok) throw new Error("feedback");
+      notify(more ? "已记住你的偏好，将推荐更多类似内容" : `已减少「${item.sourceName}」相关推荐`);
     } catch {
-      // silent
+      flags.update(m => ({...m, [item.id]:false}));
+      notify(t("briefing.savedMuteError"),"error");
     }
   }
-
-  async function markNotInterested(it: RecommendedItem) {
-    dismissedIds.update((m) => ({ ...m, [it.id]: true }));
-    try {
-      await sipApi.recordBehaviorEvent({
-        itemId: it.id,
-        itemKind: it.kind,
-        sourceId: it.sourceId,
-        eventType: "not_interested",
-        value: 1,
-        metaText: it.title,
-      });
-      notify(`已减少「${it.sourceName}」相关推荐（72 小时）`);
-    } catch {
-      // silent
-    }
-  }
+  const markMoreLike = (item: RecommendedItem) => submitPreference(item,true);
+  const markNotInterested = (item: RecommendedItem) => submitPreference(item,false);
 
   function openCardContextMenu(it: RecommendedItem, pos: { x: number; y: number }) {
     const items: MenuItem[] = [
@@ -433,7 +346,6 @@ export function ForYouView() {
         when={!readingTarget()}
         else={
           <View testID="briefing-inline-reader" class="flex-1 bg-background flex-col overflow-hidden">
-            {/* Dedicated 今日细品 In-Place Editorial Reader Header */}
             <View
               desktop={{ windowDrag: true }}
               class="flex-row items-center justify-between px-4 border-b border-border bg-background"
@@ -478,7 +390,7 @@ export function ForYouView() {
                 <View class="flex-row items-center gap-1.5 min-w-0 flex-1">
                   <View class="rounded-md bg-secondary px-2 py-0.5">
                     <Text class="text-[11px] font-medium text-secondary-foreground">
-                      {readingTarget()?.kind === "deep"
+                      {readingNavIndex()<0 ? readingTarget()?.badge : readingTarget()?.kind === "deep"
                         ? `必精读 ${readingNavIndex() + 1} / ${readingNavList().length}`
                         : readingTarget()?.kind === "hot"
                           ? `24 小时热点 ${readingNavIndex() + 1} / ${readingNavList().length}`
@@ -490,6 +402,7 @@ export function ForYouView() {
 
               <View class="flex-row items-center gap-1.5">
                 <View
+                  testID="briefing-previous-article" accessibilityState={{disabled:readingNavIndex()<=0}}
                   onPress={() => stepBriefingReader(-1)}
                   role="button"
                   accessibilityLabel="上一篇"
@@ -504,12 +417,13 @@ export function ForYouView() {
                   <Text class="text-[11.5px] text-foreground">上一篇</Text>
                 </View>
                 <View
+                  testID="briefing-next-article" accessibilityState={{disabled:!canAdvance()}}
                   onPress={() => stepBriefingReader(1)}
                   role="button"
                   accessibilityLabel="下一篇"
-                  style={{ cursor: readingNavIndex() < readingNavList().length - 1 ? "pointer" : "default" }}
+                  style={{ cursor: canAdvance() ? "pointer" : "default" }}
                   class={
-                    readingNavIndex() < readingNavList().length - 1
+                    canAdvance()
                       ? "flex-row items-center gap-1 rounded-lg border border-border px-2.5 py-1 hover:bg-secondary active:opacity-75"
                       : "flex-row items-center gap-1 rounded-lg border border-border px-2.5 py-1 opacity-40"
                   }
@@ -520,7 +434,6 @@ export function ForYouView() {
               </View>
             </View>
 
-            {/* Full-width native ArticleReader (bilingual, lookup, highlights, AI chat, cards, TTS) */}
             <View class="flex-1 min-h-0">
               <ArticleReader hideSidebarToggle />
             </View>
@@ -528,7 +441,6 @@ export function ForYouView() {
         }
       >
       <View testID="for-you-view" class="flex-1 bg-background flex-col overflow-hidden">
-      {/* Unified 48px Top Header aligned to global baseline & traffic-light safe zone */}
       <View
         desktop={{ windowDrag: true }}
         class="flex-row items-center justify-between px-6 border-b border-border bg-background"
@@ -631,35 +543,28 @@ export function ForYouView() {
           >
             <SipButton
               testID="daily-briefing-refresh-btn"
-              label={() => t("foryou.regenerate")}
+              label={() => t(session.isArchive() ? "briefing.today" : "foryou.regenerate")}
               loadingLabel={t("foryou.regenerating")}
               size="sm"
               loading={() => briefingLoading()}
               icon={RefreshCw}
               variant="secondary"
-              tooltip={() => t("foryou.regenerateTooltip")}
-              onPress={() => void loadBriefing(true, null)}
+              tooltip={() => t(session.isArchive() ? "briefing.today" : "foryou.regenerateTooltip")}
+              onPress={() => void loadBriefing(!session.isArchive(), null)}
             />
           </If>
         </View>
       </View>
 
-      {/* Main Content: 今日细品 (3+10 Daily Briefing) or 更多推荐 (Cross-Media Feed) */}
       <If
         when={studioTab() === "feed"}
         else={
           <DailyBriefingPanel
-            briefing={briefing}
-            loading={briefingLoading}
-            aiUpgrading={briefingAiUpgrading}
-            onBriefingChange={(next) => briefing.set(next)}
-            onRegenerate={() => void loadBriefing(true, null)}
-            onSelectDate={(d) => void loadBriefing(false, d)}
+            session={session}
             onOpenArticleInPlace={(t) => void openBriefingTargetInPlace(t)}
           />
         }
       >
-      {/* Main Scrollable Editorial Feed (Virtualized) */}
       <List
         class="flex-1"
         smoothWheel
@@ -720,8 +625,10 @@ export function ForYouView() {
             <If when={!loading() && visibleItems().length === 0}>
               <SipEmptyState
                 kind="compass"
-                title="暂无推荐内容"
-                hint="先逛逛精选栏目或书架，这里会自动贴合你的口味"
+                title={feedFailed()?"推荐内容暂时无法打开":"暂无推荐内容"}
+                hint={feedFailed()?"暂时未能读取推荐列表，请重试。":"浏览文章、音视频或电子书后，这里会出现更多推荐。"}
+                primaryAction={{testID:"feed-retry",label:t("briefing.retry"),onPress:()=>void loadFeed(false)}}
+                secondaryAction={{testID:"feed-discover",label:t("nav.discover"),onPress:()=>openDiscoverPage()}}
               />
             </If>
           </>
@@ -743,7 +650,6 @@ export function ForYouView() {
                       style={{ cursor: "pointer" }}
                       class="gap-2 active:opacity-75"
                     >
-                      {/* Top Meta Line: Kind + Source + Explainable Reason Capsule */}
                       <View class="flex-row items-center flex-wrap gap-2">
                         <View class="flex-row items-center gap-1 rounded-md bg-muted px-2 py-0.5">
                           <Ico icon={badge().icon} size={11} class="text-muted-foreground" />
@@ -783,7 +689,6 @@ export function ForYouView() {
                         </Text>
                       </View>
 
-                      {/* Title & Optional Chinese Translation */}
                       <View class="gap-0.5">
                         <Text class="line-clamp-2 text-[15px] font-semibold leading-[22px] text-foreground">
                           {item().titleZh || item().title}
@@ -795,7 +700,6 @@ export function ForYouView() {
                         </If>
                       </View>
 
-                      {/* Summary */}
                       <If when={Boolean(item().summary)}>
                         <Text class="line-clamp-2 text-[12.5px] leading-[19px] text-muted-foreground">
                           {item().summary}
@@ -803,7 +707,6 @@ export function ForYouView() {
                       </If>
                     </View>
 
-                    {/* Bottom Reason Detail + Quick Local Feedback Controls (Zero Hover Jitter) */}
                     <View class="flex-row items-center justify-between pt-1">
                       <View class="flex-row items-center gap-1.5 flex-1 min-w-0">
                         <Ico icon={Clock} size={11} class="text-muted-foreground" />
@@ -813,6 +716,7 @@ export function ForYouView() {
                       </View>
                       <View class="flex-row items-center gap-1">
                         <View
+                          testID={`feed-more-${item().id}`} accessibilityState={{disabled:isLiked(),selected:isLiked()}}
                           onPress={() => void markMoreLike(item())}
                           role="button"
                           accessibilityLabel={isLiked() ? "已偏好此类内容" : "显示更多类似内容"}
@@ -839,7 +743,7 @@ export function ForYouView() {
                           </Text>
                         </View>
                         <View
-                          onPress={() => void markNotInterested(item())}
+                          testID={`feed-hide-${item().id}`} onPress={() => void markNotInterested(item())}
                           role="button"
                           accessibilityLabel="不感兴趣"
                           style={{ cursor: "pointer" }}
@@ -852,7 +756,6 @@ export function ForYouView() {
                     </View>
                   </View>
 
-                  {/* Optional Right Thumbnail (only for HTTP/HTTPS cover URLs) */}
                   <If when={Boolean(item().cover && item().cover!.startsWith("http") && !hiddenFeedCovers()[item().cover!])}>
                     <View
                       onPress={() => void openItem(item())}

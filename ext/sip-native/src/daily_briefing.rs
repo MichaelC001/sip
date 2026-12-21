@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
- * [OUTPUT]: 合并两路结果后统一补译标题。exports get_daily_briefing() (Consensus-first 3 Deep Reads + 10 Briefings combining built-in overseas Newsletter public pool + local high-signal Newsletters + 20% Chinese editorial sources, strict noise filtering, cross-newsletter consensus clustering, bilingual Chinese+Original titles, smart editorial thumbnail extraction with OG-image fallback & dynamic hotlink proxy, and per-day SQLite KV cache), replace_briefing_deep_item(), and mark_briefing_items_read()
+ * [OUTPUT]: 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。拒绝已过期的换篇。
  * [POS]: Backend engine for the "今日细品" (Daily Briefing) magazine experience inside ForYouView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1245,18 +1245,50 @@ fn collect_available_briefing_dates(state: &SipState, today: &str) -> Vec<String
     list
 }
 
-fn overlay_live_read_state(state: &SipState, mut payload: DailyBriefingPayload) -> DailyBriefingPayload {
+// == 版面与进度 ==
+fn edition_title<'a>(tags: impl Iterator<Item = &'a str>, has_deep: bool) -> String {
+    let mut seen = HashSet::new();
+    let topics: Vec<_> = tags.map(str::trim)
+        .filter(|tag| !matches!(*tag, "" | "深度精读" | "精读" | "必精读"))
+        .filter(|tag| seen.insert(tag.to_lowercase()))
+        .take(3)
+        .collect();
+    match topics.len() {
+        0 if !has_deep => "本期速览".to_string(),
+        0 => "本期精选".to_string(),
+        1 => format!("本期关注 · {}", topics[0]),
+        _ => topics.join(" · "),
+    }
+}
+
+fn edition_intro(sources: usize, deep: usize, quick: usize) -> String {
+    let mut facts = Vec::new();
+    if sources > 0 { facts.push(format!("{sources} 个来源")); }
+    if deep > 0 { facts.push(format!("{deep} 篇精读")); }
+    if quick > 0 { facts.push(format!("{quick} 条速览")); }
+    facts.join("  ·  ")
+}
+
+fn overlay_live_read_state(state: &SipState, mut payload: DailyBriefingPayload) -> Result<DailyBriefingPayload> {
     let today = Local::now().format("%Y-%m-%d").to_string();
     payload.available_dates = collect_available_briefing_dates(state, &today);
-    let read_ids: HashSet<String> = {
-        let db = state.rss_read();
-        db.list_articles(None, None, None, None, false, false, None, 1000)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|a| a.is_read)
-            .map(|a| a.id)
-            .collect()
-    };
+    // 修复历史缓存的模板标题。保留编辑写的标题与导语。
+    if !payload.generated_by_ai || payload.headline.starts_with("多源通讯交叉聚焦：")
+        || payload.headline == "今日海外通讯与深度脉络" {
+        payload.headline = edition_title(payload.deep_reads.iter().map(|d| d.tag.as_str()), !payload.deep_reads.is_empty());
+    }
+    if payload.subhead.starts_with("交叉汇总 ") {
+        payload.subhead = edition_intro(payload.newsletter_count, payload.deep_reads.len(), payload.briefs.len());
+    }
+    let mut ids: Vec<_> = payload.deep_reads.iter().map(|d| d.id.as_str()).collect();
+    for brief in &payload.briefs {
+        if brief.article_ids.is_empty() {
+            ids.push(brief.id.as_str());
+        } else {
+            ids.extend(brief.article_ids.iter().map(String::as_str));
+        }
+    }
+    let read_ids = state.rss_read().briefing_read_ids(&ids)?;
 
     for d in &mut payload.deep_reads {
         d.is_read = read_ids.contains(&d.id);
@@ -1270,7 +1302,7 @@ fn overlay_live_read_state(state: &SipState, mut payload: DailyBriefingPayload) 
         }
         b.image = proxy_editorial_image(state, b.image.take());
     }
-    payload
+    Ok(payload)
 }
 
 struct ScoredCandidate<'a> {
@@ -1320,11 +1352,11 @@ fn classify_group(a: &RssArticle) -> &'static str {
 fn infer_tag(a: &RssArticle) -> String {
     let text = format!("{} {}", display_title(a), best_snippet(a, 160)).to_lowercase();
     if text.contains("bench") || text.contains("评测") || text.contains("eval") {
-        "评测真相".to_string()
+        "评测".to_string()
     } else if text.contains("算力") || text.contains("本地") || text.contains("gpu") || text.contains("硬件") {
-        "算力实测".to_string()
+        "硬件与算力".to_string()
     } else if text.contains("agent") || text.contains("coding") || text.contains("工程") {
-        "Agent 工程".to_string()
+        "开发与工程".to_string()
     } else if text.contains("产品") || text.contains("创业") || text.contains("growth") || text.contains("strategy") {
         "产品战略".to_string()
     } else if text.contains("写作") || text.contains("复盘") || text.contains("思考") {
@@ -1555,24 +1587,13 @@ fn build_offline_briefing(
         used_ids.insert(c.article.id.clone());
     }
 
-    let tags: Vec<String> = deep_reads.iter().map(|d| d.tag.clone()).collect();
-    let headline = if !tags.is_empty() {
-        format!("多源通讯交叉聚焦：{}", tags.join("、"))
-    } else {
-        "今日海外通讯与深度脉络".to_string()
-    };
-
+    let headline = edition_title(deep_reads.iter().map(|d| d.tag.as_str()), !deep_reads.is_empty());
     DailyBriefingPayload {
         date,
         weekday,
         issue_number,
         headline,
-        subhead: format!(
-            "交叉汇总 {} 份精选通讯与高信源，筛出 {} 篇深度长文与 {} 条核心动态。",
-            newsletter_count.max(1),
-            deep_reads.len(),
-            briefs.len()
-        ),
+        subhead: edition_intro(newsletter_count, deep_reads.len(), briefs.len()),
         scanned_count,
         newsletter_count,
         generated_by_ai: false,
@@ -1598,12 +1619,13 @@ pub async fn get_daily_briefing(
 
     // Past-issue archive fast path: read directly from SQLite KV (supports v5/v4/v3 caches)
     if let Some(req_date) = target_date.filter(|d| !d.is_empty() && *d != today) {
-        let db = state.rss_read();
         for prefix in ["daily_briefing_v5:", "daily_briefing_v4:", "daily_briefing_v3:"] {
             let key = format!("{prefix}{req_date}");
-            if let Some(raw) = db.get_kv(&key) {
+            // 解锁后再读取日期和已读记录。单连接模式不能重入同一把锁。
+            let raw = state.rss_read().get_kv(&key);
+            if let Some(raw) = raw {
                 if let Ok(cached) = serde_json::from_str::<DailyBriefingPayload>(&raw) {
-                    let live = overlay_live_read_state(state, cached);
+                    let live = overlay_live_read_state(state, cached)?;
                     return Ok(serde_json::to_value(live)?);
                 }
             }
@@ -1613,25 +1635,21 @@ pub async fn get_daily_briefing(
 
     let cache_key = format!("daily_briefing_v5:{today}");
 
-    // Helper closure to return cached briefing if ready
-    let try_cached = |require_ai: bool| -> Option<DailyBriefingPayload> {
-        let cached_raw = state.rss_read().get_kv(&cache_key)?;
-        let cached = serde_json::from_str::<DailyBriefingPayload>(&cached_raw).ok()?;
-        if !require_ai || cached.generated_by_ai {
-            Some(cached)
-        } else {
-            None
-        }
-    };
+    let initial_issue = if !force { state.rss_read().get_kv(&cache_key) } else { None };
 
+    let cached_issue = |raw: Option<&str>, require_ai: bool| {
+        serde_json::from_str::<DailyBriefingPayload>(raw?).ok()
+            .filter(|issue| !issue.deep_reads.is_empty() || !issue.briefs.is_empty())
+            .filter(|issue| !require_ai || issue.generated_by_ai)
+    };
     if !force {
-        if let Some(cached) = try_cached(use_ai) {
+        if let Some(cached) = cached_issue(initial_issue.as_deref(), use_ai) {
             let has_external = cached.deep_reads.iter().any(|d| d.is_external)
                 || cached.briefs.iter().any(|b| b.is_external);
             if has_external {
                 let _ = load_public_newsletter_pool(state, false, None, None, None, None, &today).await;
             }
-            let live = overlay_live_read_state(state, cached);
+            let live = overlay_live_read_state(state, cached)?;
             return Ok(serde_json::to_value(live)?);
         }
     }
@@ -1651,8 +1669,9 @@ pub async fn get_daily_briefing(
         };
         if let Some(notify) = existing_notify {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(36), notify.notified()).await;
-            if let Some(cached) = try_cached(true) {
-                let live = overlay_live_read_state(state, cached);
+            let updated = state.rss_read().get_kv(&cache_key);
+            if let Some(cached) = cached_issue(updated.as_deref(), true) {
+                let live = overlay_live_read_state(state, cached)?;
                 return Ok(serde_json::to_value(live)?);
             }
             // Re-acquire slot if the prior run failed to produce AI output
@@ -2388,53 +2407,45 @@ pub async fn get_daily_briefing(
         .collect();
     enrich_payload_images(state, &mut final_payload, &link_map, &prefetched_og, use_ai).await;
 
-    if let Ok(serialized) = serde_json::to_string(&final_payload) {
-        let _ = state.rss_db.lock().set_kv(&cache_key, &serialized);
+    {
+        // 后台精编不能覆盖等待期间用户主动换过的文章。
+        let db = state.rss_db.lock();
+        let current = if force { None } else { db.get_kv(&cache_key) };
+        let fresh = cached_issue(current.as_deref(), false)
+            .filter(|entry| current != initial_issue && (initial_issue.is_some() || entry.generated_by_ai || !use_ai));
+        if let Some(fresh) = fresh {
+            final_payload = fresh;
+        } else if !final_payload.deep_reads.is_empty() || !final_payload.briefs.is_empty() {
+            db.set_kv(&cache_key, &serde_json::to_string(&final_payload)?)?;
+        } else if let Some(saved) = cached_issue(db.get_kv(&cache_key).as_deref(), false) {
+            final_payload = saved;
+        }
     }
-
-    let live = overlay_live_read_state(state, final_payload);
+    let live = overlay_live_read_state(state, final_payload)?;
     Ok(serde_json::to_value(live)?)
 }
 
 pub fn mark_briefing_items_read(state: &SipState, ids: &[String], read: bool) -> Result<Value> {
-    let db = state.rss_db.lock();
-    for id in ids {
-        if !id.trim().is_empty() {
-            let _ = db.set_read(id, read);
-        }
-    }
-    Ok(json!({ "ok": true, "count": ids.len(), "read": read }))
+    let count = state.rss_db.lock().mark_briefing_ids(ids, read)?;
+    Ok(json!({ "ok": true, "count": count, "read": read }))
 }
 
-/// Records `not_interested` for a rejected deep-read item and swaps that single slot in today's cached briefing.
+/// 只替换用户正在看的当期精读。往期、过期页面和候选不足不改变原版。
 pub async fn replace_briefing_deep_item(
     state: &SipState,
     dismissed_id: &str,
     exclude_ids: &[String],
+    issue_date: Option<&str>,
 ) -> Result<Value> {
-    let now_local = Local::now();
-    let today = now_local.format("%Y-%m-%d").to_string();
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    anyhow::ensure!(issue_date.is_none_or(|date| date == today), "往期简报保留原文，请先回到今天");
     let cache_key = format!("daily_briefing_v5:{today}");
-
-    // 1. Load today's cached briefing
-    let cached_raw = state.rss_read().get_kv(&cache_key);
-    let mut payload = match cached_raw.and_then(|r| serde_json::from_str::<DailyBriefingPayload>(&r).ok()) {
-        Some(p) => p,
-        None => return get_daily_briefing(state, false, false, None).await,
-    };
-
-    // 2. Record `not_interested` behavior event for the dismissed item
-    if let Some(old) = payload.deep_reads.iter().find(|d| d.id == dismissed_id) {
-        let _ = crate::recommender::record_event(
-            state,
-            &old.id,
-            "article",
-            &old.source_id,
-            "not_interested",
-            1.0,
-            &format!("{} {}", old.title, old.tag),
-        );
-    }
+    let cached_raw = state.rss_read().get_kv(&cache_key)
+        .ok_or_else(|| anyhow::anyhow!("本期简报已更新，请重新打开"))?;
+    let mut payload: DailyBriefingPayload = serde_json::from_str(&cached_raw)?;
+    let slot = payload.deep_reads.iter().position(|d| d.id == dismissed_id)
+        .ok_or_else(|| anyhow::anyhow!("本期内容已更新，请重新打开简报"))?;
+    let old = payload.deep_reads[slot].clone();
 
     let mut blocked: HashSet<String> = exclude_ids.iter().cloned().collect();
     blocked.insert(dismissed_id.to_string());
@@ -2591,26 +2602,29 @@ pub async fn replace_briefing_deep_item(
             published_ts: art.published_ts,
         };
 
-        for d in &mut payload.deep_reads {
-            if d.id == dismissed_id {
-                *d = replacement;
-                break;
-            }
-        }
+        payload.deep_reads[slot] = replacement;
     } else {
-        payload.deep_reads.retain(|d| d.id != dismissed_id);
+        anyhow::bail!("暂时没有其他合适的精读，已保留原文");
     }
 
-    if let Ok(serialized) = serde_json::to_string(&payload) {
-        let _ = state.rss_db.lock().set_kv(&cache_key, &serialized);
-    }
-
-    Ok(serde_json::to_value(overlay_live_read_state(state, payload))?)
+    state.rss_db.lock().replace_briefing_issue(
+        &cache_key, &cached_raw, &serde_json::to_string(&payload)?, &old.id, &old.source_id,
+        &format!("{} {}", old.title, old.tag),
+    )?;
+    Ok(serde_json::to_value(overlay_live_read_state(state, payload)?)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masthead_uses_only_distinct_topics_and_actual_counts() {
+        assert_eq!(edition_title(["深度精读"; 3].into_iter(), true), "本期精选");
+        assert_eq!(edition_title(["GPU", "gpu ", " 开发 "].into_iter(), true), "GPU · 开发");
+        assert_eq!(edition_title([].into_iter(), false), "本期速览");
+        assert_eq!(edition_intro(0, 0, 7), "7 条速览");
+    }
 
     #[test]
     fn editorial_image_filter_rejects_pixels_and_icons() {

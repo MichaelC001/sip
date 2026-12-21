@@ -1,11 +1,13 @@
 /**
- * [INPUT]: depends on nsh primitives (View, Text, Image, If, Each), types (BriefingQuickItem), SIP_ACCENT, Icons
- * [OUTPUT]: exports BriefingQuickSection rendering Section 02 "速览摘要" with crisp rounded-2xl 2-column magazine dispatch cards and compact TOC micro-thumb list mode
+ * [INPUT]: 简报会话提供写入状态和筛选。depends on nsh primitives (View, Text, Image, If, Each), types (BriefingQuickItem), SIP_ACCENT, Icons
+ * [OUTPUT]: BriefingQuickSection 提供自适应卡片与目录。标记全部已读后仍可返回完整列表。
  * [POS]: Modular quick-briefings section inside DailyBriefingPanel keeping clean card surface separation and <= 800 lines per file
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, Text, View } from "nsh";
 import type { BriefingQuickItem } from "../types";
+import { t } from "../utils/i18n";
+import { SipTooltip } from "./SipTooltip";
 import { SIP_ACCENT } from "../utils/tokens";
 import { BookOpen, Check, ChevronDown, ChevronRight, EyeOff, Ico } from "./Icons";
 
@@ -27,7 +29,8 @@ interface BriefingQuickSectionProps {
   expandedIds: () => Record<string, boolean>;
   onToggleExpand: (id: string) => void;
   mutedIds: () => Record<string, boolean>;
-  promotedIds: () => Record<string, boolean>;
+  writing: (id: string) => boolean;
+  busy: () => boolean;
   serifFamily: () => string;
   visibleImage: (url?: string | null) => string | null;
   onImageLoad: (url: string, e: { size?: { width?: number; height?: number } }) => void;
@@ -41,44 +44,32 @@ interface BriefingQuickSectionProps {
 export function BriefingQuickSection(props: BriefingQuickSectionProps) {
   function renderBriefActions(item: BriefingQuickItem) {
     const isMuted = () => Boolean(props.mutedIds()[item.id]);
-    const isPromoted = () => Boolean(props.promotedIds()[item.id]);
+    const readAction = () => t(item.isRead ? "briefing.unreadAction" : "briefing.readAction");
     return (
-      <View class="flex-row items-center gap-1">
-        <View
-          onPress={() => props.onMute(item)}
-          role="button"
-          style={{ cursor: "pointer" }}
-          class="flex-row items-center gap-1 rounded-lg px-2 py-1 hover:bg-secondary active:opacity-75"
-        >
-          <Ico icon={EyeOff} size={11.5} class="text-muted-foreground" />
-          <Text class="text-[11px] text-muted-foreground">{isMuted() ? "已降权" : "少推"}</Text>
+      <View class="flex-row flex-wrap items-center gap-1">
+        <View testID={`brief-mute-${item.id}`} role="button"
+          accessibilityLabel={t(isMuted()?"briefing.received":"briefing.seeFewer")}
+          accessibilityState={{ disabled:isMuted() }}
+          onPress={() => { if (!isMuted()) props.onMute(item); }}
+          style={{height:30,width:30,cursor:isMuted()?"default":"pointer"}}
+          tooltip={<SipTooltip label={()=>t(isMuted()?"briefing.received":"briefing.seeFewer")}/>}
+          class="items-center justify-center rounded-lg hover:bg-secondary active:opacity-75">
+          <Ico icon={isMuted()?Check:EyeOff} size={14} class="text-muted-foreground"/>
         </View>
-        <View
-          onPress={() => props.onToggleRead(item)}
-          role="button"
-          style={{ cursor: "pointer" }}
-          class="rounded-lg px-2 py-1 hover:bg-secondary active:opacity-75"
-        >
-          <Text
-            class={
-              item.isRead
-                ? "text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
-                : "text-[11px] text-muted-foreground"
-            }
-          >
-            {item.isRead ? "✓ 已阅" : "已阅"}
+        <View testID={`brief-read-${item.id}`} role="button"
+          accessibilityLabel={readAction()} accessibilityState={{selected:item.isRead,disabled:props.writing(item.id)}}
+          onPress={() => props.onToggleRead(item)} style={{cursor:"pointer",height:30}}
+          tooltip={<SipTooltip label={readAction}/>}
+          class="rounded-lg items-center justify-center px-2 hover:bg-secondary active:opacity-75">
+          <Text class={`text-[12px] ${item.isRead ? SIP_ACCENT.text : "text-muted-foreground"}`}>
+            {t(item.isRead?"briefing.readState":"briefing.readAction")}
           </Text>
         </View>
-        <View
-          onPress={() => props.onOpenBrief(item)}
-          role="button"
-          style={{ cursor: "pointer" }}
-          class="flex-row items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 hover:bg-muted active:opacity-75"
-        >
-          <Ico icon={BookOpen} size={11.5} class="text-foreground" />
-          <Text class="text-[11px] font-medium text-foreground">
-            {isPromoted() ? "✓ 已打开" : "展开精读"}
-          </Text>
+        <View testID={`brief-cta-${item.id}`} role="button" accessibilityLabel={item.headline}
+          onPress={() => props.onOpenBrief(item)} style={{cursor:"pointer",height:30}}
+          class="flex-row items-center gap-1 rounded-lg bg-secondary px-2.5 hover:bg-muted active:opacity-75">
+          <Ico icon={BookOpen} size={13} class="text-foreground" />
+          <Text class="text-[12px] font-medium text-foreground">{t(item.isRead?"briefing.readAgain":"briefing.startReading")}</Text>
         </View>
       </View>
     );
@@ -93,13 +84,14 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
         style={{ flex: 1, minWidth: 290 }}
         class={
           isMuted()
-            ? "min-w-0 rounded-2xl border border-border bg-card overflow-hidden justify-between opacity-45"
+            ? "min-w-0 rounded-2xl border border-border bg-card overflow-hidden justify-between opacity-75"
             : item.isRead
-              ? "min-w-0 rounded-2xl border border-border bg-card overflow-hidden justify-between opacity-68"
+              ? "min-w-0 rounded-2xl border border-border bg-card overflow-hidden justify-between opacity-90"
               : "min-w-0 rounded-2xl border border-border bg-card overflow-hidden justify-between"
         }
       >
         <View
+          testID={`brief-open-${item.id}`}
           onPress={() => props.onOpenBrief(item)}
           role="button"
           accessibilityLabel={`展开精读：${item.headline}`}
@@ -180,13 +172,13 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
     <View class="gap-4 pt-1">
       <View class="flex-row items-center justify-between flex-wrap gap-3">
         <View class="flex-row items-baseline gap-2.5">
-          <Text class={`text-[11px] font-mono tracking-wider ${SIP_ACCENT.text}`}>02</Text>
-          <Text class="text-[14.5px] font-semibold text-foreground">速览摘要</Text>
+          <Text class="text-[17px] font-semibold text-foreground">{t("briefing.quickSection")}</Text>
           <Text class="text-[12px] text-muted-foreground">{props.totalCount()} 条</Text>
         </View>
 
         <View class="flex-row items-center gap-2">
           <View
+            testID="brief-unread" accessibilityLabel={t("briefing.unreadOnly")} accessibilityState={{selected:props.unreadOnly()}}
             onPress={props.onToggleUnreadOnly}
             role="button"
             style={{ cursor: "pointer" }}
@@ -199,70 +191,84 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
             <Text
               class={
                 props.unreadOnly()
-                  ? `text-[11.5px] font-medium ${SIP_ACCENT.text}`
-                  : "text-[11.5px] text-muted-foreground"
+                  ? `text-[12px] font-medium ${SIP_ACCENT.text}`
+                  : "text-[12px] text-muted-foreground"
               }
             >
-              仅看未读
+              {t("briefing.unreadOnly")}
             </Text>
           </View>
 
           <View class="flex-row items-center rounded-lg bg-secondary border border-border p-0.5">
             <View
+              testID="brief-detail" accessibilityLabel={t("briefing.cards")} accessibilityState={{selected:props.mode()==="detail"}}
               onPress={() => props.onModeChange("detail")}
               role="button"
               style={{ cursor: "pointer" }}
               class={
                 props.mode() === "detail"
-                  ? "rounded-md bg-card px-2.5 py-1"
-                  : "rounded-md px-2.5 py-1 hover:bg-muted/60 active:opacity-75"
+                  ? "rounded-md bg-card px-2.5 py-1.5"
+                  : "rounded-md px-2.5 py-1.5 hover:bg-muted/60 active:opacity-75"
               }
             >
               <Text
                 class={
                   props.mode() === "detail"
-                    ? "text-[11.5px] font-medium text-foreground"
-                    : "text-[11.5px] text-muted-foreground"
+                    ? "text-[12px] font-medium text-foreground"
+                    : "text-[12px] text-muted-foreground"
                 }
               >
-                杂志短波
+                {t("briefing.cards")}
               </Text>
             </View>
             <View
+              testID="brief-scan" accessibilityLabel={t("briefing.compactList")} accessibilityState={{selected:props.mode()==="scan"}}
               onPress={() => props.onModeChange("scan")}
               role="button"
               style={{ cursor: "pointer" }}
               class={
                 props.mode() === "scan"
-                  ? "rounded-md bg-card px-2.5 py-1"
-                  : "rounded-md px-2.5 py-1 hover:bg-muted/60 active:opacity-75"
+                  ? "rounded-md bg-card px-2.5 py-1.5"
+                  : "rounded-md px-2.5 py-1.5 hover:bg-muted/60 active:opacity-75"
               }
             >
               <Text
                 class={
                   props.mode() === "scan"
-                    ? "text-[11.5px] font-medium text-foreground"
-                    : "text-[11.5px] text-muted-foreground"
+                    ? "text-[12px] font-medium text-foreground"
+                    : "text-[12px] text-muted-foreground"
                 }
               >
-                极简目录
+                {t("briefing.compactList")}
               </Text>
             </View>
           </View>
 
           <View
-            onPress={props.onMarkAllRead}
+            testID="brief-read-all" accessibilityLabel={t(props.doneCount()===props.totalCount()?"briefing.resetAll":"briefing.markAll")}
+            accessibilityState={{disabled:props.busy()}}
+            onPress={()=>{ if (!props.busy()) props.onMarkAllRead(); }}
             role="button"
             style={{ cursor: "pointer" }}
             class="rounded-lg px-2.5 py-1.5 hover:bg-secondary active:opacity-75"
           >
-            <Text class="text-[11.5px] font-medium text-muted-foreground">
-              {props.doneCount() === props.totalCount() ? "✓ 速览已全阅" : "全部已阅"}
+            <Text class="text-[12px] font-medium text-muted-foreground">
+              {t(props.doneCount()===props.totalCount()?"briefing.resetAll":"briefing.markAll")}
             </Text>
           </View>
         </View>
       </View>
 
+      <If when={props.unreadOnly() && !props.groups().length}>
+        <View class="items-center gap-3 py-6">
+          <Text class="text-[14px] text-muted-foreground">{t("briefing.noUnread")}</Text>
+          <View testID="brief-show-all" role="button" onPress={props.onToggleUnreadOnly}
+            accessibilityLabel={t("briefing.showAll")} style={{cursor:"pointer"}}
+            class="rounded-lg bg-secondary px-3 py-2 hover:bg-muted active:opacity-75">
+            <Text class="text-[13px] text-foreground">{t("briefing.showAll")}</Text>
+          </View>
+        </View>
+      </If>
       <View class="gap-5">
         <Each of={props.groups()}>
           {(grp, gIdx) => (
@@ -294,19 +300,21 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
                           <View
                             class={
                               rowIdx() > 0
-                                ? `border-t border-border/75 ${isMuted() ? "opacity-45" : ""}`
+                                ? `border-t border-border/75 ${isMuted() ? "opacity-75" : ""}`
                                 : isMuted()
-                                  ? "opacity-45"
+                                  ? "opacity-75"
                                   : ""
                             }
                           >
                             <View
+                              testID={`brief-row-${item().id}`} accessibilityLabel={item().headline}
+                              accessibilityState={{selected:!!props.expandedIds()[item().id]}}
                               onPress={() => props.onToggleExpand(item().id)}
                               role="button"
                               style={{ cursor: "pointer" }}
                               class="flex-row items-center gap-3 px-4 py-3 hover:bg-secondary/45 active:opacity-80"
                             >
-                              <Text class="text-[11.5px] font-mono text-muted-foreground" style={{ width: 22 }}>
+                              <Text class="text-[12px] font-mono text-muted-foreground" style={{ width: 22 }}>
                                 {String(entry().index).padStart(2, "0")}
                               </Text>
 
@@ -321,7 +329,7 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
                                   {item().headline}
                                 </Text>
                                 <If when={Boolean(item().headlineOrig && item().headlineOrig !== item().headline)}>
-                                  <Text class="text-[11.5px] leading-[16px] text-muted-foreground/75 line-clamp-1">
+                                  <Text class="text-[12px] leading-[16px] text-muted-foreground/75 line-clamp-1">
                                     {item().headlineOrig}
                                   </Text>
                                 </If>
@@ -349,7 +357,7 @@ export function BriefingQuickSection(props: BriefingQuickSectionProps) {
                                     </Text>
                                   </View>
                                 </If>
-                                <Text class="text-[11.5px] text-muted-foreground">
+                                <Text class="text-[12px] text-muted-foreground">
                                   {item().sources[0] || ""}
                                 </Text>
                                 <If when={item().isRead}>
