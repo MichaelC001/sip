@@ -42,6 +42,8 @@ test("后台设置 · 试读位置独立，滚动时出现的进度在停止 1.5
   expect(saved).toBeGreaterThan(1500);
   await findProgress(app, "阅读进度显示");
   expect(app.accessibility(control + "footer")?.selected).toBe(true);
+  await app.scroll(preview, -1000);
+  await app.waitFor(target + " >> text:0%");
   await app.scroll(preview, 1000);
   await app.waitFor(target + " >> text:100%");
   const paper = app.layout(preview)!;

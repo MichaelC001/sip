@@ -73,13 +73,19 @@ export function MediaReadingScroll(p: {
           content=undefined;
           layout(size);
         } else {
+          // 首次附加页脚会缩短视口。恢复文末时要对齐新的可滚动范围。
+          const atEnd = !chat && p.ready && max > 0 && y >= max - 1;
           max=Math.max(0, content.height-height);
-          progress.record(y,max,false);
+          if (atEnd && y !== max) {
+            record(max,false);
+            move(y);
+          } else {
+            progress.record(y,max,false);
+          }
         }
       }}
       onScroll={e=>{
-        height=e.size.height;
-        max=Math.max(0,e.contentSize.height-height);
+        max=Math.max(0,(content?.height ?? e.contentSize.height) - (height || e.size.height));
         record(e.offset.y,true);
       }}
       onScrollEnd={e=>record(e.offset.y,true)}>

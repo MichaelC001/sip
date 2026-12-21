@@ -1,6 +1,6 @@
 /**
  * [INPUT]: readingProgressMode 决定位置。阅读器提供正文尺寸、偏移和滚动方法。
- * [OUTPUT]: createReadingPosition 记录可滚动范围和回顶前的位置。ReadingProgress 展示可返回的页脚或右侧数字。
+ * [OUTPUT]: createReadingPosition 按正文比例记录回顶前的位置。ReadingProgress 展示可返回的页脚或右侧数字。
  * [POS]: 文章、精读与导读共用。电子书与设置预览复用显示计时和文本淡出。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -60,7 +60,8 @@ export function createReadingPosition(scrollTo: (y: number) => void) {
   const height = signal(0);
   const content = signal(0);
   const overflow = () => height() > 0 && content() > height() + 1;
-  let previous = 0, y = 0, limit = 0;
+  let previous = 0, wasEnd = false, y = 0, limit = 0;
+  const anchor = () => Math.min(100, height() / 4);
 
   // 始终比较原始栏高。页脚占用的高度不计入短文判断。
   function measure(points: number) {
@@ -72,7 +73,7 @@ export function createReadingPosition(scrollTo: (y: number) => void) {
     if (scrolling && next !== y && limit > 0) pulse.show();
     y = next;
     atTop.set(y < 1);
-    if (y >= 1) canReturn.set(false);
+    if (scrolling && y >= 1) canReturn.set(false);
     const pct = !limit || y < 1 ? 0 : y >= limit - 1 ? 100 : Math.min(99, Math.max(1, Math.round(y / limit * 100)));
     percent.set(pct);
   }
@@ -80,15 +81,19 @@ export function createReadingPosition(scrollTo: (y: number) => void) {
     if (!limit) return;
     if (canReturn()) {
       canReturn.set(false);
-      scrollTo(Math.min(limit, previous));
+      const target = previous * content() - anchor();
+      scrollTo(wasEnd ? limit : Math.max(0, Math.min(limit, target)));
     } else if (y >= 1) {
-      previous = y;
+      // 回顶后仍能调整栏宽和字号。使用与正文重排相同的视口锚点。
+      previous = (y + anchor()) / Math.max(1, content());
+      wasEnd = y >= limit - 1;
       canReturn.set(true);
       scrollTo(0);
     }
   }
   function reset() {
     previous = 0;
+    wasEnd = false;
     content.set(0);
     canReturn.set(false);
     pulse.reset();

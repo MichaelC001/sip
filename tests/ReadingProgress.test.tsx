@@ -42,6 +42,28 @@ test("页脚 · 旧偏好回退到页脚，点回顶再返回不丢段落", asyn
   expect(app.shows(top)).toBe(false);
 });
 
+test("回顶后重新排版仍可返回同一段", async () => {
+  using app = await reader("footer");
+  await app.setViewport(980,640);
+  await app.waitFor("id:article-document");
+  const body = () => app.layout("id:article-document")!;
+  const location = () => (app.layout(article)!.y - body().y + 100) / body().height;
+  await app.scroll(article,4200);
+  await app.waitFor(top);
+  const before = location();
+  const width = body().width;
+  await app.press(top);
+  await app.waitFor(progress+"-return");
+  await app.waitUntil(() => location() < 0.02);
+  await app.keyboard.press("f");
+  await app.wait(250);
+  expect(body().width).toBeGreaterThan(width+50);
+  await app.press(progress+"-return");
+  await app.waitFor(top);
+  await app.wait(250);
+  expect(Math.abs(location()-before)).toBeLessThan(0.015);
+});
+
 test("右侧 · 连续滚动重置 1.5 秒，淡出不改变正文宽度或位置", async () => {
   using app = await reader("scroll");
   await app.waitFor("id:article-document");
@@ -110,5 +132,17 @@ for (const mode of ["footer","scroll","hidden"]) {
     await app.waitFor("id:media-text-deep");
     await app.wait(150);
     expect(Math.abs(y()-saved)).toBeLessThan(3);
+    if (mode === "footer") {
+      await app.scroll(deep,99999);
+      await app.waitFor("text:100%");
+      await app.press("id:media-tab-guide");
+      await app.waitFor("id:media-scroll-guide");
+      await app.press("id:media-tab-deep");
+      await app.waitFor("id:media-text-deep");
+      await app.wait(250);
+      const bottom = (id:string) => app.layout(id)!.y + app.layout(id)!.height;
+      expect(Math.abs(bottom(deep)-bottom("id:media-text-deep"))).toBeLessThan(3);
+      expect(app.shows("text:100%")).toBe(true);
+    }
   });
 }

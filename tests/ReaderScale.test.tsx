@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 模拟手动检查或正在升级时的阅读视图。ReaderScale 和 Player 提供侧栏、阅读器与播放器。
- * [OUTPUT]: 通过文章菜单核对中英文字体。区分更新建议与进行中的任务。验证长文换栏、专注模式、伴读和字幕命令、分组检索、跨设备标记已读后连续翻页、输入焦点、订阅行复用与窄窗列宽。
+ * [OUTPUT]: 核对换栏后的页脚数字与切文归零。通过文章菜单核对中英文字体。区分更新建议与进行中的任务。验证长文换栏、专注模式、伴读和字幕命令、分组检索、跨设备标记已读后连续翻页、输入焦点、订阅行复用与窄窗列宽。
  * [POS]: 用可重复的渲染工作量检查退化。耗时留给单独的性能对照。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -226,7 +226,7 @@ test("百段长文在专注与分栏之间切换时保持阅读位置", async ()
   await app.keyboard.press("h");
   await app.wait(200);
   const layout = (id: string) => app.layout("id:article-" + id)!;
-  const progress = () => (layout("progress")?.width ?? 0) / layout("column").width;
+  const progress = () => app.texts().find(text => /^\d+%$/.test(text));
   await app.scroll("id:article-scroll", 5600);
   await app.wait(250);
   const location = () => (layout("scroll").y - layout("document").y + 100) / layout("document").height;
@@ -254,11 +254,11 @@ test("百段长文在专注与分栏之间切换时保持阅读位置", async ()
   await app.wait(250);
   const bottom = (id: string) => layout(id).y + layout(id).height;
   expect(Math.abs(bottom("scroll") - bottom("document"))).toBeLessThan(48);
-  expect(progress()).toBeGreaterThan(0.99);
+  expect(progress()).toBe("100%");
   await app.keyboard.press("j");
   await app.waitFor("text:河畔观察手记 · 2 篇");
   await app.wait(150);
-  expect(progress()).toBe(0);
+  expect(progress()).toBe("0%");
   expect(location()).toBeLessThan(0.02);
   expect(start).toBeGreaterThan(0.12);
   for (const position of [focused, back, noNotes, wider, smaller]) {

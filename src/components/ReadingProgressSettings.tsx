@@ -100,7 +100,7 @@ export function ReadingProgressSettings() {
           class={side()
             ? "absolute right-2 h-6 w-10 items-center justify-center"
             : "absolute bottom-0 left-0 right-0 h-8 items-center justify-center"}>
-          <ReadingProgressText testID="settings-reading-progress-value" visible={pulse.visible() && percent() > 0} label={percent() + "%"} />
+          <ReadingProgressText testID="settings-reading-progress-value" visible={pulse.visible()} label={percent() + "%"} />
         </View>
       </View>
     </View>

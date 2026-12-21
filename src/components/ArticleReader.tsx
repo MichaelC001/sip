@@ -520,6 +520,7 @@ export function ArticleReader(props: {
   const audioDur = signal(0);
   const progress = createReadingPosition(y => {
     clearScrollRestoreTimer();
+    currentArticleScrollY = y;
     articleScrollRef?.scrollTo({ y, animated:false });
   });
   const surface = () => companionPrefs().articlePaper === "paper"
@@ -531,6 +532,7 @@ export function ArticleReader(props: {
   };
   let viewportHeight = 0;
   let articleBox: Bounds | null = null;
+  const laidOutHeight = (box: Bounds) => box.size.height + 2 * box.origin.y;
   function recordScroll(y: number, maxY: number) {
     currentArticleScrollY = y;
     noteReadingPosition(activeArticle()?.id ?? null, y);
@@ -542,7 +544,7 @@ export function ArticleReader(props: {
     if (id !== activeArticle()?.id || next.size.height <= 0) return;
     const prev = articleBox;
     articleBox = next;
-    const contentHeight = next.size.height + next.origin.y * 2;
+    const contentHeight = laidOutHeight(next);
     progress.measure(contentHeight);
     if (viewportHeight > 0) progress.record(currentArticleScrollY, contentHeight - viewportHeight, false);
     if (!prev || prev.size.width === next.size.width || !articleScrollRef || !viewportHeight ||
@@ -2721,7 +2723,7 @@ export function ArticleReader(props: {
         onLayout={e => {
           viewportHeight = e.bounds.size.height;
           if (articleBox && viewportHeight > 0) {
-            const content = articleBox.size.height + 2 * articleBox.origin.y;
+            const content = laidOutHeight(articleBox);
             progress.measure(content);
             progress.record(currentArticleScrollY, content - viewportHeight, false);
           }
@@ -2736,8 +2738,10 @@ export function ArticleReader(props: {
             : "px-12 py-10 items-center"
         }
         onScroll={e => {
-          progress.measure(e.contentSize.height);
-          recordScroll(e.offset.y, e.contentSize.height - e.size.height);
+          // 节流的滚动回调可能晚于新布局。避免用旧尺寸覆盖重排结果。
+          const content = articleBox ? laidOutHeight(articleBox) : e.contentSize.height;
+          progress.measure(content);
+          recordScroll(e.offset.y, content - (viewportHeight || e.size.height));
         }}
         onScrollEnd={e => recordScroll(e.offset.y, lastArticleScrollMaxY)}
       >
