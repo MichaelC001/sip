@@ -1,5 +1,7 @@
-//! Turning whatever the user pastes into a subscription, and reading feeds.
-//! Every source ends up as RSS/Atom except 小宇宙, whose show page is merged with Apple Podcasts when available.
+//! [INPUT]: net 读取公开订阅与节目页。roxmltree 解析节目和单集。
+//! [OUTPUT]: resolve 识别输入。fetch_show 与 parse_feed_limit 获取节目。trim_feed_trailer 剥离订阅尾部网页。
+//! [POS]: 订阅和节目预览共用解析器。小宇宙保留节目页补全。文章订阅复用尾部识别。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::model::*;
 use crate::net;
 use anyhow::{anyhow, Result};
@@ -491,6 +493,26 @@ fn transcript_rank(kind: &str) -> i32 {
     }
 }
 
+/// 仅在解析失败后调用。保留根节点以内的说明和 CDATA，下一步仍须通过 XML 校验。
+pub fn trim_feed_trailer(xml: &str) -> &str {
+    for tag in ["</rss>", "</feed>", "</rdf:RDF>"] {
+        if let Some((before, tail)) = xml.rsplit_once(tag) {
+            let suffix = tail.trim_start();
+            let webpage = ["<!doctype html", "<html"].iter().any(|tag| {
+                suffix.get(..tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag))
+            });
+            if webpage || suffix.starts_with("<script>")
+                || suffix.starts_with("<script ")
+                || (suffix.starts_with(r#"<span id="enkoder_"#)
+                    && suffix.contains("</span><script"))
+            {
+                return &xml[..before.len() + tag.len()];
+            }
+        }
+    }
+    xml
+}
+
 /// Strips BOM/control characters, resolves common HTML entities, and escapes bare `&` outside CDATA so mildly broken feeds still parse.
 fn sanitize_xml_for_fallback(xml: &str) -> String {
     let trimmed = xml.trim_start_matches('\u{FEFF}').trim_start();
@@ -514,7 +536,7 @@ fn sanitize_xml_for_fallback(xml: &str) -> String {
             out.push(ch);
             continue;
         }
-        if let Some(semi) = rest.find(';').filter(|&i| i > 0 && i <= 12) {
+        if let Some(semi) = rest.bytes().take(13).position(|b| b == b';').filter(|&i| i > 0) {
             let name = &rest[..semi];
             let is_num = if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
                 !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
@@ -562,7 +584,7 @@ pub fn parse_feed_limit(xml: &str, feed_url: &str, limit: usize) -> Result<(Show
     let doc = match Document::parse_with_options(xml, opts) {
         Ok(d) => d,
         Err(e) => {
-            cleaned = sanitize_xml_for_fallback(xml);
+            cleaned = sanitize_xml_for_fallback(trim_feed_trailer(xml));
             Document::parse_with_options(&cleaned, opts).map_err(|_| anyhow!("订阅源格式错误：{e}"))?
         }
     };
@@ -1881,6 +1903,21 @@ mod tests {
         assert_eq!(merged[1].duration, Some(1800.0));
         assert_eq!(merged[1].notes.as_deref(), Some("much longer description from apple"));
         assert_eq!(merged[2].id, "apple-100");
+    }
+
+    #[test]
+    fn podcast_accepts_a_complete_rss_followed_by_a_webpage() {
+        let rss = r#"<rss><channel><title>节目</title><item><title>第一期</title>
+            <description><![CDATA[<b>本期简介</b>]]></description>
+            <enclosure url="https://example.org/one.mp3" type="audio/mpeg" />
+            </item></channel></rss>"#;
+        let raw = format!("{rss}\n<!DOCTYPE html><html><title>网页</title></html>");
+        let (show, eps) = parse_feed(&raw, "https://example.org/feed").unwrap();
+        assert_eq!(show.title, "节目");
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0].title, "第一期");
+        assert!(parse_feed(&format!("{rss}<rss/>"), "https://example.org/feed").is_err());
+        assert!(parse_feed(&raw.replace("</item>", ""), "https://example.org/feed").is_err());
     }
 
     #[test]

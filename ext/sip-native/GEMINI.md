@@ -96,7 +96,7 @@ assets/assets-manifest.json: 核心打包资产（词典、电子书引擎、离
 src/capabilities.rs: 单一能力注册表（统一维护 9 项读写能力元数据、权限级别、输入 Schema 与调度执行），同时服务 `mcp_server`、`router` 与前端自检。
 src/diagnostics.rs: 结构化错误码枚举（`SipErrorCode`）与零泄露本地健康自检引擎（`/diagnostics/run`，核验数据库、内嵌资产清单、MCP、同步、AI 引擎与动态代理并输出脱敏 Markdown 报告）。
 src/mcp_server.rs: Embedded local MCP 2025-03-26 JSON-RPC 2.0 Streamable HTTP server (`127.0.0.1:41937/mcp`) backed by `capabilities.rs`, persistent read/write Bearer token separation (`mcp-tokens.json`), and `/api/x-bookmarks/*` Clipper gateway.
-src/rss_xml.rs: 按解压后字节设限。读满 50 篇后校验直接子项和 XML，再提前结束网络读取。仅在 XML 报错后修复裸 &、排版实体、控制字符和尾部脚本。保留 CDATA 与合法引用。不展开自定义实体。
+src/rss_xml.rs: 复用 subcast-core 的尾部网页识别。按解压后字节设限。读满 50 篇后校验直接子项和 XML，再提前结束网络读取。仅在 XML 报错后修复裸 &、排版实体、控制字符和尾部脚本。保留 CDATA 与合法引用。不展开自定义实体。
 src/rss_api.rs: 预览、订阅和刷新共用 10 MiB 上限。刷新失败保留原文并记录错误。XML 首次解析失败才向 rss_xml 请求重试。RSS 预览按原文编号回填站内收藏。正文补全只更新内容。路由决定是否写入已读。Qiaomu RSS public API client (https://rss.qiaomu.ai), priority-ordered full-text RSS 2.0/Atom 1.0 XML parser (content before summary + multi-node CDATA/XHTML), non-mutating RSS feed preview, and OPML 2.0 import/export.
 src/discovery.rs: 筛选后按偏移返回当前页和匹配总数。博客只复制当前页。Offline/online discovery catalog unifying Qiaomu featured feeds (with `lookup_qiaomu_source_description` over 201 curated intros), BestBlogs-backed WeChat RSS (375 accounts with curated intros and `lookup_bestblogs_wechat_for_legacy_t5t6` migration resolver), 2,044 verified independent blogs/newsletters/engineering blogs (Chinese + Global) with descriptions, and 184 SubCast video/podcast picks.
 src/english_study.rs: 英语学习后端引擎（`/study/scan-words` 100% 离线 SQLite 词典 8 级考试标签+词频+FSRS 生词本回显扫描、`/study/known-words/*` 已认识词表维护、`/study/analyze-sentence` 长难句主干/意群/从句/阅读难点结构化剖析、`/study/word-tips` 去幻觉 AI 词根/辨析/CEFR 记忆技巧）。

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: rss_api 传入响应块与解析失败的订阅。roxmltree 验证完整条目。
+ * [INPUT]: subcast_core::feeds 识别订阅尾部网页。rss_api 传入响应块与解析失败的订阅。roxmltree 验证完整条目。
  * [OUTPUT]: FeedBuffer 只读到可验证的首批条目。clean_feed_noise 仅修复已识别的格式问题。
  * [POS]: RSS 与 Atom 共用重试入口。保留 CDATA、注释和合法引用。禁止展开自定义实体。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -82,22 +82,6 @@ fn first_page(bytes: &[u8]) -> Option<String> {
     None
 }
 
-fn trim_trailing_script(xml: &str) -> &str {
-    for tag in ["</rss>", "</feed>", "</rdf:RDF>"] {
-        if let Some((before, tail)) = xml.rsplit_once(tag) {
-            let suffix = tail.trim_start();
-            if suffix.starts_with("<script>")
-                || suffix.starts_with("<script ")
-                || (suffix.starts_with(r#"<span id="enkoder_"#)
-                    && suffix.contains("</span><script"))
-            {
-                return &xml[..before.len() + tag.len()];
-            }
-        }
-    }
-    xml
-}
-
 // 仅查找短实体名。URL 中 &page=2 和标题中的 A & B 都按字面量保留。
 fn append_reference(input: &str, output: &mut String) -> Option<usize> {
     let name_len = input.as_bytes()[1..]
@@ -127,7 +111,7 @@ fn append_reference(input: &str, output: &mut String) -> Option<usize> {
 }
 
 pub(crate) fn clean_feed_noise(xml: &str) -> Option<String> {
-    let body = trim_trailing_script(xml);
+    let body = subcast_core::feeds::trim_feed_trailer(xml);
     let invalid = |c: char| c < ' ' && !matches!(c, '\n' | '\r' | '\t');
     let cleaned;
     let mut rest = if body.contains(invalid) {

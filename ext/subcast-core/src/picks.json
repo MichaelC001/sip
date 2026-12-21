@@ -1828,7 +1828,7 @@
     "zh": "Andrej Karpathy",
     "by": "Andrej Karpathy",
     "intro": "从零手写神经网络与大模型的公认 AI 教学天花板",
-    "input": "https://www.youtube.com/@AndrejKarpathy",
+    "input": "https://www.youtube.com/channel/UCXUPKJO5MZQN11PqgIvyuvQ",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nDvyq2NoPL626bk1IbxQ94SfQsD-B0qgZchghtQNkLWoEz=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1843,7 +1843,7 @@
     "zh": "Anthropic 官方频道",
     "by": "Anthropic",
     "intro": "Claude 研发团队关于安全、推理与 Agent 工程的一手分享",
-    "input": "https://www.youtube.com/@anthropic-ai",
+    "input": "https://www.youtube.com/channel/UCrDwWp7EBBv4NwvScIpBDOA",
     "cover": "https://yt3.googleusercontent.com/ux-GXUpB4PkI-qXVOpj9gGEiCkytT0Q78ka4srlxOm_Y3m1gEh5qy8Vu6vTjGSDztMT0NybtC7I=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1858,7 +1858,7 @@
     "zh": "OpenAI 官方频道",
     "by": "OpenAI",
     "intro": "OpenAI 模型发布、技术演示与研究团队对谈",
-    "input": "https://www.youtube.com/@OpenAI",
+    "input": "https://www.youtube.com/channel/UCXZCJLdBC09xxGZ6gcdrc6A",
     "cover": "https://yt3.googleusercontent.com/MopgmVAFV9BqlzOJ-UINtmutvEPcNe5IbKMmP_4vZZo3vnJXcZGtybUBsXaEVxkmxKyGqX9R=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1872,7 +1872,7 @@
     "zh": "AI Engineer 大会",
     "by": "AI Engineer",
     "intro": "汇聚全球顶级 AI 工程师与开源作者的硬核实战演讲",
-    "input": "https://www.youtube.com/@aiDotEngineer",
+    "input": "https://www.youtube.com/channel/UCLKPca3kwwd-B59HNr-_lvA",
     "cover": "https://yt3.googleusercontent.com/ajVemEB89DAOemsbfuMY6ZOWXJAACx3cbty9z21jeqRKODaVkDBSRun1b1xfQJljEsziOWS_Mg=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 工程",
@@ -1886,7 +1886,7 @@
     "zh": "Hugging Face",
     "by": "Hugging Face",
     "intro": "开源大模型、工具链与工程实践官方视频频道",
-    "input": "https://www.youtube.com/@HuggingFace",
+    "input": "https://www.youtube.com/channel/UCHlNU7kIZhRgSbhHvFoy72w",
     "cover": "https://yt3.googleusercontent.com/QhCZTykZ0f6tD2LkKU03ksOjALRXViIO25ZqU0Otncr8BE7bmk8Rzfzh6ojWfN52fvA03TNvCQ=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 工程",
@@ -1900,7 +1900,7 @@
     "zh": "LangChain 官方",
     "by": "LangChain",
     "intro": "Agent 架构、评估、记忆系统与生产工作流实战视频",
-    "input": "https://www.youtube.com/@LangChain",
+    "input": "https://www.youtube.com/channel/UCC-lyoTfSrcJzA1ab3APAgw",
     "cover": "https://yt3.googleusercontent.com/a37xtLmxeZMFCB5Zj4isLgU9hKznc5qceLU4DOfdCdgiZJi0pORPqlc145VTJU6Sne1Ti6RJ=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 工程",
@@ -1914,7 +1914,7 @@
     "zh": "AI Explained",
     "by": "AI Explained",
     "intro": "全网最冷静严谨的大模型评测、论文与 AGI 趋势解析频道",
-    "input": "https://www.youtube.com/@aiexplained-official",
+    "input": "https://www.youtube.com/channel/UCNJ1Ymd5yFuUPtn21xtRbbw",
     "cover": "https://yt3.googleusercontent.com/GFuvgO3IZvs5XkYOxyLoWQto2lyY6-7Ob-7sfZRyoann4eBgvBMxuGgSVU1cvBgRCgAn41St7g=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1928,7 +1928,7 @@
     "zh": "两分钟论文",
     "by": "Károly Zsolnai-Fehér",
     "intro": "用极强视觉感染力速递最新 AI 与图形学论文突破",
-    "input": "https://www.youtube.com/@TwoMinutePapers",
+    "input": "https://www.youtube.com/channel/UCbfYPyITQ-7l4upoX8nvctg",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_ljAkSpv16cJNUsE_rI1X-Kz9s78w1WNojUga-aZ1uVzEQ=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1943,7 +1943,7 @@
     "zh": "Yannic Kilcher",
     "by": "Yannic Kilcher",
     "intro": "硬核精读重磅机器学习论文与开源模型技术细节",
-    "input": "https://www.youtube.com/@YannicKilcher",
+    "input": "https://www.youtube.com/channel/UCZHmQk67mSJgfCCTn7xBfew",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nqmmpWC-iPIeVF4grbJGcGmoWyYX0E6_PFGITlKv7jTMrh=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1958,7 +1958,7 @@
     "zh": "Matthew Berman",
     "by": "Matthew Berman",
     "intro": "高频实测开源大模型、本地部署与最新 AI 工具",
-    "input": "https://www.youtube.com/@matthew_berman",
+    "input": "https://www.youtube.com/channel/UCawZsQWqfGSbCI5yjkdVkTA",
     "cover": "https://yt3.googleusercontent.com/1X83USLZjNCWy21jOEP9rhsLujx6airwI-ANVsBhWMoErFuUkbx6-tDBjM-OAaIwxDv8MoUlHUk=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1972,7 +1972,7 @@
     "zh": "Matt Wolfe AI",
     "by": "Matt Wolfe",
     "intro": "每周全面盘点全球 AI 新产品、新模型与创作工作流",
-    "input": "https://www.youtube.com/@mreflow",
+    "input": "https://www.youtube.com/channel/UChpleBmo18P08aKCIgti38g",
     "cover": "https://yt3.googleusercontent.com/Xfsv8L8S4Dt2PPpgaexoMluK9gkm4H77TY-Sae7DbY8qKSaGI0FOS_uzw65kxVtdQlYvc02bB6k=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -1986,7 +1986,7 @@
     "zh": "Greg Isenberg",
     "by": "Greg Isenberg",
     "intro": "拆解 AI 时代独立产品创意、增长与社区商业模式",
-    "input": "https://www.youtube.com/@GregIsenberg",
+    "input": "https://www.youtube.com/channel/UCPjNBjflYl0-HQtUvOx0Ibw",
     "cover": "https://yt3.googleusercontent.com/5wiiTxMamM0NnCmGOt0iJ6eoVRmFLNIGF-BEiTZ_AVqaS02YIxAsB-2XY6xwLCUWQfoENG1MHKo=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "创业投资",
@@ -2001,7 +2001,7 @@
     "zh": "Tina Huang",
     "by": "Tina Huang",
     "intro": "前 Meta 数据科学家分享 AI 学习路线与高效工作法",
-    "input": "https://www.youtube.com/@TinaHuang1",
+    "input": "https://www.youtube.com/channel/UC2UXDak6o7rBm23k3Vv5dww",
     "cover": "https://yt3.googleusercontent.com/5Eyvt8Lqdea_DD_YRQoZ1EPrROHQuhbqfZmBfiiXrqYBv1PGU2cHAWGR0QzXKp3O9NVxTtOd=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 工程",
@@ -2016,7 +2016,7 @@
     "zh": "李宏毅机器学习",
     "by": "李宏毅",
     "intro": "华语圈最受欢迎的机器学习与生成式 AI 系统公开课",
-    "input": "https://www.youtube.com/@HungyiLeeNTU",
+    "input": "https://www.youtube.com/channel/UC2ggjtuuWvxrHHHiaDH1dlQ",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_mlTtuvk8IoEtfAKvw7WDc0XuxqGBCjMn-klO63nQbfVjE=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -2032,7 +2032,7 @@
     "zh": "斯坦福公开课",
     "by": "Stanford University",
     "intro": "斯坦福 AI、系统与计算机科学顶级课程免费全集",
-    "input": "https://www.youtube.com/@stanfordonline",
+    "input": "https://www.youtube.com/channel/UCBa5G_ESCn8Yd4vw5U-gIcg",
     "cover": "https://yt3.googleusercontent.com/UE4m1O9zmzlEViC33IbGBU0idM-rbGzN1NWag8xMt6JHBG5SmuWmJdF1_uQhhGKLjLiUXvOTwA=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",
@@ -2047,7 +2047,7 @@
     "zh": "麻省理工公开课",
     "by": "MIT",
     "intro": "MIT 数学、物理、算法与经济学传世公开课宝库",
-    "input": "https://www.youtube.com/@mitocw",
+    "input": "https://www.youtube.com/channel/UCEBb1b_L6zDS3xTUrIALZOw",
     "cover": "https://yt3.googleusercontent.com/swNtJDBP8xHP_zwrbL4tCUQt02B-7Mr8XggFMBjANHn_Q5aUtPmxPs8f8Ag3wO2O-rJpsQQGpA=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2062,7 +2062,7 @@
     "zh": "Fireship 极速开发",
     "by": "Jeff Delaney",
     "intro": "100 秒讲透一门语言或框架的高密度幽默技术频道",
-    "input": "https://www.youtube.com/@Fireship",
+    "input": "https://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA",
     "cover": "https://yt3.googleusercontent.com/3fPNbkf_xPyCleq77ZhcxyeorY97NtMHVNUbaAON_RBDH9ydL4hJkjxC8x_4mpuopkB8oI7Ct6Y=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2077,7 +2077,7 @@
     "zh": "ByteByteGo 系统设计",
     "by": "Alex Xu",
     "intro": "用动画图解讲透分布式架构、数据库与高并发系统设计",
-    "input": "https://www.youtube.com/@ByteByteGo",
+    "input": "https://www.youtube.com/channel/UCZgt6AzoyjslHTC9dz0UoTw",
     "cover": "https://yt3.googleusercontent.com/ZDRUyBUwc2WXZzvNKP9VS9myI6Mg2puQLaWyp4hibRu-owlsasZ3DVNGSQJwzO1IU-tqoMiGgdc=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2091,7 +2091,7 @@
     "zh": "计算机迷",
     "by": "Computerphile",
     "intro": "大学教授亲授加密、编译器、AI 与操作系统底层原理",
-    "input": "https://www.youtube.com/@Computerphile",
+    "input": "https://www.youtube.com/channel/UC9-y-6csu5WGm29I7JiwpnA",
     "cover": "https://yt3.googleusercontent.com/ebHMyRfch3u2UTZN1WQJDp9J5U7o38T_WnGkd2QhAIQwBgvozdaOCOnfDMtngtoHWutJvLl4i0c=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2106,7 +2106,7 @@
     "zh": "ThePrimeTime",
     "by": "ThePrimeagen",
     "intro": "前 Netflix 工程师犀利幽默的技术文章精读与编程评论",
-    "input": "https://www.youtube.com/@ThePrimeTimeagen",
+    "input": "https://www.youtube.com/channel/UCUyeluBRhGPCW4rPe_UvBZQ",
     "cover": "https://yt3.googleusercontent.com/Eu_xR4JfLlrruwj1lrmfDiOpe8GARBs8M0hgQ6NsGhQ0qC8S-po9HEHw1W21sPN2BHO6EHXrSwM=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2121,7 +2121,7 @@
     "zh": "Theo 全栈锐评",
     "by": "Theo Browne",
     "intro": "聚焦现代 Web 生态、TypeScript、AI 编程工具与工程趋势",
-    "input": "https://www.youtube.com/@t3dotgg",
+    "input": "https://www.youtube.com/channel/UCbRP3c757lWg9M-U7TyEkXA",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_myl-YmOKaQ9kxMtKOAdaPMJldzsPDEcsnggcBZXO8kc8SSiqeYJmVBLTYymzxK0z14ww=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2136,7 +2136,7 @@
     "zh": "MKBHD",
     "by": "Marques Brownlee",
     "intro": "全球消费电子与工业设计评测的画质和审美标杆",
-    "input": "https://www.youtube.com/@mkbhd",
+    "input": "https://www.youtube.com/channel/UCBJycsmduvYEL83R_U4JriQ",
     "cover": "https://yt3.googleusercontent.com/qu4TmIaYUlS41-dJ9gZ7DUR3nilvmB5_11i6OKSdvNnBNiyOusZP1bMN6ICnuxtjFBb6ioKgRQ=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科技评论",
@@ -2151,7 +2151,7 @@
     "zh": "Linus 科技",
     "by": "Linus Media Group",
     "intro": "硬核 PC 硬件、服务器与极客实验室折腾频道",
-    "input": "https://www.youtube.com/@LinusTechTips",
+    "input": "https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw",
     "cover": "https://yt3.googleusercontent.com/gnvYLhXy8FAlPXZ2RTrkrgj-5kyt0vdE2FUGVOiKGdEZIa-wN5A-7nwZBlWJLzUMmoh1NWAU=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科技评论",
@@ -2165,7 +2165,7 @@
     "zh": "Dave2D",
     "by": "Dave Lee",
     "intro": "克制清爽的笔记本、芯片与工业设计深度评测",
-    "input": "https://www.youtube.com/@Dave2D",
+    "input": "https://www.youtube.com/channel/UCVYamHliCI9rw1tHR1xbkfw",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_lltZkOAE5XVIlI8U5QVXmdASgYyJiJps-LkO-uQnTwLMQ=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科技评论",
@@ -2180,7 +2180,7 @@
     "zh": "Ben Eater",
     "by": "Ben Eater",
     "intro": "在面包板上从零手搓 8 位 CPU 与网络协议的封神频道",
-    "input": "https://www.youtube.com/@BenEater",
+    "input": "https://www.youtube.com/channel/UCS0N5baNlQWJCUrhCEo8WlA",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_kzQ9Fabth3QHyk1YLRHA62goVPgxJdd68G0CPIs0tU3A=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2195,7 +2195,7 @@
     "zh": "Low Level 底层编程",
     "by": "Low Level",
     "intro": "C/Rust、操作系统漏洞、逆向与硬件安全深度科普",
-    "input": "https://www.youtube.com/@LowLevelTV",
+    "input": "https://www.youtube.com/channel/UC6biysICWOJ-C3P4Tyeggzg",
     "cover": "https://yt3.googleusercontent.com/npUuy7Y37eUqanNoISokGb5a5rk1wotnx0Yzs1kfdOzYgnlwYnV82izSKmaoYpObYewKOAacs8o=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2210,7 +2210,7 @@
     "zh": "Jon Gjengset Rust",
     "by": "Jon Gjengset",
     "intro": "Rust 生态公认最硬核的系统编程与分布式实现直播课",
-    "input": "https://www.youtube.com/@jonhoo",
+    "input": "https://www.youtube.com/channel/UC_iD0xppBwwsrM9DegC5cQQ",
     "cover": "https://yt3.googleusercontent.com/qeOPL5VD3HyYtB2IR45AamePTTlAPLAVMIJR1gnqB8-RB5giim7SBLhOz2NRYZx-CeBAF3wp=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2224,7 +2224,7 @@
     "zh": "Lee Robinson",
     "by": "Lee Robinson",
     "intro": "现代 Web 架构、Next.js 与开发者体验工程实战",
-    "input": "https://www.youtube.com/@leerob",
+    "input": "https://www.youtube.com/channel/UCZMli3czZnd1uoc1ShTouQw",
     "cover": "https://yt3.googleusercontent.com/oDcRpUB1QqqCk94ud3WfkUjbNc4EXBryaLI261_Bw2zmWeYF3iR_2L3LlmRUXl2fT74WawWwB9Y=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "软件工程",
@@ -2239,7 +2239,7 @@
     "zh": "3Blue1Brown",
     "by": "Grant Sanderson",
     "intro": "用绝美动画讲透微积分、线性代数与神经网络本质的世界级神作",
-    "input": "https://www.youtube.com/@3blue1brown",
+    "input": "https://www.youtube.com/channel/UCYO_jab_esuFRV4b17AJtAw",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nFzZFPLxPZRHcE3SSwzdrbuWqfoWYwLAu0_2iO6blQYAU=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2254,7 +2254,7 @@
     "zh": "真理元素",
     "by": "Derek Muller",
     "intro": "硬核物理、数学与科学史深度实验纪录片频道",
-    "input": "https://www.youtube.com/@veritasium",
+    "input": "https://www.youtube.com/channel/UCHnyfMqiRRG1u-2MsSQLbXA",
     "cover": "https://yt3.googleusercontent.com/7vCbvtCqtjQ3YLgsJt7Y952MQV1sBvhllSCSxHP8_sVZdcPCBrITfhkN2RdyCuwPnsByq-1GoA=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2268,7 +2268,7 @@
     "zh": "简而言之",
     "by": "Kurzgesagt",
     "intro": "极致扁平插画演绎宇宙、生物、AI 与人类未来的哲学科普",
-    "input": "https://www.youtube.com/@kurzgesagt",
+    "input": "https://www.youtube.com/channel/UCsXVk37bltHxD1rDPwtNM8Q",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_n1Ribd7LwdP_qKtqWL3ZDfIgv9M1d6g78VwpHGXVR2Ir4=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2283,7 +2283,7 @@
     "zh": "每天聪明一点",
     "by": "Destin Sandlin",
     "intro": "用高速摄影与第一性原理探索工程、航空与物理奇观",
-    "input": "https://www.youtube.com/@smartereveryday",
+    "input": "https://www.youtube.com/channel/UC6107grRI4m0o2-emgoDnAA",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_l59Ewmp0DHZBRWbY9dVqjd2_mWwvrn8ad0bJfmdbMRYcA=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2297,7 +2297,7 @@
     "zh": "数字迷",
     "by": "Brady Haran",
     "intro": "全球数学家分享奇妙定理、密码学与数论之美的经典频道",
-    "input": "https://www.youtube.com/@numberphile",
+    "input": "https://www.youtube.com/channel/UCoxcjq-8xIDTYp3uz647V5A",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nmbQSAGKk1OZCBBf_sPJqLoFfYOVDWRDzALocBjGQtHeI=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2311,7 +2311,7 @@
     "zh": "TED 演讲",
     "by": "TED",
     "intro": "汇聚全球科学家、思想家与创造者的经典短演讲宝库",
-    "input": "https://www.youtube.com/@TED",
+    "input": "https://www.youtube.com/channel/UCAuUUnT6oDeKwE6v1NGQxug",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_koIFcCOrvh0KThLNOiazAIDu6hcs8bjkGNwe1f6A_OYm8=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "历史人文",
@@ -2326,7 +2326,7 @@
     "zh": "Vox 解释视频",
     "by": "Vox",
     "intro": "信息设计与视觉叙事标杆，拆解文化、经济、设计及全球议题",
-    "input": "https://www.youtube.com/@Vox",
+    "input": "https://www.youtube.com/channel/UCLXo7UDZvByw2ixzpQCufnA",
     "cover": "https://yt3.googleusercontent.com/iak9xjDjDoQHn9UNWSvkobPuxAzK1ApefjPH7HGObwo71AbaiEqdafMjmUJCgOoBFWNKPS2t2eI=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "设计与艺术",
@@ -2341,7 +2341,7 @@
     "zh": "Johnny Harris",
     "by": "Johnny Harris",
     "intro": "电影感地图动画与实地调查相结合的历史和地缘故事",
-    "input": "https://www.youtube.com/@johnnyharris",
+    "input": "https://www.youtube.com/channel/UCmGSJVG3mCRXVOP4yZrU1Dw",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_kswBDn49WW5IneVE-5RlKyud5GvdzyQQ5SJQyVvJ4S3pk=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "历史人文",
@@ -2356,7 +2356,7 @@
     "zh": "实用工程学",
     "by": "Grady Hillhouse",
     "intro": "用精致微缩模型讲解桥梁、大坝、电网等土木工程奥秘",
-    "input": "https://www.youtube.com/@PracticalEngineeringChannel",
+    "input": "https://www.youtube.com/channel/UCMOqf8ab-42UUQIdVoKwjlQ",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_m1Y4p9FzWjJBIhIwbVt6Z1qGKa8eWUTzE3kizORZMFKf4=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科学科普",
@@ -2371,7 +2371,7 @@
     "zh": "Branch 芯片拆解",
     "by": "Branch Education",
     "intro": "惊艳 3D 动画拆解光刻机、GPU、SSD 与智能手机内部原理",
-    "input": "https://www.youtube.com/@BranchEducation",
+    "input": "https://www.youtube.com/channel/UCdp4_l1vPmpN-gDbUwhaRUQ",
     "cover": "https://yt3.googleusercontent.com/3NA84SrZjBn4mqokZwGCNLeqAldLRdGZihlfXcTg_thd20VxdXvE69aswDmEOydcEitGC2DEQlY=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科技评论",
@@ -2386,7 +2386,7 @@
     "zh": "Asianometry 产业史",
     "by": "Jon Y",
     "intro": "极高信息密度剖析半导体、台积电、东亚经济与科技制造史",
-    "input": "https://www.youtube.com/@Asianometry",
+    "input": "https://www.youtube.com/channel/UC1LpsuAUaKoMzzJSEt5WImw",
     "cover": "https://yt3.googleusercontent.com/t_WHWwjVFb-837gRQ-ExcsjK1q5Z4dZ-mb4I6ItI4aBo3woGH7MkO7RAKf5kiAZUa3148lgNWw=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "商业财经",
@@ -2402,7 +2402,7 @@
     "zh": "PolyMatter",
     "by": "Evan",
     "intro": "克制精良的动画解析全球商业案例、科技公司与社会变迁",
-    "input": "https://www.youtube.com/@PolyMatter",
+    "input": "https://www.youtube.com/channel/UCgNg3vwj3xt7QOrcIDaHdFg",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_k7mHPp3VaPARiKIoiAhfRXjAJ3NehjdPPC3pkaDWEOrcg=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "商业财经",
@@ -2417,7 +2417,7 @@
     "zh": "影视飓风",
     "by": "潘天鸿 Tim",
     "intro": "中文影像科技、摄影器材与极客创作体验的标杆频道",
-    "input": "https://www.youtube.com/@Mediastorm",
+    "input": "https://www.youtube.com/channel/UCa91Shr2Old7rhvdBSPnVBw",
     "cover": "https://yt3.googleusercontent.com/ytc/AIdro_nuCrIHLklr_qTn7JeX_IC-nYwALJIxc3vBBlVlhWSt4Og=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "科技评论",
@@ -2478,7 +2478,7 @@
     "zh": "Welch Labs",
     "by": "Welch Labs",
     "intro": "用电影级可视化拆解 Transformer 与数学底层原理",
-    "input": "https://www.youtube.com/@WelchLabs",
+    "input": "https://www.youtube.com/channel/UConVfxXodg78Tzh5nNu85Ew",
     "cover": "https://yt3.googleusercontent.com/2iLVDebIe8qFdyAjY48p8XVZYmIA4umizNlZNmURd7q2OOWJLDBD5qQjlLZTUnkehcMIqEHfDw=s900-c-k-c0x00ffffff-no-rj",
     "topics": [
       "AI 前沿",

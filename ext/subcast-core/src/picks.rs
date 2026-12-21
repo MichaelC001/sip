@@ -1,3 +1,7 @@
+//! [INPUT]: picks.json 记录节目名称、公开地址、作者、封面和主题。
+//! [OUTPUT]: all 提供内置节目。list、find 和 subscribe 按主题、标题或 ID 选择节目。
+//! [POS]: 桌面端探索发现与命令行共用此目录。feeds 和 ops 负责订阅。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{ctx::CoreCtx, feeds, ops};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;

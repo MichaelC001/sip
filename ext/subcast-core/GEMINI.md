@@ -4,6 +4,9 @@
 Member list
 Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories. Pins OAR with default features off. The `local` feature includes the `text` clients.
 assets/logo.png: Bundled PNG watermark used by `src/render.rs` when rendering media cards.
+src/feeds.rs: 解析公开频道和节目。仅在解析失败后移除完整订阅尾部的网页。为文章源提供同一规则。
+src/picks.rs: 为探索发现、推荐与命令行提供内置音视频目录。按主题或标题定位订阅。
+src/picks.json: 保存节目的固定编号、来源、封面、语种和专题标签。中文节目使用中文播客标签。
 src/speech.rs: 系统朗读取本机音色。Windows 只显示启用的 SAPI 音色。旧音色缺失时按文本语言选择。
 src/asr.rs: macOS 启动扫描避开受保护目录与指向应用容器的软链接。提供下载器环境、音频下载与本地语音识别。
 src/video_download.rs: 选择有上限的 MP4。合计分轨实收字节。区分传输、合并和保存。
