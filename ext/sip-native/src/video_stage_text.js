@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影和同排标牌轨迹。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原字号、阴影渐隐和数字间距。逐镜调整标注的交接与显字时机。转正镜像投影。整块标牌收近时避开字幕。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影、同排标牌轨迹和图注配色时间窗。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。按镜头和时钟调整图注用色、细字笔画和显字时机。转正镜像投影。整块标牌收近时避开字幕。
  * [POS]: 只在复测和命中规则的镜头观察投影及标牌。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -87,11 +87,42 @@
     const slot = rule.slot;
     if (!ctx.canvas.isConnected || ctx.canvas.width !== slot.width || ctx.canvas.height !== slot.height ||
         ctx.font !== slot.font || ctx.textAlign !== slot.align || ctx.textBaseline !== slot.baseline ||
-        (rule.revealSec === undefined && ctx.globalAlpha !== 1) || ctx.globalCompositeOperation !== 'source-over' ||
+        (rule.revealSec === undefined && rule.tint !== true && ctx.globalAlpha !== 1) || ctx.globalCompositeOperation !== 'source-over' ||
         (ctx.filter && ctx.filter !== 'none') || (ctx.shadowColor && ctx.shadowColor !== 'rgba(0, 0, 0, 0)')) return false;
     const m = ctx.getTransform();
     return !m.b && !m.c && sameCoordinate(m.a,slot.sx) && sameCoordinate(m.d,slot.sy) &&
       (rule.revealSec !== undefined || (sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y)));
+  }
+
+  // 明暗交接只换一次字色。底色回到清楚的一侧时，字色和笔画逐渐还原。
+  function labelInk(ctx,rule,args,t,stroke) {
+    const {turn,slot}=rule;
+    let ink=rule.to, strength=1;
+    if (turn) {
+      const cue=cues[rule.shot], edge=t<turn.at?cue.startSec:cue.endSec;
+      strength=(edge-t)/(edge-turn.at);
+      if (turn.early === (t<turn.at)) {
+        const from=rule.from.slice(1).match(/../g), to=turn.ink.slice(1).match(/../g);
+        ink='#'+from.map((part,i)=>{
+          const a=parseInt(part,16), b=parseInt(to[i],16);
+          return Math.round(a+(b-a)*strength).toString(16).padStart(2,'0');
+        }).join('');
+      }
+    }
+    // 同色描笔只补实字，渐隐时保留原透明度。用局部坐标抵消画布缩放。
+    if (rule.weight>0 && rule.weight<1 && slot.sx>0 && ctx.globalAlpha===1 && stroke &&
+        ctx.save && ctx.restore && ctx.setLineDash && strength>0) {
+      ctx.save();
+      try {
+        ctx.strokeStyle=ink;
+        ctx.lineWidth=rule.weight/slot.sx;
+        ctx.lineJoin='round';
+        ctx.setLineDash([]);
+        ctx.globalAlpha=strength;
+        stroke.apply(ctx,args);
+      } finally { ctx.restore(); }
+    }
+    return ink;
   }
 
   // 标牌的文字常在子组内翻转。沿独立底板的中心调整整组，不改字幕或文字本身。
@@ -317,6 +348,9 @@
         c.retireSec > cue.startSec && c.retireSec < cue.endSec && t > c.retireSec;
       if (c.revealSec !== undefined) return Number.isFinite(c.revealSec) && c.revealSec >= cue.startSec &&
         c.revealSec < cue.endSec && t < c.revealSec+.14;
+      if (c.tint && (!c.to || (c.turn && !(Number.isFinite(c.turn.at) &&
+          c.turn.at>cue.startSec && c.turn.at<cue.endSec && typeof c.turn.early==="boolean" &&
+          /^#[\da-f]{6}$/i.test(c.turn.ink) && /^#[\da-f]{6}$/i.test(c.from))))) return false;
       if (c.to !== undefined) return /^#[\da-f]{6}$/i.test(c.to);
       return Number.isFinite(c.dx) && Number.isFinite(c.dy) && c.slot.sx > 0 && c.slot.sy > 0 &&
         Math.abs(c.dx) <= c.slot.width*.06 && Math.abs(c.dy) <= c.slot.height*.05;
@@ -423,7 +457,7 @@
             }
             return fill.apply(this,args);
           }
-          this.fillStyle = rule.to;
+          this.fillStyle = rule.tint ? labelInk(this,rule,args,t,originalStroke) : rule.to;
           try { return fill.apply(this,args); }
           finally { this.fillStyle = rule.from; }
         }
