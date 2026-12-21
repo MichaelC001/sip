@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on tokio::net::TcpListener, tokio::io, book_db::BookDb, system_fonts::resolve_system_font_path, hackerbooks::cover, assets/book-engine/, assets/fonts/ 和 Joka 离线脚本
- * [OUTPUT]: 提供 /fonts/system/ 本机白名单字体直出、/vault-asset（含视频 MIME、HEAD 与 HTTP Range 206）、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
+ * [INPUT]: book_fonts 核实受管路径。font_catalog 提供已校验的预览字节。depends on tokio::net::TcpListener, tokio::io, book_db::BookDb, system_fonts::resolve_system_font_path, hackerbooks::cover, assets/book-engine/, assets/fonts/ 和 Joka 离线脚本
+ * [OUTPUT]: /fonts/catalog/ 只读本次预览，校验会话令牌。提供 /fonts/system/ 本机白名单字体直出、/vault-asset（含视频 MIME、HEAD 与 HTTP Range 206）、/img-proxy 防盗链图片代理（微博/X/公众号）与 /yt-embed（双栈 127.0.0.1+[::1] 绑定、strict-origin-when-cross-origin Referrer-Policy、无边框 yt-shield 交互层与 YT.Player 双向控制桥）。exports BookAssetServer serving embedded offline book engine, fonts, covers, and HTTP Range-streamed book files on localhost/127.0.0.1
  * [POS]: Zero-CORS local loopback HTTP server powering WKWebView book canvas and native Bookshelf cover images
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -885,6 +885,18 @@ async fn handle_conn(
         _ => {}
     }
 
+    if let Some(file) = path_only.strip_prefix("/fonts/catalog/") {
+        if parse_query_param(query, "token").as_deref() != Some(expected_token) {
+            return write_bytes_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", "").await;
+        }
+        if let Some(bytes) = file.strip_suffix(".otf").and_then(crate::font_catalog::cached) {
+            return write_bytes_response(
+                &mut stream, "200 OK", "font/otf", &bytes, "Cache-Control: no-store\r\n",
+            ).await;
+        }
+        return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"Font unavailable", "").await;
+    }
+
     if let Some(font_id) = path_only.strip_prefix("/fonts/custom/") {
         let decoded = urlencoding::decode(font_id).unwrap_or_default();
         let font_path = {
@@ -893,7 +905,7 @@ async fn handle_conn(
                 .custom_fonts
                 .into_iter()
                 .find(|f| f.id == decoded.as_ref())
-                .map(|f| f.file_path)
+                .and_then(|f| crate::book_fonts::managed_path(&db, &f))
         };
         if let Some(fp) = font_path {
             let p = Path::new(&fp);

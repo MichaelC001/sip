@@ -1,6 +1,8 @@
 # tests/
 > L2 | Parent: ../AGENTS.md
 
+FontManager.tsx: 用合成设置复现文章排版。拦截字体下载、移除与写入。
+FontManager.test.tsx: 检查当前字体回退、取消、失败回滚、导入清理、按需预览和下载期间改选。
 ArticleInk.tsx: 同屏排版合成 HTML 原文与修复稿。
 ArticleInk.test.tsx: 验证嵌套字色、链接、标记和切换主题后的正文对比度。
 Subscriptions.tsx: 为 App.test.tsx 提供内存订阅和节目。保留原生的搜索与设置接口。

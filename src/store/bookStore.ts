@@ -1,10 +1,10 @@
 /**
- * [INPUT]: 拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
- * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [INPUT]: NSH Storage 保存书摘排版。拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights, forgetImportedFontSettings), utils/fonts (registerCustomFontNative, registeredCustomFamilies, 中英文字体预设), utils/i18n, types
+ * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, Picker, signal, type PickedFile } from "nsh";
+import { computed, Picker, signal, Storage, type PickedFile } from "nsh";
 import { sipApi } from "../api/client";
 import type {
   BookAppearance,
@@ -18,9 +18,16 @@ import type {
   WeReadBook,
   WeReadStatus,
 } from "../types";
-import { registerCustomFontNative } from "../utils/fonts";
+import {
+  ENGLISH_FONT_OPTIONS,
+  FOLLOW_ZH_FONT,
+  isBuiltInFont,
+  registerCustomFontNative,
+  registeredCustomFamilies,
+} from "../utils/fonts";
+import { t } from "../utils/i18n";
 import type { BrowsePoint } from "./navigation";
-import { selectChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
+import { forgetImportedFontSettings, selectChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
 
 export const DEFAULT_BOOK_APPEARANCE: BookAppearance = {
   theme: "paper",
@@ -525,16 +532,87 @@ export async function importCustomFontViaPicker(opts?: {
   }
 }
 
+export async function addCatalogFont(id: string, family: string): Promise<CustomFontEntry> {
+  const before = bookAppearance();
+  const { font, appearance } = await sipApi.addCatalogFont(id);
+  const current = bookAppearance();
+  registeredCustomFamilies.update((families) => ({
+    ...families,
+    [font.id]: family,
+    [font.name]: family,
+  }));
+  bookAppearance.set(current === before
+    ? { ...DEFAULT_BOOK_APPEARANCE, ...appearance }
+    : { ...current, customFonts: [...current.customFonts.filter((f) => f.id !== font.id), font] });
+  return font;
+}
+
+export function isRetainedFontName(name: string, remaining = bookAppearance().customFonts): boolean {
+  return isBuiltInFont(name) || name === FOLLOW_ZH_FONT ||
+    ENGLISH_FONT_OPTIONS.some((f) => f.id === name) || remaining.some((f) => f.name === name);
+}
+
+export const SHELF_NOTES_KEY = "shelf.notes.v1";
+
+async function resetShelfNotesFont(aliases: ReadonlySet<string>) {
+  const raw = await Storage.getItem(SHELF_NOTES_KEY);
+  if (!raw) return;
+  const saved = JSON.parse(raw);
+  if (!aliases.has(saved?.type?.fontFamily)) return;
+  saved.type.fontFamily = DEFAULT_BOOK_APPEARANCE.fontFamily;
+  await Storage.setItem(SHELF_NOTES_KEY, JSON.stringify(saved));
+}
+
 export async function deleteCustomFont(id: string): Promise<boolean> {
+  const before = bookAppearance();
+  const entry = before.customFonts.find((font) => font.id === id);
+  if (!entry) return false;
+  let saved: BookAppearance;
   try {
-    const res = await sipApi.deleteBookFont(id);
-    bookAppearance.set({ ...DEFAULT_BOOK_APPEARANCE, ...res.appearance });
-    notify("已移除导入字体");
-    return true;
+    saved = (await sipApi.deleteBookFont(id)).appearance;
   } catch (e) {
-    notify(`移除字体失败：${String(e)}`, "error");
+    notify(t("fonts.removeImportedFailed", { error: String(e) }), "error");
     return false;
   }
+
+  const current = bookAppearance();
+  const customFonts = current === before
+    ? saved.customFonts
+    : current.customFonts.filter((font) => font.id !== id);
+  const name = entry.name;
+  const other = customFonts.find((font) => font.name === name);
+  registeredCustomFamilies.update((families) => {
+    const next = { ...families };
+    delete next[id];
+    delete next[name];
+    if (other && next[other.id]) next[name] = next[other.id];
+    return next;
+  });
+
+  // 文件名能与预设或其他导入字体相同。只清除已失效的名称和编号。
+  const aliases = new Set([id]);
+  if (!isRetainedFontName(name, customFonts)) aliases.add(name);
+  const next = {
+    ...current,
+    customFonts,
+    fontFamily: aliases.has(current.fontFamily) ? DEFAULT_BOOK_APPEARANCE.fontFamily : current.fontFamily,
+    englishFontFamily: aliases.has(current.englishFontFamily ?? "") ? "" : current.englishFontFamily,
+  };
+  bookAppearance.set(next);
+  try {
+    // 原生端按文件名回退书籍字体。仅当编号或同名项导致差异时补写。
+    await Promise.all([
+      forgetImportedFontSettings(aliases),
+      resetShelfNotesFont(aliases),
+      next.fontFamily !== saved.fontFamily || next.englishFontFamily !== saved.englishFontFamily
+        ? sipApi.saveBookAppearance(next)
+        : undefined,
+    ]);
+    notify(t("fonts.removedImported"));
+  } catch (e) {
+    notify(t("fonts.cleanupFailed", { error: String(e) }), "error");
+  }
+  return true;
 }
 
 export async function updateBookAppearance(patch: Partial<BookAppearance>) {
