@@ -1,6 +1,6 @@
 /**
  * [INPUT]: briefingVideo 的偏好、预制规则及 BriefingStudio 测试窗口。
- * [OUTPUT]: 验证整期、单篇和重绘的确认与撤销。检查每日偏好、预制上限及进度文案。
+ * [OUTPUT]: 验证整期、单篇和重绘的确认与撤销。重绘传递完整折光提示。检查每日偏好、预制上限及进度文案。
  * [POS]: Unit and regression test suite for 今日细品 video edition orchestration
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -139,7 +139,12 @@ test("日报换风格在确认时只提交选定版本和完整提示", async ()
   await app.waitFor("text:换风格重绘");
   await app.press("text:换风格重绘");
   await app.press("id:briefing-restyle-暖纸杂志");
-  await app.press("id:briefing-restyle-黏土片场");
+  await app.scroll("id:briefing-restyle-choices", 260);
+  expect(app.layout("id:briefing-restyle-折光电影")?.clipped).toBe(false);
+  expect(app.layout("id:briefing-restyle-粒子造物")?.clipped).toBe(false);
+  await app.press("id:briefing-restyle-粒子造物");
+  await app.press("id:briefing-restyle-折光电影");
+  expect(app.accessibility("id:briefing-restyle-折光电影")?.selected).toBe(true);
   expect(app.texts().includes("RUN:0")).toBe(true);
   await app.press("id:briefing-restyle-confirm");
   await app.waitFor("text:RUN:1");
@@ -150,7 +155,7 @@ test("日报换风格在确认时只提交选定版本和完整提示", async ()
   expect(job.selectedItemIds).toEqual(["tide", "wind"]);
   expect(job.reuseAction).toEqual({
     mode: "restyle", sourceJobId: "vid-original",
-    creativeHint: VIDEO_CREATIVE_STYLES.find((s) => s.label === "黏土片场")!.id,
+    creativeHint: VIDEO_CREATIVE_STYLES.find((s) => s.label === "折光电影")!.id,
   });
   expect(app.texts().includes("PREF:editorial_paper")).toBe(true);
 });
