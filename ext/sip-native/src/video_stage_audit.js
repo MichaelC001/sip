@@ -1,7 +1,7 @@
 /**
- * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_text 复测投影分组。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。逐镜复核文字配色、位置、时机和投影方向。
- * [POS]: 顶角借用原片字色。下角核对填字前后的底图。投影和入镜复测共享帧数预算，不取色。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_text 复测投影和标牌分组。Rust 提供采样时刻与字幕安全区。
+ * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。按实测字幕复核单块与并排标牌轨迹、文字配色、位置、时机和投影方向。
+ * [POS]: 顶角借用原片字色。下角核对填字前后的底图。投影、标牌与入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 ({ times, width, height, safe }) => {
@@ -102,7 +102,7 @@
         list.every((c, i) => c.startSec <= times[i] && times[i] < c.endSec)) cues = list;
   } catch {}
   const corners = [], notes = [], maxSamples = 64;
-  const entrances = [], anchors = [], collisions = [], mirrored = [];
+  const entrances = [], anchors = [], collisions = [], mirrored = [], plates = [];
   let tracking = false, reflected = false;
   const safeTop = 1 - (safe || 0) / height;
   let samples = 0, strokes, checking;
@@ -188,6 +188,10 @@
       w: m.a * w, h: m.d * h,
     };
     boxes.get(canvas).push(box);
+    if (tracking) window.__sipVideoSeek.plateProbe?.active.get(ctx)?.marks.push(box);
+    if (safe && !tracking && m.f>canvas.height*.6 && m.f<canvas.height*1.2 &&
+        m.e>=canvas.width*.05 && m.e<=canvas.width*.95 && box.h>=canvas.height*.015 &&
+        Math.abs(box.y-m.f)<canvas.height*.115 && ctx.globalAlpha===1) box.lowOrigin = true;
     if (!tracking && cues.length) {
       try { box.corner = sampleCorner(ctx, args, m, box); } catch {}
     }
@@ -450,6 +454,73 @@
       }
       return all;
     }
+    // 字幕在舞台绘制后更新。核对同一底板的两次停靠和一次实际遮挡。
+    function confirmPlate({shot,canvas}) {
+      const cue = cues[shot], t = times[shot], seek = window.__sipVideoSeek;
+      if (budget<3 || t-cue.startSec<1.1) return;
+      const sx = canvas.width/width, sy = canvas.height/height;
+      function at(time) {
+        const probe = {active:new WeakMap(),closed:[]};
+        let all;
+        try {
+          seek.plateProbe = probe;
+          all = sample(canvas,time);
+        } finally { delete seek.plateProbe; }
+        const pill = document.getElementById('sip-sub-pill');
+        if (!all || !pill?.textContent?.trim() || probe.closed.length>=8) return;
+        for (let el=pill;el;el=el.parentElement) {
+          const st = getComputedStyle(el);
+          if (st.visibility==='hidden' || st.display==='none' || +st.opacity<.5) return;
+        }
+        const r = pill.getBoundingClientRect();
+        if (!(r.width>0 && r.height>0 && r.top>height*.6)) return;
+        const groups = probe.closed.filter(g => !g.detached && g.marks.length && g.marks.every(b =>
+          all.includes(b) && !strokes.get(canvas)?.has(b.text) &&
+          Math.abs(b.x-g.x)+b.w/2 <= g.rx+1 && Math.abs(b.y-g.y)+b.h/2 <= g.ry+1));
+        // 并排的两块底板必须等高、分离且同步。重复轮廓或底板相交时沿用原画。
+        if (!groups.length || groups.length>2 || groups.some(g=>
+          probe.closed.some(other=>g!==other && g.key===other.key))) return;
+        const [g,peer] = groups;
+        if (peer && (Math.abs(g.y-peer.y)>1 || Math.abs(g.ry-peer.ry)>1 ||
+            Math.abs(g.x-peer.x)<=g.rx+peer.rx)) return;
+        const marks = groups.flatMap(g=>g.marks);
+        const hit = marks.some(b => b.h>canvas.height*.015 &&
+          Math.min(b.x+b.w/2,r.right*sx)-Math.max(b.x-b.w/2,r.left*sx) > .1*b.w &&
+          Math.min(b.y+b.h/2,r.bottom*sy)-Math.max(b.y-b.h/2,r.top*sy) > .2*b.h);
+        return {keys:groups.map(g=>g.key),y:g.y,ry:g.ry,hit,top:r.top*sy,small:Math.min(...marks.map(b=>b.h))};
+      }
+      const a = at(t);
+      if (!a) return;
+      const same = b=>b && b.keys.length===a.keys.length && b.keys.every((k,i)=>a.keys[i]===k);
+      const b = at(t-.48);
+      if (!same(b) || b.hit) return;
+      const held = a.hit ? at(t-.96) : a;
+      if (!same(held) || held.hit || Math.abs(held.y-b.y)>1) return;
+      const rest = Math.max(held.y,b.y);
+      const first = a.hit ? a : at(cue.startSec+.07);
+      // 大标牌的第一帧常只有底板露头。稍后再测，必须看到真实字形穿过字幕。
+      let edge = first;
+      if (!first?.hit && same(first) && first.y>=canvas.height && budget>0) edge = at(cue.startSec+.22);
+      if (!edge?.hit && budget>0) edge = at(cue.endSec-.07);
+      if (!same(edge) || !edge.hit || edge.y-rest<b.ry*.5) return;
+      const top = Math.min(held.top,b.top,edge.top);
+      const gap = canvas.height*.01, bottom = rest+b.ry;
+      let limit = Math.min(safeTop*canvas.height,top-gap);
+      // 双语预留两行译文。三次实测同高时，允许贴近停靠点，但仍给字幕留出间隔。
+      if (limit-bottom<gap/2 && Math.max(held.top,b.top,edge.top)-top<=1) {
+        limit = Math.min(bottom+gap,top-gap);
+      }
+      if (limit-bottom<gap/2) return;
+      const minScale = Math.max(.5, Math.min(1, .021*canvas.height/Math.min(b.small,held.small,edge.small)));
+      // 转场前已从画外露头时，先用同一条轮廓确认，再把修正延至该帧。
+      let startSec = cue.startSec;
+      if (same(first) && first.y>=canvas.height && shot>0 && budget>0) {
+        const early = Math.max(cues[shot-1].startSec,cue.startSec-.06);
+        const prev = at(early);
+        if (same(prev) && prev.y>=first.y) startSec = early;
+      }
+      for (const key of b.keys) inks.push({shot,startSec,plate:{key,rest,limit,minScale}});
+    }
     function same(a,b) {
       return b.slot && b.text === a.text && b.from === a.from &&
         JSON.stringify(b.slot) === JSON.stringify(a.slot);
@@ -540,6 +611,7 @@
         if (done.has(scene.shot) || dt < .3 || dt > 1.4 || startSec+dt+.6 >= endSec) continue;
         if (check(scene,startSec+dt)) done.add(scene.shot);
       }
+      for (const scene of plates) confirmPlate(scene);
     } finally { tracking = false; window.__sipLastSeekError = ''; }
   }
   try {
@@ -635,6 +707,9 @@
             // 短镜不压缩读字时间。全是角标的镜头沿用原来的取色与留白检查。
             const marks = boxes.get(el) || [];
             findCollision(el,i,marks);
+            if (subtitle && marks.length<=12 && marks.some(b =>
+                b.lowOrigin && b.y>el.height*.66 && b.x+b.w/2>subtitle.left*el.width/width &&
+                b.x-b.w/2<subtitle.right*el.width/width)) plates.push({shot:i,canvas:el});
             for (const a of marks) {
               if (a.anchor && marks.length<=12 && !strokes.get(el)?.has(a.text) &&
                   !marks.some(b=>a!==b && (a.key===b.key || a.text===b.text))) {
@@ -673,7 +748,7 @@
     }
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
-    if (!fatal && (mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
+    if (!fatal && (plates.length || mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
     for (const [name, original] of originals) proto[name] = original;

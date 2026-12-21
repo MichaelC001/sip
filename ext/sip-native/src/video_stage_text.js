@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注及投影规则。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原字号、阴影渐隐和数字间距。逐镜调整标注的交接与显字时机。将镜像投影中的图和字一起转正。
- * [POS]: 只在预检复测和命中规则的镜头观察投影。逐帧不读像素。拼图与跳帧使用相同的规则。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注、投影和同排标牌轨迹。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。逐镜调整标注的交接与显字时机。转正镜像投影。整块标牌收近时避开字幕。
+ * [POS]: 只在复测和命中规则的镜头观察投影及标牌。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 (draw, cues = [], inks = []) => {
@@ -94,6 +94,135 @@
       (rule.revealSec !== undefined || (sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y)));
   }
 
+  // 标牌的文字常在子组内翻转。沿独立底板的中心调整整组，不改字幕或文字本身。
+  function captionPlates(probe, rules) {
+    if ((!probe && !rules.length) || !proto.save || !proto.restore || !proto.fill || !proto.setTransform) return;
+    const saved = {}, states = new WeakMap();
+    function wrap(name, run) {
+      const fn = proto[name];
+      if (!fn) return;
+      saved[name] = fn;
+      proto[name] = run(fn);
+    }
+    wrap('save', fn => function() {
+      fn.call(this);
+      const parent = states.get(this);
+      if (parent) { parent.used = true; parent.item = undefined; }
+      states.set(this, {parent});
+    });
+    wrap('restore', fn => function() {
+      fn.call(this);
+      const s = states.get(this);
+      if (s?.board) {
+        probe.active.delete(this);
+        probe.closed.push(s.board);
+      }
+      states.set(this, s?.parent);
+    });
+    // 底板之后重设绝对坐标，文字就不再受整组变换控制。
+    if (probe) for (const name of ['setTransform','resetTransform','putImageData']) {
+      wrap(name, fn => function(...args) {
+        const board = probe.active.get(this);
+        if (board) board.detached = true;
+        return fn.apply(this,args);
+      });
+    }
+    // 只跟踪保存后首次铺底的矩形、圆角矩形或切角矩形。复杂路径沿用原画。
+    wrap('beginPath', fn => function() {
+      const s = states.get(this);
+      if (s && !s.used) { s.item = undefined; s.fresh = true; }
+      fn.call(this);
+    });
+    function candidate(ctx, name, args) {
+      const [x,y,w,h] = args;
+      if (!(x<y && y<0 && ctx.canvas.isConnected && args.every(Number.isFinite))) return;
+      const {width,height} = ctx.canvas, m = ctx.getTransform();
+      const rx = -x*m.a - y*Math.abs(m.c), ry = -y*m.d - x*Math.abs(m.b);
+      if (!(m.a>0 && m.d>0 && Math.abs(m.b)<=m.a*.12 && Math.abs(m.c)<=m.d*.12 &&
+          m.f>height*.6 && m.f-ry<height && rx>=.05*width && rx<=.38*width &&
+          ry>=.018*height && ry<=.18*height && m.e>=rx && m.e+rx<=width)) return;
+      if (name!=='moveTo' && (w!==-2*x || h!==-2*y)) return;
+      return {m,rx,ry,path:[[name,...args]]};
+    }
+    function adjust(ctx, item, direct) {
+      if (!item || ctx.globalAlpha!==1 || ctx.globalCompositeOperation!=='source-over' ||
+          typeof ctx.fillStyle!=='string' || !/^#[\da-f]{6}$/i.test(ctx.fillStyle) ||
+          (ctx.filter && ctx.filter!=='none')) return;
+      const {m,rx,ry,path} = item;
+      if (path[0][0]==='moveTo') {
+        if (path.length<5 || path.at(-1)[0]!=='closePath') return;
+        const [,x,y] = path[0];
+        let area = 0;
+        for (let i=1;i<path.length;i++) {
+          const [,a,b] = path[i-1], [,c,d] = i===path.length-1 ? path[0] : path[i];
+          if (!(Math.abs(c)<=-x && Math.abs(d)<=-y)) return;
+          area += a*d-b*c;
+        }
+        // 切去的角至多占外接矩形面积的一成。
+        if (Math.abs(area)/2 < .9*(4*x*y)) return;
+      }
+      const now = ctx.getTransform();
+      if (['a','b','c','d','e','f'].some(k=>now[k]!==m[k])) return;
+      const key = JSON.stringify([ctx.canvas.width,ctx.canvas.height,m.a,m.b,m.c,m.d,m.e,ctx.fillStyle,path]);
+      if (probe) {
+        if (probe.active.has(ctx) || probe.closed.length>=8) return;
+        const board = {key,x:m.e,y:m.f,rx,ry,marks:[]};
+        states.get(ctx).board = board;
+        probe.active.set(ctx,board);
+        return;
+      }
+      const rule = rules.find(r=>r.key===key);
+      if (!rule || !(rule.rest>0 && rule.limit>rule.rest+ry && rule.limit<ctx.canvas.height &&
+          rule.minScale>=.5 && rule.minScale<=1)) return;
+      // 以停靠点为准，保留起始速度。接近字幕时压缩剩余行程，沿底边等比收远。
+      const room = rule.limit-rule.rest-ry;
+      const travel = m.f-rule.rest;
+      if (travel<=0) return;
+      const advance = -room*Math.expm1(-travel/room);
+      // 优先沿用上边缘的轨迹，避免提前盖住旁边的字。小字限制收远幅度。
+      const shrink = 1-rule.minScale;
+      // 原中心越出画幅后沿原轨迹收尾。完全离场的物体不再画回。
+      const exit = Math.max(0,(m.f-ctx.canvas.height)/ry);
+      const scale = (1 - shrink*Math.tanh((travel-advance)/ry)) * (1-exit*exit);
+      const y = rule.rest+advance+ry*(1-scale);
+      ctx.setTransform(m.a*scale,m.b*scale,m.c*scale,m.d*scale,m.e,y);
+      // Canvas 的当前路径在落笔时就已变换。重建同一条轮廓，确保连描边也跟随底板。
+      if (!direct) {
+        saved.beginPath.call(ctx);
+        for (const [name,...args] of path) saved[name].apply(ctx,args);
+      }
+    }
+    for (const name of ['moveTo','rect','roundRect']) wrap(name, fn => function(...args) {
+      const s = states.get(this);
+      if (s && !s.used) {
+        if (s.fresh && !s.item) s.item = candidate(this,name,args);
+        else s.item = undefined;
+        s.fresh = false;
+      }
+      return fn.apply(this,args);
+    });
+    for (const name of ['lineTo','closePath']) wrap(name, fn => function(...args) {
+      const s = states.get(this), path = s?.item?.path;
+      if (path) {
+        if (path.length<9 && (path[0][0]==='moveTo' || name==='closePath') && args.every(Number.isFinite)) path.push([name,...args]);
+        else s.item = undefined;
+      }
+      return fn.apply(this,args);
+    });
+    for (const name of ['arc','arcTo','ellipse','quadraticCurveTo','bezierCurveTo','clip','stroke','strokeRect',
+                        'drawImage','clearRect','fillText','strokeText','fill','fillRect']) wrap(name, fn => function(...args) {
+      const s = states.get(this);
+      if (s && !s.used) {
+        s.used = true;
+        if (name==='fillRect') adjust(this,candidate(this,name,args),true);
+        if (name==='fill' && !args.length) adjust(this,s.item,false);
+        s.item = undefined;
+      }
+      return fn.apply(this,args);
+    });
+    return () => Object.assign(proto,saved);
+  }
+
   // 三维投影的局部坐标轴有时与屏幕反向。仅识别单独保存、先铺底再写字的平面。
   // 用底色、局部尺寸和反向轴辨认同一组。镜头移动时，屏幕坐标和透视缩放都可以变。
   function projectedPanels(probe, keys) {
@@ -177,11 +306,12 @@
   return t => {
     // 预检完成后才拍拼图。录制页始终用所选稿随页携带的规则。
     const rules = inks.length ? inks : window.__sipVideoSeek?.previewInks;
-    const panels = new Set();
+    const panels = new Set(), plates = [];
     const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
       if (!cue || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
       if (c.panel) panels.add(c.panel);
+      if (c.plate) plates.push(c.plate);
       if (!c.slot) return false;
       if (c.retireSec !== undefined) return Number.isFinite(c.retireSec) &&
         c.retireSec > cue.startSec && c.retireSec < cue.endSec && t > c.retireSec;
@@ -301,8 +431,10 @@
       return fill.apply(this,args);
     };
     if (fixStroke) proto.strokeText = fadeText(originalStroke,'strokeStyle');
+    const releasePlates = captionPlates(window.__sipVideoSeek?.plateProbe, plates);
     try { return draw(t); }
     finally {
+      releasePlates?.();
       proto.fillText = originalFill;
       if (fixStroke) proto.strokeText = originalStroke;
       if (paint) Object.defineProperty(proto, 'fillStyle', paint);

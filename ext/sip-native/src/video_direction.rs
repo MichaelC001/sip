@@ -1,6 +1,6 @@
 /**
  * [INPUT]: video_pipeline 提供创意偏好。video_prompt 提供分镜和图源。video_alignment 提供实测起音。
- * [OUTPUT]: FREE_DIRECTOR 设计关键动作。AUTO_MEDIUM 供自由导演选拍法。StageBrief 传递风格、起音、跨镜动作、比较尺度、投影方向与标注时机。竖屏配音片用近景表现纵深。
+ * [OUTPUT]: FREE_DIRECTOR 设计关键动作。AUTO_MEDIUM 供自由导演选拍法。StageBrief 传递风格、起音、跨镜动作、比较尺度、投影方向、标注时机与字幕避让。竖屏配音片用近景表现纵深。
  * [POS]: 带图镜头保留取景笔记。旧稿缺少独立事实时，将笔记移出新时间轴供查证。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -95,7 +95,7 @@ impl StageBrief<'_> {
         };
         let captions = if self.subtitles {
             format!(
-                "底部 {}px 有运行时字幕。核心信息避开这里，背景仍铺满。切勿另绘字幕。",
+                "底部 {}px 有运行时字幕。核心信息避开这里，背景仍铺满。带字物件进出画面时，整段轨迹都要避开字幕，连同底板一起留出空隙。切勿另绘字幕。",
                 self.safe()
             )
         } else {
@@ -375,6 +375,7 @@ mod tests {
         );
         assert!(user.contains("胶片手绘") && !user.contains("这次换风格"));
         assert!(system.contains("字的朝向和曲线的升降"));
+        assert!(system.contains("整段轨迹都要避开字幕"));
         assert_eq!(user.matches("浪花退去").count(), 1);
         let (changed, _) = screen_plan(&plan, true);
         let shot = &changed["scenes"][0];
