@@ -25,7 +25,7 @@ src/shadow_rpc.rs: 暴露 `/media/shadow/{status,start,level,clear,hear,stop,ope
 src/macos_pdf.m: macOS Objective-C 离屏 `WKWebView` + `NSPrintOperation` A4 PDF 渲染桥接（禁用脚本、44pt 页边距、主队列安全释放与 30s 超时保护）。
 src/briefing_video.rs: 预热日报素材。按日期启动制片、查询版本和导出封面。将本次风格与复用请求交给 briefing_video_reuse。
 src/briefing_video_reuse.rs: 新建用日报预设快制或按单次风格自由定制。重绘校验单次选择。重绘、重做与换画幅保留原片身份。
-src/video_gen.rs: `/ai/video-{start,status,cancel,export,reveal}` 的任务入口。按编号返回进度、预览和成片路径。
+src/video_gen.rs: macOS 和 Windows 开放创建任务。`/ai/video-{start,status,cancel,export,reveal}` 的任务入口。按编号返回进度、预览和成片路径。
 src/video_pipeline.rs: `run_video_pipeline` 为分镜与舞台传入同一创意偏好。按渲染方式选择日报指引。录制时传递制片动作。记录阶段耗时，验收后写入成片记录。
 src/video_output.rs: 统一录制、验收和交付。按出错时刻补画一镜。修复失败后核对制片动作。换风格时禁止用内置舞台替换全片。
 src/video_director.md: 指导原生分镜选题、取证、艺术定调和复核。由 video_editor 编译进提示词。
@@ -59,7 +59,8 @@ src/video_stage_clock.js: `shot` 定位当前镜，原话默认取首次。`time
 src/video_storyboard.js: 用分镜和本地插图补画指定镜头。其余镜头保持原时间轴。无可用舞台时绘制全片。
 src/video_caption_hud.js: 自由舞台逐帧绘制字幕和进度。未配对的长单句先试排整句。超限时按两种语言共有的唯一停顿和实测起音试排。译文超过两行或合排超高时保留原分段。双行拉丁字母译文按实测词宽保护专名和数量。仅在原框内调换断行点。字体加载后重测。译文退场时保留主字幕基线。
 src/video_stage_audit.js: 按画笔和字色的合成透明度采集文字。时间轴未载入时只解析内联脚本。区分语法错误和浏览器名称遮蔽。预检记录失败采样与排版问题。跨时刻复核字幕遮挡和离屏纹理灰底。顶角配色经三帧核对，跨镜时复核转场。下角独立边注用剩余预算补采至多 12 帧。五帧确认同一处留白才平移。每次预检最多读 12 次贴图和 64 次局部底色。标注、投影和标牌复测不取色，共限 36 帧。复核两次停靠和一次真实字幕遮挡。实测双语留白。仅同步且分离的标牌可成对调整。底板与文字共用变换才调整轨迹。三次命中同组镜像读数才校正投影。顶角交接至多占 12 帧。独立短注在三帧原位叠印才报修。移动标注离开固定短注后才显字。
-src/video_webkit.rs: 多窗口录制与 FFmpeg 封装。Canvas 单窗口绘制。按实际写入帧统计重采样。传回脚本故障时刻。
+src/video_windows.rs: WebView2 在离线目录按时间轴预检和录制。逐帧校验像素尺寸。PNG 直接送入 FFmpeg。
+src/video_webkit.rs: macOS 多窗口录制。共用 FFmpeg 编码器与脚本错误。Canvas 单窗口绘制。按实际写入帧统计重采样。传回脚本故障时刻。
 src/video_frame_pipe.rs: 后台按序写入 FFmpeg。跨窗口逐字节比对首尾帧与整秒帧。核对总帧数。
 src/macos_video_render.m: WKWebView 等待换镜图片解码。按进帧判断停滞，逐帧限制重载次数。编码排队时保留窗口。后台提交 RGBA 帧与重采样标记。
 src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰值。`deliver` 将单片 DESIGN.md、script.md、封面、字幕、旁白、分镜、来源、文案和检查结果写入 `kit/`。

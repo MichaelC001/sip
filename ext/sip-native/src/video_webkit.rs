@@ -1,10 +1,15 @@
 /**
- * [INPUT]: macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。
+ * [INPUT]: Windows 通过 video_windows 采样 PNG。macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。
  * [OUTPUT]: 预检舞台。录制返回重采样帧数。SeekFailure 携带实际出错时刻。
  * [POS]: Canvas 逐帧连续绘制。确定性 DOM 动画跨窗口采样，画面不一致时单窗口重录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;
+#[cfg(windows)]
+#[path = "video_windows.rs"]
+mod win;
+#[cfg(windows)]
+pub(super) use win::{audit_stage_html, render_stage_to_mp4};
 #[cfg(target_os = "macos")]
 use std::sync::atomic::AtomicUsize;
 
@@ -21,7 +26,7 @@ impl std::fmt::Display for SeekFailure {
 }
 impl std::error::Error for SeekFailure {}
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn capture_error(message: String, fps: u32, total: i32) -> anyhow::Error {
     if let Some((id, text)) = message
         .strip_prefix("SIP_SEEK/")
@@ -140,7 +145,7 @@ pub(super) async fn audit_stage_html(
     .flatten()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(super) async fn audit_stage_html(
     _html_path: PathBuf,
     _base_dir: PathBuf,
@@ -200,7 +205,7 @@ extern "C" fn video_frame_pipe_cb(
     0
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn spawn_ffmpeg_encoder(
     ffmpeg_bin: &Path,
     width: u32,
@@ -212,22 +217,18 @@ fn spawn_ffmpeg_encoder(
     use_videotoolbox: bool,
 ) -> Result<Child> {
     let mut cmd = Command::new(ffmpeg_bin);
-    cmd.args([
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-s",
-        &format!("{width}x{height}"),
-        "-r",
-        &fps.to_string(),
-        "-i",
-        "pipe:0",
-    ]);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 原样传输 PNG。尺寸已在采集端逐帧校验，避免往返复制整幅 RGBA。
+        let _ = (width, height);
+        cmd.creation_flags(0x08000000)
+            .args(["-f", "image2pipe", "-vcodec", "png"]);
+    }
+    #[cfg(target_os = "macos")]
+    cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{width}x{height}")]);
+    cmd.args(["-r", &fps.to_string(), "-i", "pipe:0"]);
     if let Some(audio) = audio_path {
         cmd.arg("-i").arg(audio);
     }
@@ -429,7 +430,7 @@ fn parallel_safe(raw: &str) -> bool {
     !raw.is_empty() && raw.contains("__sipVideoSeek") && !WALL_CLOCK.is_match(raw)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(super) async fn render_stage_to_mp4(
     _ffmpeg_bin: PathBuf,
     _html_path: PathBuf,

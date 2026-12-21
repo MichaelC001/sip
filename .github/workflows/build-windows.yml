@@ -1,5 +1,5 @@
 # [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张。
+# [OUTPUT]: 验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张和逐帧录制的测试片。
 # [POS]: 检查与打包并行。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
@@ -162,12 +162,13 @@ jobs:
             throw "nsh check=$check, cargo test=$($tests.ExitCode)"
           }
 
-      - name: Test Windows desktop features and render a multi-page A4 article
+      - name: Test Windows desktop features, A4 and video export
         if: matrix.task == 'check'
         shell: pwsh
         env:
           LIBCLANG_PATH: ${{ runner.temp }}\llvm18\bin
           SIP_PDF_TEST_OUTPUT: ${{ runner.temp }}\Sip-A4.pdf
+          SIP_VIDEO_TEST_OUTPUT: ${{ runner.temp }}\Sip-video.mp4
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           $runtime = @("${env:ProgramFiles(x86)}", "$env:ProgramFiles", "$env:LOCALAPPDATA") |
@@ -183,7 +184,7 @@ jobs:
             if ($install.ExitCode -ne 0) { throw "WebView2 install failed: $($install.ExitCode)" }
           }
           cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- pdf_export:: desktop_files:: windows_desktop_ --include-ignored --nocapture
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path $env:SIP_PDF_TEST_OUTPUT)) { throw "Windows desktop tests failed" }
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path $env:SIP_PDF_TEST_OUTPUT) -or !(Test-Path $env:SIP_VIDEO_TEST_OUTPUT)) { throw "Windows desktop tests failed" }
 
       - name: Keep the synthetic PDF separate from the release
         if: matrix.task == 'check'
@@ -191,6 +192,15 @@ jobs:
         with:
           name: Sip-A4-sample
           path: ${{ runner.temp }}/Sip-A4.pdf
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Keep the synthetic movie separate from the release
+        if: matrix.task == 'check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sip-video-sample
+          path: ${{ runner.temp }}/Sip-video.mp4
           if-no-files-found: error
           retention-days: 5
 

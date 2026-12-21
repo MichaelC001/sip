@@ -1,7 +1,7 @@
 # workflows/
 > L2 | Parent: ../AGENTS.md
 
-build-windows.yml: 并行检查源码、测试翻译和构建 Windows ZIP。检查任务复验 NSH 编译记录。用 WebView2 打印三页合成文章，样张与发布包隔离。打包命中后跳过大缓存。两项通过后复验 SHA-256 与 ZIP 并上传。
+build-windows.yml: 并行检查源码、测试翻译和构建 Windows ZIP。检查任务复验 NSH 编译记录。用 WebView2 打印三页合成文章并录制测试片。样张、视频与发布包隔离。打包命中后跳过大缓存。两项通过后复验 SHA-256 与 ZIP 并上传。
 build-linux.yml: 为 nsh check 恢复依赖缓存。原生程序按源码单独校验。构建 GTK 包并启动验证。仅有正式标签时上传到 Release。
 
 copy-release-assets.yml: 检查任务来源和文件摘要。audit 只读。copy 只向指定草稿写入六个副本。

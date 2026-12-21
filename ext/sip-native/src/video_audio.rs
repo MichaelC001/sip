@@ -15,7 +15,7 @@ use std::process::Command;
 const SAMPLE_RATE: u32 = 44_100;
 
 /// 用画面帧数决定终点。以编码队列先结束的流为准会丢掉停顿或多出一帧静音。
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn fit_audio(frames: usize, fps: u32) -> String {
     format!("apad,atrim=end={:.9}", frames as f64 / fps as f64)
 }

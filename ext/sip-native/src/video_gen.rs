@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_files 转换本机路径与 file URL。SipState 提供任务环境。StageBrief 约定画面。video_pipeline 调用配音对齐、舞台预检与渲染。
+ * [INPUT]: Windows 由 WebView2 录制自由舞台。desktop_files 转换本机路径与 file URL。SipState 提供任务环境。StageBrief 约定画面。video_pipeline 调用配音对齐、舞台预检与渲染。
  * [OUTPUT]: 向 router 提供启动、查询、取消、导出和定位接口。
  * [POS]: 按任务编号记录进度、预览路径、成片和阶段耗时。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -254,7 +254,7 @@ fn append_style_history(root: &Path, rec: VideoStyleRecord) {
 }
 
 pub fn start_video_job(state: &Arc<SipState>, payload: Value) -> Result<Value> {
-    anyhow::ensure!(cfg!(target_os = "macos"), "当前平台暂不支持生成视频");
+    anyhow::ensure!(cfg!(any(target_os = "macos", windows)), "当前平台暂不支持生成视频");
     let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let suffix = format!(
