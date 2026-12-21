@@ -2220,7 +2220,6 @@ dependencies = [
 [[package]]
 name = "oar"
 version = "0.155.4"
-source = "git+https://github.com/botiverse/oar-rs.git?rev=b031cf7fa07dbc8342b21dfe6f4a868e39ec7970#b031cf7fa07dbc8342b21dfe6f4a868e39ec7970"
 dependencies = [
  "futures-util",
  "nix 0.30.1",

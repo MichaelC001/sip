@@ -5,7 +5,7 @@ Copyright © 2026 向阳乔木。Sip 自有代码按 [AGPL-3.0-only](LICENSE) �
 ## 应用与阅读引擎
 
 - [Native Shell](https://github.com/longbridge/nsh) 提供宿主与原生组件。Rust 版本见 [Cargo.lock](ext/sip-native/Cargo.lock)，原生模块见 [nsh.lock](nsh.lock)。
-- [OAR for Rust](https://github.com/botiverse/oar-rs/tree/b031cf7fa07dbc8342b21dfe6f4a868e39ec7970) 提供本机 CLI 探测、会话和进程管理、文本通信与 Codex 生图通信。Copyright 2026 Botiverse。见 [Apache 2.0 许可](licenses/pdfjs-Apache-2.0.txt) 和 [上游声明](licenses/oar-NOTICE.txt)。
+- [OAR for Rust](https://github.com/botiverse/oar-rs/tree/b031cf7fa07dbc8342b21dfe6f4a868e39ec7970) 提供本机 CLI 探测、会话和进程管理、文本通信与 Codex 生图通信。Copyright 2026 Botiverse。Sip 内嵌本机客户端子集，调整了构建清单和 Windows 创建进程时的控制台标志。见 [Apache 2.0 许可](licenses/pdfjs-Apache-2.0.txt) 和 [上游声明](licenses/oar-NOTICE.txt)。
 - [SubCast 04af3af](https://github.com/joeseesun/subcast/tree/04af3af12764cc13dba8cc901d5ee5a9df2b1f41) 提供 subcast-core 和词典。核心库使用 AGPL-3.0-only，构建时读取相邻仓库。
 - [乔木阅读器 44c04ed](https://github.com/joeseesun/qiaomu-reader/tree/44c04ed3c501ffc5616e184530d0574174e9b4b9) 提供 PDF 资源、查词、主题及 Kindle 转换模块。保留 [GPL-3.0-only](licenses/reader-GPL-3.0.txt)、[Elton Reader](licenses/elton-reader-MIT.txt) 与 [Lyceum](licenses/lyceum-MIT.txt) 声明。Sip 自行接入 WKWebView，沿用上游对 PDF 文本标点的修补，并在阅读页面标记 Calibre 空段。
 - Foliate.js、Marked、xmldom、PostCSS 见[阅读引擎许可](licenses/book-engine.txt)。JSZip、pako 等见[压缩组件许可](licenses/zip.txt)。PDF.js 见 [Apache 2.0](licenses/pdfjs-Apache-2.0.txt) 和 [CMap、JBIG2、OpenJPEG、QCMS 声明](licenses/pdfjs-data.txt)。

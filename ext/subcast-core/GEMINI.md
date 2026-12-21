@@ -2,7 +2,8 @@
 > L2 | Parent: ../../AGENTS.md
 
 Member list
-Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories. Pins OAR with default features off. The `local` feature includes the `text` clients.
+Cargo.toml: Independent core crate (`subcast-core` 0.3.3) vendored from SubCast commit `0622138` so Sip compiles standalone without external sibling repositories. 本机助手依赖内嵌 OAR 的 `local` 与 `text`。
+vendor/oar/: 内嵌本机客户端。Windows 把隐藏窗口与作业挂起标志一起传给 process-wrap。
 assets/logo.png: Bundled PNG watermark used by `src/render.rs` when rendering media cards.
 src/feeds.rs: 解析公开频道和节目。仅在解析失败后移除完整订阅尾部的网页。为文章源提供同一规则。
 src/picks.rs: 为探索发现、推荐与命令行提供内置音视频目录。按主题或标题定位订阅。

@@ -1,0 +1,46 @@
+# [INPUT]: OAR b031cf7 的本机与文本功能。Windows 需要 process-wrap 的 creation-flags。
+# [OUTPUT]: 供 subcast-core 静态链接的 oar 库。
+# [POS]: Sip 只内嵌本机客户端。见 AGENTS.md。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
+[package]
+name = "oar"
+version = "0.155.4"
+edition = "2024"
+rust-version = "1.88"
+description = "Rust SDK and CLI for the Open Agent Runtime record stream and coding-agent runtimes"
+license = "Apache-2.0"
+repository = "https://github.com/botiverse/oar-rs"
+publish = false
+
+[features]
+default = []
+text = [
+    "dep:futures-util", "dep:nix", "dep:process-wrap", "dep:tokio",
+    "dep:tokio-util", "dep:uuid",
+]
+local = ["text", "dep:tempfile", "dep:semver"]
+
+[dependencies]
+futures-util = { version = "0.3", optional = true }
+parking_lot = "0.12"
+regex = "1"
+semver = { version = "1", optional = true }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+tempfile = { version = "3.10", optional = true }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"], optional = true }
+tokio-util = { version = "0.7", features = ["codec", "rt"], optional = true }
+url = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["signal", "process", "fs"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+which = "8"
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"], optional = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sdk", "dsh-sqlite"))'] }
