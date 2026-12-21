@@ -302,6 +302,7 @@ export function isChannelHiddenBySidebar(
     case "books":
     case "book-reader":
       return !isSidebarModuleVisible(s, "bookshelf");
+    case "clips":
     case "obsidian":
       return !isSidebarModuleVisible(s, "clips");
     case "bookmarks":
@@ -317,7 +318,7 @@ export function isChannelHiddenBySidebar(
     case "all":
       return !isSidebarModuleVisible(s, "allSubs");
     case "media":
-      if (ch.collection === "link" || ch.collection === "local") {
+      if (ch.collection === "imported" || ch.collection === "link" || ch.collection === "local") {
         return !isSidebarModuleVisible(s, "clips");
       }
       return false;

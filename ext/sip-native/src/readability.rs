@@ -1540,7 +1540,7 @@ pub fn build_obsidian_clipper_markdown_with_media(
     cover: Option<&str>,
     video: Option<&str>,
 ) -> String {
-    let created = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let created = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let mut fm = String::from("---\n");
     fm.push_str(&format!("title: {}\n", yaml_escape(&article.title)));
     fm.push_str(&format!("source: {}\n", yaml_escape(&article.url)));

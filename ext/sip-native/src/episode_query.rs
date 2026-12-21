@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 媒体库提供单集和 episode_favorites。media_titles 提供标题与译名。RSS 库提供频道别名。
- * [OUTPUT]: list 和 mark_preview_favorites 返回收藏标记。收藏按保存时间续查。普通列表按发布时间续查。favorite_count 只统计仍能打开的单集。
+ * [OUTPUT]: list 和 mark_preview_favorites 返回收藏标记。collection="imported" 合并独立导入的链接与本地音视频并按 platform="local" 或链接平台精确筛选。收藏按保存时间续查。普通列表按发布时间续查。favorite_count 只统计仍能打开的单集。
  * [POS]: /media/episodes 与 media 的 CLI 入口共用。所有筛选先于排序和分页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -181,21 +181,32 @@ fn page_from_db(
         filters.push("e.show_id = ?");
         values.push(id.to_owned().into());
     } else if let Some(kind) = collection.filter(|s| !s.is_empty()) {
-        if !matches!(kind, "link" | "local") {
+        if kind == "imported" {
+            filters.push("e.show_id = 'single' AND e.origin IN ('link', 'local')");
+        } else if matches!(kind, "link" | "local") {
+            filters.push("e.show_id = 'single' AND e.origin = ?");
+            values.push(kind.to_owned().into());
+        } else {
             return Ok(json!({"episodes":[],"hasMore":false}));
         }
-        filters.push("e.show_id = 'single' AND e.origin = ?");
-        values.push(kind.to_owned().into());
     } else if !query.only_favorites {
         filters.push("(s.id IS NOT NULL OR e.show_id = 'single')");
     }
     if let Some(platform) = platform.filter(|s| !s.is_empty()) {
-        if platform == "other" {
-            filters
-                .push("LOWER(COALESCE(e.platform, '')) NOT IN ('youtube','bilibili','xiaoyuzhou')");
+        if platform == "local" {
+            filters.push("e.origin = 'local'");
         } else {
-            filters.push("LOWER(COALESCE(e.platform, '')) = ?");
-            values.push(platform.to_owned().into());
+            if collection == Some("imported") {
+                filters.push("e.origin = 'link'");
+            }
+            if platform == "other" {
+                filters.push(
+                    "LOWER(COALESCE(e.platform, '')) NOT IN ('youtube','bilibili','xiaoyuzhou')",
+                );
+            } else {
+                filters.push("LOWER(COALESCE(e.platform, '')) = ?");
+                values.push(platform.to_owned().into());
+            }
         }
     }
     if let Some(ids) = scope {
@@ -713,5 +724,52 @@ fn cached_preview_marks_all_favorites_before_opening_a_detail() -> Result<()> {
     assert_eq!(favorite_count(&state.subcast.db.lock())?, 1);
     crate::media::toggle_episode_favorite(&state, "a", false)?;
     assert_eq!(read()?["episodes"][1]["isFavorite"], false);
+    Ok(())
+}
+
+#[test]
+fn imported_collection_merges_link_and_local_and_filters_accurately() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = crate::test_state::make_test_state(dir.path());
+    {
+        let conn = state.subcast.db.lock();
+        conn.execute(
+            "INSERT INTO shows(id,title,kind,feed_url) VALUES('sub1','订阅频道','podcast','https://example.org/rss.xml')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO episodes(id,show_id,guid,title,published,origin,platform) VALUES
+              ('sub-ep','sub1','g0','订阅单集',400,'rss','podcast'),
+              ('yt-ep','single','g1','YT 视频',300,'link','youtube'),
+              ('other-ep','single','g2','TED 视频',200,'link','ted'),
+              ('loc-ep','single','local:1','本地录音',100,'local',NULL)",
+            [],
+        )?;
+    }
+    let query = |v: Value| -> Result<Vec<String>> {
+        let res = list(&state, serde_json::from_value(v)?)?;
+        Ok(res["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_str().unwrap().to_string())
+            .collect())
+    };
+    assert_eq!(
+        query(json!({"collection": "imported"}))?,
+        vec!["yt-ep", "other-ep", "loc-ep"]
+    );
+    assert_eq!(
+        query(json!({"collection": "imported", "platform": "local"}))?,
+        vec!["loc-ep"]
+    );
+    assert_eq!(
+        query(json!({"collection": "imported", "platform": "other"}))?,
+        vec!["other-ep"]
+    );
+    assert_eq!(
+        query(json!({"collection": "imported", "platform": "youtube"}))?,
+        vec!["yt-ep"]
+    );
     Ok(())
 }

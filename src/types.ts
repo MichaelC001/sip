@@ -2099,8 +2099,13 @@ export interface StatsOverviewPayload {
 
 export type StreamModality = "all" | "article" | "social" | "media";
 
+export type ClipsMixedItem =
+  | { kind: "article"; key: string; sortTs: number; article: RssArticle }
+  | { kind: "episode"; key: string; sortTs: number; episode: MediaEpisode };
+
 export type ChannelSelection =
   | { mode: "all"; label: string }
+  | { mode: "clips"; label: string }
   | { mode: "discover"; tab?: string; label: string }
   | { mode: "walk"; label: string }
   | { mode: "recommend"; label: string }
@@ -2113,7 +2118,7 @@ export type ChannelSelection =
   | { mode: "bookmarks"; label: string }
   | { mode: "books"; filter?: "all" | "reading" | "unread" | "finished" | "highlighted"; label: string }
   | { mode: "book-reader"; bookId: string; targetCfi?: string; targetPage?: number; label: string }
-  | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local"; label: string }
+  | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local" | "imported"; label: string }
   | { mode: "highlights"; label: string }
   | { mode: "vocab"; label: string }
   | { mode: "settings"; section?: SettingsSectionId; subTab?: string; label: string };

@@ -7,7 +7,7 @@
 import { computed, signal } from "nsh";
 import type { ChannelSelection, StreamModality } from "../types";
 export type StreamFilter = "all" | "unread" | "bookmarked" | "transcribed" | "highlighted";
-export type LinkPlatform = "all" | "youtube" | "bilibili" | "xiaoyuzhou" | "other";
+export type LinkPlatform = "all" | "youtube" | "bilibili" | "xiaoyuzhou" | "other" | "local";
 export type HnSort = "default" | "points" | "comments";
 
 export interface ForYouReadingTarget {

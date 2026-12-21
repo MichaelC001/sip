@@ -467,7 +467,7 @@ export const sipApi = {
     showId?: string,
     limit = 80,
     offset = 0,
-    collection?: "link" | "local",
+    collection?: "link" | "local" | "imported",
     platform?: string,
     scopeShowIds?: string[],
     filters?: { onlyFavorites?: boolean; afterId?: string; titleQuery?: string; playbackFilter?: "unread" | "transcribed" }

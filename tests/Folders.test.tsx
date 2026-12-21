@@ -22,8 +22,10 @@ test("本地文件夹共用订阅入口，支持建议、浏览、改名和取�
   await app.clear("id:folder-name");
   await app.type("id:folder-name","我的剪藏");
   await app.press("id:folder-confirm");
-  await app.waitFor("id:clips-tab-obsidian-0");
-  await app.waitFor("id:clips-hub-divider");
+  await app.waitFor("id:clips-hub-tabs");
+  await app.waitFor("id:clips-tab-all");
+  await app.waitFor("id:clips-tab-articles");
+  await app.waitFor("id:clips-tab-media");
   await app.waitFor("id:stream-header-title");
   expect(app.shows("text:剪藏与导入")).toBe(true);
   await app.waitFor("id:stream-filter-btn");
@@ -48,10 +50,15 @@ test("本地文件夹共用订阅入口，支持建议、浏览、改名和取�
   await app.press("id:folder-browse");
   await app.waitFor("id:folder-confirm");
   await app.press("id:folder-confirm");
+  await app.waitFor("id:clips-folder-filters");
+  await app.waitFor("id:clips-folder-all");
   await app.waitFor("text:第二个文件夹的笔记");
   await app.press("text:读书手记");
   await app.waitFor("text:风中的书页");
   expect(app.shows("text:第二个文件夹的笔记")).toBe(false);
+  await app.press("id:clips-folder-all");
+  await app.waitFor("text:风中的书页");
+  await app.waitFor("text:第二个文件夹的笔记");
 });
 
 test("书房导航与分组弹窗保留当前页面，设置共用分组顺序",async()=>{

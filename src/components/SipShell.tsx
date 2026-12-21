@@ -39,6 +39,7 @@ import {
   inspectorVisible,
   mediaPanelVisible,
   isEffectiveMediaView,
+  lastClipsTab,
   initSavedAppearance,
   initSavedUiLanguage,
   lightboxActionTick,
@@ -127,6 +128,7 @@ import {
   triggerGlobalClipboardClip,
   triggerGlobalClipboardOpen,
 } from "../utils/globalClipper";
+import { isClipsHubChannel } from "../utils/clipsHub";
 import {
   cancelActiveShortcutRecording,
   feedRecordedKeystroke,
@@ -257,13 +259,25 @@ export function SipShell(props: PosterOptions = {}) {
             );
           },
           subscribeMediaUrl: async (url: string) => {
-            await subscribeSmart(url, "media");
+            await subscribeSmart(url, "media", undefined, false);
+            const ch = activeChannel();
+            if (ch.mode === "clips" || (ch.mode === "media" && (ch.collection === "imported" || ch.collection === "link"))) {
+              void loadCurrentStream(false);
+            } else if (!isClipsHubChannel(ch)) {
+              lastClipsTab.set({ kind: "all" });
+            }
           },
           onClippedResult: (res) => {
             if (res.sources) obsidianSources.set(res.sources);
             const ch = activeChannel();
-            if (res.source && ch.mode === "obsidian" && ch.sourceId === res.source.id) {
+            if (
+              res.source &&
+              (ch.mode === "clips" ||
+                (ch.mode === "obsidian" && (!ch.sourceId || ch.sourceId === res.source.id)))
+            ) {
               void loadCurrentStream(false);
+            } else if (res.source && !isClipsHubChannel(ch)) {
+              lastClipsTab.set({ kind: "all" });
             }
             if (res.source) {
               triggerClipArrival(
@@ -411,7 +425,8 @@ export function SipShell(props: PosterOptions = {}) {
     (!isStudioMode() && !isEffectiveMediaView()) ||
     (fromWalk() && activeChannel().mode !== "media");
   // 专注阅读仍可用 J/K 浏览同一列表。
-  const isStreamNavigableView = () => !isStudioMode() && !isEffectiveMediaView();
+  const isStreamNavigableView = () =>
+    !isStudioMode() && (!isEffectiveMediaView() || activeChannel().mode === "clips");
   const focusChannel = signal<ReturnType<typeof activeChannel> | null>(null);
   const readingFocus = computed(() => focusChannel() === activeChannel() && isStreamNavigableView());
   const hideColumns = () => readingFocus() || mediaFocused();

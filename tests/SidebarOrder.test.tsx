@@ -182,7 +182,7 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.wait(150);
   expect(app.texts().indexOf("阮一峰的网络日志") < app.texts().indexOf("BestBlogs 精选")).toBe(true);
 
-  // 4. 通过「+」菜单连续添加两个本地 Obsidian 目录，并直接在一级平铺列表出现
+  // 4. 通过「+」菜单连续添加两个本地 Obsidian 目录，并汇总到「剪藏与导入 › 文章」筛选条
   await app.press("id:sidebar-add-btn");
   await app.wait(120);
   await app.chooseMenuItem("添加本地 / Obsidian 文件夹…");
@@ -190,7 +190,8 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.press("id:folder-suggestion-0");
   await app.waitFor("id:folder-confirm");
   await app.press("id:folder-confirm");
-  await app.waitFor("text:Clip");
+  await app.waitFor("id:clips-hub-tabs");
+  await app.waitFor("id:clips-tab-articles");
 
   await app.press("id:sidebar-add-btn");
   await app.wait(120);
@@ -199,6 +200,7 @@ test("侧栏统一分组与平铺视图、四维排序切换生效且支持通�
   await app.press("id:folder-suggestion-0");
   await app.waitFor("id:folder-confirm");
   await app.press("id:folder-confirm");
+  await app.waitFor("id:clips-folder-filters");
   await app.waitFor("text:ReadingNotes");
   expect(app.shows("text:Clip")).toBe(true);
 

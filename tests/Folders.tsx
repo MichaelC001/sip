@@ -51,6 +51,6 @@ function article(id:string) {
   return {id:"obsdoc:"+id,sourceId:id,sourceName:source.name,origin:"obsidian",title:id===folderPath?sample:"第二个文件夹的笔记",
     isRead:false,summary:"[读书笔记](https://example.org)",contentHtml:"读书笔记",link:"",publishedTs:1,highlightCount:1} as RssArticle;
 }
-sipApi.listArticles = async p=>({articles:p.sourceId?[article(p.sourceId)]:[]});
+sipApi.listArticles = async p=>({articles:p.sourceId?[article(p.sourceId)]:sources.map(s=>article(s.id))});
 sipApi.getArticle = async id=>({article:{...article(id.slice(7)),isRead:true}});
 mount(()=><Window id="main" title="Sip" defaultSize={{width:1160,height:800}} titleBar={{style:"hidden",height:36}}><SipShell/></Window>);

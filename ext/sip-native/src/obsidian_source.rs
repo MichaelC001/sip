@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
- * [OUTPUT]: 导入笔记保留原始状态字段并解析 video/cover frontmatter 与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
+ * [OUTPUT]: 导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
  * [POS]: Core local-first Obsidian & qiaomu-clipper integration engine in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -64,6 +64,7 @@ struct ParsedFrontmatter {
     source_url: Option<String>,
     cover: Option<String>,
     video: Option<String>,
+    created: Option<String>,
     published: Option<String>,
     tags: Vec<String>,
     sip_labels: Vec<String>,
@@ -425,7 +426,13 @@ fn parse_frontmatter(yaml: &str) -> ParsedFrontmatter {
                     fm.video = Some(s);
                 }
             }
-            "created" | "published" | "date" | "saved_date" => {
+            "created" | "saved_date" => {
+                let s = unquote_yaml(val);
+                if !s.is_empty() && fm.created.is_none() {
+                    fm.created = Some(s);
+                }
+            }
+            "published" | "date" => {
                 let s = unquote_yaml(val);
                 if !s.is_empty() && fm.published.is_none() {
                     fm.published = Some(s);
@@ -668,7 +675,13 @@ fn parse_date_ts_secs(date_str: Option<&str>, fallback_secs: i64) -> i64 {
     }
     if let Ok(nd) = chrono::NaiveDate::parse_from_str(&raw.chars().take(10).collect::<String>(), "%Y-%m-%d") {
         if let Some(ndt) = nd.and_hms_opt(12, 0, 0) {
-            return ndt.and_utc().timestamp();
+            let noon_ts = ndt.and_utc().timestamp();
+            // For date-only stamps matching the file's mtime calendar window (±36h across timezones),
+            // keep exact mtime so multiple clips created on the same day sort accurately to the second.
+            if (fallback_secs - noon_ts).abs() <= 36 * 3600 {
+                return fallback_secs;
+            }
+            return noon_ts;
         }
     }
     fallback_secs
@@ -800,7 +813,7 @@ pub fn index_single_markdown_file(
     if state.rss_db.lock().is_article_tombstoned(&article_id) {
         return Ok(None);
     }
-    let content_hash = format!("md3:{}", sha256_hex(&raw));
+    let content_hash = format!("md4:{}", sha256_hex(&raw));
 
     // Skip unchanged files for instant incremental scans
     if state
@@ -899,7 +912,8 @@ pub fn index_single_markdown_file(
         .clone()
         .unwrap_or_else(|| format!("obsidian://open?path={}", urlencoding::encode(&abs_str)));
 
-    let published_ts = parse_date_ts_secs(fm.published.as_deref(), mtime_secs);
+    let sort_date = fm.created.as_deref().or(fm.published.as_deref());
+    let published_ts = parse_date_ts_secs(sort_date, mtime_secs);
     let summary = summarize_markdown(&RE_INLINE_HL.replace_all(&clean_body, "$1$2"), 220);
     let reading_minutes = estimate_reading_minutes(&clean_body);
 
@@ -1664,5 +1678,41 @@ mod tests {
             "/Users/joe/Documents/Sip Clippings"
         );
         assert_eq!(normalize_folder_path_str("/"), "/");
+    }
+
+    #[test]
+    fn created_timestamp_prefers_exact_clip_time_and_same_day_mtime() {
+        let md = "---\ntitle: \"Old Article\"\npublished: 2023-05-01\ncreated: 2026-12-21T06:29:15+08:00\n---\n\nBody.\n";
+        let (fm_raw, _) = split_frontmatter(md);
+        let fm = parse_frontmatter(fm_raw.unwrap());
+        let sort_date = fm.created.as_deref().or(fm.published.as_deref());
+        let ts = parse_date_ts_secs(sort_date, 1_700_000_000);
+        let expected = chrono::DateTime::parse_from_rfc3339("2026-12-21T06:29:15+08:00")
+            .unwrap()
+            .timestamp();
+        assert_eq!(ts, expected);
+
+        let noon_2026_12_21 = chrono::NaiveDate::from_ymd_opt(2026, 12, 21)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let mtime_same_day = noon_2026_12_21 + 3_720;
+        assert_eq!(
+            parse_date_ts_secs(Some("2026-12-21"), mtime_same_day),
+            mtime_same_day
+        );
+
+        let noon_2024_01_15 = chrono::NaiveDate::from_ymd_opt(2024, 1, 15)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        assert_eq!(
+            parse_date_ts_secs(Some("2024-01-15"), mtime_same_day),
+            noon_2024_01_15
+        );
     }
 }

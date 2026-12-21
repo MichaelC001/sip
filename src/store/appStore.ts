@@ -1,7 +1,7 @@
 /**
  * [INPUT]: mediaReading 分别过滤文章、音视频的无效标签。后台发现工具与用户主动检查更新分离。desktopFiles 提供文件管理器和回收站名称。saved 提供收藏数字和列表查询。navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
  * [OUTPUT]: 伴读偏好分别保存文章、音视频的可选标签和音视频左右顺序。默认显示音频随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。下载启动时提供即时任务。轮询按请求顺序隔离旧数据。下载提频不加快笔记同步。站内收藏按文章和音视频分栏。撤销后按当前查询重读。字幕与标签回包保留用户新标记。收藏写入后同步列表、详情、预览和数字。全局直达先记录阅读位置。历史恢复按原列表深度补页。单条退订返回成败供确认框重试。启动预热和首页共用当期请求。切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
- * [POS]: 启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
+ * [POS]: 剪藏与导入支持三栏混排（`mode: "clips"` / `visibleClipItems` / `clipsActiveDetailKind` / `loadOlderClips` / `openClipMixedItem`）。启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { moveInHistory, readingPosition, recordDeparture, sameFilters, type BrowseDirection, type BrowsePoint,
@@ -23,6 +23,7 @@ import {
   SIDEBAR_MODULE_LABELS,
   type SidebarModuleId,
 } from "../utils/sidebarVisibility";
+import { isClipsHubChannel, mergeClipStreamItems } from "../utils/clipsHub";
 import {
   availableUpdate,
   setUpdaterNotifier,
@@ -41,6 +42,7 @@ import { recognition } from "./transcription";
 import type {
   ChannelSelection,
   ChatTurn,
+  ClipsMixedItem,
   DiscoverPreviewTarget,
   EpisodeDetail,
   HighlightItem,
@@ -233,13 +235,13 @@ export const activeChannel = signal<ChannelSelection>({
   mode: "qiaomu",
   label: "精选栏目",
 });
+export type ClipsHubTab =
+  | { kind: "all" }
+  | { kind: "articles"; sourceId?: string }
+  | { kind: "media"; filter?: LinkPlatform };
 export const lastKnowledgeTab = signal<"highlights" | "vocab" | "stats">("highlights");
-export const lastClipsTab = signal<
-  | { kind: "obsidian"; sourceId: string }
-  | { kind: "link" }
-  | { kind: "local" }
-  | null
->(null);
+export const lastClipsTab = signal<ClipsHubTab | null>(null);
+export const clipsActiveDetailKind = signal<"article" | "episode">("article");
 export const settingsOpen = signal(false);
 export const settingsSection = signal<SettingsPrimarySectionId>("ai");
 export const settingsSubTab = signal<string>("engines");
@@ -1098,6 +1100,16 @@ function buildArticleListParams(
         offset,
         ...sortExtra,
       };
+    case "clips":
+      return {
+        origin: "obsidian",
+        onlyUnread: streamFilter() === "unread",
+        onlyBookmarked: streamFilter() === "bookmarked",
+        query: streamFilter() === "highlighted" ? `has:highlights ${searchQuery()}` : searchQuery(),
+        limit: 120,
+        offset,
+        ...sortExtra,
+      };
     case "obsidian":
       return {
         origin: "obsidian",
@@ -1200,7 +1212,10 @@ function fetchEpisodeListPage(
     ? (groupIndex().get(ch.groupName)?.shows ?? []).map((show) => show.id)
     : undefined;
   const limit = requestedLimit ?? (showId ? (offset ? SHOW_LOAD_MORE_PAGE_SIZE : SHOW_INITIAL_PAGE_SIZE) : 80);
-  const platform = collection === "link" && linkPlatformFilter() !== "all" ? linkPlatformFilter() : undefined;
+  const platform =
+    (collection === "imported" || collection === "link") && linkPlatformFilter() !== "all"
+      ? linkPlatformFilter()
+      : undefined;
   const status = streamFilter();
   const titleQuery = searchQuery().trim() || undefined;
   return readSavedPage("episodes", () => sipApi.listEpisodes(showId, limit, offset, collection, platform, scopeShowIds, {
@@ -1246,11 +1261,12 @@ export const streamLoading = signal(false);
 export const streamError = signal<string | null>(null);
 export const streamFilter = signal<StreamFilter>("all");
 export const streamModality = signal<StreamModality>("all");
-export const isEffectiveMediaView = computed(
-  () =>
-    activeChannel().mode === "media" ||
-    (isUnifiedStreamChannel(activeChannel()) && streamModality() === "media")
-);
+export const isEffectiveMediaView = computed(() => {
+  const ch = activeChannel();
+  if (ch.mode === "media") return true;
+  if (ch.mode === "clips") return clipsActiveDetailKind() === "episode";
+  return isUnifiedStreamChannel(ch) && streamModality() === "media";
+});
 export const socialPlatformFilter = signal<string>("all");
 export const hnSort = signal<HnSort>("default");
 export const searchQuery = signal("");
@@ -1619,8 +1635,10 @@ export function startTaskPolling() {
               notify(`已从乔木剪藏打开「${pendingClip.title}」`);
             } else {
               const ch = activeChannel();
-              if (ch.mode === "obsidian" && ch.sourceId === pendingClip.sourceId) {
+              if (ch.mode === "clips" || (ch.mode === "obsidian" && (!ch.sourceId || ch.sourceId === pendingClip.sourceId))) {
                 void loadCurrentStream(false);
+              } else if (!isClipsHubChannel(ch)) {
+                lastClipsTab.set({ kind: "all" });
               }
               const hlHint =
                 pendingClip.highlightsImported && pendingClip.highlightsImported > 0
@@ -1645,7 +1663,7 @@ export function startTaskPolling() {
             }
           } else {
             const ch = activeChannel();
-            if (ch.mode === "obsidian") {
+            if (ch.mode === "obsidian" || ch.mode === "clips") {
               void loadCurrentStream(false);
             }
           }
@@ -2826,35 +2844,42 @@ export function openSavedHub(tab?: SavedTab) {
 }
 
 export async function openClipsHub(
-  preferred?: { kind: "obsidian"; sourceId: string } | { kind: "link" } | { kind: "local" }
+  preferred?:
+    | ClipsHubTab
+    | { kind: "obsidian"; sourceId?: string }
+    | { kind: "link" }
+    | { kind: "local" }
 ) {
   const obsList = obsidianSources();
-  const cols = mediaCollections();
-  const choice = preferred ?? lastClipsTab();
-  if (choice) {
-    if (choice.kind === "obsidian") {
+  const choice = preferred ?? lastClipsTab() ?? { kind: "all" };
+  if (choice.kind === "all") {
+    await selectChannel({ mode: "clips", label: "剪藏与导入" });
+    return;
+  }
+  if (choice.kind === "articles" || choice.kind === "obsidian") {
+    if (choice.sourceId) {
       const hit = obsList.find((o) => o.id === choice.sourceId);
       if (hit) {
         await selectChannel({ mode: "obsidian", sourceId: hit.id, label: hit.name });
         return;
       }
-    } else if (choice.kind === "link") {
-      await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
-      return;
-    } else if (choice.kind === "local") {
-      await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
-      return;
     }
+    await selectChannel({ mode: "obsidian", label: "文章" });
+    return;
   }
-  if (obsList.length > 0) {
-    await selectChannel({ mode: "obsidian", sourceId: obsList[0].id, label: obsList[0].name });
-  } else if (cols.linkCount > 0) {
-    await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
-  } else if (cols.localCount > 0) {
-    await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
-  } else {
-    await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
+  if (choice.kind === "local") {
+    await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+    linkPlatformFilter.set("local");
+    await reloadFilteredStream();
+    return;
   }
+  if (choice.kind === "media" && choice.filter && choice.filter !== "all") {
+    await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+    linkPlatformFilter.set(choice.filter);
+    await reloadFilteredStream();
+    return;
+  }
+  await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
 }
 
 export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "stats") {
@@ -2940,12 +2965,18 @@ export async function selectChannel(
     lastSavedTab.set(savedMedia ? "media" : next.mode);
   } else if (next.mode === "highlights" || next.mode === "vocab" || next.mode === "stats") {
     lastKnowledgeTab.set(next.mode);
-  } else if (next.mode === "obsidian" && next.sourceId) {
-    lastClipsTab.set({ kind: "obsidian", sourceId: next.sourceId });
-  } else if (next.mode === "media" && next.collection === "link") {
-    lastClipsTab.set({ kind: "link" });
-  } else if (next.mode === "media" && next.collection === "local") {
-    lastClipsTab.set({ kind: "local" });
+  } else if (next.mode === "clips") {
+    lastClipsTab.set({ kind: "all" });
+  } else if (next.mode === "obsidian") {
+    lastClipsTab.set({ kind: "articles", sourceId: next.sourceId });
+  } else if (
+    next.mode === "media" &&
+    (next.collection === "imported" || next.collection === "link" || next.collection === "local")
+  ) {
+    lastClipsTab.set({
+      kind: "media",
+      filter: next.collection === "local" ? "local" : undefined,
+    });
   }
   streamFilter.set("all");
   // 纯音视频分组没有形态切换条。直接进入节目列表，避免落在空文章页。
@@ -2993,6 +3024,10 @@ export async function selectChannel(
     void reloadSettings();
     if (localAgents().length === 0) void scanLocalAgents(true);
     return;
+  }
+  if (restore && next.mode === "clips") {
+    if (restore.episodeId) clipsActiveDetailKind.set("episode");
+    else if (restore.articleId) clipsActiveDetailKind.set("article");
   }
   let detail: Promise<unknown> | undefined;
   if (restore?.episodeId && isEffectiveMediaView()) {
@@ -3189,6 +3224,86 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
   streamError.set(null);
   try {
     if (ch.mode === "bookmarks" || ch.mode === "x_bookmarks") void refreshSavedCounts();
+    if (ch.mode === "clips") {
+      if (remoteRefresh) {
+        await Promise.allSettled([
+          sipApi.scanObsidianSource(undefined).then((r) => {
+            obsidianSources.set(r.sources);
+            void invalidateSavedPages("articles");
+          }),
+          sipApi.listShows().then((s) => {
+            mediaShows.set(s.shows);
+            if (s.collections) mediaCollections.set(s.collections);
+            void invalidateSavedPages("episodes");
+          }),
+        ]);
+      }
+      if (isStale()) return;
+      const artGen = ++articlePageGen;
+      const epGen = ++mediaPage;
+      moreArticles.set(false);
+      pagingArticles.set(false);
+      moreEpisodes.set(false);
+      pagingEpisodes.set(false);
+      const f = streamFilter();
+      const artPromise =
+        f === "transcribed"
+          ? Promise.resolve({ articles: [] as RssArticle[], hasMore: false })
+          : readSavedPage("articles", () =>
+              sipApi.listArticles({
+                origin: "obsidian",
+                onlyUnread: f === "unread",
+                onlyBookmarked: f === "bookmarked",
+                query: f === "highlighted" ? `has:highlights ${query}` : query,
+                limit: 120,
+                offset: 0,
+                sort: "latest",
+              })
+            );
+      const epPromise =
+        f === "highlighted"
+          ? Promise.resolve({ episodes: [] as MediaEpisode[], hasMore: false })
+          : readSavedPage("episodes", () =>
+              sipApi.listEpisodes(undefined, 80, 0, "imported", undefined, undefined, {
+                titleQuery: query || undefined,
+                onlyFavorites: f === "bookmarked" || undefined,
+                playbackFilter: f === "transcribed" || f === "unread" ? f : undefined,
+              })
+            );
+      const [artRes, epRes] = await Promise.all([artPromise, epPromise]);
+      if (artGen !== articlePageGen || epGen !== mediaPage || isStale()) return;
+      moreArticles.set(Boolean(artRes.hasMore));
+      articles.set(artRes.articles);
+      moreEpisodes.set(Boolean(epRes.hasMore));
+      episodes.set(epRes.episodes);
+      ensureBilingualTitles(
+        artRes.articles.filter((a) => !a.titleZh).map((a) => ({ id: a.id, text: a.title }))
+      );
+      ensureBilingualTitles(epRes.episodes.map((e) => ({ id: e.id, text: e.title })));
+      if (!keepReader) {
+        const merged = visibleClipItems();
+        if (merged.length === 0) {
+          selectedArticleId.set(null);
+          activeArticle.set(null);
+          selectedEpisodeId.set(null);
+          activeEpisodeDetail.set(null);
+          episodeLoading.set(false);
+        } else {
+          const activeKey =
+            clipsActiveDetailKind() === "episode"
+              ? selectedEpisodeId()
+                ? `ep:${selectedEpisodeId()}`
+                : ""
+              : selectedArticleId()
+                ? `art:${selectedArticleId()}`
+                : "";
+          if (!activeKey || !merged.some((it) => it.key === activeKey)) {
+            void openClipMixedItem(merged[0]);
+          }
+        }
+      }
+      return;
+    }
     if (isEffectiveMediaView()) {
       const targetShowId = ch.mode === "media" ? ch.showId : undefined;
       if (remoteRefresh && ch.mode !== "bookmarks") {
@@ -3729,14 +3844,24 @@ export const visibleEpisodes = computed(() => {
   const q = searchQuery().trim().toLowerCase();
   const f = streamFilter();
   const ch = activeChannel();
-  const platform = ch.mode === "media" && ch.collection === "link" ? linkPlatformFilter() : "all";
+  const platform =
+    ch.mode === "media" && (ch.collection === "imported" || ch.collection === "link")
+      ? linkPlatformFilter()
+      : "all";
   return episodes().filter((ep) => {
     if ((ch.mode === "bookmarks" || f === "bookmarked") && !ep.isFavorite) return false;
     if (f === "transcribed" && !ep.hasTranscript) return false;
     if (f === "unread" && isEpisodeWatched(ep)) return false;
+    if (f === "highlighted") return false;
     if (platform !== "all") {
-      const actual = (ep.platform ?? "").toLowerCase();
-      if (platform === "other" ? ["youtube", "bilibili", "xiaoyuzhou"].includes(actual) : actual !== platform) return false;
+      const isLocal = ep.origin === "local" || ep.guid.startsWith("local:");
+      if (platform === "local") {
+        if (!isLocal) return false;
+      } else {
+        if (isLocal) return false;
+        const actual = (ep.platform ?? "").toLowerCase();
+        if (platform === "other" ? ["youtube", "bilibili", "xiaoyuzhou"].includes(actual) : actual !== platform) return false;
+      }
     }
     if (q) {
       const hay = `${ep.title} ${translatedTitles()[ep.id] ?? ""} ${ep.showTitle ?? ""} ${ep.matchedTitle ?? ""}`.toLowerCase();
@@ -3745,6 +3870,77 @@ export const visibleEpisodes = computed(() => {
     return true;
   });
 });
+
+export const visibleClipItems = computed<ClipsMixedItem[]>(() => {
+  if (activeChannel().mode !== "clips") return [];
+  const f = streamFilter();
+  const q = searchQuery().trim().toLowerCase();
+  const arts =
+    f === "transcribed"
+      ? []
+      : articles().filter((a) => {
+          if (f === "unread" && a.isRead) return false;
+          if (f === "bookmarked" && !a.isBookmarked) return false;
+          if (f === "highlighted" && (a.highlightCount ?? 0) <= 0) return false;
+          if (q) {
+            const hay = `${a.titleZh ?? ""} ${a.title} ${a.summary} ${a.sourceName}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+  const eps = f === "highlighted" ? [] : visibleEpisodes();
+  return mergeClipStreamItems(arts, eps);
+});
+
+export async function openClipMixedItem(item: ClipsMixedItem) {
+  if (item.kind === "episode") {
+    clipsActiveDetailKind.set("episode");
+    await openEpisode(item.episode.id);
+  } else {
+    clipsActiveDetailKind.set("article");
+    await openArticle(item.article.id);
+  }
+}
+
+export async function loadOlderClips() {
+  const ch = activeChannel();
+  if (ch.mode !== "clips") return;
+  const tasks: Promise<unknown>[] = [];
+  if (moreArticles() && !pagingArticles() && streamFilter() !== "transcribed") {
+    tasks.push(loadOlderArticles());
+  }
+  if (moreEpisodes() && !pagingEpisodes() && streamFilter() !== "highlighted") {
+    const generation = mediaPage;
+    const request = streamReqSeq;
+    const query = searchQuery().trim();
+    const f = streamFilter();
+    const stale = () =>
+      generation !== mediaPage || request !== streamReqSeq || activeChannel() !== ch || query !== searchQuery().trim();
+    pagingEpisodes.set(true);
+    tasks.push(
+      (async () => {
+        try {
+          const loaded = episodes();
+          const page = await readSavedPage("episodes", () =>
+            sipApi.listEpisodes(undefined, 80, loaded.length, "imported", undefined, undefined, {
+              afterId: loaded[loaded.length - 1]?.id,
+              titleQuery: query || undefined,
+              onlyFavorites: f === "bookmarked" || undefined,
+              playbackFilter: f === "transcribed" || f === "unread" ? f : undefined,
+            })
+          );
+          if (stale()) return;
+          appendEpisodePage(page);
+        } catch (e) {
+          if (!stale()) notify("加载节目失败：" + String(e), "error");
+        } finally {
+          if (generation === mediaPage) pagingEpisodes.set(false);
+        }
+      })()
+    );
+  }
+  await Promise.all(tasks);
+}
 
 export const visibleArticles = computed(() => {
   const ch = activeChannel();
@@ -3799,6 +3995,22 @@ export function hasNextStreamArticle(): boolean {
 export function navigateStream(delta: 1 | -1) {
   const ch = activeChannel();
   if (ch.mode === "walk" || ("fromWalk" in ch && ch.fromWalk) || ch.mode === "highlights" || ch.mode === "vocab") return;
+  if (ch.mode === "clips") {
+    const list = visibleClipItems();
+    if (list.length === 0) return;
+    const curKey =
+      clipsActiveDetailKind() === "episode"
+        ? `ep:${selectedEpisodeId() ?? ""}`
+        : `art:${selectedArticleId() ?? ""}`;
+    const idx = list.findIndex((it) => it.key === curKey);
+    const nextIdx =
+      idx === -1 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
+    if (delta > 0 && nextIdx >= list.length - 3 && (moreArticles() || moreEpisodes())) {
+      void loadOlderClips();
+    }
+    if (nextIdx !== idx) void openClipMixedItem(list[nextIdx]);
+    return;
+  }
   if (isEffectiveMediaView()) {
     const list = visibleEpisodes();
     if (list.length === 0) return;
@@ -3875,6 +4087,7 @@ interface ReadTrackerSnapshot {
 
 const ARTICLE_STREAM_MODES = new Set([
   "all",
+  "clips",
   "qiaomu",
   "personal",
   "social",
@@ -4126,6 +4339,9 @@ export async function markShowAllWatched(showId: string, label: string, isVideo 
 let articleReqSeq = 0;
 
 export async function openArticle(id: string, opts?: { keepReturnStack?: boolean }) {
+  if (activeChannel().mode === "clips") {
+    clipsActiveDetailKind.set("article");
+  }
   if (!opts?.keepReturnStack && selectedArticleId() && selectedArticleId() !== id) {
     clearReaderReturnStack();
   }
@@ -4515,7 +4731,7 @@ export async function markCurrentAllRead(scope: "channel" | "listed" = "channel"
       await batchMarkSourcesRead(ids);
       return;
     }
-    if (ch.mode === "obsidian" && !ch.sourceId) {
+    if (ch.mode === "clips" || (ch.mode === "obsidian" && !ch.sourceId)) {
       const ids = obsidianSources().map((o) => o.id);
       if (ids.length === 0) return;
       await batchMarkSourcesRead(ids);
@@ -4747,8 +4963,10 @@ export async function clipExternalLinkToFolder(url: string) {
     const res = await sipApi.clipUrlToFolder(trimmed);
     obsidianSources.set(res.sources);
     const ch = activeChannel();
-    if (ch.mode === "obsidian" && ch.sourceId === res.source.id) {
+    if (ch.mode === "clips" || (ch.mode === "obsidian" && (!ch.sourceId || ch.sourceId === res.source.id))) {
       void loadCurrentStream(false);
+    } else if (!isClipsHubChannel(ch)) {
+      lastClipsTab.set({ kind: "all" });
     }
     triggerClipArrival(res.source.id, res.source.name, res.title, res.article?.id ?? null);
     const imgHint = res.imageCount > 0 ? `（含 ${res.imageCount} 张图）` : "";
@@ -4797,7 +5015,7 @@ export async function rescanObsidianSource(sourceId?: string) {
     vaultRevision.set(res.scan.revision);
     await refreshFolderBookmarks();
     void loadHighlights();
-    if (activeChannel().mode === "obsidian") {
+    if (activeChannel().mode === "obsidian" || activeChannel().mode === "clips") {
       void loadCurrentStream(false);
     }
     notify(`已更新（共 ${res.scan.indexed} 篇）`);
@@ -4977,6 +5195,9 @@ export function applyEpisodeStudyDetail(detail: EpisodeDetail) {
 }
 
 export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<string | null> {
+  if (activeChannel().mode === "clips") {
+    clipsActiveDetailKind.set("episode");
+  }
   const reqSeq = ++episodeReqSeq;
   selectedEpisodeId.set(id);
   episodeLoading.set(true);
@@ -5076,7 +5297,13 @@ export async function subscribeSmart(
       }
       notify(`已订阅视频/播客：${show.title}`);
     } else if (ep) {
-      await selectChannel({ mode: "media", collection: "link", label: "音视频链接" });
+      if (activeChannel().mode === "clips") {
+        await loadCurrentStream(false, ep.id);
+      } else {
+        await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+        linkPlatformFilter.set("all");
+        await reloadFilteredStream();
+      }
       await openEpisode(ep.id);
       notify(`已导入单集：${ep.title}`);
     }
@@ -5744,7 +5971,13 @@ export async function importLocalMediaViaPicker(mode: "managed" | "reference" = 
     const freshCount = res.imported.filter((i) => !i.duplicate).length;
     const dupCount = res.imported.filter((i) => i.duplicate).length;
     if (res.imported.length > 0) {
-      await selectChannel({ mode: "media", collection: "local", label: "本地音视频" });
+      if (activeChannel().mode === "clips") {
+        await loadCurrentStream(false, res.imported[0].episode.id);
+      } else {
+        await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+        linkPlatformFilter.set("all");
+        await reloadFilteredStream();
+      }
       if (res.imported.length === 1) {
         void openEpisode(res.imported[0].episode.id);
       }
@@ -5778,7 +6011,10 @@ export async function deleteMediaEpisodeById(episodeId: string, deleteManagedFil
       activeEpisodeDetail.set(null);
       episodeLoading.set(false);
     }
-    if (moreEpisodes() && !visibleEpisodes().length && isEffectiveMediaView()) void loadOlderEpisodes();
+    if (moreEpisodes() && !visibleEpisodes().length && (isEffectiveMediaView() || activeChannel().mode === "clips")) {
+      if (activeChannel().mode === "clips") void loadOlderClips();
+      else void loadOlderEpisodes();
+    }
     notify(res.removedFile ? "已移除条目并删除托管文件" : "已从音视频库移除");
     return true;
   } catch (e) {

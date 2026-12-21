@@ -7,9 +7,14 @@
 import { expect, open, test } from "nsh/test";
 import type { MediaShow, PersonalFeed, SipSettings } from "../src/types";
 import {
+  formatClipEpisodeOriginLabel,
+  formatObsidianChipLabel,
   formatObsidianTabTooltip,
+  isClipsHubChannel,
   isWebClipperFolder,
   looksLikeClipFolder,
+  mergeClipStreamItems,
+  toEpochSeconds,
 } from "../src/utils/clipsHub";
 import {
   buildHideModulePatch,
@@ -90,6 +95,8 @@ test("sidebarVisibility 纯函数正确处理 auto 空集合、showHn 继承与�
   expect(hasVisibleStudySection(minimal)).toBe(false);
   expect(isChannelHiddenBySidebar({ mode: "qiaomu", label: "乔木精选" }, minimal)).toBe(true);
   expect(isChannelHiddenBySidebar({ mode: "obsidian", sourceId: "o1", label: "网页剪藏" }, minimal)).toBe(true);
+  expect(isChannelHiddenBySidebar({ mode: "clips", label: "剪藏与导入" }, minimal)).toBe(true);
+  expect(isChannelHiddenBySidebar({ mode: "media", collection: "imported", label: "音视频" }, minimal)).toBe(true);
   expect(isChannelHiddenBySidebar({ mode: "media", collection: "link", label: "音视频链接" }, minimal)).toBe(true);
   expect(isSidebarKeyHidden(minimal, "folder:AI")).toBe(true);
   expect(isSidebarKeyHidden(minimal, "show:yt-1")).toBe(true);
@@ -168,6 +175,73 @@ test("clipsHub 纯函数准确识别网页剪藏目录、剪藏文件夹命名�
       false
     )
   ).toBe("本地 Markdown 文件夹 · /Users/joe/Documents/Notes（共 8 篇）");
+
+  const sources = [
+    { id: "obs:1", name: "本地剪藏", folderPath: "/Users/joe/Documents/rockfish/Clippings", recursive: true },
+    { id: "obs:2", name: "网页剪藏", folderPath: "/Users/joe/Documents/Sip Clippings", recursive: true },
+  ];
+  expect(formatObsidianChipLabel(sources[0], sources, "")).toEqual({
+    label: "本地剪藏 (rockfish)",
+    isDefaultClipper: false,
+  });
+  expect(formatObsidianChipLabel(sources[1], sources, "")).toEqual({
+    label: "网页剪藏",
+    isDefaultClipper: true,
+  });
+
+  expect(toEpochSeconds(1797863337488)).toBe(1797863337);
+  expect(toEpochSeconds(1797863337)).toBe(1797863337);
+  expect(toEpochSeconds(0)).toBe(0);
+
+  const mixed = mergeClipStreamItems(
+    [
+      {
+        id: "a1",
+        sourceId: "obs:2",
+        sourceName: "网页剪藏",
+        origin: "obsidian",
+        title: "Article 1",
+        summary: "",
+        link: "",
+        publishedTs: 200,
+        isRead: false,
+        isBookmarked: false,
+        hasRewrite: false,
+        hasTranslation: false,
+      },
+    ],
+    [
+      {
+        id: "e1",
+        showId: "single",
+        guid: "local:1",
+        title: "Local Audio",
+        published: 300_000,
+        origin: "local",
+        progress: 0,
+        hasTranscript: false,
+        deep: false,
+      },
+      {
+        id: "e2",
+        showId: "single",
+        guid: "yt:1",
+        title: "YT Video",
+        published: 100,
+        origin: "link",
+        platform: "youtube",
+        progress: 0,
+        hasTranscript: false,
+        deep: false,
+      },
+    ]
+  );
+  expect(mixed.map((m) => m.key)).toEqual(["ep:e1", "art:a1", "ep:e2"]);
+  expect(formatClipEpisodeOriginLabel({ origin: "local", guid: "local:1", platform: undefined, showTitle: undefined })).toBe("本地文件");
+  expect(formatClipEpisodeOriginLabel({ origin: "link", guid: "yt:1", platform: "youtube", showTitle: "单集" })).toBe("YouTube");
+  expect(isClipsHubChannel({ mode: "clips", label: "剪藏与导入" })).toBe(true);
+  expect(isClipsHubChannel({ mode: "media", collection: "imported", label: "音视频" })).toBe(true);
+  expect(isClipsHubChannel({ mode: "media", showId: "s1", label: "Podcast" })).toBe(false);
 });
 
 test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组、空分区收起及恢复默认", async () => {
@@ -186,15 +260,17 @@ test("三抽屉侧栏支持剪藏与导入聚合、原地隐藏单项与分组�
   // Duplicate top「精选栏目」entry removed (unified into 乔木精选)
   expect(app.shows("id:sidebar-featured-btn")).toBe(false);
 
-  // Clicking「剪藏与导入」opens unified segmented hub tabs (音视频链接 / 本地音视频)
+  // Clicking「剪藏与导入」opens unified 3-tab segmented hub (全部 / 文章 / 音视频)
   await app.press("id:sidebar-clips-btn");
   await app.waitFor("id:clips-hub-tabs");
   await app.waitFor("id:stream-header-title");
   expect(app.shows("text:剪藏与导入")).toBe(true);
-  await app.waitFor("id:clips-tab-link");
-  await app.waitFor("id:clips-tab-local");
-  await app.waitFor("text:音视频链接");
-  await app.waitFor("text:本地音视频");
+  await app.waitFor("id:clips-tab-all");
+  await app.waitFor("id:clips-tab-articles");
+  await app.waitFor("id:clips-tab-media");
+  expect(app.shows("text:全部")).toBe(true);
+  expect(app.shows("text:文章")).toBe(true);
+  expect(app.shows("text:音视频")).toBe(true);
 
   // Enter in-place edit mode via global bottom-bar「编辑侧栏」button
   await app.waitFor("id:sidebar-edit-btn");
