@@ -1,4 +1,4 @@
-//! [INPUT]: macOS 通过 pdf_cff 保留思源字形与文本的对应关系。SipState 的字体缓存和书库导入记录。exportPdfHtml 提供样式插槽。
+//! [INPUT]: macOS 通过 pdf_cff 保留思源字形与文本的对应关系。font_assets 提供缓存。book_fonts 核对导入记录。exportPdfHtml 提供样式插槽。
 //! [OUTPUT]: apply 将本次阅读选中的字体写入离线打印页。英文覆盖范围限于拉丁字符。
 //! [POS]: 文章和四类媒体 PDF 共用。拒绝重定向到目录外的路径。页面不接触书库路径、回环令牌或远程字体地址。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -123,10 +123,15 @@ async fn face(state: &SipState, css: &mut String, family: &str, latin: bool) -> 
                 .custom_fonts
                 .into_iter()
                 .find(|f| f.id == family || f.name == family)
-                .map(|f| (db.custom_fonts_dir(), f.file_path))
+                .map(|f| {
+                    let path = crate::book_fonts::managed_path(&db, &f)
+                        .context("无法确认所选字体的本机文件，请重新导入")?;
+                    Ok::<_, anyhow::Error>((db.custom_fonts_dir(), path))
+                })
+                .transpose()?
         };
         if let Some((dir, file)) = imported {
-            let (mime, bytes) = read_font(&dir, Path::new(&file))?;
+            let (mime, bytes) = read_font(&dir, &file)?;
             embed(css, name, mime, &bytes, range);
         } else {
             let names = system_names(family);
@@ -235,24 +240,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let state = make_test_state(dir.path());
         let font = font_assets::wenkai_ttf_bytes();
-        let id = format!("cf-{}", &crate::book_db::sha256_bytes(font)[..10]);
-        let path = state
-            .book_db
-            .lock()
-            .custom_fonts_dir()
-            .join(format!("{id}.ttf"));
-        std::fs::write(&path, font)?;
-        let entry = crate::book_db::CustomFontEntry {
-            id,
-            name: "我的字体".to_owned(),
-            file_path: path.to_string_lossy().into_owned(),
-        };
-        {
-            let db = state.book_db.lock();
-            let mut appearance = db.get_appearance();
-            appearance.custom_fonts.push(entry.clone());
-            db.save_appearance(&appearance)?;
-        }
+        let imported =
+            crate::book_fonts::store(&state.book_db.lock(), "我的字体", "ttf", font, false)?;
+        let entry: crate::book_db::CustomFontEntry =
+            serde_json::from_value(imported["font"].clone())?;
         for name in [&entry.id, &entry.name] {
             let html = state
                 .rt
@@ -271,7 +262,7 @@ mod tests {
         #[cfg(unix)]
         {
             let alias = managed.join("alias.ttf");
-            std::os::unix::fs::symlink(&path, &alias)?;
+            std::os::unix::fs::symlink(&entry.file_path, &alias)?;
             assert!(read_font(&managed, &alias).is_err());
         }
         Ok(())
