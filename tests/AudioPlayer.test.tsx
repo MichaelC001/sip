@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AudioPlayer 离线窗口、字幕时间索引和中英句对。
- * [OUTPUT]: 启用导读后核对四个媒体入口读取的字体。验证句间跳转、校准、断句、开关、窄窗、译文流入和布局切换。
+ * [OUTPUT]: 启用导读后核对四个媒体入口读取的字体。验证换位与专注往返不重开音频。覆盖跳句、校准、断句、开关、窄窗和译文流入。
  * [POS]: 与视频播放器交互测试互补，单独验证音频播放器下方的随听字幕。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -52,6 +52,28 @@ test("音频 · 重听、跳句和右栏时间戳共用实际播放器与校准�
   await app.press("id:subtitle-line-1");
   expect(seeks().at(-1)).toBe(34);
   expect(app.accessibility(now)?.label).toContain(zh);
+});
+
+test("音频 · 伴读换位和专注往返保留双语当前句，同一播放器继续跳句", async () => {
+  using app = await launch("play");
+  await app.waitFor(now);
+  await app.press(now);
+  await app.press("id:media-swap");
+  await app.wait(230);
+  expect(app.layout(now)!.x).toBeGreaterThan(app.layout("id:media-companion")!.x);
+  expect(app.accessibility(now)?.label).toContain(zh + " " + en);
+  await app.press("id:media-focus");
+  await app.waitFor("id:media-focus-bar");
+  await app.press("id:media-focus");
+  await app.waitFor(now);
+  await app.wait(230);
+  expect(app.layout(now)?.clipped).toBe(false);
+  expect(app.accessibility(now)?.label).toContain("00:34");
+  await app.press(next);
+  await app.wait(40);
+  expect(app.audio().filter(a => a.command === "open").length).toBe(1);
+  expect(app.audio().filter(a => a.command === "seek").at(-1)?.position).toBe(41);
+  expect(app.accessibility(now)?.label).toContain("00:41");
 });
 
 test("音频 · 译文到达前读原文，中文模式原位替换且不重复",async()=>{
