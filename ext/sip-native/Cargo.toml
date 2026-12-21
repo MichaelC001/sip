@@ -48,6 +48,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 read-fonts = "0.41"
+lopdf = { version = "0.48", default-features = false }
+unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rfd = { version = "0.15", default-features = false }

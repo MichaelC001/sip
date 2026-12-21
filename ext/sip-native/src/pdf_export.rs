@@ -1,11 +1,15 @@
 /**
- * [INPUT]: pdf_fonts 将阅读字体写入打印页。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [INPUT]: pdf_fonts 将阅读字体写入打印页。pdf_text 校对系统字体的文字映射。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
  * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #[path = "pdf_fonts.rs"]
 mod fonts;
+
+#[cfg(target_os = "macos")]
+#[path = "pdf_text.rs"]
+mod pdf_text;
 
 use crate::state::SipState;
 use anyhow::{Result, anyhow};
@@ -56,42 +60,44 @@ async fn render_html_to_path(title: String, html: String, dest_path: PathBuf) ->
     let parent = dest_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| anyhow!("无效的导出路径"))?;
+        .ok_or_else(|| anyhow!("无效的导出路径"))?
+        .to_path_buf();
     if !parent.exists() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(&parent)?;
     }
 
     let temp = tempfile::tempdir()?;
-    let temp_path = temp.path().join("result.pdf");
     let html_c = CString::new(html).map_err(|_| anyhow!("HTML 包含非法空字符"))?;
     let title_c = CString::new(title).unwrap_or_else(|_| CString::new("Sip 导出").unwrap());
-    let temp_c = CString::new(temp_path.to_string_lossy().as_ref())
-        .map_err(|_| anyhow!("临时路径包含非法字符"))?;
 
-    let err_msg: Option<String> = tokio::task::spawn_blocking(move || unsafe {
-        let ptr = sip_render_html_to_pdf(html_c.as_ptr(), title_c.as_ptr(), temp_c.as_ptr());
-        if ptr.is_null() {
-            None
-        } else {
-            let msg = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-            sip_free_cstr(ptr);
-            Some(msg)
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let temp_path = temp.path().join("result.pdf");
+        let temp_c = CString::new(temp_path.to_string_lossy().as_ref())
+            .map_err(|_| anyhow!("临时路径包含非法字符"))?;
+        let ptr =
+            unsafe { sip_render_html_to_pdf(html_c.as_ptr(), title_c.as_ptr(), temp_c.as_ptr()) };
+        if !ptr.is_null() {
+            let msg = unsafe { CStr::from_ptr(ptr) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { sip_free_cstr(ptr) };
+            return Err(anyhow!(msg));
         }
+        let mut file = std::fs::File::open(&temp_path)?;
+        if file.metadata()?.len() == 0 {
+            return Err(anyhow!("生成的 PDF 内容为空"));
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        if let Some(mut corrected) = pdf_text::corrected(&temp_path, html_c.to_str()?) {
+            corrected.save_to(&mut staged)?;
+        } else {
+            std::io::copy(&mut file, &mut staged)?;
+        }
+        staged.persist_noclobber(dest_path)?;
+        Ok(())
     })
     .await
-    .map_err(|e| anyhow!("PDF 渲染线程中断：{e}"))?;
-
-    if let Some(msg) = err_msg {
-        return Err(anyhow!(msg));
-    }
-    let mut file = std::fs::File::open(temp_path)?;
-    if file.metadata()?.len() == 0 {
-        return Err(anyhow!("生成的 PDF 内容为空"));
-    }
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::copy(&mut file, &mut staged)?;
-    staged.persist_noclobber(dest_path)?;
-    Ok(())
+    .map_err(|e| anyhow!("PDF 渲染线程中断：{e}"))?
 }
 
 #[cfg(target_os = "windows")]
