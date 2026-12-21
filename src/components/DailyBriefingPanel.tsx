@@ -1,12 +1,12 @@
 /**
- * [INPUT]: briefingSession 提供当期简报、读写状态与返回位置。音视频状态来自各自的 store。
- * [OUTPUT]: DailyBriefingPanel 显示期次、播报和阅读进度。过期请求由会话丢弃。
+ * [INPUT]: classifyAiError 识别需要重新登录的模型。 briefingSession 提供当期简报、读写状态与返回位置。音视频状态来自各自的 store。
+ * [OUTPUT]: 只在精编失败或漏译时显示恢复操作。 DailyBriefingPanel 显示期次、播报和阅读进度。过期请求由会话丢弃。
  * [POS]: ForYouView 首屏。精读交给 BriefingSpread，速览交给 BriefingQuickSection。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, effect, Scroll, type ScrollRef, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
-import { notify, openDiscoverPage, sipSettings } from "../store/appStore";
+import { notify, openAiProviderSettings, openDiscoverPage, sipSettings } from "../store/appStore";
 import {
   briefingAudioExportDone,
   briefingAudioExporting,
@@ -29,6 +29,7 @@ import {
 import type { BriefingDeepItem, BriefingQuickItem } from "../types";
 import { resolveFontFamily } from "../utils/fonts";
 import { t } from "../utils/i18n";
+import { classifyAiError } from "../utils/aiErrorAction";
 import { SIP_ACCENT } from "../utils/tokens";
 import type { BriefingSession } from "../store/briefingSession";
 import { BriefingSpread } from "./BriefingSpread";
@@ -63,6 +64,8 @@ interface DailyBriefingPanelProps {
 export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
   const session = props.session;
   const { issue: briefing, briefMode, unreadOnly, expandedIds } = session;
+  const auth = computed(() => session.isArchive() ? null : classifyAiError(briefing()?.aiError));
+  const hasMissing = computed(() => (briefing()?.missingTranslations ?? 0) > 0);
   const restoreY = session.position();
   let scroll: ScrollRef | null = null;
   let restoreFrame: number | undefined;
@@ -518,6 +521,37 @@ export function DailyBriefingPanel(props: DailyBriefingPanelProps) {
                 </If>
               </View>
             </View>
+            <If when={!session.loading() && !session.upgrading() && (hasMissing() || !!auth())}>
+              <View class="flex-row items-center flex-wrap gap-3">
+                <If when={!!auth()}>
+                  <View testID="briefing-ai-settings" role="button"
+                    accessibilityLabel={t(auth()?.kind === "relogin" ? "briefing.relogin" : "briefing.checkModel")}
+                    onPress={() => openAiProviderSettings(auth()?.providerId, auth()?.subTab)}
+                    class="flex-row items-center rounded-md hover:bg-secondary active:opacity-75"
+                    style={{ minHeight:28,cursor:"pointer" }}>
+                    <Text class="text-[12.5px] text-muted-foreground">
+                      {t(auth()?.kind === "relogin" ? "briefing.signInExpired" : "briefing.offlineEdition")}
+                    </Text>
+                    <Text class="text-[12.5px] font-medium ml-2 text-primary">
+                      {t(auth()?.kind === "relogin" ? "briefing.relogin" : "briefing.checkModel")}
+                    </Text>
+                  </View>
+                </If>
+                <If when={hasMissing()}>
+                  <View testID="briefing-translate" role="button"
+                    accessibilityLabel={t(session.translating() ? "briefing.translating" : "briefing.translateMissing")}
+                    accessibilityState={{disabled:session.translating()}}
+                    onPress={() => void session.translateMissing()}
+                    style={{minHeight:28,cursor:session.translating()?"default":"pointer"}}
+                    class="flex-row items-center gap-1.5 rounded-md hover:bg-secondary active:opacity-75">
+                    <If when={session.translating()}><SipSpinner size={11} /></If>
+                    <Text class="text-[12.5px] font-medium text-primary">
+                      {t(session.translating() ? "briefing.translating" : "briefing.translateMissing")}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+            </If>
             <If when={!!customTitle()}>
               <View class="gap-2">
                 <Text testID="briefing-headline" style={{fontFamily:serifFamily()}} class="text-[26px] leading-[36px] font-semibold text-foreground">{customTitle()}</Text>

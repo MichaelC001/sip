@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Walk 挂载隔离的 SipShell。测试存储指定原生请求的延迟与失败。
- * [OUTPUT]: 固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
+ * [OUTPUT]: 模拟登录过期、延迟补译与首批缺句。 固定两期简报、聚合消息与三篇中文长文。模拟旧版重复标题和往期翻页。
  * [POS]: Edition.test 从随机漫步进入今日细品。所有简报读写都止于此文件。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -36,9 +36,30 @@ function edition(date: string): DailyBriefingPayload {
     })),
   };
 }
+let filled = false;
 sipApi.getDailyBriefing=async (params) => {
   if (await Storage.getItem("issue.error")) throw new Error("离线");
   const issue = edition(params?.date || today);
+  const mode = await Storage.getItem("issue.translation");
+  if (mode && issue.date === today) {
+    issue.generatedByAi = mode !== "auth";
+    issue.briefs[0].headline = "Top papers of the week";
+    issue.briefs[0].summary = "A smarter way to work.";
+    issue.missingTranslations = 2;
+    if (params?.useAi && mode === "auth") {
+      await pause(420);
+      issue.aiError = "AI 精编暂不可用：ChatGPT 登录已过期（invalid_grant），请前往设置重新登录";
+    }
+    if (!params?.deferTranslation) {
+      await pause(200);
+      if (mode === "retry" && !filled) {filled = true; return issue;}
+      issue.briefs[0].headlineOrig = issue.briefs[0].headline;
+      issue.briefs[0].headline = "本周论文精选";
+      issue.briefs[0].summary = "高效工作的新方法。";
+      issue.missingTranslations = 0;
+    }
+    return issue;
+  }
   const cold=await Storage.getItem("issue.cold");
   if (cold && !params?.useAi) return {...issue,deepReads:[],briefs:[]};
   if (cold && params?.useAi) {

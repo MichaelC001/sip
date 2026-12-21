@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sipApi 提供简报、换篇与进度写入。ForYouView 决定本次会话寿命。
- * [OUTPUT]: createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
+ * [OUTPUT]: 当前期后台补译只更新缺少的中文。 createBriefingSession 按期次隔离异步响应，保存列表位置和读取状态。
  * [POS]: 简报面板和原位阅读器共用。切换期次后，旧请求不能覆盖新一期。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,7 @@ export function createBriefingSession() {
   const issue = signal<DailyBriefingPayload | null>(null);
   const loading = signal(false);
   const upgrading = signal(false);
+  const translating = signal(false);
   const error = signal("");
   const replacing = signal<string | null>(null);
   const pending = signal(new Set<string>());
@@ -101,16 +102,63 @@ export function createBriefingSession() {
     offset = Math.max(0, y);
     if (offset > 16) keepIssue();
   }
+  // 滚动、标记已读或换篇之后，只接纳同一篇卡片的中文。保留当前顺序、原题与进度。
+  function acceptTranslation(next: DailyBriefingPayload) {
+    const cur = issue();
+    if (!cur || cur.date !== next.date) return;
+    const fill = (old: string, zh?: string) =>
+      zh && /[一-鿿]/.test(zh) && !/[一-鿿]/.test(old) ? zh : old;
+    const deepReads = cur.deepReads.map(d => {
+      const match = next.deepReads.find(n => n.id === d.id);
+      if (!match) return d;
+      const title = fill(d.title, match.title);
+      return {...d, title, titleOrig:d.titleOrig || (title !== d.title ? match.titleOrig || d.title : undefined),
+        hook:fill(d.hook, match.hook), why:fill(d.why, match.why)};
+    });
+    const briefs = cur.briefs.map(b => {
+      const match = next.briefs.find(n => n.id === b.id && n.articleIds.join("\n") === b.articleIds.join("\n"));
+      if (!match) return b;
+      const headline = fill(b.headline, match.headline);
+      return {...b, headline, headlineOrig:b.headlineOrig || (headline !== b.headline ? match.headlineOrig || b.headline : undefined),
+        summary:fill(b.summary, match.summary)};
+    });
+    const hotNews = cur.hotNews?.map(h => {
+      const match = next.hotNews?.find(n => n.id === h.id);
+      if (!match) return h;
+      const headline = fill(h.headline, match.headline);
+      return {...h,headline,headlineOrig:h.headlineOrig || (headline !== h.headline ? match.headlineOrig || h.headline : undefined)};
+    });
+    const fields = [...deepReads.flatMap(d=>[d.title,d.hook,d.why]), ...briefs.flatMap(b=>[b.headline,b.summary]),
+      ...(hotNews ?? []).map(h=>h.headline)];
+    const missingTranslations = fields.filter(s=>s && !/[一-鿿]/.test(s) && /\p{L}/u.test(s)).length;
+    issue.set({...cur,deepReads,briefs,hotNews,aiError:next.aiError,missingTranslations});
+  }
+
+  async function translateMissing() {
+    const date = issue()?.date;
+    if (!date || translating() || !issue()?.missingTranslations) return;
+    const request = seq;
+    translating.set(true);
+    try {
+      const next = await sipApi.getDailyBriefing({ date, useAi:false });
+      if (request === seq) acceptTranslation(next);
+    } catch {
+      // 保留原文与补译入口，不打断阅读。
+    } finally {
+      if (request === seq) translating.set(false);
+    }
+  }
   async function load(force = false, targetDate?: string | null) {
     if (force && loading()) return;
     const request = ++seq;
     if (targetDate !== undefined) requestedDate = targetDate || undefined;
     const date = requestedDate;
     upgrading.set(false);
+    translating.set(false);
     error.set("");
     loading.set(true);
     try {
-      const result = await sipApi.getDailyBriefing({ force, useAi:force, date });
+      const result = await sipApi.getDailyBriefing({ force, useAi:force, date, deferTranslation: !force });
       if (request !== seq) return;
       if (result.date !== issue()?.date || force) {
         offset = 0;
@@ -129,8 +177,12 @@ export function createBriefingSession() {
         upgrading.set(true);
         try {
           const next = await prepareToday();
-          if (request === seq && !edited && next.date === result.date &&
-              (empty || next.generatedByAi) && (next.deepReads.length || next.briefs.length)) issue.set(next);
+          if (request !== seq || next.date !== result.date) return;
+          if (!edited && (empty || next.generatedByAi) && (next.deepReads.length || next.briefs.length)) {
+            issue.set(next);
+          } else {
+            acceptTranslation(next);
+          }
         } catch {
           if (request === seq && empty) error.set(t("briefing.edError"));
         } finally {
@@ -139,6 +191,8 @@ export function createBriefingSession() {
             upgrading.set(false);
           }
         }
+      } else if (!force && result.missingTranslations) {
+        void translateMissing();
       }
     } catch (e) {
       if (request !== seq) return;
@@ -193,8 +247,9 @@ export function createBriefingSession() {
       if (!replacement || replacement.id === item.id) throw new Error("暂无其他文章");
       dismissed = excluded;
       const latest = issue()!;
-      issue.set({...latest,headline:updated.headline,
+      issue.set({...latest,headline:updated.headline,missingTranslations:updated.missingTranslations,
         deepReads:latest.deepReads.map(d=>d.id===item.id ? replacement : d)});
+      if (updated.missingTranslations) void translateMissing();
       notify("已换一篇，以后会减少这类推荐");
     } catch (e) {
       if (request === seq) notify(`换篇失败：${String(e)}`, "error");
@@ -203,7 +258,7 @@ export function createBriefingSession() {
     }
   }
   return {
-    groups, order, readingOrder, issue, loading, upgrading, error, replacing, isArchive, load, keepIssue, mark, writing, replace,
+    groups, order, readingOrder, issue, loading, upgrading, translating, translateMissing, error, replacing, isArchive, load, keepIssue, mark, writing, replace,
     rememberPosition, position:()=>offset, briefMode, unreadOnly, expandedIds,
   };
 }
