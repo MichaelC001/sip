@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 Kubai 双色图形、主题色、悬停状态和系统减少动态效果偏好。
- * [OUTPUT]: KubaiIcon 在 Canvas 绘制静态首帧。只在选中或悬停变化时启动动效。
+ * [OUTPUT]: 静态和选中双色均从当前主题取色。KubaiIcon 在 Canvas 绘制静态首帧。只在选中或悬停变化时启动动效。
  * [POS]: 侧栏、编辑行和入口图标共用路径缓存。组件卸载时停止整段动效。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -354,11 +354,11 @@ export function KubaiIcon(props: KubaiIconProps) {
         const isDark = colorScheme() === "dark";
         const explicit = props.color?.();
 
-        const bgSurface = isDark ? "#232325" : "#F6F5F3";
-        const idlePrimary = isDark ? "#A6A39D" : "#6E6A63";
-        const idleSecondary = mixHexOpaque(idlePrimary, bgSurface, isDark ? 0.36 : 0.34);
-        const litPrimary = explicit || pal.accentDot;
-        const litSecondary = mixHexOpaque(litPrimary, bgSurface, isDark ? 0.42 : 0.38);
+        const bgSurface = pal.list;
+        const idlePrimary = pal.muted;
+        const idleSecondary = mixHexOpaque(idlePrimary, bgSurface, isDark ? 0.62 : 0.52);
+        const litPrimary = explicit || pal.accentText;
+        const litSecondary = mixHexOpaque(explicit || pal.accentDot, bgSurface, 0.68);
 
         const primaryPaint = explicit
           ? litPrimary

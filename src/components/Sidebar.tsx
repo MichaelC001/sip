@@ -1,6 +1,6 @@
 /**
- * [INPUT]: appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
- * [OUTPUT]: 覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
+ * [INPUT]: SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
+ * [OUTPUT]: 导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -68,8 +68,9 @@ import {
 } from "../store/activity";
 import { SipSpinner } from "./SipArt";
 import { Ico } from "./Icons";
-import { resolveFontFamily } from "../utils/fonts";
-import { resolvedUiLocale, t } from "../utils/i18n";
+import type { BrowseDirection } from "../store/navigation";
+import { SidebarHeader } from "./SidebarHeader";
+import { t } from "../utils/i18n";
 import type { KubaiIconName } from "../utils/kubaiIconsData";
 import { KubaiIcon } from "./KubaiIcon";
 import { openSubscriptionManager } from "./FeedGroups";
@@ -80,13 +81,11 @@ import { SidebarSubscriptions } from "./SidebarSubscriptions";
 import { SipBrewLogo } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
-export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) {
+export function Sidebar(props: { width?: number; onDismiss?: () => void; navigate: (direction: BrowseDirection) => void }) {
   const personalTreeOpen = signal(false);
   const booksTreeOpen = signal(false);
   const bookFileDragOver = signal(false);
   const themeBtnHovered = signal(false);
-  const cmdBtnHovered = signal(false);
-  const collapseBtnHovered = signal(false);
   const editBtnHovered = signal(false);
   const activityBtnHovered = signal(false);
 
@@ -156,19 +155,21 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         role="button"
+        accessibilityLabel={typeof props.label === "function" ? props.label() : props.label}
+        accessibilityState={{ selected: props.active() }}
         style={{
-          minHeight: 31,
+          minHeight: 33,
           paddingLeft: 10 + (props.indent ?? 0) * 12,
           cursor: "pointer",
         }}
         class={
           props.active()
-            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-muted border border-transparent pr-2.5 py-1"
+            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2.5 py-1 active:opacity-80"
             : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2.5 py-1 hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
         }
       >
         <View class="flex-row items-center gap-2 flex-1 min-w-0">
-          <View style={{ flexShrink: 0, width: 15, height: 15 }} class="items-center justify-center">
+          <View style={{ flexShrink: 0, width: 17, height: 17 }} class="items-center justify-center">
             <If
               when={Boolean(props.kubai)}
               else={
@@ -185,7 +186,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
             >
               <KubaiIcon
                 name={props.kubai!}
-                size={15}
+                size={17}
                 active={props.active}
                 hovered={hovered}
               />
@@ -194,8 +195,8 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
           <Text
             class={
               props.active()
-                ? "line-clamp-1 text-[13px] leading-[20px] font-medium text-foreground flex-1 min-w-0"
-                : "line-clamp-1 text-[13px] leading-[20px] font-medium text-muted-foreground flex-1 min-w-0"
+                ? "line-clamp-1 text-[13.5px] leading-[20px] font-semibold text-foreground flex-1 min-w-0"
+                : "line-clamp-1 text-[13.5px] leading-[20px] font-medium text-foreground/80 flex-1 min-w-0"
             }
           >
             {typeof props.label === "function" ? props.label() : props.label}
@@ -214,7 +215,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
               class={
                 props.accentBadge
                   ? "text-[10px] font-semibold text-sip-accent"
-                  : "text-[11px] text-muted-foreground"
+                  : props.active() ? "text-[11.5px] tabular-nums font-medium text-sip-accent" : "text-[11.5px] tabular-nums text-muted-foreground"
               }
             >
               {props.badge?.()}
@@ -244,6 +245,8 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
         onMouseEnter={() => hovered.set(true)}
         onMouseLeave={() => hovered.set(false)}
         role="button"
+        accessibilityLabel={props.label}
+        accessibilityState={{ selected: props.active() }}
         tooltip={<SipTooltip label={props.label} shortcut={props.shortcut} placement="right" />}
         style={{ width: 36, height: 36, cursor: "pointer" }}
         class={
@@ -284,7 +287,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
         /* 80px Compact Icon-Only Navigation Rail framing macOS traffic lights cleanly with Native Sidebar Vibrancy */
         <View
           macos={SIP_BACKDROP.sidebar}
-          class="bg-white/[0.14] dark:bg-black/[0.22] border-r border-border flex-col items-center justify-between"
+          class="bg-sidebar/[0.48] dark:bg-sidebar/[0.62] border-r border-border flex-col items-center justify-between"
           style={{ width: SIP_LAYOUT.COLLAPSED_RAIL_W, flexShrink: 0 }}
         >
           <View class="w-full items-center">
@@ -309,7 +312,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
               <RailIconBtn
                 kubai="command"
                 label={t("nav.globalSearch")}
-                shortcut="⌘K"
+                shortcut="Mod+K"
                 active={() => commandOpen()}
                 onPress={() => commandOpen.set(true)}
               />
@@ -368,7 +371,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
             <If when={isSidebarModuleVisible(sipSettings(), "clips")}>
               <RailIconBtn
                 kubai="inbox-arrow-down"
-                label="剪藏与导入"
+                label={t("nav.clipsAndImports")}
                 active={isClipsActive}
                 onPress={() => void openClipsHub()}
               />
@@ -463,7 +466,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
     >
       <View
         macos={SIP_BACKDROP.sidebar}
-        class="bg-white/[0.14] dark:bg-black/[0.22] flex-col relative"
+        class="bg-sidebar/[0.48] dark:bg-sidebar/[0.62] flex-col relative"
         testID="sidebar-expanded"
         style={{ width: props.width ?? sidebarWidth(), flexShrink: 0 }}
       >
@@ -492,47 +495,10 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
               </View>
             }
           >
-            <View class="flex-row items-center justify-between" style={{ height: 30 }}>
-              <View class="flex-row items-center gap-2">
-                <SipBrewLogo size={22} />
-                <If when={!resolvedUiLocale().startsWith("zh")} else={
-                  <Text testID="brand-zh" style={{fontFamily:resolveFontFamily("Zhuque Fangsong"),fontSize:18.5,fontWeight:"600",position:"relative",top:-1.5}}
-                    class="text-foreground">{t("brand.name")}</Text>
-                }>
-                  <Text testID="brand-en" style={{fontFamily:'"Arial Rounded MT Bold", "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif',fontSize:19,fontWeight:"700"}}
-                    class="text-foreground">Sip</Text>
-                </If>
-              </View>
-              <View class="flex-row items-center gap-0.5">
-                <View
-                  testID="sidebar-cmd-btn"
-                  onPress={() => commandOpen.set(true)}
-                  onMouseEnter={() => cmdBtnHovered.set(true)}
-                  onMouseLeave={() => cmdBtnHovered.set(false)}
-                  role="button"
-                  tooltip={<SipTooltip label={() => t("nav.globalSearch")} shortcut="⌘K" />}
-                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                  class="items-center justify-center rounded-md hover:bg-black/[0.055] dark:hover:bg-white/[0.08] active:opacity-75"
-                >
-                  <KubaiIcon name="search" size={14} active={commandOpen} hovered={cmdBtnHovered} />
-                </View>
-                <View
-                  testID="sidebar-collapse-btn"
-                  onPress={() => {
-                    if (props.onDismiss) props.onDismiss();
-                    else sidebarCollapsed.set(true);
-                  }}
-                  onMouseEnter={() => collapseBtnHovered.set(true)}
-                  onMouseLeave={() => collapseBtnHovered.set(false)}
-                  role="button"
-                  tooltip={<SipTooltip label={() => t("common.collapseSidebar")} />}
-                  style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
-                  class="items-center justify-center rounded-md hover:bg-black/[0.055] dark:hover:bg-white/[0.08] active:opacity-75"
-                >
-                  <KubaiIcon name="panel-left-close" size={14} hovered={collapseBtnHovered} />
-                </View>
-              </View>
-            </View>
+            <SidebarHeader
+              navigate={props.navigate}
+              collapse={() => props.onDismiss ? props.onDismiss() : sidebarCollapsed.set(true)}
+            />
           </If>
         </View>
 
@@ -606,7 +572,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
                 </View>
 
                 <View class="gap-0.5">
-                  <Text class="px-2.5 pb-1 text-[10.5px] font-medium tracking-wider text-muted-foreground">
+                  <Text class="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
                     {t("nav.study")}
                   </Text>
                   <SidebarEditCheckRow
@@ -622,7 +588,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
                   />
                   <SidebarEditCheckRow
                     testID="sidebar-edit-clips"
-                    label="剪藏与导入"
+                    label={t("nav.clipsAndImports")}
                     kubai="inbox-arrow-down"
                     checked={() => isSidebarModuleVisible(sipSettings(), "clips")}
                     onToggle={() =>
@@ -798,7 +764,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
             {/* 书房 */}
             <If when={hasVisibleStudySection(sipSettings())}>
               <View class="gap-0.5">
-                <Text class="px-2.5 pb-1 text-[10.5px] font-medium tracking-wider text-muted-foreground">
+                <Text class="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground">
                   {t("nav.study")}
                 </Text>
                 <If when={isSidebarModuleVisible(sipSettings(), "bookshelf")}>
@@ -877,7 +843,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void } = {}) 
                 <If when={isSidebarModuleVisible(sipSettings(), "clips")}>
                   <NavRow
                     testID="sidebar-clips-btn"
-                    label="剪藏与导入"
+                    label={t("nav.clipsAndImports")}
                     kubai="inbox-arrow-down"
                     active={isClipsActive}
                     badge={() => (totalClipsCount() > 0 ? String(totalClipsCount()) : "")}

@@ -1,9 +1,11 @@
 /**
- * [INPUT]: Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [INPUT]: ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 长文显示可返回顶部的阅读进度。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { ArticleHeading, ArticleEnd } from "./ArticleFlow";
+import { noteReadingPosition } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import {
   AudioPlayer,
@@ -52,7 +54,7 @@ import {
   allLabels,
   applyHydratedArticle,
   clipExternalLinkToFolder,
-  archiveAndAdvance,
+  finishAndAdvance,
   articleChat,
   articleChatBusyId,
   articleChatStream,
@@ -69,7 +71,7 @@ import {
   fulltextErrorById,
   fulltextLoadingArticleId,
   hasAiReady,
-  hasNextStreamArticle,
+  articleSequence,
   highlights,
   hydrateArticleFulltext,
   INSPECTOR_DEFAULT_WIDTH,
@@ -217,7 +219,7 @@ import { VideoGenErrorCard, VideoGenProgressBar } from "./VideoGenPopover";
 import { VideoGenSetupDialog } from "./VideoGenSetupDialog";
 import { auxiliaryModelHealth } from "../utils/auxiliaryModelHealth";
 import {
-  Archive,
+  ChevronRight,
   Bookmark,
   BookMarked,
   Check,
@@ -511,10 +513,15 @@ export function ArticleReader(props: {
   const audioTime = signal(0);
   const audioDur = signal(0);
   const readProgress = signal(0);
+  const scrollToTop = () => {
+    clearScrollRestoreTimer();
+    articleScrollRef?.scrollTo({ y: 0, animated: false });
+  };
   let viewportHeight = 0;
   let articleBox: Bounds | null = null;
   function recordScroll(y: number, maxY: number) {
     currentArticleScrollY = y;
+    noteReadingPosition(activeArticle()?.id ?? null, y);
     lastArticleScrollMaxY = Math.max(0, maxY);
     const ratio = maxY > 0 ? Math.min(1, Math.max(0, y / maxY)) : 0;
     readProgress.set(Math.round(ratio * 100));
@@ -2058,6 +2065,18 @@ export function ArticleReader(props: {
           <If when={!separateModes() && hasModes()}><ReadingModes /></If>
         </View>
 
+        <If when={readProgress() > 0 && readerWidth() >= (props.focused ? 810 : 670) &&
+            !isFromWalk() && !readerReturnStack().length && (!hasModes() || separateModes())}>
+          <View testID="article-progress-top" role="button" onPress={scrollToTop}
+            accessibilityLabel={t("reader.progressTitle", { n: readProgress() })}
+            tooltip={<SipTooltip label={() => t("reader.top")} />}
+            style={{ height: 28, cursor: "pointer" }}
+            class="flex-row items-center justify-center gap-2 rounded-md px-2 flex-1 min-w-0 hover:bg-accent active:opacity-75">
+            <Text class="text-[12px] text-muted-foreground line-clamp-1">{displayTitle()}</Text>
+            <Text class="text-[11.5px] font-medium tabular-nums text-sip-accent" style={{ flexShrink: 0 }}>{readProgress()}%</Text>
+            <Ico icon={ChevronUp} size={12} class="text-muted-foreground" />
+          </View>
+        </If>
         <If when={activeArticle()}>
           {(art) => (
             <View class="flex-row items-center gap-1">
@@ -2130,11 +2149,11 @@ export function ArticleReader(props: {
               {/* Control 2: Bookmark */}
               <View
                 testID="article-bookmark"
-                accessibilityLabel={art().isBookmarked ? "取消收藏" : "收藏文章"}
+                accessibilityLabel={t(art().isBookmarked ? "reader.unsave" : "reader.save")}
                 accessibilityState={{ selected: art().isBookmarked }}
                 onPress={() => void toggleArticleBookmark(art())}
                 role="button"
-                tooltip={<SipTooltip label={() => (art().isBookmarked ? "取消收藏" : "收藏文章")} shortcut="S" />}
+                tooltip={<SipTooltip label={() => (t(art().isBookmarked ? "reader.unsave" : "reader.save"))} shortcut="S" />}
                 style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H }}
                 class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
               >
@@ -2245,21 +2264,23 @@ export function ArticleReader(props: {
             class="rounded-xl border border-border bg-card p-1.5 gap-0.5 shadow-lg"
             style={{ width: 224 }}
           >
-            <View
-              onPress={() => {
-                moreOpen.set(false);
-                void archiveAndAdvance();
-              }}
-              role="button"
-              style={{ cursor: "pointer" }}
-              class="flex-row items-center justify-between rounded-lg px-2.5 py-2 hover:bg-accent active:opacity-75"
-            >
-              <View class="flex-row items-center gap-2">
-                <Ico icon={Archive} size={13} class="text-muted-foreground" />
-                <Text class="text-[12px] text-foreground">归档并读下一篇</Text>
+            <If when={Boolean(articleSequence().next || articleSequence().more)}>
+              <View
+                onPress={() => {
+                  moreOpen.set(false);
+                  void finishAndAdvance();
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="flex-row items-center justify-between rounded-lg px-2.5 py-2 hover:bg-accent active:opacity-75"
+              >
+                <View class="flex-row items-center gap-2">
+                  <Ico icon={ChevronRight} size={13} class="text-muted-foreground" />
+                  <Text class="text-[12px] text-foreground">{t(articleSequence().more ? "reader.retryNext" : "reader.finishNext")}</Text>
+                </View>
+                <Text class="text-[10px] font-mono text-muted-foreground">E</Text>
               </View>
-              <Text class="text-[10px] font-mono text-muted-foreground">E</Text>
-            </View>
+            </If>
             <View
               onPress={() => {
                 moreOpen.set(false);
@@ -2773,48 +2794,9 @@ export function ArticleReader(props: {
                     <If
                       when={isHnArticle()}
                       else={
-                        <View class="gap-3.5 pb-6 border-b border-border">
-                          <View class="flex-row flex-wrap items-center gap-2">
-                            <Text class="text-[12px] font-semibold tracking-wide text-sip-accent">
-                              {art().sourceName}
-                            </Text>
-                            <Text class="text-[12px] text-[#C8C4BC]">·</Text>
-                            <Text class="text-[12px] text-muted-foreground">
-                              {formatRelativeTime(art().publishedTs)}
-                            </Text>
-                            <If when={articleLoading()}>
-                              <Text class="text-[12px] text-muted-foreground">正在加载全文…</Text>
-                            </If>
-                          </View>
-
-                          <Text
-                            class={
-                              (isNonChineseText(displayTitle())
-                                ? activeEnglishFontFamily()
-                                : sipSettings().fontFamily) === "PingFang SC"
-                                ? "text-[26px] leading-[37px] font-semibold tracking-tight text-foreground"
-                                : "text-[28px] leading-[40px] tracking-tight text-foreground"
-                            }
-                            style={{
-                              fontFamily: isNonChineseText(displayTitle())
-                                ? activeEnglishFontFamily()
-                                : activeFontFamily(),
-                            }}
-                          >
-                            {displayTitle()}
-                          </Text>
-
-                          <If
-                            when={
-                              Boolean(art().title) &&
-                              art().title.trim() !== displayTitle().trim()
-                            }
-                          >
-                            <Text class="text-[13.5px] leading-snug text-muted-foreground">
-                              {art().title}
-                            </Text>
-                          </If>
-                        </View>
+                        <ArticleHeading article={art} title={displayTitle} narrow={narrow}
+                          family={() => isNonChineseText(displayTitle()) ? activeEnglishFontFamily() : activeFontFamily()}
+                          system={() => (isNonChineseText(displayTitle()) ? activeEnglishFontFamily() : sipSettings().fontFamily) === "PingFang SC"} />
                       }
                     >
                       {(() => {
@@ -3746,61 +3728,8 @@ export function ArticleReader(props: {
                   onCopied={() => notify("已带出处复制")}
                 />
 
-                {/* Readwise-Style End-of-Article Flow Bar */}
-                <View class="mt-8 pt-6 border-t border-border flex-row items-center justify-between gap-3 pb-10">
-                  <View class="gap-0.5">
-                    <Text class="text-[12.5px] font-medium text-[#4B4843] dark:text-[#B8B4AD]">
-                      已读完
-                    </Text>
-                    <Text class="text-[11px] text-muted-foreground">
-                      E 归档 · S 收藏 · R 朗读
-                    </Text>
-                  </View>
-                  <View class="flex-row items-center gap-2">
-                    <View
-                      onPress={() => void toggleArticleBookmark(art())}
-                      role="button"
-                      style={{ cursor: "pointer" }}
-                      class="flex-row items-center gap-1.5 rounded-xl border border-border bg-card hover:bg-accent active:opacity-75 px-3.5 py-2"
-                    >
-                      <Ico
-                        icon={Bookmark}
-                        size={13}
-                        class={art().isBookmarked ? SIP_ACCENT.text : "text-muted-foreground"}
-                      />
-                      <Text class="text-[12px] text-foreground">
-                        {art().isBookmarked ? "已收藏" : "收藏"}
-                      </Text>
-                    </View>
-                    <If
-                      when={!isFromWalk()}
-                      else={
-                        <View
-                          onPress={() => void selectChannel({ mode: "walk", label: "随机漫步" })}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class="flex-row items-center gap-1.5 rounded-xl bg-primary hover:opacity-90 active:opacity-75 px-4 py-2"
-                        >
-                          <Text class="text-[12px] font-medium text-primary-foreground">
-                            返回随机漫步
-                          </Text>
-                        </View>
-                      }
-                    >
-                      <View
-                        onPress={() => void archiveAndAdvance()}
-                        role="button"
-                        style={{ cursor: "pointer" }}
-                        class="flex-row items-center gap-1.5 rounded-xl bg-primary hover:opacity-90 active:opacity-75 px-4 py-2"
-                      >
-                        <Ico icon={Archive} size={13} class="text-primary-foreground" />
-                        <Text class="text-[12px] font-medium text-primary-foreground">
-                          {hasNextStreamArticle() ? "归档并读下一篇" : "归档本文"}
-                        </Text>
-                      </View>
-                    </If>
-                  </View>
-                </View>
+                <ArticleEnd article={art} narrow={() => readerWidth() < 520}
+                  top={scrollToTop} returnToWalk={isFromWalk} />
               </View>
             )}
           </If>

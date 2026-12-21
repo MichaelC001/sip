@@ -1,6 +1,6 @@
 /**
- * [INPUT]: workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
- * [OUTPUT]: 专注和全屏期间推迟更新建议。专注阅读保留当前文章和伴读状态。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。Mod+F 重新聚焦列表搜索。输入结束后可用 J/K 浏览结果，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
+ * [INPUT]: navigation 提供栏目历史方向。workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
+ * [OUTPUT]: 侧栏和键盘共用后退与前进。优先返回关联文章、设置、预览和漫步。专注和全屏期间推迟更新建议。专注阅读保留当前文章和伴读状态。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。Mod+F 重新聚焦列表搜索。输入结束后可用 J/K 浏览结果，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
  * [POS]: Top-level UI shell orchestrating full-height 3-pane layout, Knowledge Studio views, global keymap, and modals
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,13 +13,14 @@ import { configuringTools } from "../store/selection";
 import { finding,pane } from "../store/study";
 import { hasMediaPlayer, isMediaPlaying, playerAction, type PlayerAction } from "../store/playback";
 import { showGlobalFeedback } from "../store/globalHud";
-import { triggerBookReaderNav } from "../store/bookStore";
+import type { BrowseDirection } from "../store/navigation";
+import { openBookReader, openBookshelf, triggerBookReaderNav } from "../store/bookStore";
 import {
   activeArticle,
   activeChannel,
   activeEpisodeDetail,
   aiArtifactModal,
-  archiveAndAdvance,
+  finishAndAdvance,
   articleReadAloudTick,
   articleVersion,
   bootstrapApp,
@@ -58,6 +59,9 @@ import {
   readerReturnStack,
   registerDialogEpochReader,
   resumeToastTimer,
+  previewSession,
+  returnFromPreview,
+  takeBrowseStep,
   returnFromSettings,
   returnToPreviousArticle,
   saveHighlight,
@@ -493,14 +497,29 @@ export function SipShell(props: PosterOptions = {}) {
     if (isStreamNavigableView() || searchOpen()) revealSearch();
     else if (!pane()) media("find");
   }, { when: "notEditing" });
-  keymap.bind("mod+[", ({ keystroke }) => {
-    if (isRecordingShortcut()) {
-      feedRecordedKeystroke(keystroke);
-      return;
+  function navigate(direction: BrowseDirection) {
+    if (mediaFullscreen()) return;
+    closeDrawer();
+    if (direction === "back") {
+      if (activeChannel().mode === "settings") return void returnFromSettings();
+      if (readerReturnStack().length) return void returnToPreviousArticle();
+      if (previewSession()) return returnFromPreview();
+      if (fromWalk()) return void selectChannel({ mode: "walk", label: "随机漫步" });
     }
-    if (overlayBlocked() || readerReturnStack().length === 0) return;
-    void returnToPreviousArticle();
-  }, { when: "notEditing" });
+    if (activeChannel().mode === "settings" || previewSession() || fromWalk()) return;
+    const point = takeBrowseStep(direction);
+    if (!point) return;
+    const ch = point.channel;
+    if (ch.mode === "book-reader") return void openBookReader(ch.bookId, { restore: point });
+    if (ch.mode === "books") return openBookshelf(ch.filter, point);
+    void selectChannel(ch, { restore: point });
+  }
+  for (const [key, direction] of [["mod+[", "back"], ["mod+]", "forward"]] as const) {
+    keymap.bind(key, ({ keystroke }) => {
+      if (isRecordingShortcut()) return void feedRecordedKeystroke(keystroke);
+      if (!overlayBlocked()) navigate(direction);
+    }, { when: "notEditing" });
+  }
   keymap.bind(
     "mod+v",
     ({ keystroke }) => {
@@ -776,7 +795,7 @@ export function SipShell(props: PosterOptions = {}) {
         if (!isStudioMode()) revealSearch();
       },
       e: () => {
-        if (!overlayBlocked() && isStreamNavigableView()) void archiveAndAdvance();
+        if (!overlayBlocked() && isStreamNavigableView()) void finishAndAdvance();
       },
       s: () => {
         if (overlayBlocked() || !isArticleReadingView()) return;
@@ -914,7 +933,7 @@ export function SipShell(props: PosterOptions = {}) {
       {/* Left Warm Editorial Navigation Rail + Draggable Splitter (hidden in Cinema Fullscreen) */}
       <If when={columns().inline && !mediaFullscreen()}>
         <View class="flex-row shrink-0" style={{ display: readingFocus() ? "none" : "flex" }}>
-          <Sidebar width={columns().sidebar} />
+          <Sidebar width={columns().sidebar} navigate={navigate} />
           <If when={!sidebarCollapsed()}>
             <Splitter
               testID="splitter-sidebar"
@@ -996,7 +1015,7 @@ export function SipShell(props: PosterOptions = {}) {
       <If when={columns().drawer && drawerOpen() && !mediaFullscreen()}>
         <View testID="navigation-drawer" class="absolute inset-0 flex-row">
           <View class="flex-row bg-sidebar border-r border-border">
-            <Sidebar width={Math.max(226, Math.min(320, sidebarWidth()))} onDismiss={closeDrawer} />
+            <Sidebar navigate={navigate} width={Math.max(226, Math.min(320, sidebarWidth()))} onDismiss={closeDrawer} />
           </View>
           <View
             testID="navigation-scrim"

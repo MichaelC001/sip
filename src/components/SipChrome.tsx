@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh (Text, View, type ViewStyle), Icons (Ico), SipTooltip, and SIP_LAYOUT from ../utils/tokens
- * [OUTPUT]: exports SipPageHeader, SipSegmentedControl, and SipIconButton shared chrome primitives
+ * [OUTPUT]: 动态的按钮提示同步为辅助功能名称。exports SipPageHeader, SipSegmentedControl, and SipIconButton shared chrome primitives
  * [POS]: Single source of truth for cross-page top bar geometry (TOP_BAR_H: 48), anti-jitter segmented controls, and uniform icon buttons across all Sip views
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -170,7 +170,7 @@ export function SipIconButton(props: SipIconButtonProps) {
       role="button"
       accessibilityLabel={
         props.accessibilityLabel ??
-        (typeof props.tooltip === "string" ? props.tooltip : undefined)
+        (typeof props.tooltip === "function" ? props.tooltip() : props.tooltip)
       }
       accessibilityState={{ disabled: isDisabled(), selected: isActive() }}
       tooltip={

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
- * [OUTPUT]: 本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [OUTPUT]: 按测试开关延迟或拒绝写入已读状态。本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
  * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -135,6 +135,9 @@ sipApi.getArticle = async (id, opts) => {
   return { article: { ...row, contentHtml: copy.map(p => "<p>" + p + "</p>").join("") } };
 };
 sipApi.setArticleRead = async (id, read) => {
+  const behavior = read ? await Storage.getItem("audit.read") : null;
+  if (behavior === "reject") throw new Error("测试暂时无法写入");
+  if (behavior === "slow") await new Promise(resolve => setTimeout(resolve, 600));
   articles.find(a => a.id === id)!.isRead = read;
   return { ok: true };
 };

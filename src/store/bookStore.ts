@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh (Picker, signal, computed), sipApi, appStore (activeChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
- * [OUTPUT]: 新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBookUris`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [INPUT]: depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights), utils/fonts (registerCustomFontNative), types
+ * [OUTPUT]: 书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。自定义字体导入后同步原生注册并支持删除（`deleteCustomFont`）。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBookUris`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,8 @@ import type {
   WeReadStatus,
 } from "../types";
 import { registerCustomFontNative } from "../utils/fonts";
-import { activeChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
+import type { BrowsePoint } from "./navigation";
+import { selectChannel, loadHighlights, notify, reloadAfterCloudSync } from "./appStore";
 
 export const DEFAULT_BOOK_APPEARANCE: BookAppearance = {
   theme: "paper",
@@ -290,7 +291,7 @@ export async function reloadBooks() {
   }
 }
 
-export function openBookshelf(filter: "all" | "reading" | "unread" | "finished" | "highlighted" = "all") {
+export function openBookshelf(filter: "all" | "reading" | "unread" | "finished" | "highlighted" = "all", restore?: BrowsePoint) {
   const labels: Record<string, string> = {
     all: "电子书架",
     reading: "在读",
@@ -298,7 +299,7 @@ export function openBookshelf(filter: "all" | "reading" | "unread" | "finished" 
     finished: "已读",
     highlighted: "有划线",
   };
-  activeChannel.set({ mode: "books", filter, label: labels[filter] ?? "电子书架" });
+  void selectChannel({ mode: "books", filter, label: labels[filter] ?? "电子书架" }, { restore });
   void reloadBooks();
 }
 
@@ -306,7 +307,7 @@ let openBookReqSeq = 0;
 
 export async function openBookReader(
   bookId: string,
-  opts?: { targetCfi?: string; targetPage?: number }
+  opts?: { targetCfi?: string; targetPage?: number; restore?: BrowsePoint }
 ) {
   const reqSeq = ++openBookReqSeq;
   const existing = books().find((b) => b.id === bookId);
@@ -316,13 +317,13 @@ export async function openBookReader(
   if (activeBookDetail()?.book.id !== bookId) {
     activeBookDetail.set(null);
   }
-  activeChannel.set({
+  void selectChannel({
     mode: "book-reader",
     bookId,
     targetCfi: opts?.targetCfi,
     targetPage: opts?.targetPage,
     label: existing?.title ?? "阅读",
-  });
+  }, { restore: opts?.restore });
   activeBookLoading.set(true);
   try {
     await waitForPendingBookProgressSave();

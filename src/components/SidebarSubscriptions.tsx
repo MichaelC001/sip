@@ -1,6 +1,6 @@
 /**
  * [INPUT]: List 借用侧栏滚动视口。appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
- * [OUTPUT]: 订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
+ * [OUTPUT]: 订阅列表按 28 pt 估算行高，选中行跟随主题色。订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
  * [POS]: Sidebar 的「订阅」核心区块，按“主题与人”统一组织所有订阅源（形态筛选交由中间栏 StreamList），严格保持零左竖线与零悬停抖动
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1304,7 +1304,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           onContextMenu={(e) => openSubscriptionContextMenu(m(), e.pagePosition)}
           role="button"
           style={{
-            minHeight: 26,
+            minHeight: 28,
             paddingLeft: p.paddingLeft,
             cursor: "pointer",
             opacity: isDragged() ? 0.32 : 1,
@@ -1321,7 +1321,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           }}
           class={
             isMemberActive(m())
-              ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-muted border border-transparent pr-2 py-[2.5px]"
+              ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
               : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
           }
         >
@@ -1339,13 +1339,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                 </View>
               }
             >
-              <SubscriptionMark id={m().id} title={m().title} cover={memberAvatar(m())} size={15} />
+              <SubscriptionMark id={m().id} title={m().title} cover={memberAvatar(m())} size={16} />
             </If>
             <Text
               class={
                 isMemberActive(m()) || isClipArrival()
-                  ? "line-clamp-1 text-[12px] leading-[17px] font-medium text-foreground flex-1 min-w-0"
-                  : "line-clamp-1 text-[12px] leading-[17px] font-normal text-muted-foreground flex-1 min-w-0"
+                  ? "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground flex-1 min-w-0"
+                  : "line-clamp-1 text-[12.5px] leading-[18px] font-normal text-muted-foreground flex-1 min-w-0"
               }
             >
               {m().title}
@@ -1364,7 +1364,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
               </View>
             </If>
             <If when={!isClipArrival() && m().unread > 0}>
-              <Text class="text-[10.5px] text-muted-foreground/80 px-0.5">
+              <Text class="text-[11px] tabular-nums text-muted-foreground px-0.5">
                 {String(m().unread)}
               </Text>
             </If>
@@ -1430,7 +1430,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
       <View
         testID={p.testID}
         role="button"
-        style={{ minHeight: 26, paddingLeft: 10, cursor: "pointer" }}
+        style={{ minHeight: 28, paddingLeft: 10, cursor: "pointer" }}
         onPress={() =>
           void selectChannel({
             mode: "social",
@@ -1464,7 +1464,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         }}
         class={
           isHnChannelActive()
-            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-muted border border-transparent pr-2 py-[2.5px]"
+            ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
             : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
         }
       >
@@ -1473,8 +1473,8 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           <Text
             class={
               isHnChannelActive()
-                ? "line-clamp-1 text-[12px] leading-[17px] font-medium text-foreground flex-1 min-w-0"
-                : "line-clamp-1 text-[12px] leading-[17px] text-muted-foreground flex-1 min-w-0"
+                ? "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground flex-1 min-w-0"
+                : "line-clamp-1 text-[12.5px] leading-[18px] text-muted-foreground flex-1 min-w-0"
             }
           >
             Hacker News 速读
@@ -1492,7 +1492,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
       {/* Minimal 2-Action Section Header: + (Add) & ··· (More: Sort / Manage / Folders / Local) */}
       <View class="flex-row items-center justify-between px-2 pb-1">
         <View class="flex-row items-center gap-1.5 min-w-0">
-          <Text class="text-[10.5px] font-semibold tracking-wider text-muted-foreground">{t("nav.subscriptions")}</Text>
+          <Text class="text-[11px] font-semibold tracking-wider text-muted-foreground">{t("nav.subscriptions")}</Text>
           <If when={!sidebarEditMode() && sortMode() !== "manual"}>
             <View
               onPress={(e) => openMoreMenu(e.pagePosition)}
@@ -1689,10 +1689,10 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                     }
                     onContextMenu={(e) => openQiaomuDividerMenu(cur.divider, e.pagePosition)}
                     role="button"
-                    style={{ minHeight: 26, paddingLeft: 10, cursor: "pointer" }}
+                    style={{ minHeight: 28, paddingLeft: 10, cursor: "pointer" }}
                     class={
                       isDivActive()
-                        ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-muted border border-transparent pr-2 py-[2.5px]"
+                        ? "flex-row items-center justify-between gap-1.5 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
                         : "flex-row items-center justify-between gap-1.5 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] active:bg-black/[0.08] dark:active:bg-white/[0.12]"
                     }
                   >
@@ -1708,8 +1708,8 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                       <Text
                         class={
                           isDivActive()
-                            ? "line-clamp-1 text-[12px] leading-[17px] font-medium text-foreground flex-1 min-w-0"
-                            : "line-clamp-1 text-[12px] leading-[17px] text-muted-foreground flex-1 min-w-0"
+                            ? "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground flex-1 min-w-0"
+                            : "line-clamp-1 text-[12.5px] leading-[18px] text-muted-foreground flex-1 min-w-0"
                         }
                       >
                         {cur.divider}
@@ -1810,7 +1810,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                           isDropReceiver()
                             ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/12 border border-sip-dot/50 pr-2 py-[3px]"
                             : isFolderActive()
-                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-muted border border-transparent pr-2 py-[3px]"
+                              ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[3px]"
                               : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[3px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                         }
                       >
@@ -1899,7 +1899,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                         viewport="parent"
                         each={members()}
                         keyExtractor={(m) => m.subKey}
-                        estimatedItemSize={26}
+                        estimatedItemSize={28}
                         contentClass="gap-[1px]"
                       >
                         {(m) => (
@@ -2022,7 +2022,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                       style={{ minHeight: 25.5, paddingLeft: 16, cursor: "pointer" }}
                       class={
                         isDivActive()
-                          ? "flex-row items-center justify-between gap-1 rounded-lg bg-muted border border-transparent pr-2 py-[2.5px]"
+                          ? "flex-row items-center justify-between gap-1 rounded-lg bg-sip-dot/[0.115] dark:bg-sip-dot/[0.16] border border-transparent pr-2 py-[2.5px]"
                           : "flex-row items-center justify-between gap-1 rounded-lg border border-transparent pr-2 py-[2.5px] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                       }
                     >
@@ -2063,8 +2063,8 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                           <Text
                             class={
                               isDivActive()
-                                ? "line-clamp-1 text-[12px] leading-[17px] font-medium text-foreground flex-1 min-w-0"
-                                : "line-clamp-1 text-[12px] leading-[17px] text-muted-foreground flex-1 min-w-0"
+                                ? "line-clamp-1 text-[12.5px] leading-[18px] font-medium text-foreground flex-1 min-w-0"
+                                : "line-clamp-1 text-[12.5px] leading-[18px] text-muted-foreground flex-1 min-w-0"
                             }
                           >
                             {div()}
@@ -2088,7 +2088,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                           viewport="parent"
                           each={subMembers()}
                           keyExtractor={(m) => m.subKey}
-                          estimatedItemSize={26}
+                          estimatedItemSize={28}
                           contentClass="gap-[1px]"
                         >
                           {(m) => (
@@ -2175,7 +2175,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                               viewport="parent"
                               each={grp().items}
                               keyExtractor={(m) => m.subKey}
-                              estimatedItemSize={26}
+                              estimatedItemSize={28}
                               contentClass="gap-[1px]"
                             >
                               {(m) => (
@@ -2204,7 +2204,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
               viewport="parent"
               each={orderedFlatMembers()}
               keyExtractor={(m) => m.subKey}
-              estimatedItemSize={26}
+              estimatedItemSize={28}
               contentClass="gap-[1px]"
             >
               {(m) => (

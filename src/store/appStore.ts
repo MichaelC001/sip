@@ -1,9 +1,11 @@
 /**
- * [INPUT]: workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
- * [OUTPUT]: visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
+ * [INPUT]: navigation 保存窗口访问记录与文章位置。workspaceLayout 提供伴读栏下限。depends on signal/computed/colorScheme/Storage from "nsh", sipApi from ../api/client, types from ../types, theme helpers from ../utils/tokens, font helpers from ../utils/fonts
+ * [OUTPUT]: 切换栏目先记录当前筛选与选中项。设置保留原列表与阅读位置。visibleEpisodes 统一筛选结果。最新列表按末行续查。推荐列表保留会话偏移。mediaPanelVisible 供布局与快捷键共用。节目首屏、续页与静默刷新共用分组。过期响应不改推荐会话。列表标已读使用当前筛选后的文章 ID。visibleArticles 统一列表、快捷键和后台预取的排序。首次加载去除重复同步。deleteMediaShowById 返回移除结果供批量退订计数。新增全频道分级后台自动刷新（`startAutoFeedRefresh`/`runBackgroundFeedRefresh`：精选栏目/个人 RSS/本地文件夹每 15 分钟、社交动态/音视频每 30 分钟静默同步并在有真实新增时无感更新列表）与全通道精准新增计数提示；导出 `isProviderReadyInSettings` 并在 `syncChatModelFromSettings` 中自动越过未配置 Key 的旧服务商同步到就绪的默认引擎/本机 Agent；跨全类型频道切换与窗口前后台切换时完整刷盘文章阅读心跳（`flushActiveReadTracker`/`handleAppLifecycleChange`），阅读或切换已读态实时同步个人源/动态源/本地文件夹未读角标（`adjustSourceUnread`），文章与收藏列表支持 `offset` 分页加载与 `J` 键按可见筛选列表导航预取（`loadOlderArticles`/`moreArticles`/`pagingArticles`/`navigateStream`），单源刷新免 `/bootstrap` 直更订阅计数，并提供 `openHighlightFromCommand`/`pendingHighlightFocus` 直达深层金句定位与短摘要单次异步全文补抓。管理五套界面主题与浅色/深色/跟随系统偏好（`setAppTheme`/`setAppColorMode`/`toggleAppColorMode`/`initSavedAppearance`）、常用本机字体置顶列表（`pinnedSystemFonts`/`pinSystemFont`/`unpinSystemFont`）、单篇预览会话、按需水合文章原位回写（`applyHydratedArticle`）、社交动态源与批量订阅整理（`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`）、侧栏分组排序与订阅拖拽顺序（`subscriptionOrder`/`reorderFeedFolders`/`saveSubscriptionOrderBucket`/`saveSubscriptionOrderMap`/`setSidebarSortMode`/`setSidebarExpandedFolders`/`moveSubscriptionToFolder`）、书房合并导航记忆（`lastSavedTab`/`lastKnowledgeTab`/`openSavedHub`/`openKnowledgeHub`）、跨模态阅读心跳、Cmd+K 直达发现预览/图书搜索/音视频单集（`openDiscoverPreviewFromCommand`/`openDiscoverBookFromCommand`/`openEpisodeFromCommand`）。保存摘录时按操作显示确认。翻译期间仅同步有变化的译文。恢复字幕只刷新发起恢复的单集。停止识别保留当前播放位置。全部音视频按页追加。节目转写传递所选引擎、模型和语言。分组按名称索引订阅。exports appStore reactive signals and high-level actions for Sip (细品) including 本地文件夹订阅与别名、Readwise navigation, Knowledge Highlights, Posters, and Vocab SRS
  * [POS]: 启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { moveInHistory, readingPosition, recordDeparture, type BrowseDirection, type BrowsePoint,
+  type ForYouReadingTarget, type HnSort, type LinkPlatform, type StreamFilter } from "./navigation";
 import { INSPECTOR_MIN } from "../utils/workspaceLayout";
 import { colorScheme, computed, effect, lifecycle, signal, Storage } from "nsh";
 import { bumpSettingsWriteEpoch, getSettingsWriteEpoch, sipApi } from "../api/client";
@@ -1125,7 +1127,7 @@ export async function loadOlderArticles() {
 }
 
 // 分组在原生查询中先筛选再分页。空数组代表没有频道，省略参数代表不限频道。
-export const linkPlatformFilter = signal<"all" | "youtube" | "bilibili" | "xiaoyuzhou" | "other">("all");
+export const linkPlatformFilter = signal<LinkPlatform>("all");
 
 function fetchEpisodeListPage(
   ch: ChannelSelection, offset: number, requestedLimit?: number, afterId?: string,
@@ -1179,7 +1181,7 @@ export async function loadOlderEpisodes() {
 export const translatedTitles = signal<Record<string, string>>({});
 export const streamLoading = signal(false);
 export const streamError = signal<string | null>(null);
-export const streamFilter = signal<"all" | "unread" | "bookmarked" | "transcribed" | "highlighted">("all");
+export const streamFilter = signal<StreamFilter>("all");
 export const streamModality = signal<StreamModality>("all");
 export const isEffectiveMediaView = computed(
   () =>
@@ -1187,10 +1189,10 @@ export const isEffectiveMediaView = computed(
     (isUnifiedStreamChannel(activeChannel()) && streamModality() === "media")
 );
 export const socialPlatformFilter = signal<string>("all");
-export const hnSort = signal<"default" | "points" | "comments">("default");
+export const hnSort = signal<HnSort>("default");
 export const searchQuery = signal("");
 
-let streamSearch: { cancel: () => void; focus: () => void } | null = null;
+let streamSearch: { cancel: () => void; focus: () => void; pending: () => boolean } | null = null;
 export function registerStreamSearch(actions: typeof streamSearch) {
   streamSearch = actions;
 }
@@ -1938,13 +1940,55 @@ export function navigateSettings(section: SettingsSectionId, subTab?: string) {
   settingsSubTab.set(resolved.subTab);
 }
 
+// ---- 栏目访问记录 ----------------------------------------------------------
+function currentPoint(): BrowsePoint {
+  const channel = activeChannel();
+  const media = isEffectiveMediaView();
+  const briefing = channel.mode === "recommend" ? activeForYouReadingTarget() : null;
+  const hasReader = ARTICLE_STREAM_MODES.has(channel.mode) || !!briefing;
+  const articleId = !media && hasReader ? selectedArticleId() : null;
+  return {
+    channel, articleId, briefing, episodeId: media ? selectedEpisodeId() : null,
+    scrollY: readingPosition(articleId),
+    streamModality: streamModality(), streamFilter: streamFilter(),
+    platform: socialPlatformFilter(), links: linkPlatformFilter(), sort: hnSort(),
+    search: searchOpen(), query: searchQuery(),
+  };
+}
+
+function rememberDeparture(next: ChannelSelection) {
+  if (next.mode === "settings") return;
+  if (activeChannel().mode === "settings") {
+    const snap = settingsReturnTarget();
+    settingsReturnTarget.set(null);
+    if (snap && !snap.preview) recordDeparture(snap.point, next);
+  } else if (!previewSession()) {
+    recordDeparture(currentPoint(), next);
+  }
+}
+
+function restoreFilters(point: BrowsePoint) {
+  streamModality.set(point.streamModality);
+  streamFilter.set(point.streamFilter);
+  socialPlatformFilter.set(point.platform);
+  linkPlatformFilter.set(point.links);
+  hnSort.set(point.sort);
+  searchQuery.set(point.query);
+  searchOpen.set(point.search || !!point.query);
+  if (point.articleId && point.scrollY > 0) {
+    pendingArticleScrollRestore.set({ articleId: point.articleId, y: point.scrollY });
+  }
+}
+
+export function takeBrowseStep(direction: BrowseDirection) {
+  return moveInHistory(direction, currentPoint());
+}
+
 export interface SettingsReturnTarget {
-  channel: ChannelSelection;
+  point: BrowsePoint;
   preview: PreviewSessionState | null;
-  articleId: string | null;
-  article: RssArticle | null;
-  streamFilter: ReturnType<typeof streamFilter>;
-  streamModality: ReturnType<typeof streamModality>;
+  title?: string;
+  loading: boolean;
 }
 
 export const settingsReturnTarget = signal<SettingsReturnTarget | null>(null);
@@ -1962,12 +2006,10 @@ export function openSettingsPage(section: SettingsSectionId = "ai", subTab?: str
   const cur = activeChannel();
   if (cur.mode !== "settings") {
     settingsReturnTarget.set({
-      channel: cur,
+      point: currentPoint(),
       preview: previewSession(),
-      articleId: selectedArticleId(),
-      article: activeArticle(),
-      streamFilter: streamFilter(),
-      streamModality: streamModality(),
+      title: isEffectiveMediaView() ? activeEpisodeDetail()?.episode.title : activeArticle()?.title,
+      loading: streamLoading() || !!streamSearch?.pending(),
     });
   }
   const resolved = resolveSettingsRoute(section, subTab);
@@ -1980,16 +2022,26 @@ export function openSettingsPage(section: SettingsSectionId = "ai", subTab?: str
 export async function returnFromSettings() {
   const snap = settingsReturnTarget();
   settingsReturnTarget.set(null);
-  if (!snap || snap.channel.mode === "settings") {
+  if (!snap || snap.point.channel.mode === "settings") {
     await selectChannel({ mode: "qiaomu", label: "精选栏目" });
     return;
   }
-  activeChannel.set(snap.channel);
-  streamFilter.set(snap.streamFilter);
-  streamModality.set(snap.streamModality);
+  const point = snap.point;
+  restoreFilters(point);
   previewSession.set(snap.preview);
-  selectedArticleId.set(snap.articleId);
-  activeArticle.set(snap.article);
+  activeForYouReadingTarget.set(point.briefing ?? null);
+  activeChannel.set(point.channel);
+  const art = activeArticle();
+  if (point.articleId && (articleLoading() || art?.id !== point.articleId)) {
+    void openArticle(point.articleId, { keepReturnStack: true });
+  } else if (art && point.articleId && !activeReadTracker && !isEffectiveMediaView()) {
+    activeReadTracker = {
+      itemId: art.id, sourceId: art.sourceId, sourceTitle: art.sourceName,
+      title: art.rewriteTitle || art.titleZh || art.title,
+      modality: art.origin === "social" ? "social" : "article", startedAt: Date.now(),
+    };
+  }
+  if (snap.loading && !snap.preview) await reloadFilteredStream();
 }
 
 export interface PreviewSessionState {
@@ -2094,12 +2146,7 @@ export function openDiscoverBookFromCommand(bookQuery: string) {
   void selectChannel({ mode: "discover", tab: "books", label: "探索发现" });
 }
 
-export interface ForYouReadingTarget {
-  kind: "deep" | "hot" | "brief";
-  id: string;
-  title: string;
-  badge: string;
-}
+export type { ForYouReadingTarget } from "./navigation";
 
 export interface ReaderReturnEntry {
   articleId: string;
@@ -2269,21 +2316,20 @@ export async function openArticleFromCommand(
     void updateSipTypography({ socialViewMode: "split" });
   }
   const switched = !streamModes.has(cur.mode) || (sourceKind && cur.mode !== targetChannel.mode);
-  if (switched) {
-    activeChannel.set(targetChannel);
-    articles.set([]);
-    moreArticles.set(false);
-    pagingArticles.set(false);
+  if (switched || isEffectiveMediaView()) {
+    rememberDeparture(targetChannel);
+    await selectChannel(targetChannel, { ...opts, restore: {
+      channel: targetChannel, articleId, episodeId: null, scrollY: 0,
+      streamModality: "all", streamFilter: "all", platform: "all", links: "all",
+      sort: "default", search: false, query: "",
+    } });
+    return;
   }
   await openArticle(articleId, { keepReturnStack: opts?.keepReturnStack });
-  if (switched) {
-    void loadCurrentStream(false, articleId);
-  }
 }
 
 export function returnFromPreview() {
   const sess = previewSession();
-  previewSession.set(null);
   if (sess?.target) {
     pendingDiscoverPreview.set(sess.target);
   }
@@ -2731,9 +2777,11 @@ export async function openKnowledgeHub(preferred?: "highlights" | "vocab" | "sta
 
 export async function selectChannel(
   next: ChannelSelection,
-  opts?: { keepReturnStack?: boolean }
+  opts?: { keepReturnStack?: boolean; restore?: BrowsePoint }
 ) {
-  if (!opts?.keepReturnStack) {
+  const restore = opts?.restore;
+  if (!restore) rememberDeparture(next);
+  if (!opts?.keepReturnStack && next.mode !== "settings") {
     clearReaderReturnStack();
     if (next.mode !== "recommend") {
       activeForYouReadingTarget.set(null);
@@ -2791,7 +2839,14 @@ export async function selectChannel(
   socialPlatformFilter.set("all");
   hnSort.set("default");
   searchQuery.set("");
+  if (restore) restoreFilters(restore);
   streamError.set(null);
+  if (next.mode === "recommend" && restore?.briefing && restore.articleId) {
+    streamLoading.set(false);
+    activeForYouReadingTarget.set(restore.briefing);
+    await openArticle(restore.articleId, { keepReturnStack: true });
+    return;
+  }
   if (next.mode === "highlights") {
     streamLoading.set(false);
     await loadHighlights();
@@ -2822,7 +2877,16 @@ export async function selectChannel(
     if (localAgents().length === 0) void scanLocalAgents(true);
     return;
   }
-  await loadCurrentStream(false);
+  let detail: Promise<unknown> | undefined;
+  if (restore?.episodeId && isEffectiveMediaView()) {
+    if (activeEpisodeDetail()?.episode.id !== restore.episodeId || selectedEpisodeId() !== restore.episodeId) {
+      detail = openEpisode(restore.episodeId);
+    }
+  } else if (restore?.articleId && !isEffectiveMediaView()) {
+    // 先锁定原文，防止首屏请求误把第一篇标为已读。
+    detail = openArticle(restore.articleId, { keepReturnStack: true });
+  }
+  await Promise.all([detail, loadCurrentStream(false, restore?.articleId || restore?.episodeId || undefined)]);
 }
 
 const pendingTitleIds = new Set<string>();
@@ -3549,12 +3613,23 @@ export const visibleArticles = computed(() => {
   return out;
 });
 
-export function hasNextStreamArticle(): boolean {
+// ---- 文末动作与 J / K 共用同一份排序 ---------------------------------------
+export const articleSequence = computed(() => {
   const ch = activeChannel();
-  if (ch.mode === "walk" || ("fromWalk" in ch && ch.fromWalk) || ch.mode === "media") return false;
+  const id = selectedArticleId();
   const list = visibleArticles();
-  const idx = list.findIndex((a) => a.id === selectedArticleId());
-  return idx >= 0 && idx < list.length - 1;
+  const standalone = !id || ch.mode === "walk" || ("fromWalk" in ch && ch.fromWalk) ||
+    ch.mode === "recommend" || isEffectiveMediaView();
+  const index = standalone ? -1 : list.findIndex(a => a.id === id);
+  const next = index >= 0 ? list[index + 1] : undefined;
+  return {
+    index, next, previous: index > 0 ? list[index - 1] : undefined,
+    more: index >= 0 && !next && !previewSession() && moreArticles(),
+  };
+});
+
+export function hasNextStreamArticle(): boolean {
+  return Boolean(articleSequence().next);
 }
 
 export function navigateStream(delta: 1 | -1) {
@@ -3583,23 +3658,32 @@ export function navigateStream(delta: 1 | -1) {
   }
 }
 
-export async function archiveAndAdvance() {
-  const art = activeArticle();
-  if (!art) return;
-  const ch = activeChannel();
-  const canAdvance = hasNextStreamArticle();
-  if (!art.isRead) {
-    await toggleArticleRead(art);
-  }
-  if (ch.mode === "walk" || ("fromWalk" in ch && ch.fromWalk)) {
-    notify("已归档");
-    return;
-  }
-  if (canAdvance) {
-    notify("已归档，切换下一篇");
-    navigateStream(1);
-  } else {
-    notify("已归档（已是最后一篇）");
+export const finishingArticle = signal<string | null>(null);
+
+export async function finishAndAdvance() {
+  const art = activeArticle(), ch = activeChannel();
+  if (!art || finishingArticle() === art.id) return;
+  const sequence = articleSequence();
+  const request = streamReqSeq;
+  const stillHere = () => request === streamReqSeq && ch === activeChannel() &&
+    selectedArticleId() === art.id && activeArticle()?.id === art.id;
+  finishingArticle.set(art.id);
+  try {
+    if (!art.isRead && !await toggleArticleRead(art)) return;
+    if (!stillHere()) return;
+    if (sequence.more) {
+      if (pagingArticles()) return;
+      await loadOlderArticles();
+      if (!stillHere()) return;
+    }
+    const current = articleSequence();
+    if (current.next && (sequence.more || current.next.id === sequence.next?.id)) {
+      navigateStream(1);
+    } else if (!current.more && !current.next) {
+      notify(art.isRead ? t("reader.loadedToEnd") : t("reader.doneNotice"));
+    }
+  } finally {
+    if (finishingArticle() === art.id) finishingArticle.set(null);
   }
 }
 
@@ -3626,6 +3710,7 @@ interface ReadTrackerSnapshot {
 }
 
 const ARTICLE_STREAM_MODES = new Set([
+  "all",
   "qiaomu",
   "personal",
   "social",
@@ -4060,7 +4145,12 @@ export function patchArticleContentHtml(id: string, contentHtml: string) {
   );
 }
 
-export async function toggleArticleRead(article: RssArticle) {
+const pendingRead = new Set<string>();
+const pendingBookmark = new Set<string>();
+
+export async function toggleArticleRead(article: RssArticle): Promise<boolean> {
+  if (pendingRead.has(article.id)) return false;
+  pendingRead.add(article.id);
   const next = !article.isRead;
   try {
     await sipApi.setArticleRead(article.id, next);
@@ -4070,8 +4160,12 @@ export async function toggleArticleRead(article: RssArticle) {
     if (cur && cur.id === article.id) {
       activeArticle.set({ ...cur, isRead: next });
     }
+    return true;
   } catch (e) {
     notify(`更新状态失败：${String(e)}`, "error");
+    return false;
+  } finally {
+    pendingRead.delete(article.id);
   }
 }
 
@@ -4170,6 +4264,8 @@ export async function deleteArticleById(
 }
 
 export async function toggleArticleBookmark(article: RssArticle) {
+  if (pendingBookmark.has(article.id)) return;
+  pendingBookmark.add(article.id);
   const next = !article.isBookmarked;
   try {
     await sipApi.setArticleBookmark(article.id, next);
@@ -4180,7 +4276,7 @@ export async function toggleArticleBookmark(article: RssArticle) {
     if (cur && cur.id === article.id) {
       activeArticle.set({ ...cur, isBookmarked: next });
     }
-    notify(next ? "已加入收藏夹" : "已取消收藏");
+    notify(t(next ? "reader.savedNotice" : "reader.removedNotice"));
     if (next) {
       void sipApi
         .recordBehaviorEvent({
@@ -4195,6 +4291,8 @@ export async function toggleArticleBookmark(article: RssArticle) {
     }
   } catch (e) {
     notify(`收藏操作失败：${String(e)}`, "error");
+  } finally {
+    pendingBookmark.delete(article.id);
   }
 }
 
