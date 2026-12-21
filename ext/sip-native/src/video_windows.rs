@@ -1,5 +1,5 @@
 /**
- * [INPUT]: windows_webview 提供隔离的 WebView2。video_webkit 提供编码器和时间轴错误。
+ * [INPUT]: windows_webview 提供隔离的 WebView2。video_webkit 提供预检脚本、编码器和时间轴错误。
  * [OUTPUT]: audit_stage_html 返回脚本预检并生成选帧图。render_stage_to_mp4 写入封面和成片。
  * [POS]: 仅载入离线素材。锁定像素比例并按配音时刻采样。直接传输无损 PNG。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -203,7 +203,7 @@ pub(in crate::video_gen) async fn audit_stage_html(
             let end = Instant::now() + Duration::from_secs(90);
             let js = format!(
                 "({})({})",
-                include_str!("video_stage_audit.js"),
+                STAGE_AUDIT_SCRIPT,
                 json!({
                     "times":times,"width":width,"height":height,"safe":bottom_safe_px
                 })

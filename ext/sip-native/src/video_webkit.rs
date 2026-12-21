@@ -1,5 +1,5 @@
 /**
- * [INPUT]: desktop_process 启动编码器。Windows 通过 video_windows 采样 PNG。macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。
+ * [INPUT]: desktop_process 启动编码器。Windows 通过 video_windows 采样 PNG。macos_video_render.m 提供逐帧回调。video_frame_pipe 排序并校验共享帧。 两端复用图注对比度检查。
  * [OUTPUT]: 预检舞台。录制返回重采样帧数。SeekFailure 携带实际出错时刻。
  * [POS]: Canvas 逐帧连续绘制。确定性 DOM 动画跨窗口采样，画面不一致时单窗口重录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -12,6 +12,15 @@ mod win;
 pub(super) use win::{audit_stage_html, render_stage_to_mp4};
 #[cfg(target_os = "macos")]
 use std::sync::atomic::AtomicUsize;
+
+#[cfg(any(target_os = "macos", windows))]
+const STAGE_AUDIT_SCRIPT: &str = concat!(
+    "args => (",
+    include_str!("video_stage_audit.js"),
+    ")(args, ",
+    include_str!("video_stage_contrast.js"),
+    ")"
+);
 
 #[derive(Debug)]
 pub(super) struct SeekFailure {
@@ -113,7 +122,7 @@ pub(super) async fn audit_stage_html(
         let sheet_c = contact_sheet_path
             .as_ref()
             .and_then(|p| CString::new(p.to_string_lossy().as_ref()).ok());
-        let script = CString::new(include_str!("video_stage_audit.js")).expect("内置检查脚本");
+        let script = CString::new(STAGE_AUDIT_SCRIPT).expect("内置检查脚本");
         let raw_json = unsafe {
             let ptr = sip_audit_html_video_stage(
                 html_c.as_ptr(),
