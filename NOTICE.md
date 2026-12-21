@@ -25,6 +25,7 @@ Copyright © 2026 向阳乔木。Sip 自有代码按 [AGPL-3.0-only](LICENSE) �
 | [得意黑](https://github.com/atelier-anchor/smiley-sans) | Copyright © 2022–2024 atelierAnchor |
 | [朱雀仿宋](https://github.com/TrionesType/zhuque) | Copyright 2023 JadeFoci |
 
+- 字体管理的三幅字样由 [源样明体](https://github.com/ButTaiwan/genyo-font)、[源样黑体](https://github.com/ButTaiwan/genyog-font) 和 [源泉圆体](https://github.com/ButTaiwan/gensen-font) 的 TC Regular 字体排印。字体出自 ButTaiwan，采用 SIL Open Font License 1.1。用户可按需下载完整字体。更多项目见 [OSFCC 中文开源字体集](https://drxie.github.io/OSFCC/)。
 - 6 本 EPUB 来自 Project Gutenberg，书内保留原声明。见[版本与校验值](ext/sip-native/assets/starter-books/editions.json)及[封面来源与许可](ext/sip-native/assets/starter-books/covers/catalog.json)。各地版权期限不同，请按所在地规定使用。
 - 原有中文博客目录由 [Tim Qian 等人的列表](https://github.com/timqian/chinese-independent-blogs/tree/4fbded82114fc10f16770d53f287e3af951678cd) 筛选整理，保留 [MIT 许可](licenses/blogs-MIT.txt)。文章由各站点提供。
 - 新增订阅索引参考 [TelaRead](https://telaread.com/discover/blogs)、HN Popular Blogs 2025、[BestBlogs](https://github.com/ginobefun/BestBlogs)、[engineering-blogs](https://github.com/kilimchoi/engineering-blogs)、[awesome-tech-rss](https://github.com/tuan3w/awesome-tech-rss) 和 [awesome-rss-feeds](https://github.com/plenaryapp/awesome-rss-feeds)。收录公开订阅地址。内容与品牌权利归各发布者。

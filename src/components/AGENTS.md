@@ -37,12 +37,14 @@ LocalShelfPanel.tsx: 键盘查找、格式与状态联动。列表和网格共�
 ShelfJacket.tsx: 缺图书籍按标识选择版画，按标题长度排印。Canvas 随可见书格挂载。
 ShelfGrid.tsx: 按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面和缺图版式。
 shelfLayout.ts: 从可用宽度计算列数、书格高度和分栏边界。
-ShelfNotes.tsx: 按选中书籍读取个人划线与章节热门榜。保存宽度和书摘排版。
+ShelfNotes.tsx: 从 bookStore 获取书摘偏好键。按选中书籍读取个人划线与章节热门榜。保存宽度和书摘排版。
 ShelfQuote.tsx: 漫步页按独立版式显示出处和划线人数。区分原文和想法。提供原文复制、带出处复制、海报与收藏。
 WeReadDetails.tsx: 点击封面后获取简介、出版资料和全书热门划线数。个人划线数来自书架快照。优先用阅读器链接打开书籍。
 Popup.tsx: 允许指定对齐边缘并维护 openPopupCount / closeTopPopup 栈状态供全局快捷键与 Esc 分层收起复用；同时导出 `SipPopoverCard` 提供统一毛玻璃浮层容器（`macos={SIP_BACKDROP.popover}`）。通过原生锚点把菜单放在滚动区域外。拦截底层点击。点空白或按 Esc 收起。
 ReadingType.tsx: 使用 Popup 与 FontChipStrip/EnglishFontChipStrip/EnglishSizeOffsetControl。书摘和文章共用的 Aa 面板（含明暗与五套界面主题快捷切换、内置/本机中英字体搭配与英文字号偏移、双语排印顺序与 4 套译文样式预设）。由调用方传入各自的排版偏好。
-FontPicker.tsx: 导出共用中文字体芯片条（`FontChipStrip`）、英文字体折叠/展开芯片条（`EnglishFontChipStrip`）、英文字号偏移步进器（`EnglishSizeOffsetControl`）与全局本机字体选择弹窗（`SystemFontModal`，支持中英文检索与样文预览、用户已装/中文/全部筛选、常用置顶与字体文件导入/移除）。
+FontPicker.tsx: FontChipStrip 提供「管理字体」与本机选择入口。快捷选择忽略过期下载结果。保留英文字体、字号偏移以及弹窗的导出。
+SystemFontModal.tsx: 在 SipShell 挂载唯一字体窗口。根据常用项、导入副本和当前选择列出已添加项。扫描结果只用于本机筛选和标记缺失。
+OpenFontGallery.tsx: 先显示三个离线字样。用户按需下载预览。确认添加时写入书库并切换当前阅读区域。
 WeReadShelfPanel.tsx: 按书源独立检索并恢复书摘。微信读书筛选、同步与逐书菜单。封面打开详情，书名打开书摘。
 BookReaderWorkspace.tsx: 从书架进入时原路返回。流式书显示章节与百分比。固定版式显示页码。按书籍与请求 ID 返回视频专用章节文本。仅在前台激活态累计阅读秒数，切书、失活与退出时强制落盘未满防抖周期的页码/CFI 与末尾秒数后再调度 WebDAV 同步。支持双击英文单词与点击书页生词细虚线原地弹出 `BookSelectionPopover`（离线词典秒查、一键收生词、原地翻译与一键存为双语划线）、选区单键快捷键（`T/D/S/H/A/N`）、PDF 跨行连字符断词清洗及 EPUB/TXT 整章内联双语对照（顶栏 `双语` 开关与 `T` 快捷键）。在画布就绪后加载目标位置。将书页选区换算成窗口坐标。向共用浮条提供章节、定位和朗读。
 BookSelectionPopover.tsx: 电子书阅读器锚定式原地轻量浮卡（查词 / 翻译双模式切换，零全屏弹窗打断阅读心流，支持离线词典秒查、一键收藏单词、深度词卡展开；翻译模式下选英文单词/短词组自动切换为「收藏生词」，长句/段落则「存为双语划线」）。

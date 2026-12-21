@@ -1,6 +1,8 @@
 # locales/
 > L2 | Parent: ../AGENTS.md
 
+fonts 提供字体管理、目录预览、移除范围和失败提示。
+
 nav 提供收藏分类。stream 提供音视频收藏空状态。media 提供单集收藏和取消文案。reader 提供失败提示。stats 显示收藏总数。
 nav 提供后退、前进、搜索与命令、剪藏与导入文案。
 discover 提供 TED 推荐、字幕与重试文案。

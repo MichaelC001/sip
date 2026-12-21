@@ -1,10 +1,10 @@
 /**
  * [INPUT]: book_import 接收本地书籍。desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
- * [OUTPUT]: exports local book/font/cover importers & font removal, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
+ * [OUTPUT]: 字体入库由 book_fonts 提供。exports local book/cover importers, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use crate::book_db::{sha256_bytes, CustomFontEntry};
+use crate::book_db::sha256_bytes;
 use crate::book_discovery::import_downloaded_book;
 use crate::state::SipState;
 use anyhow::{anyhow, Result};
@@ -33,65 +33,6 @@ pub fn save_book_cover_data_url(state: &SipState, book_id: &str, data_url: &str)
     std::fs::write(&cp, &bytes)?;
     db.update_book_meta(book_id, None, None, None, None, Some(&cp.to_string_lossy()))?;
     Ok(json!({ "ok": true, "coverUrl": state.book_server.cover_url(book_id) }))
-}
-
-pub fn import_custom_font(
-    state: &SipState,
-    file_name: &str,
-    data_b64: &str,
-    apply_to_book: bool,
-) -> Result<Value> {
-    let ext = Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !matches!(ext.as_str(), "ttf" | "otf" | "woff" | "woff2") {
-        return Err(anyhow!("仅支持 TTF / OTF / WOFF / WOFF2 字体文件"));
-    }
-    let bytes = B64.decode(data_b64)?;
-    let db = state.book_db.lock();
-    let dir = db.custom_fonts_dir();
-    let id = format!("cf-{}", &sha256_bytes(&bytes)[..10]);
-    let target = dir.join(format!("{id}.{ext}"));
-    std::fs::write(&target, &bytes)?;
-    let name = Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("自定义字体")
-        .to_string();
-
-    let entry = CustomFontEntry {
-        id: id.clone(),
-        name: name.clone(),
-        file_path: target.to_string_lossy().to_string(),
-    };
-    let mut app = db.get_appearance();
-    app.custom_fonts.retain(|f| f.id != id);
-    app.custom_fonts.push(entry.clone());
-    if apply_to_book {
-        app.font_family = name;
-    }
-    db.save_appearance(&app)?;
-    Ok(json!({ "appearance": app, "font": entry }))
-}
-
-pub fn delete_custom_font(state: &SipState, id: &str) -> Result<Value> {
-    let db = state.book_db.lock();
-    let mut app = db.get_appearance();
-    let removed = app.custom_fonts.iter().find(|f| f.id == id).cloned();
-    app.custom_fonts.retain(|f| f.id != id);
-    if let Some(ref entry) = removed {
-        let _ = std::fs::remove_file(&entry.file_path);
-        if app.font_family == entry.name {
-            app.font_family = "LXGW WenKai".to_string();
-        }
-        if app.english_font_family == entry.name {
-            app.english_font_family = String::new();
-        }
-    }
-    db.save_appearance(&app)?;
-    Ok(json!({ "appearance": app }))
 }
 
 // ── 2. Calibre Local Library (Native rusqlite Read-Only, Zero Python Needed!) ──

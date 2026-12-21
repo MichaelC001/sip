@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Popup 在根层显示菜单。书架选中项、bookNotes 合并的两端划线、微信读书目录与 bookPopular 全书榜、NSH Storage。
+ * [INPUT]: SHELF_NOTES_KEY 与字体移除共用书摘排版键。Popup 在根层显示菜单。书架选中项、bookNotes 合并的两端划线、微信读书目录与 bookPopular 全书榜、NSH Storage。
  * [OUTPUT]: ShelfNotes 渲染可调宽的书摘栏，按书切换个人笔记与分章热门榜。
  * [POS]: 本地与云端书架共用。书摘交互交给 ShelfQuote，排版交给 ReadingType。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -8,7 +8,7 @@ import { Popup, popupAnchor } from "./Popup";
 import { computed, effect, List, signal, Storage, Text, untracked, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify, sipSettings } from "../store/appStore";
-import { bookNotes, bookPopular, popularCount, openBookReader, reloadBooks, reloadWeReadStatus, weReadStatus } from "../store/bookStore";
+import { SHELF_NOTES_KEY, bookNotes, bookPopular, popularCount, openBookReader, reloadBooks, reloadWeReadStatus, weReadStatus } from "../store/bookStore";
 import type { HighlightItem, WeReadPopularItem } from "../types";
 import { BookOpen, ChevronDown, Download, ExternalLink, Ico, X } from "./Icons";
 import { ReadingType, type ReadingPrefs } from "./ReadingType";
@@ -30,7 +30,6 @@ const defaultType: ReadingPrefs = {
   articleLetterSpacing: 0,
   articleParaSpacing: 1,
 };
-const storageKey = "shelf.notes.v1";
 
 export function ShelfNotes(p: {
   book: ShelfBook;
@@ -48,7 +47,7 @@ export function ShelfNotes(p: {
   const showType = signal(false);
   const prefs = signal({ ...defaultType, fontFamily: sipSettings().fontFamily });
   let edited = false;
-  void Storage.getItem(storageKey)
+  void Storage.getItem(SHELF_NOTES_KEY)
     .then((raw) => {
       if (!raw || edited) return;
       const saved = JSON.parse(raw);
@@ -59,7 +58,7 @@ export function ShelfNotes(p: {
   function persist(patch: Partial<ReadingPrefs> = {}) {
     edited = true;
     prefs.set({ ...prefs(), ...patch });
-    void Storage.setItem(storageKey, JSON.stringify({ width: preferred(), type: prefs() })).catch(() =>
+    void Storage.setItem(SHELF_NOTES_KEY, JSON.stringify({ width: preferred(), type: prefs() })).catch(() =>
       notify("未能保存书摘显示偏好", "error"),
     );
   }

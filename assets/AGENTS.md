@@ -15,7 +15,7 @@
 - sip-logo.png — 应用内 512 像素图标。SipLogo 与 SipBrewLogo 共用。
 - about-reward-qr.png — 关于页赞赏码。
 - about-wechat-qr.jpg — 关于页微信二维码。
-- fonts/ — 应用内字体。
+- fonts/ — 默认字体和开源字体的离线字样。见 [fonts/AGENTS.md](fonts/AGENTS.md)。
 - platforms/ — 15 个社交平台官网抓取并归一化的 64×64 PNG 图标，见 [platforms/AGENTS.md](platforms/AGENTS.md)。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
