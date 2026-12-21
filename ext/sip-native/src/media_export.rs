@@ -1,5 +1,5 @@
 //! [INPUT]: 读取本地单集、字幕和缓存。调用来源解析器及 video_download。
-//! [OUTPUT]: video_download_options 返回画质、真实字幕样本与缺译条数。start_episode_download 启动任务。
+//! [OUTPUT]: 发布完成状态前释放同集下载占用。video_download_options 返回画质、真实字幕样本与缺译条数。start_episode_download 启动任务。
 //! [POS]: 串联选源、传输、字幕与提交。发布后在后台缓存原片。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -148,8 +148,9 @@ pub fn start_episode_download(state: &Arc<SipState>, payload: &Value) -> Result<
         } else {
             result
         };
-        finalize_download_task(&st, &tid, result);
+        // 任务行仍显示进行中时释放占用，完成后可立即换字幕模式再次导出。
         remove_download_cancel(&tid);
+        finalize_download_task(&st, &tid, result);
     });
     Ok(json!({"taskId":id,"started":true}))
 }

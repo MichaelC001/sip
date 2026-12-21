@@ -536,14 +536,14 @@ fn windows_desktop_downloads_bilingual_video() -> Result<()> {
         String::from_utf8_lossy(&source.stderr)
     );
     let original = std::fs::read(&input)?;
-    sample(&state, &input, "caption-test")?;
+    sample(&state, &input, "desktop-bilingual")?;
     for mode in ["soft", "burn"] {
         let request = json!({
-            "episodeId":"caption-test", "subtitleMode":mode,
+            "episodeId":"desktop-bilingual", "subtitleMode":mode,
             "subtitleContent":"bilingual","subtitleFont":"wenkai"
         });
         assert_eq!(start_episode_download(&state, &request)?["started"], true);
-        let saved = wait_for_file(&state, "caption-test")?;
+        let saved = wait_for_file(&state, "desktop-bilingual")?;
         let result = run()
             .arg("-i")
             .arg(&saved)
