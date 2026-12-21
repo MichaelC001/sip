@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Each, effect, Image, Scroll, signal, Text, View), sipApi, activity store (activityCenterOpen, activityCenterTab, activityHistoryLoading, clearTaskActivities, cleanDeliverableTitle, closeActivityCenter, dismissActivityEntry, formatActivityMessage, isDeliverableActivity, mergedActivities, openActivityOutputs, rescanActivityHistory), notify from appStore, SipDialog, SipButton, SipEmptyState, SipArt (SipSpinner), SipTooltip, Icons, formatDuration/formatRelativeTime, tokens (SIP_ACCENT)
- * [OUTPUT]: 媒体下载仅在可计量时显示阶段进度。exports ActivityCenterDialog dual-tab「生成产出 / 后台任务」center with deliverable thumbnails, one-click MP4/image save to Downloads, kit/Finder reveal, cleaned error messages, single-item error dismiss, and Trash2 icon + custom SipDialog confirmation for clearing background task logs without touching deliverables
+ * [OUTPUT]: 下载进度条在阶段切换时保留行高。exports ActivityCenterDialog dual-tab「生成产出 / 后台任务」center with deliverable thumbnails, one-click MP4/image save to Downloads, kit/Finder reveal, cleaned error messages, single-item error dismiss, and Trash2 icon + custom SipDialog confirmation for clearing background task logs without touching deliverables
  * [POS]: Global outputs & background task center mounted in SipShell and opened from Sidebar footer or Cmd+K
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -335,8 +335,8 @@ function ActivityRowCard(props: { item: () => ActivityEntry; compact?: boolean }
       <Text class="text-[11.5px] leading-[17px] text-muted-foreground line-clamp-2">
         {displayMessage()}
       </Text>
-      <If when={isRunning() && pct() !== null}>
-        <View class="h-1 rounded-full bg-border overflow-hidden mt-0.5">
+      <If when={isRunning() && (pct() !== null || item().kind === "media-download")}>
+        <View class="h-1 rounded-full bg-border overflow-hidden mt-0.5" style={{ opacity: pct() === null ? 0 : 1 }}>
           <View
             class="h-full rounded-full bg-sip-dot"
             style={{ width: `${item().kind === "media-download" ? (item().progress ?? 0) * 100 : Math.max(4, pct() ?? 4)}%` }}

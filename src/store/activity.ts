@@ -1,5 +1,5 @@
 /**
- * [INPUT]: downloadProgress 统一传输阶段与进度。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
+ * [INPUT]: downloadProgress 统一传输阶段与进度。下载按开始时间固定位置。depends on nsh (computed, signal), sipApi, ActivityHistoryRecord from ../types, activeTasks / notify / openArticleFromCommand / openEpisodeFromCommand / openSettingsPage / requestChatFocus from ./appStore, openBookReader from ./bookStore
  * [OUTPUT]: exports ActivityEntry, ActivityTabId, activityCenterTab, isDeliverableActivity, cleanDeliverableTitle, formatActivityMessage, mergedActivities, runningActivityCount, failedActivityCount, activityCenterOpen, activityHistoryLoading, hasOutputFiles, openActivityCenter, closeActivityCenter, refreshActivityHistory, rescanActivityHistory, openActivityOutputs, upsertClientActivity, trackClientActivity, dismissActivityEntry, clearTaskActivities, dismissCompletedActivities
  * [POS]: Unified background task and "生成产出" deliverable store aggregating live Rust backend tasks, frontend async jobs, and SQLite-persisted cross-restart task/artifact history with disk-enriched preview/duration/size metadata, smart tab routing, single-item dismiss, and scoped task clearing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -29,6 +29,7 @@ export interface ActivityEntry {
   status: ActivityStatus;
   progress?: number;
   updatedAt: number;
+  startedAt?: number;
   source: "backend" | "client" | "history";
   targetKey?: string;
   artifactPath?: string;
@@ -526,6 +527,7 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
         ? (download.determinate ? t.progress : undefined)
         : typeof t.progress === "number" ? t.progress : undefined,
       updatedAt: t.updatedAt || Date.now(),
+      startedAt: download ? t.download?.startedAt ?? 0 : undefined,
       source: "backend",
       targetKey,
       artifactPath: t.artifactPath ?? undefined,
@@ -584,7 +586,10 @@ export const mergedActivities = computed<ActivityEntry[]>(() => {
 
   const all = [...backend, ...liveClient, ...historyEntries];
   const rank = (s: ActivityStatus) => (s === "running" ? 0 : s === "error" ? 1 : 2);
-  return all.sort((a, b) => rank(a.status) - rank(b.status) || b.updatedAt - a.updatedAt);
+  // 下载速率频繁刷新。保持取消按钮的位置，把更新时间留给历史记录。
+  const timestamp = (item: ActivityEntry) => item.startedAt ?? item.updatedAt;
+  return all.sort((a, b) => rank(a.status) - rank(b.status)
+    || timestamp(b) - timestamp(a) || a.id.localeCompare(b.id));
 });
 
 export const runningActivityCount = computed(

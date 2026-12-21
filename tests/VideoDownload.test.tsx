@@ -1,10 +1,12 @@
 /**
- * [INPUT]: Player.tsx 提供内存任务。nsh/test 驱动真实右键菜单、键盘和下载窗口。
+ * [INPUT]: Player.tsx 提供内存任务。activity 合并活动时间线。nsh/test 驱动真实右键菜单、键盘和下载窗口。
  * [OUTPUT]: 验证单一入口、偏好记忆、字幕和画质约束、阶段与取消。
  * [POS]: 下载回归。场景不访问外部视频或用户下载目录。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { activeTasks } from "../src/store/appStore";
+import { mergedActivities } from "../src/store/activity";
 import { supportedChoices } from "../src/store/videoDownload";
 import { downloadPercent, formatDownloadStageLabel, orderedDownloads } from "../src/utils/downloadProgress";
 import type { TaskStatus, VideoDownloadChoices } from "../src/types";
@@ -45,6 +47,26 @@ test("真实进度不会重复、停在合并阶段或被不确定总量误导",
   const before = {...task,id:"b",download:{...task.download!,startedAt:100}};
   expect(orderedDownloads([before,task]).map(t=>t.id)).toEqual(["a","b"]);
   expect(orderedDownloads([task,{...before,updatedAt:9000}]).map(t=>t.id)).toEqual(["a","b"]);
+});
+
+test("任务中心和浮窗按开始时间固定并发下载，进度和阶段更新不换行", () => {
+  const previous = activeTasks();
+  const task = (id:string, startedAt:number, updatedAt:number):TaskStatus => ({
+    id, kind:"media-download", stage:"video", progress:0.2, message:id, done:false, updatedAt,
+    download:{title:id, startedAt, receivedBytes:2, totalBytes:10},
+  });
+  const a = task("a", 300, 500), b = task("b", 300, 600), c = task("c", 200, 700);
+  try {
+    for (const rows of [[c,b,a], [{...a,stage:"merging",updatedAt:950},c,{...b,updatedAt:900}]]) {
+      activeTasks.set(rows);
+      const downloads = mergedActivities().filter(t=>t.kind==="media-download");
+      expect(downloads.map(t=>t.id)).toEqual(["backend:a","backend:b","backend:c"]);
+      expect(orderedDownloads(rows).map(t=>t.id)).toEqual(["a","b","c"]);
+      expect(downloads[0].updatedAt).toBe(rows.find(t=>t.id==="a")!.updatedAt);
+    }
+  } finally {
+    activeTasks.set(previous);
+  }
 });
 
 type Player = Awaited<ReturnType<typeof open>>;

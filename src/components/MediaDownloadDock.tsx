@@ -1,7 +1,7 @@
 /**
  * [INPUT]: appStore 推送后台任务。downloadProgress 生成阶段、速率和真实比例。sipApi 请求取消。
  * [OUTPUT]: MediaDownloadDock 提供实时进度、收起、查看全部与取消。保留旧的格式化入口。
- * [POS]: SipShell 右下角。与任务中心共用状态。下载或编码未计量时仅显示阶段。
+ * [POS]: SipShell 右下角。与任务中心共用状态。未知总量时隐藏进度条，保留行高。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, createMotion, effect, reduceMotion, signal, Text, untracked, View } from "nsh";
@@ -168,7 +168,7 @@ export function MediaDownloadDock(props: {
                         <Text testID={"download-detail-" + task().id}
                           class="text-[11.5px] text-muted-foreground leading-[17px] line-clamp-1 pl-6 pr-1"
                           style={{ fontVariant: ["tabular-nums"] }}>{detail()}</Text>
-                        <If when={showBar()}>
+                        <If when={showBar()} else={<View class="h-1 mt-1.5" />}>
                           <View role="progressbar" accessibilityLabel={parts().title + " · " + detail()}
                             accessibilityValue={{ min: 0, max: 100, now: task().progress * 100 }}
                             class="rounded-full bg-border overflow-hidden mt-1.5 mr-1"

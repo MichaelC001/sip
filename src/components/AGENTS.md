@@ -8,7 +8,7 @@ SipArt.tsx: 提供品牌标志、播放指示、进度转圈和加载骨架。�
 PixelFriends.ts: 按场景保存 18 个图集区域。两组闭眼帧另存眼部坐标。
 SipPixelFriend.tsx: NSH Canvas 按原比例显示图集局部。评分成功后可触发一次眨眼。
 SipEmptyState.tsx: 组合像素书友、业务标题、说明、标准化直达补齐主次动作（`primaryAction`/`secondaryAction`）和自定义操作。窄栏图案宽 64 pt。
-ActivityCenterDialog.tsx: 下载百分比与浮窗一致。双 Tab「生成产出 / 后台任务」中心弹窗（`⌘⇧A`）；「生成产出」带视频封面/图片缩略图、时长/比例/大小元数据、一键另存为 MP4/保存图片到下载目录（含就近已保存反馈与打开链接）、资料包与 Finder 定位；「后台任务」清洗原始 CLI 报错、给 WebDAV 同步报错直达设置页、每条报错支持 `×` 单条忽略，并以 `Trash2` 图标 + 自定义 `SipDialog` 二次确认仅清空后台任务记录而不影响产出与本地文件。
+ActivityCenterDialog.tsx: 下载百分比与浮窗一致。进度条显隐保留行高。双 Tab「生成产出 / 后台任务」中心弹窗（`⌘⇧A`）；「生成产出」带视频封面/图片缩略图、时长/比例/大小元数据、一键另存为 MP4/保存图片到下载目录（含就近已保存反馈与打开链接）、资料包与 Finder 定位；「后台任务」清洗原始 CLI 报错、给 WebDAV 同步报错直达设置页、每条报错支持 `×` 单条忽略，并以 `Trash2` 图标 + 自定义 `SipDialog` 二次确认仅清空后台任务记录而不影响产出与本地文件。
 AiMemoryDialog.tsx: 双模式 AI 阅读记忆（`MEMORY.md`）弹窗编辑器，支持「快捷引导（点选关注话题/伴读风格/降权方向/术语偏好 + 可选结合本机阅读足迹由 AI 优化生成 + 一键撤销）」与「Markdown 源码」自由编辑双向同步。
 FeatureTipBanner.tsx: 克制、可永久关闭的语境式轻提示横幅，替代阻断式新手弹窗。
 FirstTouchShowcase.tsx: 有内容时在精读后显示单行入口。空刊显示四张体验卡。FirstTouchQuickBar 提供列表捷径。
@@ -177,7 +177,7 @@ BilingualArticleBody.tsx: 出版级逐行/逐段双语对照正文渲染组件�
 SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封面与时长角标，支持即刻 `/social/mediaMeta` 与微博 `/social/weibo-video` 按需解析与过期地址自动续签、行内 NSH `<Video controls>` 播放、零打扰原生右键下载/复制链接、右上角呼起 `MediaLightbox` 全屏放大，以及解码受限时自动无缝切换 Safari UA `WKWebView` 内嵌播放或浏览器打开。
 MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
 VideoDownloadDialog.tsx: 集中选择画质、字幕与烧录字体。回车确认，Tab 交还控件焦点。确认后将任务交给下载浮窗。
-MediaDownloadDock.tsx: 按任务起始时间排列。支持收起与取消。已知比例使用原生过渡。等待时撤销过期速度。
+MediaDownloadDock.tsx: 按任务起始时间排列。阶段变化时保留行高。支持收起与取消。已知比例使用原生过渡。等待时撤销过期速度。
 SocialLoginDialog.tsx: 基于 SipDialog（640px 桌面视口）的跨平台社交登录弹窗：macOS 下 X 与 Reddit 使用支持 Google/Apple 弹窗的独立 `WKWebView` 窗口，Windows 下除即刻外全部使用自动注入 Sip 代理且支持 Google/Apple 弹窗与 `HttpOnly` Cookie 捕获的独立 `WebView2` 窗口；自动检测窗口关闭与网络受阻并保留一键「改用浏览器凭证」兜底。
 YouTubeLoginDialog.tsx: 基于 SipDialog 的 YouTube 可选登录弹窗（macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态与 Sip 代理；过滤重定向取消误报），供 `SettingsAboutPanel` 与 `MediaWorkspace` 机器人校验兜底一键调用。
 BilibiliLoginDialog.tsx: 基于 SipDialog 的 B 站一键登录弹窗（`passport.bilibili.com`，macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态；过滤重定向取消误报），供 `VideoPlatformHub`、`SettingsAboutPanel` 与 `MediaWorkspace` 调用。
