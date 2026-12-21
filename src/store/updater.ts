@@ -1,9 +1,10 @@
 /**
- * [INPUT]: depends on computed, signal, Storage from "nsh", openUrl from "nsh", platform from "os", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
+ * [INPUT]: sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", platform from "os", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
  * [OUTPUT]: exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
  * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, silent background downloads, installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipApi } from "../api/client";
 import { computed, openUrl, signal, Storage } from "nsh";
 import { platform } from "os";
 import {
@@ -28,6 +29,7 @@ import {
   isAbortError,
   isNotFoundError,
   resolveAvailableUpdate,
+  resolveWindowsRelease,
   resolveUpdateChannel,
   SIP_RELEASES_URL,
   updateVersionKey,
@@ -207,7 +209,7 @@ async function cachePendingNotes(update: ResolvedUpdate): Promise<void> {
   }
 }
 
-function isWindowsDesktop(): boolean {
+export function isWindowsDesktop(): boolean {
   try {
     return platform() === "windows";
   } catch {
@@ -253,17 +255,8 @@ export function stopUpdaterLifecycle(): void {
 export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise<void> {
   const quiet = Boolean(options?.quiet);
 
-  if (isWindowsDesktop()) {
-    if (!quiet) {
-      updaterState.set({
-        ...INITIAL_SNAPSHOT,
-        phase: "up_to_date",
-        upToDateMessage: "Windows 版请从 GitHub Releases 下载最新安装包，暂不支持在线增量更新。",
-        userInitiated: true,
-      });
-    }
-    return;
-  }
+  const windows = isWindowsDesktop();
+  if (windows && quiet) return;
 
   // If a download or staged update is already active, keep it intact rather than colliding.
   const cur = updaterState();
@@ -299,7 +292,9 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
     try {
       const loc = resolvedUiLocale();
       const channel = resolveUpdateChannel(betaChannelEnabled());
-      const found = await resolveAvailableUpdate({
+      const found = windows
+        ? resolveWindowsRelease(shellInfo().version || updaterRunningPkg()?.version || "", await sipApi.latestWindowsRelease())
+        : await resolveAvailableUpdate({
         checkApp: async () => {
           try {
             return await checkForUpdate({ locale: loc, ...(channel ? { channel } : {}) });
@@ -324,7 +319,7 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
           updaterState.set({
             ...INITIAL_SNAPSHOT,
             phase: "up_to_date",
-            upToDateMessage: shell.packages
+            upToDateMessage: windows ? "当前已是最新正式版。" : shell.packages
               ? channel
                 ? "当前已是最新版本（暂无新的 Beta 抢先体验版）。"
                 : "当前已是最新版本。"
@@ -367,7 +362,7 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
         updaterState.set({
           ...INITIAL_SNAPSHOT,
           phase: "error",
-          update: prevUpdate,
+          update: windows ? null : prevUpdate,
           error: classifyUpdateError(err),
           userInitiated: true,
         });

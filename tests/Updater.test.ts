@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test" and updater helpers from ../src/utils/updater
- * [OUTPUT]: verifies native-first update priority, error surfacing (no false "up to date"), version keys, smoothed speed/ETA transfer meter, byte/speed/ETA progress formatting, last-checked relative time, categorized error diagnosis, and AbortError detection
+ * [OUTPUT]: 校验 Windows 数字版本、正式版与固定安装包地址。verifies native-first update priority, error surfacing (no false "up to date"), version keys, smoothed speed/ETA transfer meter, byte/speed/ETA progress formatting, last-checked relative time, categorized error diagnosis, and AbortError detection
  * [POS]: Automated regression suite guarding Sip's dual-track OTA & native shell auto-updater
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,6 +19,7 @@ import {
   isNotFoundError,
   isPrereleaseVersion,
   resolveAvailableUpdate,
+  resolveWindowsRelease,
   resolveUpdateChannel,
   updateVersionKey,
 } from "../src/utils/updater";
@@ -207,4 +208,23 @@ test("beta channel helpers detect prereleases and map channel names accurately",
   expect(isNotFoundError(new Error("HTTP 404 Not Found"))).toBe(true);
   expect(isNotFoundError("status 404")).toBe(true);
   expect(isNotFoundError(new Error("TLS timeout"))).toBe(false);
+});
+
+test("Windows 手动更新只提供更高的正式版 ZIP，禁止降级或自动安装", () => {
+  const latest = { version: "0.4.10", size: 30000000 };
+  const update = resolveWindowsRelease("0.4.9", latest);
+  expect(update?.kind).toBe("app");
+  if (update?.kind !== "app") throw new Error("缺少 Windows 新版");
+  expect(update.canInstall).toBe(false);
+  expect(update.url).toBe("https://github.com/joeseesun/sip/releases/download/v0.4.10/Sip-0.4.10-windows-x86_64.zip");
+  expect(resolveWindowsRelease("0.4.10", latest)).toBe(null);
+  expect(resolveWindowsRelease("0.4.11", latest)).toBe(null);
+  expect(resolveWindowsRelease("0.5.0", latest)).toBe(null);
+  expect(resolveWindowsRelease("0.4.10-beta.2", latest)?.version).toBe("0.4.10");
+  let rejected = 0;
+  for (const version of ["0.4.12/other", "v1.0", ""]) {
+    try { resolveWindowsRelease("0.4.7", { ...latest, version }); }
+    catch { rejected++; }
+  }
+  expect(rejected).toBe(3);
 });

@@ -21,6 +21,7 @@ import {
   unifiedSettings,
 } from "../store/appStore";
 import {
+  isWindowsDesktop,
   autoDownloadUpdates,
   betaChannelEnabled,
   cancelUpdateDownload,
@@ -480,6 +481,7 @@ export function SettingsGeneralSection() {
 export function SettingsAboutSection() {
   const changelogOpen = signal(false);
   const shell = updaterShellInfo();
+  const windows = isWindowsDesktop();
   const pkg = updaterRunningPkg();
 
   const checking = () => updaterState().phase === "checking";
@@ -614,7 +616,9 @@ export function SettingsAboutSection() {
           </Text>
         </View>
 
-        {/* Zero-Friction Background Auto-Update & Channel Preferences */}
+        <If when={!windows} else={
+          <Text class="text-[11px] text-muted-foreground">Windows 版可手动检查正式版。下载 ZIP 后解压即可使用。</Text>
+        }>
         <View class="rounded-xl border border-border bg-sidebar/60 overflow-hidden">
           <SettingsSwitchRow
             testID="about-auto-download-switch"
@@ -633,6 +637,7 @@ export function SettingsAboutSection() {
           />
         </View>
 
+        </If>
         {/* Update Status Banner: Up to Date */}
         <If when={updaterState().phase === "up_to_date"}>
           <View class="flex-row items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-3.5 py-2.5">
@@ -672,7 +677,7 @@ export function SettingsAboutSection() {
                           const sizeTag = u.size ? ` · ${formatUpdateBytes(u.size)}` : "";
                           return `轻量热更新 #${u.build}${sizeTag}`;
                         }
-                        return "原生内核 · zstd 差分";
+                        return windows ? "Windows x64 · ZIP" : "原生内核 · zstd 差分";
                       })()}
                     </Text>
                   </View>
@@ -689,7 +694,7 @@ export function SettingsAboutSection() {
                 <If
                   when={(() => {
                     const u = updaterState().update;
-                    return Boolean(u && u.kind === "app" && !u.canInstall);
+                    return !windows && Boolean(u && u.kind === "app" && !u.canInstall);
                   })()}
                 >
                   <Text class="text-[11.5px] text-muted-foreground">
@@ -710,7 +715,7 @@ export function SettingsAboutSection() {
               </View>
 
               <View class="flex-row items-center gap-2 shrink-0">
-                <If when={updaterState().phase === "available"}>
+                <If when={!windows && updaterState().phase === "available"}>
                   <SipButton
                     testID="about-skip-update-btn"
                     size="sm"
@@ -751,7 +756,7 @@ export function SettingsAboutSection() {
                   loadingLabel="后台下载中…"
                   label={() => {
                     const st = updaterState();
-                    if (st.update?.kind === "app" && !st.update.canInstall) return "前往 GitHub 下载";
+                    if (st.update?.kind === "app" && !st.update.canInstall) return windows ? "下载 Windows 版" : "前往 GitHub 下载";
                     if (st.phase === "ready" || st.phase === "scheduled") return "立即重启生效";
                     return "下载并更新";
                   }}
@@ -780,6 +785,7 @@ export function SettingsAboutSection() {
               </View>
             </If>
 
+            <If when={!windows}>
             <View class="flex-row items-center justify-between pt-0.5">
               <Text class="text-[11px] text-muted-foreground">
                 支持签名校验与断点续传，离开此页仍会后台下载。
@@ -793,6 +799,7 @@ export function SettingsAboutSection() {
                 <Text class="text-[11px] font-medium text-sip-accent">前往 GitHub 下载</Text>
               </View>
             </View>
+            </If>
           </View>
         </If>
 

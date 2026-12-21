@@ -1,8 +1,8 @@
 /**
  * [INPUT]: depends on AppUpdate and PackageUpdate types from "nsh/updater"
- * [OUTPUT]: exports SIP_RELEASES_URL, BETA_UPDATE_CHANNEL, ResolvedUpdate, ClassifiedUpdateError, TransferMeter, isPrereleaseVersion, defaultBetaChannel, resolveUpdateChannel, isNotFoundError, resolveAvailableUpdate (native shell update prioritized over TSX hot-package without swallowing errors), updateVersionKey, createTransferMeter, formatUpdateBytes, formatUpdateSpeed, formatEtaSeconds, formatUpdateProgressText, formatLastChecked, classifyUpdateError, and isAbortError
+ * [OUTPUT]: resolveWindowsRelease 比较数字版本并构造固定站点的 ZIP 下载地址。exports SIP_RELEASES_URL, BETA_UPDATE_CHANNEL, ResolvedUpdate, ClassifiedUpdateError, TransferMeter, isPrereleaseVersion, defaultBetaChannel, resolveUpdateChannel, isNotFoundError, resolveAvailableUpdate (native shell update prioritized over TSX hot-package without swallowing errors), updateVersionKey, createTransferMeter, formatUpdateBytes, formatUpdateSpeed, formatEtaSeconds, formatUpdateProgressText, formatLastChecked, classifyUpdateError, and isAbortError
  * [POS]: Pure updater orchestration, channel resolution, transfer speed/ETA smoothing, and error classification helpers shared by store/updater, SettingsAboutPanel, Sidebar, and tests
- * [PROTOCOL]: Update this header on change, then check ../GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { AppUpdate, PackageUpdate } from "nsh/updater";
 
@@ -40,6 +40,25 @@ export type ResolvedUpdate =
       notes?: string | null;
       size?: number | null;
     };
+
+export function resolveWindowsRelease(
+  current: string,
+  latest: { version: string; size: number }
+): ResolvedUpdate | null {
+  const installed = /^v?(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(current);
+  const release = /^(\d+)\.(\d+)\.(\d+)$/.exec(latest.version);
+  if (!installed || !release || !Number.isSafeInteger(latest.size) || latest.size <= 0) {
+    throw new Error("无法核实 Windows 版本信息，请稍后重试。");
+  }
+  const change = [1, 2, 3].map((i) => Number(release[i]) - Number(installed[i])).find((n) => n !== 0);
+  if (change === undefined ? !installed[4] : change < 0) return null;
+  const version = latest.version;
+  return {
+    kind: "app", version, shell: false, canInstall: false,
+    url: `https://github.com/joeseesun/sip/releases/download/v${version}/Sip-${version}-windows-x86_64.zip`,
+    notes: `Windows x64 · ${formatUpdateBytes(latest.size)}。下载后退出 Sip，解压到新文件夹并启动 Sip.exe。`,
+  };
+}
 
 export interface ResolveUpdateDeps {
   checkApp: () => Promise<AppUpdate | null>;
