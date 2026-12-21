@@ -1,5 +1,5 @@
-//! [INPUT]: 独立数据库、临时文件、原生书籍服务。
-//! [OUTPUT]: 覆盖路径解析、格式、拖放入库与失效路径恢复。
+//! [INPUT]: WebView2 装载随包的书页样式。独立数据库、临时文件、原生书籍服务。
+//! [OUTPUT]: 验证六种版面中书页边缘可达。覆盖路径解析、格式、拖放入库与失效路径恢复。
 //! [POS]: book_import 的跨平台回归测试。不接触用户的书库。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -233,5 +233,60 @@ fn book_drop_windows_legacy_drive_and_unc_paths() -> Result<()> {
     let book = drop_path(&state, &path, false)?;
     assert_eq!(book.id, result["book"]["id"]);
     assert_eq!(delivered(&state, &book)?, data);
+    Ok(())
+}
+
+#[test]
+fn book_drop_includes_current_reader_styles() {
+    assert_eq!(
+        include_str!("../assets/book-engine/book-engine.css"),
+        include_str!("../../../book-engine/src/book-engine.css"),
+        "书架必须使用当前阅读器样式"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Windows 打包任务使用真实 WebView2 验证离线书页布局"]
+fn windows_desktop_book_page_edges_are_reachable() -> Result<()> {
+    use crate::windows_webview::{Config, on_sta};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir()?;
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><style>{}</style><div id=pages></div>",
+        include_str!("../assets/book-engine/book-engine.css")
+    );
+    std::fs::write(dir.path().join("reader.html"), html)?;
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut config = Config::isolated(1050, 750);
+    config.allow_script = true;
+    let cases = on_sta(config, end, |page| {
+        page.load_local(dir.path(), "reader.html", end)?;
+        page.eval(r#"(() => {
+          const host = document.getElementById("pages");
+          host.style.width = "960px";
+          host.style.height = "700px";
+          function fits(width, height, paged, count) {
+            host.className = "sip-pdf-host" + (paged ? " sip-pdf-paginated" : "");
+            const leaf = '<div class="sip-pdf-page-shell" style="width:' + width + 'px;height:' + height + 'px"></div>';
+            host.innerHTML = paged ? '<div class="sip-pdf-spread">' + leaf.repeat(count) + '</div>' : leaf.repeat(count);
+            host.scrollTo(0, 0);
+            const pages = host.querySelectorAll(".sip-pdf-page-shell");
+            const first = pages[0].getBoundingClientRect();
+            const centered = width >= host.clientWidth || count > 1 ||
+              Math.abs(first.left * 2 + first.width - host.clientWidth) <= 2;
+            const vertical = !paged || height >= host.clientHeight ||
+              Math.abs(first.top * 2 + first.height - host.clientHeight) <= 2;
+            host.scrollTo(10000, 10000);
+            const last = pages[count - 1].getBoundingClientRect();
+            return first.left >= 0 && first.top >= 0 && centered && vertical &&
+              last.right <= host.clientWidth + 1 && last.bottom <= host.clientHeight + 1;
+          }
+          return [fits(920, 1302, true, 1), fits(340, 240, true, 1), fits(1450, 1900, true, 1),
+                  fits(660, 930, true, 2), fits(1260, 1600, false, 2), fits(390, 560, false, 3)];
+        })()"#, end)
+    })?;
+    assert_eq!(cases, json!([true, true, true, true, true, true]));
     Ok(())
 }

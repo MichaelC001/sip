@@ -13,7 +13,7 @@ src/pdf-layout.js: 零等待本地 PDF 几何版面解析器（单/双栏检测�
 src/pdf-bilingual-view.js: PDF 四视图控制器（原文/对照/重排/译文、停稳对齐、双向 hover 联动与按页/单段翻译）。
 生成的 book-engine.js 含内嵌数据。保留原始字节。提交前执行 node --check ext/sip-native/assets/book-engine/book-engine.js。
 src/index.html: 载入阅读画布与本地脚本。
-src/book-engine.css: 宿主页面样式。区分品牌橙和错误红，含引用悬停预览、返回原处胶囊、图表框选与四视图双语布局样式。
+src/book-engine.css: PDF 用剩余空间居中。放大时保留首行和左边缘。宿主页面样式。区分品牌橙和错误红，含引用悬停预览、返回原处胶囊、图表框选与四视图双语布局样式。
 src/sip-book-engine.js: 视频请求单独提取当前章。普通上下文保持 24,000 字上限。桥接原生阅读器、Foliate 与 PDF.js。同步清理已删除 EPUB CFI 高亮批注，分片让步式提取 PDF AI 上下文；PDF 引擎支持对象级配色、24 页 LRU 密度缓存、零白屏缩放/切主题复用、固定缩放文字层、文内引用悬停预览与返回原处、`Option+拖拽` 图表区域批注、`Cmd+Z` 批注撤销、AI 溯源脉冲高亮（`flashPdfQuote`）及四视图双语联动。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
