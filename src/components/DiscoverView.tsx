@@ -2226,7 +2226,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                     <Text class="text-[12.5px] text-muted-foreground">
                       {blogLoading() && !blogItems().length ? "正在检索独立博客…" : blogFailed() && !blogItems().length ? "独立博客" : blogQuery().trim()
                         ? `匹配到 ${blogMatchTotal()} 个独立博客`
-                        : `收录 ${blogTotal() || blogItems().length} 个独立博客，支持实时检索与一键试读`}
+                        : `收录 ${blogTotal() || blogItems().length} 个博客与通讯源，支持搜索和试读`}
                     </Text>
                     <DiscoverFilterInput
                       testID="discover-blogs-filter-input"

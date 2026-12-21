@@ -26,7 +26,8 @@ Copyright © 2026 向阳乔木。Sip 自有代码按 [AGPL-3.0-only](LICENSE) �
 | [朱雀仿宋](https://github.com/TrionesType/zhuque) | Copyright 2023 JadeFoci |
 
 - 6 本 EPUB 来自 Project Gutenberg，书内保留原声明。见[版本与校验值](ext/sip-native/assets/starter-books/editions.json)及[封面来源与许可](ext/sip-native/assets/starter-books/covers/catalog.json)。各地版权期限不同，请按所在地规定使用。
-- 独立博客目录由 [Tim Qian 等人的列表](https://github.com/timqian/chinese-independent-blogs/tree/4fbded82114fc10f16770d53f287e3af951678cd) 筛选整理，保留 [MIT 许可](licenses/blogs-MIT.txt)。文章由各站点提供。
+- 原有中文博客目录由 [Tim Qian 等人的列表](https://github.com/timqian/chinese-independent-blogs/tree/4fbded82114fc10f16770d53f287e3af951678cd) 筛选整理，保留 [MIT 许可](licenses/blogs-MIT.txt)。文章由各站点提供。
+- 新增订阅索引参考 [TelaRead](https://telaread.com/discover/blogs)、HN Popular Blogs 2025、[BestBlogs](https://github.com/ginobefun/BestBlogs)、[engineering-blogs](https://github.com/kilimchoi/engineering-blogs)、[awesome-tech-rss](https://github.com/tuan3w/awesome-tech-rss) 和 [awesome-rss-feeds](https://github.com/plenaryapp/awesome-rss-feeds)。收录公开订阅地址。内容与品牌权利归各发布者。
 - 示例书目取自 [Hacker Books 中文站](https://github.com/joeseesun/hackerbooks-cn) 的 6 条书目信息和统计值。仓库不包含完整数据快照、相关封面或 Hacker News 书评。
 - 词卡与生词闪卡的单词插画、英美发音、例句朗读及词条辨析数据来自 [词光 · Word Atlas](https://github.com/designfuchen/word-atlas)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权，署名 `Word Atlas contributors — CC BY 4.0`。Sip 通过自有静态镜像按需缓存并用于离线词典的富媒体增强，未修改原始音画内容。
 - AI 讲解视频内置的 4 首氛围背景配乐（`Almost Bliss`、`Vibing Over Venus`、`Dreams Become Real`、`Beauty Flow`）由 Kevin MacLeod ([incompetech.com](https://incompetech.com)) 创作，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权，保留原作者署名并经 48 秒循环剪辑与响度平衡处理。

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, discovery::{featured_rss, wechat_rss, media_picks, independent_blogs}, hackerbooks::top, serde_json
- * [OUTPUT]: exports ExternalCandidate and collect_external_candidates pulling unsubscribed curated RSS/WeChat/2,044 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books Top rankings
+ * [OUTPUT]: exports ExternalCandidate and collect_external_candidates pulling unsubscribed curated RSS/WeChat/blogs and newsletters, SubCast video and podcast picks, and embedded Hacker Books Top rankings
  * [POS]: External discovery pool feeding recommender.rs so "为你推荐" & "换一批" always have rich, high-signal, non-repeating content beyond the user's existing subscriptions
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -126,7 +126,7 @@ pub fn collect_external_candidates(
                 action_kind: "preview_rss".into(),
                 action_url: b.url.clone(),
                 reason_tag: "发现独立博客".into(),
-                reason_detail: format!("来自 {} 个精选独立博客目录", discovery::independent_blogs().len()),
+                reason_detail: format!("从 {} 个博客与通讯源中推荐", discovery::independent_blogs().len()),
                 corpus_text: format!("{} {} {}", b.name, b.description, b.tags.join(" ")),
                 quality_prior: 0.56,
             });
