@@ -1,7 +1,7 @@
 /**
  * [INPUT]: StageBrief 绑定画幅、配音、字幕和创意偏好。startup 提供候选脚本。WebKit 逐镜预检。
  * [OUTPUT]: design_stage 生成与修复离线 HTML。check_full_fallback 在预检和录制时保护换风格请求。
- * [POS]: StagePreview 复检启动修复、补画和故障时刻。录制页沿用所选稿的配色、位移与显字时机。原稿保持可编辑。
+ * [POS]: StagePreview 复检启动修复、补画和故障时刻。录制页沿用所选稿的标注和投影规则。原稿保持可编辑。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use super::*;

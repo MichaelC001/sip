@@ -1,7 +1,7 @@
 /**
- * [INPUT]: WebKit 提供画布字形、离屏贴图和实际字幕位置。Rust 提供采样时刻与字幕安全区。
- * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。复核角标配色、边注留白和显字时机。
- * [POS]: 顶角借用原片字色。下角核对填字前后的底图。入镜与角标交接只比较字框轨迹，不取色。
+ * [INPUT]: WebKit 提供字形、贴图和字幕位置。video_stage_text 复测投影分组。Rust 提供采样时刻与字幕安全区。
+ * [OUTPUT]: 按实际透明度记录遮挡。报告错误、纹理灰底和持续叠字。逐镜复核文字配色、位置、时机和投影方向。
+ * [POS]: 顶角借用原片字色。下角核对填字前后的底图。投影和入镜复测共享帧数预算，不取色。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 ({ times, width, height, safe }) => {
@@ -102,8 +102,8 @@
         list.every((c, i) => c.startSec <= times[i] && times[i] < c.endSec)) cues = list;
   } catch {}
   const corners = [], notes = [], maxSamples = 64;
-  const entrances = [], anchors = [], collisions = [];
-  let tracking = false;
+  const entrances = [], anchors = [], collisions = [], mirrored = [];
+  let tracking = false, reflected = false;
   const safeTop = 1 - (safe || 0) / height;
   let samples = 0, strokes, checking;
   // 线性亮度加常数，商即为对比度。只读字形矩形，不把整张画布拷到 CPU。
@@ -172,6 +172,7 @@
     if (typeof color !== "string") return;
     const [str, x, y, limit] = args;
     const m = ctx.getTransform();
+    if (m.a*m.d < 0 && (m.b || m.c)) reflected = true;
     // 大幅旋转或倾斜的装饰字没有可靠的横排边界。
     if (!(m.a > 0 && m.d > 0) || Math.abs(m.b) > m.a * 0.18 || Math.abs(m.c) > m.d * 0.3) return;
     const glyph = ctx.measureText(str);
@@ -411,9 +412,31 @@
 
   // 入镜时，一条新标注随对象移动，短暂扫过原地的标注。只错开显字，不挪动引线和文字。
   // 排除同字、数值、描边和成组运动。确认新字刚开始淡入，移开后仍清楚可见。
-  function confirmEntrances() {
+  function confirmMotion() {
     const maxProbes = 36, maxHandoff = 12;
     let budget = maxProbes;
+    // 单帧反字也可能是翻页。镜头前、中、后三次都检出同组镜像读数才转正。
+    function confirmPanel(shot) {
+      const {startSec,endSec} = cues[shot];
+      const span = endSec-startSec;
+      if (span < .8 || budget<3) return;
+      const seek = window.__sipVideoSeek;
+      let shared;
+      try {
+        for (const phase of [.15,.5,.85]) {
+          budget--;
+          startFrame();
+          const found = new Set();
+          seek.panelProbe = found;
+          seek(startSec+span*phase);
+          if (window.__sipLastSeekError || !found.size) return;
+          if (!shared) shared = found;
+          else for (const key of shared) if (!found.has(key)) shared.delete(key);
+          if (!shared.size) return;
+        }
+        for (const panel of shared) inks.push({shot,panel});
+      } catch {} finally { delete seek.panelProbe; }
+    }
     function sample(canvas,t) {
       if (budget <= 0) return;
       budget--;
@@ -508,6 +531,7 @@
           r.key===a.key && r.from===a.from && r.text!==a.text);
         if (b) handoff(a,b);
       }
+      for (const shot of mirrored) confirmPanel(shot);
       for (const pair of collisions) confirmCollision(pair);
       for (const phase of [.125,.25,.375]) for (const scene of entrances) {
         if (budget < 5) return;
@@ -566,6 +590,7 @@
       const words = new Set();
       labels.push([]);
       startFrame();
+      reflected = false;
       try {
         window.__sipVideoSeek(t);
         if (window.__sipLastSeekError) throw new Error(window.__sipLastSeekError);
@@ -636,6 +661,7 @@
         if (r.right > width + 28 || r.left < -28) overflow = true;
         if (safe > 0 && r.bottom > height - safe + 22 && r.top < height - 12) overlap = true;
       }
+      if (reflected && cues[i]) mirrored.push(i);
       labels[i] = [...words].slice(0, 40);
       if (!visuals) {
         fatal = true;
@@ -647,7 +673,7 @@
     }
     if (!fatal && corners.length) confirmInks();
     if (!fatal && notes.length) confirmMargins();
-    if (!fatal && (entrances.length || anchors.length || collisions.length)) confirmEntrances();
+    if (!fatal && (mirrored.length || entrances.length || anchors.length || collisions.length)) confirmMotion();
     if (inks.length) window.__sipVideoSeek.previewInks = inks;
   } finally {
     for (const [name, original] of originals) proto[name] = original;

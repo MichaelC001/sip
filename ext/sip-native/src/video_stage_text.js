@@ -1,7 +1,7 @@
 /**
- * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的角标配色与位移。Canvas 提供字形和坐标变换。
- * [OUTPUT]: 复原缺少字号单位的画笔。修正模糊阴影文字的渐隐。单位避让数字。逐镜调整角标交接与入镜显字时机。
- * [POS]: 安装时在空画布检测填字和描边。逐帧不读像素。拼图与跳帧使用相同的规则。
+ * [INPUT]: 作者的绘制函数、分镜时间窗和预检确认的标注及投影规则。Canvas 提供字形和坐标变换。
+ * [OUTPUT]: 复原字号、阴影渐隐和数字间距。逐镜调整标注的交接与显字时机。将镜像投影中的图和字一起转正。
+ * [POS]: 只在预检复测和命中规则的镜头观察投影。逐帧不读像素。拼图与跳帧使用相同的规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 (draw, cues = [], inks = []) => {
@@ -93,12 +93,96 @@
     return !m.b && !m.c && sameCoordinate(m.a,slot.sx) && sameCoordinate(m.d,slot.sy) &&
       (rule.revealSec !== undefined || (sameCoordinate(x*m.a + m.e,slot.x) && sameCoordinate(y*m.d + m.f,slot.y)));
   }
+
+  // 三维投影的局部坐标轴有时与屏幕反向。仅识别单独保存、先铺底再写字的平面。
+  // 用底色、局部尺寸和反向轴辨认同一组。镜头移动时，屏幕坐标和透视缩放都可以变。
+  function projectedPanels(probe, keys) {
+    if ((!probe && !keys.size) || !proto.save || !proto.restore || !proto.transform || !proto.fillRect) return;
+    const {save, restore, transform, fillRect} = proto;
+    const originals = {save,restore,transform,fillRect};
+    const scopes = new WeakMap(), groups = [], upright = new Set();
+    proto.save = function() {
+      save.call(this);
+      scopes.set(this, {parent:scopes.get(this)});
+    };
+    proto.restore = function() {
+      const scope = scopes.get(this);
+      if (scope?.group) scope.group.closed = true;
+      scopes.set(this, scope?.parent);
+      restore.call(this);
+    };
+    for (const name of ['transform','setTransform']) {
+      const original = proto[name];
+      if (!original) continue;
+      originals[name] = original;
+      proto[name] = function(...args) {
+        original.apply(this,args);
+        const scope = scopes.get(this);
+        if (scope && !scope.group && this.canvas.isConnected) scope.matrix = this.getTransform();
+      };
+    }
+    const same = (m,n) => m.a===n.a && m.b===n.b && m.c===n.c && m.d===n.d && m.e===n.e && m.f===n.f;
+    function visible(ctx) {
+      const color = ctx.fillStyle;
+      if (typeof color!=='string' || ctx.globalCompositeOperation!=='source-over') return false;
+      const alpha = /^rgba\(.+,\s*([\d.]+)\)$/i.exec(color);
+      return ctx.globalAlpha*(alpha ? Number(alpha[1]) : 1)>=.8;
+    }
+    proto.fillRect = function(...args) {
+      const scope = scopes.get(this), m = scope?.matrix;
+      if (!m) return fillRect.apply(this,args);
+      scope.matrix = null;
+      const [x,y,w,h] = args, {width,height} = this.canvas, color = this.fillStyle;
+      if (x===0 && y===0 && w>0 && h>0 && Number.isFinite(w+h) && m.a*m.d<0 &&
+          Math.abs(m.b)<=.25*Math.abs(m.a) && Math.abs(m.c)<=.25*Math.abs(m.d) &&
+          same(m,this.getTransform()) && this.globalCompositeOperation==='source-over' &&
+          typeof color==='string') {
+        const key = JSON.stringify([width,height,w,h,color,m.a<0 ? 'x' : 'y']);
+        if (keys.has(key)) {
+          // 沿局部中线翻回。四角、遮挡次序、坐标轴与曲线的相对位置保持不变。
+          if (m.a<0) transform.call(this,-1,0,0,1,w,0);
+          else transform.call(this,1,0,0,-1,0,h);
+        } else if (probe && groups.length<=16 && visible(this)) {
+          scope.group = {key,m,w,h,rows:new Map()};
+          groups.push(scope.group);
+        }
+      }
+      return fillRect.apply(this,args);
+    };
+    function label(ctx,text,x,y) {
+      if (!probe || !ctx.canvas.isConnected || !visible(ctx) || typeof text!=='string' ||
+          text.length>100 || !/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(text)) return;
+      const m = ctx.getTransform();
+      if (m.a>0 && m.d>0) upright.add(text);
+      let scope = scopes.get(ctx);
+      while (scope && !scope.group) scope = scope.parent;
+      const group = scope?.group;
+      if (group && same(m,group.m) && x>=0 && x<=group.w && y>=0 && y<=group.h) group.rows.set(text,y);
+    }
+    function finish() {
+      Object.assign(proto,originals);
+      if (!probe || groups.length>16) return;
+      // 两行独立读数必须同属一个完整的保存区间。排除正面文字的倒影与纯翻页缩放。
+      const skip = new Set();
+      for (const {key,m,h,rows,closed} of groups) {
+        const ys = Array.from(rows.values());
+        if (!closed || rows.size<2 || Math.max(...ys)-Math.min(...ys)<h*.1 ||
+            Math.abs(m.a*m.c+m.b*m.d)<1e-6*Math.abs(m.a*m.d) ||
+            [...rows.keys()].some(text=>upright.has(text))) skip.add(key);
+      }
+      for (const {key} of groups) if (!skip.has(key)) probe.add(key);
+    }
+    return {label,finish};
+  }
   return t => {
     // 预检完成后才拍拼图。录制页始终用所选稿随页携带的规则。
     const rules = inks.length ? inks : window.__sipVideoSeek?.previewInks;
+    const panels = new Set();
     const marks = !Array.isArray(rules) ? [] : rules.filter(c => {
       const cue = cues[c?.shot];
-      if (!cue || !c.slot || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
+      if (!cue || !(t >= (c.startSec ?? cue.startSec) && t < cue.endSec)) return false;
+      if (c.panel) panels.add(c.panel);
+      if (!c.slot) return false;
       if (c.retireSec !== undefined) return Number.isFinite(c.retireSec) &&
         c.retireSec > cue.startSec && c.retireSec < cue.endSec && t > c.retireSec;
       if (c.revealSec !== undefined) return Number.isFinite(c.revealSec) && c.revealSec >= cue.startSec &&
@@ -164,6 +248,7 @@
       font.set.call(this,match[1]+' sans-serif');
       if (+match[2] > 0) limit = {ctx:this, font:this.font, width:+match[2]};
     }});
+    const projection = projectedPanels(window.__sipVideoSeek?.panelProbe, panels);
     proto.fillText = function(...args) {
       const pair = swapped?.ctx === this ? swapped : undefined;
       swapped = undefined;
@@ -181,6 +266,7 @@
       if (limit?.ctx === this && args.length === 3 && this.font === limit.font) args.push(limit.width);
       limit = undefined;
       const [value,x,y,max] = args;
+      projection?.label(this,value,x,y);
       if (Number.isFinite(x) && Number.isFinite(y) && (typeof value === 'string' || typeof value === 'number')
           && (this.textAlign === 'left' || this.textAlign === 'center' ||
               (this.textAlign === 'start' && this.direction !== 'rtl'))) {
@@ -221,6 +307,7 @@
       if (fixStroke) proto.strokeText = originalStroke;
       if (paint) Object.defineProperty(proto, 'fillStyle', paint);
       if (canSet) Object.defineProperty(proto, 'font', font);
+      projection?.finish();
       deferred?.();
     }
   };
