@@ -1,9 +1,13 @@
 /**
- * [INPUT]: 批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
+ * [INPUT]: pdf_fonts 将阅读字体写入打印页。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
  * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+#[path = "pdf_fonts.rs"]
+mod fonts;
+
+use crate::state::SipState;
 use anyhow::{Result, anyhow};
 use once_cell::sync::Lazy;
 use serde_json::{Value, json};
@@ -100,7 +104,7 @@ async fn render_html_to_path(_title: String, _html: String, _dest_path: PathBuf)
     Err(anyhow!("当前平台暂不支持原生 PDF 导出"))
 }
 
-pub async fn export_pdf_to_downloads(payload: &Value) -> Result<Value> {
+pub async fn export_pdf_to_downloads(state: &SipState, payload: &Value) -> Result<Value> {
     let title = payload["title"]
         .as_str()
         .map(str::trim)
@@ -110,8 +114,8 @@ pub async fn export_pdf_to_downloads(payload: &Value) -> Result<Value> {
     let html = payload["html"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| anyhow!("缺少可导出的 HTML 内容"))?
-        .to_string();
+        .ok_or_else(|| anyhow!("缺少可导出的 HTML 内容"))?;
+    let html = fonts::apply(state, html, &payload["pdfFonts"]).await?;
 
     let downloads = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))

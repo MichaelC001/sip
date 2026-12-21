@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 Member list
-types.ts: 简报携带待补译数量。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
+types.ts: PdfFonts 约定本次 A4 导出的字体。简报携带待补译数量。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
 api/client.ts: 简报可只读本机译文。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
@@ -29,7 +29,7 @@ utils/shadowing.ts: 跟读模式词级比对（`compareShadowWords`）、通过�
 utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`isLabEnabled`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关）。
 utils/desktopPlatform.ts: 统一 NSH 与 Node 系统名。独立于账户、书架和主题状态。
 utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
-utils/exportPdfHtml.ts: 生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
+utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
 utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。

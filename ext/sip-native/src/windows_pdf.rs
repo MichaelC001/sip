@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pdf_export 提供排版好的 HTML 和下载路径。windows_webview 提供隔离的 STA。
- * [OUTPUT]: render 将核验过的 A4 PDF 写入下载目录，遇到同名文件时拒绝覆盖。
+ * [OUTPUT]: 打印前确认内嵌字体已载入。render 将核验过的 A4 PDF 写入下载目录，遇到同名文件时拒绝覆盖。
  * [POS]: /export/pdf 的 Windows 实现。临时配置与登录窗口、个人浏览器完全隔离。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -37,6 +37,20 @@ fn export(html: &str, dest: &Path) -> Result<()> {
     let end = Instant::now() + Duration::from_secs(45);
     on_sta(Config::isolated(794, 1123), end, |page| {
         page.load_local(&article_dir, "article.html", end)?;
+        if html.contains("font-family:SipPrint") {
+            // 页面禁用脚本。宿主只读检查字体状态，不把文章内容拼进脚本。
+            let check = "(()=>{void document.body.offsetHeight;const f=document.fonts;return Array.from(f).some(x=>x.family.startsWith('SipPrint')&&x.status==='error')?'error':f.status})()";
+            loop {
+                let status = page.eval(check, end)?;
+                match status.as_str() {
+                    Some("loaded") => break,
+                    Some("loading") if Instant::now() < end => {
+                        std::thread::sleep(Duration::from_millis(16))
+                    }
+                    _ => anyhow::bail!("无法载入所选字体，请重新选择或导入字体"),
+                }
+            }
+        }
         print_a4(page.env, page.view, &output, end)
     })?;
     publish_pdf(&output, dest)

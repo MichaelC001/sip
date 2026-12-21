@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, open, test from "nsh/test" and absorbed SubCast utilities (subtitleText, subtitlePieces, subtitleColors, shadowing, exportPdfHtml)
- * [OUTPUT]: 按所选字幕内容验证标题、缺译和句数。verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML, Windows paths, rewritten article selection, and SubtitleStyleEditor UI interaction
+ * [OUTPUT]: 验证 A4 字体来源和样式插槽。按所选字幕内容验证标题、缺译和句数。verifies balanced CJK subtitle wrapping, word-level segment timing, concurrent gap & upcoming-live detection, subtitle color presets, shadowing scoring/pause math, script-free A4 PDF HTML, Windows paths, rewritten article selection, and SubtitleStyleEditor UI interaction
  * [POS]: Regression suite covering all SubCast v0.3.24–v0.3.28 + YouTube extraction upgrades absorbed into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -122,6 +122,8 @@ test("exportPdfHtml: 生成无脚本、无左竖线且含 Sip 排版样式的 A4
   expect(deepHtml).toContain("<blockquote");
   expect(deepHtml).not.toContain("border-left");
 
+  expect(deepHtml).toContain("font-src data:;");
+  expect(deepHtml).toContain("/*sip-pdf-fonts*/");
   const trHtml = buildTranscriptPdfHtml(detail, "both");
   expect(trHtml).toContain("Hello Sip.");
   expect(trHtml).toContain("你好 Sip。");

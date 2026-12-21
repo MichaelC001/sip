@@ -2,7 +2,7 @@
 > L2 | Parent: ../../AGENTS.md
 
 Member list
-Cargo.toml: Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
+Cargo.toml: macOS 用 read-fonts 解析打印字体。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
 build.rs: 取发布目标版本或 nsh.json 的应用版本。仅在 macOS 编译 Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
 assets/starter-books/covers/catalog.json: 记录六张封面的来源、许可与哈希。
@@ -22,7 +22,7 @@ src/youtube.rs: 原生 YouTube 账号与搜索扩展（复用 WebKit Cookie 会�
 src/system_fonts.rs: 使用 `cosmic_text::fontdb` 扫描本机已安装字体，解析中/英家族名、按用户自装与 CJK 支持度分级缓存，并提供受白名单约束的本地路径查询供 WKWebView 安全加载。
 src/http_client.rs: 5 秒 TTL 动态系统代理感知 HTTP 客户端中心（对接 `subcast_core::net::effective_proxy`，`socks5`→`socks5h` 远端 DNS、`NoProxy` 与失效缓存刷新），供 RSS、社交、WebDAV、书籍刮削与卡片绘制共用。
 src/shadow_rpc.rs: 暴露 `/media/shadow/{status,start,level,clear,hear,stop,open-mic-settings}` 接口，桥接 `subcast_core::shadow` 本地与云端（DeepSeek/豆包/OpenAI）跟读打分。
-src/macos_pdf.m: macOS Objective-C 离屏 `WKWebView` + `NSPrintOperation` A4 PDF 渲染桥接（禁用脚本、44pt 页边距、主队列安全释放与 30s 超时保护）。
+src/macos_pdf.m: 在隔离环境等待打印字体就绪。macOS Objective-C 离屏 `WKWebView` + `NSPrintOperation` A4 PDF 渲染桥接（禁用页面脚本、44pt 页边距、主队列安全释放与 30s 超时保护）。
 src/briefing_video.rs: 预热日报素材。按日期启动制片、查询版本和导出封面。将本次风格与复用请求交给 briefing_video_reuse。
 src/briefing_video_reuse.rs: 新建用日报预设快制或按单次风格自由定制。重绘校验单次选择。重绘、重做与换画幅保留原片身份。
 src/video_gen.rs: macOS 和 Windows 开放创建任务。`/ai/video-{start,status,cancel,export,reveal}` 的任务入口。按编号返回进度、预览和成片路径。
@@ -70,12 +70,14 @@ src/video_delivery.rs: `inspect` 解码成片，抽查镜头中点和音轨峰�
 src/desktop_release.rs: 核对 GitHub 最近正式版的 Windows 文件名、地址、上传状态和大小。
 src/desktop_process.rs: 在 Windows 关闭后台工具的控制台弹窗。保留同步和异步管道。
 src/desktop_files.rs: 兼容旧版带前导斜线的 Windows 盘符。设置和保存共用同一个系统下载目录。按盘符列出 Windows 可移动磁盘。下载共用安全文件名和防覆盖复制。转换 file URL 与原生路径。定位文件和目录。校验订阅文件边界后调用系统回收站。经文章删除路由核对源文件和列表记录。
-src/pdf_export.rs: 串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
+src/pdf_cff.rs: 在 macOS 打印副本中统一 CFF 字形编号与 CID。保留复制和搜索的中文。
+src/pdf_fonts.rs: 在打印页内嵌已选字体。系统字体只引用名称。英文偏好单独作用于拉丁文字。
+src/pdf_export.rs: 按导出时的字体准备打印页。串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
 src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
-src/windows_pdf.rs: 用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
+src/windows_pdf.rs: 检查内嵌字体状态。用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
-src/router.rs: 简报首屏支持 deferTranslation。/agents/detect 支持后台发现。通过回环连接实测 MCP。发现目录沿用首屏接口。可选 offset 读取后续页。回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
+src/router.rs: /export/pdf 传递本次导出字体。简报首屏支持 deferTranslation。/agents/detect 支持后台发现。通过回环连接实测 MCP。发现目录沿用首屏接口。可选 offset 读取后续页。回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
 src/state.rs: 下载任务附带精确字节、速度与起始时间。持有当前媒体库的标题快照。打开单集库后注册快照触发器；`#[cfg(test)]` 下 `sip_data_dir()` 自动隔离至进程独立临时目录并跳过旧库迁移/文件监听/MCP 端口占用，杜绝单测污染真实用户库。Process-global Tokio runtime, SipRssDb WAL 读写分离连接池（`rss_db` + 3 只读连接 `rss_read()`）, SubCast CoreCtx, 0600 local API key store (`keys.local.json`), bounded 512-entry in-memory preview article cache & unified `resolve_article`/`resolve_article_or_cache` resolver, live LLM delta（`read_stream_from`）& queue status stream hub (`LlmStreamSink` / `streams` / `stream_statuses`), translation abort registry, and background task progress registry.
 src/rss_unsubscribe.rs: 单条、批量和同步退订共用事务。保留用户收藏、批注或讨论过的原文。
 src/rss_fts.rs: 打开写库时用事务升级文档号。按文档号维护文章和划线的 trigram 索引。更新非检索字段时跳过分词。

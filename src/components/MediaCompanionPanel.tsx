@@ -1,5 +1,5 @@
 /**
- * [INPUT]: activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
+ * [INPUT]: 精读和导读导出采用阅读字体。问答导出采用对话字体。activity 记录 A4 导出与文件位置。exportPdfHtml 生成 A4 排版和导出提示。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。FontChipStrip 提供字幕/精读/问答本机与内置字体切换。SelectionBar 按精读、导读与问答记录选文。study 核对时间引用并定位原声。DeepReader 负责逐句朗读。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。articleImages 提供 Markdown 图片点击直达全局灯箱。depends on nsh primitives (TextView, Input, Scroll), appStore, MediaTranscriptBody, Icons, SipPixelFriend
  * [OUTPUT]: 提供可测量的字幕栏边界。精读正文与朗读模式互切，Markdown 正文图片支持点击灯箱放大。exports MediaCompanionPanel SubCast-style right panel (.ep-right) with clean underline tabs (字幕/导读/问答), Aa popover, and collapse toggle
  * [POS]: Resizable right companion column of MediaWorkspace paired with MediaWorkspace's left player stage via Splitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -372,7 +372,9 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     if (exportingPdf(kind)) return;
     const target = pdfTarget();
     try {
-      const res = await exportPdfWithActivity(pdfTitle(kind), html, target);
+      const res = await exportPdfWithActivity(pdfTitle(kind), html, target, {
+        fontFamily: kind === "chat" ? companionPrefs().chatFont : companionPrefs().readFont,
+      });
       notifyFileSaved(pdfSavedMessage(res.path), res.path);
       if (pdfPanelClosed || pdfTarget() !== target) return;
       if (pdfTimer !== undefined) clearTimeout(pdfTimer);

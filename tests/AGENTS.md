@@ -36,7 +36,7 @@ SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文�
 SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
 SidebarVisibility.test.tsx: 验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
-SubcastAbsorption.test.tsx: 验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
+SubcastAbsorption.test.tsx: 校验 A4 内嵌字体许可。验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
 StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作，区分首次同步与空搜索。
 CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证阅读器退出进度刷盘串行门禁、跨全频道与前后台切换阅读心跳必刷与防后台虚增、短摘要个人 RSS 非阻塞单次全文补抓、列表突破 120/200 上限的 offset 分页与 J 键按可见筛选列表预取导航、单源刷新零冗余 bootstrap、500 段长文划线 AST 纯函数注入性能、个人/动态源未读角标实时同步、中文周刊跨行 HTML 标签防双语误判、CLI Agent 路由自愈及双语对照统一单 TextView 跨段选中与译文划线。
@@ -76,7 +76,7 @@ ReaderScale.test.tsx: 验证阅读与专注模式不出现工具升级浮卡。�
 mediaContextMenu.test.ts: 验证统一下载入口、直存音频和进度兼容。
 globalShortcuts.test.ts: 验证系统快捷键。
 AiErrorGuidance.test.tsx: 验证错误卡片、对话与任务中的恢复引导。
-ActivityCenter.test.ts: 验证 PDF 导出切换状态、失败和定位文件。验证产出与后台任务的分栏。
+ActivityCenter.test.ts: 校验导出字体传递与任务隔离。验证 PDF 导出切换状态、失败和定位文件。验证产出与后台任务的分栏。
 AiArtifacts.test.tsx: 验证导图、SVG 与 HTML 画布。
 AmbientRecall.tsx: 为笔记测试提供记忆卡片和返回入口。
 agentUpdates.test.ts: 手动检查和执行独立。防重复点击并保留重试。
