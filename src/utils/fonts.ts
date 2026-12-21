@@ -1,16 +1,16 @@
 /**
- * [INPUT]: depends on bundled default LXGW WenKai WOFF2 asset in assets/fonts/ (auto-registered before first frame by NSH), registerFont/signal from "nsh", sipApi from ../api/client, and font types from ../types
+ * [INPUT]: desktopPlatform 统一系统识别。depends on bundled default LXGW WenKai WOFF2 asset in assets/fonts/ (auto-registered before first frame by NSH), registerFont/signal from "nsh", sipApi from ../api/client, and font types from ../types
  * [OUTPUT]: exports FONT_OPTIONS, ENGLISH_FONT_OPTIONS, FOLLOW_ZH_FONT, optional built-in font on-demand download/registration (ensureBuiltInFont/hydrateBuiltInFonts/builtinFontCached/builtinFontLoading), systemFonts/loading signals, loadSystemFonts(), registerCustomFontNative(), syncCustomFontsToNative(), isBuiltInFont(), resolveFontFamily(), resolveEnglishFontFamily(), resolveEnglishFontSize(), clampEnglishSizeOffset(), formatEnglishSizeOffset(), resolveEffectiveBookEnglishFont(), fontDisplayLabel(), englishFontDisplayLabel(), resolveBookWebFont(), and resolveBookEnglishWebFont()
  * [POS]: Unified typography registry powering Sip's bundled default, on-demand built-in, imported custom, and macOS local system fonts across native Text and WKWebView book surfaces
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { registerFont, signal } from "nsh";
-import { platform } from "os";
+import { isWindowsPlatform } from "./desktopPlatform";
 import { sipApi } from "../api/client";
 import type { BookAppearance, CustomFontEntry, SystemFontEntry } from "../types";
 import WENKAI_FAMILY from "../../assets/fonts/wenkai.woff2";
 
-const isWindows = platform() === "windows";
+const isWindows = isWindowsPlatform();
 
 /** Clean Windows sans-serif stack preventing DirectWrite fallback to legacy SimSun (宋体). */
 const WINDOWS_SANS_FALLBACK =

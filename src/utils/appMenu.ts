@@ -1,12 +1,12 @@
 /**
- * [INPUT]: depends on effect from "nsh", Menu and MenuItem from "nsh/desktop", platform from "os", resolvedUiLocale from "./i18n", updaterState/checkForUpdatesNow/restartToApplyUpdate from ../store/updater, and navigation/modal callbacks from ../store/appStore
+ * [INPUT]: desktopPlatform 统一系统识别。depends on effect from "nsh", Menu and MenuItem from "nsh/desktop", resolvedUiLocale from "./i18n", updaterState/checkForUpdatesNow/restartToApplyUpdate from ../store/updater, and navigation/modal callbacks from ../store/appStore
  * [OUTPUT]: exports buildNativeAppMenuItems and useNativeAppMenu hook that reactively syncs the macOS application menu bar (including dynamic "Check for Updates…" / download progress / "Restart to Update" items while preserving all standard system Edit/Window roles)
  * [POS]: Native macOS menu bar integration mounted once in SipShell
- * [PROTOCOL]: Update this header on change, then check ../GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { effect } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { platform } from "os";
+import { isMacPlatform } from "./desktopPlatform";
 import {
   commandOpen,
   openCurrentVersionWhatsNew,
@@ -203,11 +203,7 @@ export function buildNativeAppMenuItems(
  * No-op on Windows/Linux (preserving native window chrome) and headless tests.
  */
 export function useNativeAppMenu(): void {
-  try {
-    if (platform() !== "darwin") return;
-  } catch {
-    return;
-  }
+  if (!isMacPlatform()) return;
 
   effect(() => {
     const st = updaterState();

@@ -1,12 +1,12 @@
 /**
- * [INPUT]: sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", platform from "os", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
+ * [INPUT]: desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
  * [OUTPUT]: exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
  * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, silent background downloads, installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sipApi } from "../api/client";
 import { computed, openUrl, signal, Storage } from "nsh";
-import { platform } from "os";
+import { isWindowsPlatform } from "../utils/desktopPlatform";
 import {
   checkForPackage,
   checkForUpdate,
@@ -209,13 +209,7 @@ async function cachePendingNotes(update: ResolvedUpdate): Promise<void> {
   }
 }
 
-export function isWindowsDesktop(): boolean {
-  try {
-    return platform() === "windows";
-  } catch {
-    return false;
-  }
-}
+export const isWindowsDesktop = isWindowsPlatform;
 
 function canSelfInstall(update: ResolvedUpdate): boolean {
   return update.kind === "pkg" || update.canInstall;

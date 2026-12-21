@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on platform from "os", SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
+ * [INPUT]: 由 desktopPlatform 提供系统判断。依赖 SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
  * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
  * [POS]: Single source of truth for parsing structured social envelopes, normalizing/re-signing proxy media URLs, inferring auth prompts, cleaning legacy quote pollution, and deduplicating social headlines across StreamList, ArticleReader, SocialStreamView, Sidebar, PreviewDrawer, DiscoverView, and SocialLoginDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { platform } from "os";
+export { isMacPlatform, isWindowsPlatform } from "./desktopPlatform";
 import { bookServer } from "../store/bookStore";
 import type { RssArticle, SocialLinkCard, SocialPostMeta, SocialVideoMeta } from "../types";
 
@@ -545,18 +545,6 @@ export function extractArticleMediaFlags(
 
 export const MAC_SAFARI_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
-
-/** Returns true on macOS (NSH reports `"macos"`; Node/POSIX callers may report `"darwin"`). */
-export function isMacPlatform(): boolean {
-  const p = platform();
-  return p === "macos" || p === "darwin";
-}
-
-/** Returns true on Windows (`"windows"` or `"win32"`). */
-export function isWindowsPlatform(): boolean {
-  const p = platform();
-  return p === "windows" || p === "win32";
-}
 
 /** Returns true for benign WebKit/WebView2 navigation cancellations emitted during OAuth redirects. */
 export function isBenignWebViewError(message?: string | null, code?: string | null): boolean {

@@ -1,10 +1,10 @@
 /**
- * [INPUT]: depends on sipApi from ../api/client, unifiedSettings from ../store/appStore, and MacOsVoiceItem from ../types
+ * [INPUT]: desktopPlatform 统一系统识别。depends on sipApi from ../api/client, unifiedSettings from ../store/appStore, and MacOsVoiceItem from ../types
  * [OUTPUT]: 设置与朗读弹窗共用系统音色和一次进行中的查询。exports TTS_VOICE_CATALOG (voices + selectable models), OPENAI_VOICES, TtsProfile, TtsModelOption, TtsRecentChoice, ttsPreviewTextForVoice, engine readiness & model-option helpers, voice label resolution, recent-choice LRU management (max 8, credential-free), and unified TTS settings persistence
  * [POS]: Single source of truth for TTS voice/model catalogs, active profile resolution, preview sample copy, and recent voice history across SettingsVoicePanel, TtsVoicePopover, and SipTtsController
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { platform } from "os";
+import { isMacPlatform } from "./desktopPlatform";
 import { signal } from "nsh";
 import { sipApi } from "../api/client";
 import { unifiedSettings } from "../store/appStore";
@@ -225,7 +225,7 @@ export const TTS_VOICE_CATALOG: Record<string, TtsVoiceCatalog> = {
 };
 
 // ---- 本机朗读引擎 ----
-export const SYSTEM_TTS_ENGINE = platform() === "macos" ? "macos" : "system";
+export const SYSTEM_TTS_ENGINE = isMacPlatform() ? "macos" : "system";
 export const systemVoices = signal<MacOsVoiceItem[]>([]);
 export const loadingSystemVoices = signal(false);
 

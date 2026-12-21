@@ -1,5 +1,5 @@
 /**
- * [INPUT]: PodcastSample 播放双语样本。OnboardingArt 提供四季插画与翻页效果。appStore 提供阅读外观、模型状态与发现入口。
+ * [INPUT]: desktopPlatform 统一系统识别。PodcastSample 播放双语样本。OnboardingArt 提供四季插画与翻页效果。appStore 提供阅读外观、模型状态与发现入口。
  * [OUTPUT]: OnboardingOverlay 提供四季使用指南。示例在内存中切换，不发起翻译或问答请求。
  * [POS]: 从关于页手动进入。SipDialog 管理关闭。翻页时仅当前页响应操作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -18,7 +18,7 @@ import {
   Text,
   View,
 } from "nsh";
-import { platform } from "os";
+import { isMacPlatform, isWindowsPlatform } from "../utils/desktopPlatform";
 import {
   activeColorMode,
   activeThemeId,
@@ -40,8 +40,8 @@ import { PodcastSample } from "./OnboardingPodcast";
 import { SipDialog } from "./SipDialog";
 import paper from "../../assets/sip-paper.png";
 
-const book = platform() === "windows" ? "SimSun" : "Songti SC";
-const serif = platform() === "windows" ? "Georgia" : "Baskerville";
+const book = isWindowsPlatform() ? "SimSun" : "Songti SC";
+const serif = isWindowsPlatform() ? "Georgia" : "Baskerville";
 const ink = "#222c27";
 const seal = "#993b24";
 const muted = "#6a6154";
@@ -54,7 +54,7 @@ const steps = [
   { label: "AI 伴读", season: "秋问", title: "跟着一个问题往下读", color: "#a03821" },
   { label: "阅读外观", season: "冬夜", title: "找到舒服的明暗与色彩", color: "#4a4f66" },
 ] as const;
-const mod = platform() === "macos" ? "⌘" : "Ctrl + ";
+const mod = isMacPlatform() ? "⌘" : "Ctrl + ";
 const close = () => onboardingOpen.set(false);
 function discover(tab?: string) {
   close();

@@ -1,25 +1,13 @@
 /**
- * [INPUT]: os 提供运行平台。depends on nsh primitives (Text, View) and Tooltip / TooltipProps from "nsh/base"
+ * [INPUT]: desktopPlatform 归一化运行平台。depends on nsh primitives (Text, View) and Tooltip / TooltipProps from "nsh/base"
  * [OUTPUT]: isMacPlatform 选择快捷键标记。exports SipTooltip (with SipTooltipProps) and formatPlatformShortcut, a custom theme-aware floating tooltip pill supporting cross-platform monospaced keyboard shortcut keycaps and zero hover jitter
  * [POS]: Shared custom tooltip primitive replacing native OS/browser tooltips across all icon-only toolbar controls, collapsed navigation rails, and compact icon buttons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Text, View } from "nsh";
 import { Tooltip, type TooltipProps } from "nsh/base";
-import { platform } from "os";
-
-export function isMacPlatform(): boolean {
-  try {
-    const os = platform();
-    if (os) return os === "macos" || os === "darwin";
-  } catch {
-    // Fallback below for non-OS environments
-  }
-  const nav = (globalThis as { navigator?: { userAgent?: string; platform?: string } }).navigator;
-  const ua = `${nav?.platform ?? ""} ${nav?.userAgent ?? ""}`;
-  if (!ua.trim()) return true;
-  return /Mac|iPhone|iPad|iPod/i.test(ua);
-}
+import { isMacPlatform } from "../utils/desktopPlatform";
+export { isMacPlatform };
 
 /**
  * Formats platform-aware shortcut tokens into clean keycap strings.

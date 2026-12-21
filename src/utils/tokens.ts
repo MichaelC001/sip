@@ -1,13 +1,13 @@
 /**
- * [INPUT]: depends on colorScheme, setColorScheme, setTheme, signal, type Theme from "nsh"
+ * [INPUT]: desktopPlatform 统一系统识别。depends on colorScheme, setColorScheme, setTheme, signal, type Theme from "nsh"
  * [OUTPUT]: exports 5 built-in 4-char UI themes (SIP_THEMES, default 霜银琥珀 frost-amber), SipThemeId, SipColorMode, applySipAppearance, reactive currentThemeId/currentColorMode/activeThemePalette, reactive SIP_ACCENT, SIP_LAYOUT geometry tokens (including COLLAPSED_RAIL_W: 80), and SIP_BACKDROP vibrancy presets
  * [POS]: Single source of truth for Sip's multi-theme color system, Light/Dark appearance switching, cross-column baseline geometry, and macOS vibrancy
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { colorScheme, setColorScheme, setTheme, signal, type Theme } from "nsh";
-import { platform } from "os";
+import { isWindowsPlatform } from "./desktopPlatform";
 
-const isWindows = platform() === "windows";
+const isWindows = isWindowsPlatform();
 
 /** Crisp ClearType-hinted UI font stacks on Windows (prevents Segoe UI -> SimSun CJK fallback). */
 export const WINDOWS_UI_FONT_SANS =

@@ -1,18 +1,18 @@
 /**
- * [INPUT]: NSH AudioPlayer 播放 sip-agents.mp3。Canvas 读取录音响度。
+ * [INPUT]: desktopPlatform 统一系统识别。NSH AudioPlayer 播放 sip-agents.mp3。Canvas 读取录音响度。
  * [OUTPUT]: PodcastSample 提供播放、暂停、双语跟读与按句回听。
  * [POS]: 使用指南页独占短音频。离页释放，不写入节目进度。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { AudioPlayer, Canvas, cleanup, effect, keymap, signal, Text, View } from "nsh";
-import { platform } from "os";
+import { isWindowsPlatform } from "../utils/desktopPlatform";
 import sample from "../../assets/sip-agents.mp3";
 import { Ico, Pause, Play, RotateCcw } from "./Icons";
 import { SipSpinner } from "./SipArt";
 
 const jade = "#176650";
 const muted = "#6a6154";
-const serif = platform() === "windows" ? "Georgia" : "Baskerville";
+const serif = isWindowsPlatform() ? "Georgia" : "Baskerville";
 const duration = 6.04425;
 const lines = [
   { start: 0, en: "We gave two AI agents the same task.", zh: "我们让两个 AI 智能体做同一件事。" },
