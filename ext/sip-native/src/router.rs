@@ -1,6 +1,6 @@
 /**
- * [INPUT]: system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
- * [OUTPUT]: /agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
+ * [INPUT]: episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
+ * [OUTPUT]: 最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -276,7 +276,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     refresh_seed,
                 )?
             } else {
-                let mut articles = state.rss_read().list_articles_paged(
+                let mut articles = state.rss_read().list_articles_after(
                     origin,
                     source_id,
                     divider,
@@ -286,6 +286,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     query,
                     limit + 1,
                     offset,
+                    payload.get("afterId").and_then(Value::as_str),
                 )?;
                 let has_more = articles.len() > limit as usize;
                 if has_more {
@@ -1304,14 +1305,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .block_on(media::preview_media(&state, input, cached_only))?
         }
         "/media/shows" => media::list_shows(&state)?,
-        "/media/episodes" => {
-            let show_id = payload.get("showId").and_then(Value::as_str);
-            let collection = payload.get("collection").and_then(Value::as_str);
-            let platform = payload.get("platform").and_then(Value::as_str);
-            let limit = payload.get("limit").and_then(Value::as_i64).unwrap_or(80);
-            let offset = payload.get("offset").and_then(Value::as_i64).unwrap_or(0);
-            media::list_episodes(&state, show_id, collection, platform, limit, offset)?
-        }
+        "/media/episodes" => crate::episode_query::list(&state, serde_json::from_value(payload.clone())?)?,
         "/media/episode/delete" => {
             let id = payload
                 .get("id")

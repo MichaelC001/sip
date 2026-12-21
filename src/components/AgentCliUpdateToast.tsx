@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on nsh (Clipboard, computed, createMotion, effect, openUrl, Scroll, signal, Text, View), agentUpdates store, appStore (notify, postUpdateNotice, toastMessage), BrandIcon, SipSpinner, SipButton, SipTooltip, Icons
- * [OUTPUT]: exports AgentCliUpdateToast non-modal bottom-right floating card mirroring Orca's offer/updating/failed/done state machine with expandable list and inline copy/open/retry controls
+ * [INPUT]: SipShell 提供专注与全屏状态。depends on nsh (Clipboard, computed, createMotion, effect, openUrl, Scroll, signal, Text, View), agentUpdates store, appStore (notify, postUpdateNotice, toastMessage), BrandIcon, SipSpinner, SipButton, SipTooltip, Icons
+ * [OUTPUT]: 专注时推迟更新建议。保留用户触发的进度与结果。exports AgentCliUpdateToast non-modal bottom-right floating card mirroring Orca's offer/updating/failed/done state machine with expandable list and inline copy/open/retry controls
  * [POS]: Mounted in SipShell beneath UpdateWhatsNewCard priority; lets users update detected local CLIs without interrupting reading
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -37,12 +37,14 @@ import { SipTooltip } from "./SipTooltip";
 
 const DONE_AUTO_HIDE_MS = 3000;
 
-export function AgentCliUpdateToast(props: { walking: () => boolean }) {
+export function AgentCliUpdateToast(props: { walking: () => boolean; quiet: boolean }) {
   const listOpen = signal(false);
   const copiedKind = signal<string | null>(null);
   let doneTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const visible = computed(() => !postUpdateNotice() && cliUpdatesVisibleInToast());
+  const visible = computed(() =>
+    !postUpdateNotice() && (!props.quiet || cliUpdateToastSession() !== null) && cliUpdatesVisibleInToast()
+  );
 
   const offerRows = computed(() => cliUpdatesList().filter((u) => !u.message));
 

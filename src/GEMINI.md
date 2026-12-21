@@ -2,10 +2,11 @@
 > L2 | Parent: ../AGENTS.md
 
 Member list
-types.ts: 日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
+types.ts: MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
 api/client.ts: 封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
+utils/workspaceLayout.ts: 按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
-utils/discoverSearch.ts: 归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
+utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
 socialMeta.ts: 统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleImages.ts: 纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
 utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文与首屏译文。切篇时取消调度。预取不改已读状态。
@@ -50,5 +51,21 @@ store/firstTouch.ts: 初见细品零配置体验状态与动作（全新用户�
 store/xBookmarks.ts: X 书签响应式状态、文件夹/忽略列表、双选删除目标与本机同步心跳监听。
 store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排与跨页续播状态（去机械报数、绑定每段原文 `articleId`、支持离页不中断播报与声文同步定位）。
 store/updater.ts: 全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
+
+utils/tagSuggestions.ts: 为标注提供标签候选和笔记投影。
+utils/aiArtifacts.ts: 解析对话中的图表。生成离线画布页面。
+utils/hnSummaryStream.ts: 提取流式 JSON 中已就绪的讨论摘要。
+utils/aiMemoryPrompt.ts: 为对话上下文生成记忆文本。
+utils/floatingPlayerPos.ts: 为悬浮播放器计算位置。
+utils/storeSelectors.ts: 按条目标识订阅状态，避免整列字幕刷新。
+utils/mediaContextMenu.ts: 为图片和单集菜单生成复制及保存动作。
+utils/kubaiIconsData.ts: 向 KubaiIcon 提供双色图标数据。
+utils/ttsText.ts: 清理朗读文本。按合成引擎分句。
+utils/highlightAnchor.ts: 生成选文锚点。原文修改后按位置和上下文重定位。
+utils/ttsController.ts: 协调文章、精读和书籍的语音播放。
+utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
+utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
+utils/quickPrompts.ts: 按伴读场景读取常用提示词。
+utils/ttsCatalog.ts: 按朗读配置提供模型和声音选项。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

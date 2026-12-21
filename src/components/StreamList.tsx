@@ -1,6 +1,6 @@
 /**
- * [INPUT]: listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
- * [OUTPUT]: 仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏并将链接平台筛选条与动态/书签芯片样式统一，音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
+ * [INPUT]: visibleEpisodes 共用列表与键盘筛选。reloadFilteredStream 保留当前单集。listedUnreadIds 为菜单数量与操作提供同一范围。appStore 提供 visibleArticles 和 clearStreamSearch。study 保存待播队列。Popup 在根层显示菜单。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。MediaStreamDialogs 提供统一样式的音视频链接导入、单集重命名与本地删除弹窗。PlatformIcon、SocialAvatar、extractArticleThumbnail、extractArticleMediaFlags、resolveSocialMediaUrl 与 dedupeSocialSummary 渲染统一平台品牌图标、媒体微标、防盗链封面代理、摘要去重与多级缩略图。depends on nsh primitives, Input from "nsh/base", appStore signals/actions, formatters, Lucide icons, SipEmptyState, SipSpinner
+ * [OUTPUT]: 专注时保留列表位置并释放输入焦点。搜索范围覆盖当前频道的全部本地内容。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。仅在目标条目离开视口时滚动。回车立即查找，清空后保留输入焦点。文章/动态/收藏/X书签与音视频节目列表统一采用原生虚拟 `<List>` 按视口绘制，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`），动态条目以矢量品牌图标、媒体微标、去重摘要、兼容紧凑/舒适模式的缩略图与轻文本附件呈现，仅在聚合「全部动态」顶栏轻量化展示发现博主按钮；「链接导入 / 本地文件」将轻量 `+ 导入` 入口收口至顶栏并将链接平台筛选条与动态/书签芯片样式统一，音视频单集封面按视/音比例自适应并经 `resolveSocialMediaUrl` 代理与图标兜底；二级工具栏极简呈现排序分段（`最新 | 推荐` 或 Hacker News `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口未读/收藏/有划线/有字幕/仅原创及一键重置）。exports StreamList quiet Readwise-style triage column with custom icon tooltips, self-evident view customization drawer, and minimalist sort + filter popover bar
  * [POS]: Middle column of SipShell providing calm scannable reading/listening triage with progressive disclosure
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -44,7 +44,10 @@ import {
   cancelLoadAllShowHistory,
   openSettingsPage,
   queueArticleImpressions,
-  registerStreamSearchTimerClearer,
+  registerStreamSearch,
+  reloadFilteredStream,
+  linkPlatformFilter,
+  visibleEpisodes as filteredEpisodes,
   relocateLocalMediaViaPicker,
   renameMediaEpisodeById,
   rerankRecommendedStream,
@@ -79,7 +82,7 @@ import {
   updateSipTypography,
 } from "../store/appStore";
 import type { MediaEpisode, StreamModality } from "../types";
-import { formatDuration, formatRelativeTime, isEpisodeWatched } from "../utils/format";
+import { formatDuration, formatRelativeTime } from "../utils/format";
 import {
   dedupeSocialSummary,
   extractArticleMediaFlags,
@@ -146,12 +149,11 @@ import { makeSubKey } from "../utils/sidebarOrder";
 import { formatObsidianTabTooltip, isWebClipperFolder } from "../utils/clipsHub";
 import { showFolderDialog } from "./SettingsObsidianPanel";
 
-export function StreamList() {
+export function StreamList(props: { width?: number; sidebarInline?: boolean; hidden?: boolean } = {}) {
   const menuOpenAnchor = popupAnchor();
   const menuOpen = signal(false);
   const filterMenuAnchor = popupAnchor();
   const filterMenuOpen = signal(false);
-  const linkPlatformFilter = signal<"all" | "youtube" | "bilibili" | "xiaoyuzhou" | "other">("all");
   let articleListRef: ListRef | null = null;
   let mediaListRef: ListRef | null = null;
   const linkImportOpen = signal(false);
@@ -302,17 +304,27 @@ export function StreamList() {
       streamSearchTimer = null;
     }
   };
-  registerStreamSearchTimerClearer(clearStreamSearchTimer);
+  registerStreamSearch({
+    cancel: clearStreamSearchTimer,
+    focus: () => {
+      searchRef?.focus();
+      searchRef?.setSelection(0, searchQuery().length);
+    },
+  });
   cleanup(() => {
     clearStreamSearchTimer();
-    registerStreamSearchTimerClearer(null);
+    registerStreamSearch(null);
+  });
+
+  effect(() => {
+    if (props.hidden) searchRef?.blur();
   });
 
   // 已经看得见的行不移动，连续按键时避开原生滚动动画排队。
   effect(() => {
     const id = selectedArticleId();
     const list = visibleArticles();
-    if (!id || id === lastScrolledArtId) return;
+    if (props.hidden || !id || id === lastScrolledArtId) return;
     const index = list.findIndex((article) => article.id === id);
     if (index < 0 || !articleListRef) return;
     lastScrolledArtId = id;
@@ -441,30 +453,6 @@ export function StreamList() {
 
   const unreadArticleCount = () => listedUnreadIds().length;
 
-  const filteredEpisodes = computed(() => {
-    const q = searchQuery().trim().toLowerCase();
-    const f = streamFilter();
-    const col = mediaCollection();
-    const plat = linkPlatformFilter();
-    return episodes().filter((ep) => {
-      if (f === "transcribed" && !ep.hasTranscript) return false;
-      if (f === "unread" && isEpisodeWatched(ep)) return false;
-      if (col === "link" && plat !== "all") {
-        const p = (ep.platform ?? "").toLowerCase();
-        if (plat === "other") {
-          if (p === "youtube" || p === "bilibili" || p === "xiaoyuzhou") return false;
-        } else if (p !== plat) {
-          return false;
-        }
-      }
-      if (q) {
-        const hay = `${ep.title} ${translatedTitles()[ep.id] ?? ""} ${ep.showTitle ?? ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  });
-
   const hasActiveFilter = computed(
     () =>
       streamFilter() !== "all" ||
@@ -525,8 +513,11 @@ export function StreamList() {
       <View
         testID={props.testID}
         onPress={() => {
+          filterMenuOpen.set(false);
+          if (active()) return;
           streamFilter.set(props.id);
-          if (!isMedia()) void loadCurrentStream(false);
+          if (isMedia()) void reloadFilteredStream();
+          else void loadCurrentStream(false);
         }}
         role="button"
         style={{ cursor: "pointer" }}
@@ -555,7 +546,8 @@ export function StreamList() {
   return (
     <View
       class="bg-sidebar flex-col relative"
-      style={{ width: streamWidth(), flexShrink: 0 }}
+      testID="stream-column"
+      style={{ width: props.width ?? streamWidth(), flexShrink: 0, display: props.hidden ? "none" : "flex" }}
     >
       {/* Stream Header: Unified 48px baseline + Traffic-Light Safe Inset */}
       <View
@@ -566,7 +558,7 @@ export function StreamList() {
           class="flex-row items-center justify-between gap-2 pr-3 border-b border-border"
           style={{
             height: SIP_LAYOUT.TOP_BAR_H,
-            paddingLeft: sidebarVisible() ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
+            paddingLeft: (props.sidebarInline ?? sidebarVisible()) ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
           }}
         >
           <Text
@@ -1151,21 +1143,19 @@ export function StreamList() {
                   const prev = searchQuery().trim();
                   const next = e.value.trim();
                   searchQuery.set(e.value);
-                  if (isMedia() || next === prev) return;
+                  if (next === prev) return;
                   clearStreamSearchTimer();
                   if (!next) {
-                    void loadCurrentStream(false, selectedArticleId() ?? undefined);
+                    void reloadFilteredStream();
                     return;
                   }
                   streamSearchTimer = setTimeout(() => {
                     streamSearchTimer = null;
-                    void loadCurrentStream(false);
+                    void reloadFilteredStream();
                   }, 160);
                 }}
                 onSubmit={() => {
-                  if (!streamSearchTimer) return;
-                  clearStreamSearchTimer();
-                  void loadCurrentStream(false);
+                  if (streamSearchTimer) void reloadFilteredStream();
                 }}
                 class="flex-1 text-[12px] text-foreground"
               />
@@ -1284,7 +1274,8 @@ export function StreamList() {
                       if (isSocial() && sipSettings().socialOriginalOnly) {
                         void updateSipTypography({ socialOriginalOnly: false });
                       }
-                      if (!isMedia()) void loadCurrentStream(false);
+                      if (isMedia()) void reloadFilteredStream();
+                      else void loadCurrentStream(false);
                     }}
                     class="rounded px-1 py-0.5 hover:bg-accent active:opacity-75"
                   >
@@ -1450,7 +1441,11 @@ export function StreamList() {
               <View
                 role="button"
                 style={{ cursor: "pointer" }}
-                onPress={() => linkPlatformFilter.set(key)}
+                onPress={() => {
+                  if (linkPlatformFilter() === key) return;
+                  linkPlatformFilter.set(key);
+                  void reloadFilteredStream();
+                }}
                 class={
                   linkPlatformFilter() === key
                     ? "rounded-md bg-card border border-border px-2 py-0.5"
@@ -1743,6 +1738,9 @@ export function StreamList() {
                   return (
                     <View class="px-2 py-0.5">
                       <View
+                        testID={`stream-article-${item().id}`}
+                        accessibilityLabel={item().titleZh || item().title}
+                        accessibilityState={{ selected: selected() }}
                         onPress={() => {
                           if (epubSelectMode()) {
                             const art = item();
@@ -1756,6 +1754,7 @@ export function StreamList() {
                             });
                             return;
                           }
+                          searchRef?.blur();
                           void openArticle(item().id);
                         }}
                         onContextMenu={(e) => {
@@ -2226,6 +2225,7 @@ export function StreamList() {
                           linkPlatformFilter.set("all");
                           searchQuery.set("");
                           searchOpen.set(false);
+                          void reloadFilteredStream();
                         }}
                       />
                     </SipEmptyState>
@@ -2236,7 +2236,7 @@ export function StreamList() {
               </If>
             }
           >
-            <List ref={(r) => { mediaListRef = r; }} class="flex-1" smoothWheel each={filteredEpisodes()} keyExtractor={ep=>ep.id}
+            <List testID="media-stream-list" ref={(r) => { mediaListRef = r; }} class="flex-1" smoothWheel each={filteredEpisodes()} keyExtractor={ep=>ep.id}
               viewabilityConfig={{ itemVisibleThreshold: 0.95 }}
               onViewableItemsChange={({ viewableItems }) => {
                 visibleEpisodeIds.clear();
@@ -2325,6 +2325,7 @@ export function StreamList() {
                 >
                   <View class="py-3.5 px-3 flex-row items-center justify-center gap-2">
                     <View
+                      testID="media-load-more-btn"
                       role="button"
                       style={{ cursor: pagingEpisodes() ? "default" : "pointer" }}
                       class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card hover:bg-accent px-3 py-1.5 active:opacity-75"
@@ -2387,6 +2388,9 @@ export function StreamList() {
                 return (
                   <View class="px-2 py-0.5">
                     <View
+                      testID={`stream-episode-${ep().id}`}
+                      accessibilityLabel={ep().matchedTitle || translatedTitles()[ep().id] || ep().title}
+                      accessibilityState={{ selected: selected() }}
                       onPress={() => {
                         if (epubSelectMode()) {
                           const item = ep();
@@ -2404,6 +2408,7 @@ export function StreamList() {
                           });
                           return;
                         }
+                        searchRef?.blur();
                         void openEpisode(ep().id);
                       }}
                       onContextMenu={(e) => {
@@ -2608,12 +2613,12 @@ export function StreamList() {
                         <View class="flex-row gap-2.5 items-start">
                           <View class="flex-1 min-w-0 gap-1">
                             <Text class="line-clamp-2 text-[13.5px] leading-[19.5px] font-semibold text-foreground">
-                              {translatedTitles()[ep().id] || ep().title}
+                              {ep().matchedTitle || translatedTitles()[ep().id] || ep().title}
                             </Text>
                             <If
                               when={
-                                Boolean(translatedTitles()[ep().id]) &&
-                                translatedTitles()[ep().id] !== ep().title
+                                Boolean(ep().matchedTitle || translatedTitles()[ep().id]) &&
+                                (ep().matchedTitle || translatedTitles()[ep().id]) !== ep().title
                               }
                             >
                               <Text class="line-clamp-1 text-[11px] leading-[15px] text-muted-foreground">

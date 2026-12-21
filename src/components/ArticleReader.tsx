@@ -1,6 +1,6 @@
 /**
- * [INPUT]: videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
+ * [INPUT]: Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
+ * [OUTPUT]: 正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and 3-tab Inspector (AI 对话 | 卡片 | 摘录笔记)
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -163,6 +163,7 @@ import { ReadingType } from "./ReadingType";
 import { FontChipStrip } from "./FontPicker";
 import { SocialAvatar } from "./SocialAvatar";
 import { SIP_BACKDROP, SIP_LAYOUT } from "../utils/tokens";
+import { READING_MIN } from "../utils/workspaceLayout";
 import {
   applyDifficultWordsToDocument,
   knownWordsTick,
@@ -238,7 +239,9 @@ import {
   Languages,
   Layers,
   Link2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -274,7 +277,27 @@ const articleContextMenu = () => [
   ...tools.filter(id=>id!=="read"&&prefs[id].enabled()).map(id=>({id,label:t(`selection.${id}`)})),
 ];
 
-export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
+export function ArticleReader(props: {
+  hideSidebarToggle?: boolean;
+  sidebarInline?: boolean;
+  onToggleNavigation?: () => void;
+  focused?: boolean;
+  onToggleFocus?: () => void;
+} = {}) {
+  const navigationVisible = () => props.sidebarInline ?? sidebarVisible();
+  const focusLabel = () => t(props.focused ? "command.leaveFocus" : "command.focusReading");
+  const toggleNavigation = () => {
+    if (props.onToggleNavigation) props.onToggleNavigation();
+    else sidebarVisible.update(v => !v);
+  };
+  const workspaceWidth = signal(0);
+  const readerWidth = signal(0);
+  const maxInspector = computed(() => {
+    const width = workspaceWidth();
+    return width > 0 ? Math.max(INSPECTOR_MIN_WIDTH, Math.min(520, width - READING_MIN - 1)) : 520;
+  });
+  const fittedInspector = () => Math.min(maxInspector(), Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth()));
+  const narrow = () => readerWidth() > 0 && readerWidth() < 480;
   const typoOpenAnchor = popupAnchor();
   const typoOpen = signal(false);
   const moreOpenAnchor = popupAnchor();
@@ -488,6 +511,32 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
   const audioTime = signal(0);
   const audioDur = signal(0);
   const readProgress = signal(0);
+  let viewportHeight = 0;
+  let articleBox: Bounds | null = null;
+  function recordScroll(y: number, maxY: number) {
+    currentArticleScrollY = y;
+    lastArticleScrollMaxY = Math.max(0, maxY);
+    const ratio = maxY > 0 ? Math.min(1, Math.max(0, y / maxY)) : 0;
+    readProgress.set(Math.round(ratio * 100));
+  }
+
+  function layoutArticle(id: string, next: Bounds) {
+    if (id !== activeArticle()?.id || next.size.height <= 0) return;
+    const prev = articleBox;
+    articleBox = next;
+    if (!prev || prev.size.width === next.size.width || !articleScrollRef || !viewportHeight ||
+        currentArticleScrollY <= 0 || articleLoading() || pendingArticleScrollRestore()?.articleId === id) return;
+    // 以视口上方的正文为参照。忽略图片载入等只改变高度的事件。
+    const anchor = Math.min(100, viewportHeight / 4);
+    const ratio = (currentArticleScrollY - prev.origin.y + anchor) / prev.size.height;
+    const atEnd = lastArticleScrollMaxY > 0 && currentArticleScrollY >= lastArticleScrollMaxY - 1;
+    // Scroll 上下留白对称。重新排版后，已读到末尾的文章仍贴在底部。
+    const maxY = Math.max(0, next.size.height + next.origin.y * 2 - viewportHeight);
+    const target = next.origin.y + ratio * next.size.height - anchor;
+    const y = atEnd ? maxY : Math.max(0, Math.min(maxY, target));
+    recordScroll(y, maxY);
+    articleScrollRef.scrollTo({ y, animated: false });
+  }
   const ARTICLE_TTS_OWNER = "article-reader";
   const ttsOpen = signal(false);
   const ttsLoading = computed(() => ttsOpen() && sipTts.isOwner(ARTICLE_TTS_OWNER) && sipTts.state() === "loading");
@@ -565,6 +614,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       void saveArticleMeta(flushId, { docNote: flushText });
     }
     lastResetArticleId = nextId;
+    articleBox = null;
     const pendingScroll = nextId ? pendingArticleScrollRestore() : null;
     if (pendingScroll && pendingScroll.articleId === nextId) {
       if (!articleLoading()) {
@@ -572,10 +622,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       }
     } else {
       clearScrollRestoreTimer();
-      currentArticleScrollY = 0;
-      lastArticleScrollMaxY = 0;
+      recordScroll(0, 0);
       articleScrollRef?.scrollTo({ y: 0, animated: false });
-      readProgress.set(0);
     }
     selectedText.set("");
     selectionAnchor.set(null);
@@ -1069,13 +1117,13 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     const v = articleVersion();
     if (v !== lastScrollVersion) {
       lastScrollVersion = v;
+      articleBox = null;
       const curId = activeArticle()?.id;
       const pending = pendingArticleScrollRestore();
       if (pending && curId && pending.articleId === curId) {
         return;
       }
-      currentArticleScrollY = 0;
-      lastArticleScrollMaxY = 0;
+      recordScroll(0, 0);
       articleScrollRef?.scrollTo({ y: 0, animated: false });
     }
   });
@@ -1849,51 +1897,17 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
     };
   };
 
-  return (
-    <View class="flex-1 min-w-0 bg-background flex-row overflow-hidden relative">
-      {/* LEFT COLUMN: Article Header (strictly scoped to Article!) + Progress Hairline + Reading Canvas */}
-      <View class="flex-1 min-w-0 flex-col relative overflow-hidden bg-background">
-        {/* Unified 48px Article Header with 28px baseline-locked controls */}
-        <View
-          desktop={{ windowDrag: true }}
-          class="flex-row items-center justify-between gap-2 pr-4 border-b border-border bg-background"
-          style={{
-            height: SIP_LAYOUT.TOP_BAR_H,
-            paddingLeft: isFromWalk() && !sidebarVisible() ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
-          }}
-        >
-        <View class="flex-row items-center gap-2 min-w-0">
-          <If when={!props.hideSidebarToggle}>
-            <View
-              onPress={() => sidebarVisible.update((v) => !v)}
-              role="button"
-              tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起左侧栏" : "展开左侧栏")} />}
-              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0 }}
-              class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
-            >
-              <Ico
-                icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
-                size={15}
-                class="text-muted-foreground"
-              />
-            </View>
-          </If>
-
-          <If when={isFromWalk()}>
-            <WalkReturn />
-          </If>
-
-          <If when={readerReturnStack().length > 0}>
-            <ReaderReturnButton
-              title={() => {
-                const s = readerReturnStack();
-                return s.length > 0 ? s[s.length - 1].title : "";
-              }}
-              depth={() => readerReturnStack().length}
-              onPress={() => void returnToPreviousArticle()}
-            />
-          </If>
-
+  const hasModes = () => hasMultipleVersions() || isForeignBody();
+  const separateModes = () => {
+    const width = readerWidth();
+    const modeWidth = (hasMultipleVersions() ? 210 : 0) + (isForeignBody() ? 210 : 0);
+    const navigation = (isFromWalk() ? 105 : 0) + (readerReturnStack().length ? 125 : 0)
+      + (props.onToggleFocus ? 36 : 0) + (props.focused ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 0);
+    return width > 0 && width < 410 + modeWidth + navigation;
+  };
+  function ReadingModes() {
+    return (
+      <View class="flex-row flex-wrap items-center gap-2">
           {/* Conditional Version Switcher: only rendered when >= 2 versions actually exist */}
           <If when={hasMultipleVersions()}>
             <View class="flex-row items-center gap-0.5 rounded-lg bg-muted p-0.5">
@@ -1924,6 +1938,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 return (
                   <View
                     testID={`bilingual-mode-${mode}`}
+                    accessibilityLabel={label()}
+                    accessibilityState={{ selected: active() }}
                     onPress={() => bilingualMode.set(mode)}
                     role="button"
                     style={{ cursor: "pointer", height: 24 }}
@@ -1961,6 +1977,85 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               </View>
             </View>
           </If>
+      </View>
+    );
+  }
+
+  return (
+    <View
+      testID="article-workspace"
+      onLayout={e => workspaceWidth.set(Math.round(e.bounds.size.width))}
+      class="flex-1 min-w-0 bg-background flex-row overflow-hidden relative"
+    >
+      <View
+        testID="article-column"
+        onLayout={e => readerWidth.set(Math.round(e.bounds.size.width))}
+        class="flex-1 min-w-0 flex-col relative overflow-hidden bg-background"
+      >
+        {/* Unified 48px Article Header with 28px baseline-locked controls */}
+        <View
+          desktop={{ windowDrag: true }}
+          class="flex-row items-center justify-between gap-2 pr-4 border-b border-border bg-background"
+          style={{
+            height: SIP_LAYOUT.TOP_BAR_H,
+            paddingLeft: props.focused || (isFromWalk() && !sidebarVisible()) ? SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT : 16,
+          }}
+        >
+        <View class="flex-row items-center gap-2 min-w-0">
+          <If when={!props.hideSidebarToggle}>
+            <View
+              testID="article-navigation"
+              onPress={toggleNavigation}
+              accessibilityLabel={navigationVisible() ? t("common.collapseSidebar") : t("common.expandSidebar")}
+              role="button"
+              tooltip={<SipTooltip label={() => navigationVisible() ? t("common.collapseSidebar") : t("common.expandSidebar")} shortcut="[" />}
+              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, width: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0 }}
+              class="items-center justify-center rounded-md hover:bg-accent active:opacity-75"
+            >
+              <Ico
+                icon={navigationVisible() ? PanelLeftClose : PanelLeftOpen}
+                size={15}
+                class="text-muted-foreground"
+              />
+            </View>
+          </If>
+
+          <If when={Boolean(props.onToggleFocus) && Boolean(activeArticle() || props.focused)}>
+            <View
+              testID="article-focus"
+              onPress={() => props.onToggleFocus?.()}
+              accessibilityLabel={focusLabel()}
+              accessibilityState={{ selected: Boolean(props.focused) }}
+              role="button"
+              tooltip={<SipTooltip label={focusLabel} shortcut="F" />}
+              style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, flexShrink: 0, minWidth: SIP_LAYOUT.TOOLBAR_BTN_H }}
+              class={props.focused
+                ? "flex-row items-center gap-1.5 px-2 rounded-md hover:bg-accent active:opacity-75"
+                : "items-center justify-center rounded-md hover:bg-accent active:opacity-75"}
+            >
+              <Ico icon={props.focused ? Minimize2 : Maximize2} size={15} class="text-muted-foreground" />
+              <If when={props.focused && readerWidth() >= 760 && !hasModes() && !readerReturnStack().length}>
+                <Text class="text-[12px] text-muted-foreground">{focusLabel()}</Text>
+              </If>
+            </View>
+          </If>
+
+          <If when={isFromWalk()}>
+            <WalkReturn />
+          </If>
+
+          <If when={readerReturnStack().length > 0}>
+            <ReaderReturnButton
+              title={() => {
+                const s = readerReturnStack();
+                return s.length > 0 ? s[s.length - 1].title : "";
+              }}
+              depth={() => readerReturnStack().length}
+              onPress={() => void returnToPreviousArticle()}
+            />
+          </If>
+
+          <If when={!separateModes() && hasModes()}><ReadingModes /></If>
         </View>
 
         <If when={activeArticle()}>
@@ -1968,10 +2063,12 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
             <View class="flex-row items-center gap-1">
               {/* Control 0: One-Click Article Read-Aloud (TTS with live waveform) */}
               <View
+                testID="article-read-aloud"
+                accessibilityLabel={ttsLoading() ? t("reader.synthesizing") : ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloud")}
                 onPress={() => void toggleReadAloud()}
                 role="button"
                 tooltip={<SipTooltip label={() => (ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloudTooltip"))} shortcut="R" />}
-                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: 74 }}
+                style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: narrow() ? 32 : 74 }}
                 class={
                   ttsPlaying() || ttsLoading()
                     ? "flex-row items-center justify-center gap-1.5 rounded-md bg-sip-dot/10 border border-sip-dot/30 px-2.5 active:opacity-80"
@@ -1997,19 +2094,23 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 >
                   <SipSpinner size={13} color={SIP_ACCENT.mark} trackColor="rgba(233,111,26,0.2)" />
                 </If>
-                <Text
-                  class={
-                    ttsPlaying() || ttsLoading()
-                      ? "text-[11.5px] font-medium text-sip-accent"
-                      : "text-[11.5px] text-muted-foreground"
-                  }
-                >
-                  {ttsLoading() ? t("reader.synthesizing") : ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloud")}
-                </Text>
+                <If when={!narrow()}>
+                  <Text
+                    class={
+                      ttsPlaying() || ttsLoading()
+                        ? "text-[11.5px] font-medium text-sip-accent"
+                        : "text-[11.5px] text-muted-foreground"
+                    }
+                  >
+                    {ttsLoading() ? t("reader.synthesizing") : ttsPlaying() ? t("reader.stopReadAloud") : t("reader.readAloud")}
+                  </Text>
+                </If>
               </View>
 
               {/* Control 1: Typography Aa Popover */}
               <View ref={typoOpenAnchor.ref}
+                testID="article-typography"
+                accessibilityLabel={t("reader.typographyTooltip")}
                 onPress={() => {
                   moreOpen.set(false);
                   typoOpen.update((v) => !v);
@@ -2028,6 +2129,9 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
               {/* Control 2: Bookmark */}
               <View
+                testID="article-bookmark"
+                accessibilityLabel={art().isBookmarked ? "取消收藏" : "收藏文章"}
+                accessibilityState={{ selected: art().isBookmarked }}
                 onPress={() => void toggleArticleBookmark(art())}
                 role="button"
                 tooltip={<SipTooltip label={() => (art().isBookmarked ? "取消收藏" : "收藏文章")} shortcut="S" />}
@@ -2061,6 +2165,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
               {/* Control 3: Overflow More Menu (Archive / Read / Copy / Open URL) */}
               <View ref={moreOpenAnchor.ref}
+                testID="article-more"
+                accessibilityLabel="更多操作"
                 onPress={() => {
                   typoOpen.set(false);
                   moreOpen.update((v) => !v);
@@ -2080,6 +2186,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               {/* Control 4: Expand Right AI Assistant (shown ONLY when right column is collapsed; close button lives inside right column!) */}
               <If when={!inspectorVisible()}>
                 <View
+                  testID="article-inspector-open"
+                  accessibilityLabel="展开 AI 伴读助手"
                   onPress={() => inspectorVisible.set(true)}
                   role="button"
                   tooltip={<SipTooltip label="展开 AI 伴读助手" />}
@@ -2091,15 +2199,23 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                     size={13}
                     class="text-muted-foreground"
                   />
-                  <Text class="text-[12px] font-medium text-muted-foreground">
-                    AI 助手
-                  </Text>
+                  <If when={!narrow()}>
+                    <Text class="text-[12px] font-medium text-muted-foreground">
+                      AI 助手
+                    </Text>
+                  </If>
                 </View>
               </If>
             </View>
           )}
         </If>
       </View>
+
+      <If when={separateModes() && hasModes()}>
+        <View testID="article-mode-row" class="px-4 py-2 border-b border-border bg-background">
+          <ReadingModes />
+        </View>
+      </If>
 
       {/* Floating Article Typography Card Popover (Native Popover Vibrancy) */}
       <If when={typoOpen()}>
@@ -2548,6 +2664,7 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       <If when={Boolean(activeArticle())}>
         <View class="w-full bg-muted" style={{ height: 1.5 }}>
           <View
+            testID="article-progress"
             class="h-full"
             style={{
               width: `${readProgress()}%`,
@@ -2572,6 +2689,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
 
       {/* Main Article Scroll Canvas */}
       <Scroll
+        testID="article-scroll"
+        onLayout={e => { viewportHeight = e.bounds.size.height; }}
         ref={(r) => { articleScrollRef = r; }}
         smoothWheel
         scrollEventThrottle={48}
@@ -2582,21 +2701,12 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
               ? "flex-1 bg-muted"
               : "flex-1 bg-background"
         }
-        contentClass="px-12 py-10 items-center"
-        onScroll={(e) => {
-          currentArticleScrollY = e.offset.y;
-          const maxY = Math.max(1, e.contentSize.height - e.size.height);
-          lastArticleScrollMaxY = maxY;
-          readProgress.set(Math.round(Math.min(1, Math.max(0, e.offset.y / maxY)) * 100));
-        }}
-        onScrollEnd={(e) => {
-          currentArticleScrollY = e.offset.y;
-          if (lastArticleScrollMaxY > 0) {
-            readProgress.set(
-              Math.round(Math.min(1, Math.max(0, e.offset.y / lastArticleScrollMaxY)) * 100)
-            );
-          }
-        }}
+        contentClass={
+          narrow() ? "px-6 py-7 items-center"
+            : readerWidth() < 640 ? "px-8 py-8 items-center" : "px-12 py-10 items-center"
+        }
+        onScroll={e => recordScroll(e.offset.y, e.contentSize.height - e.size.height)}
+        onScrollEnd={e => recordScroll(e.offset.y, lastArticleScrollMaxY)}
       >
           <If
             when={activeArticle()}
@@ -2650,7 +2760,12 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
             }
           >
             {(art) => (
-              <View class="w-full gap-7" style={{ maxWidth: sipSettings().maxWidth }}>
+              <View
+                testID="article-document"
+                onLayout={e => layoutArticle(art().id, e.bounds)}
+                class="w-full gap-7"
+                style={{ maxWidth: sipSettings().maxWidth }}
+              >
                 {/* Masthead: Social Author Card for social posts vs Editorial Masthead for long-form articles */}
                 <If
                   when={isSocialArticle() && Boolean(socialMeta()) && !isHnArticle()}
@@ -3709,9 +3824,9 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
       <If when={inspectorVisible() && Boolean(activeArticle())}>
         <Splitter
           testID="splitter-inspector"
-          value={() => Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth())}
+          value={fittedInspector}
           min={INSPECTOR_MIN_WIDTH}
-          max={520}
+          max={maxInspector}
           defaultValue={INSPECTOR_DEFAULT_WIDTH}
           edge="left"
           onChange={(w) => inspectorWidth.set(Math.max(INSPECTOR_MIN_WIDTH, w))}
@@ -3719,7 +3834,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
         />
         <View
           class="bg-muted flex-col relative overflow-hidden"
-          style={{ width: Math.max(INSPECTOR_MIN_WIDTH, inspectorWidth()), flexShrink: 0 }}
+          testID="article-inspector"
+          style={{ width: fittedInspector(), flexShrink: 0 }}
         >
           <View
             desktop={{ windowDrag: true }}
@@ -3746,6 +3862,8 @@ export function ArticleReader(props: { hideSidebarToggle?: boolean } = {}) {
                 <Text class="text-[12px] font-semibold text-muted-foreground">Aa</Text>
               </View>
               <View
+                testID="article-inspector-close"
+                accessibilityLabel="收起 AI 助手"
                 onPress={() => {
                   inspectorAaOpen.set(false);
                   inspectorVisible.set(false);

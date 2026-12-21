@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on Animated, AnimatedNode, AnimatedValue, Canvas, Path2D, cleanup, colorScheme, effect from "nsh", KUBAI_DUOTONE_ICONS / KubaiIconName from ../utils/kubaiIconsData, activeThemePalette from ../utils/tokens
- * [OUTPUT]: exports KubaiIcon (macOS-calibrated subtle 60fps Canvas duotone icon renderer using kubai087/kubai-icons artwork with Apple HIG / Linear restrained micro-motion, cubic-bezier(0.16,1,0.3,1) crisp settle, zero overshoot, and theme-synced opaque dual-tone palette)
- * [POS]: Signature subtle animated duotone icon component for Sidebar navigation; coexists with Lucide Ico for compact micro-toolbar controls
+ * [INPUT]: 使用 Kubai 双色图形、主题色、悬停状态和系统减少动态效果偏好。
+ * [OUTPUT]: KubaiIcon 在 Canvas 绘制静态首帧。只在选中或悬停变化时启动动效。
+ * [POS]: 侧栏、编辑行和入口图标共用路径缓存。组件卸载时停止整段动效。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -13,6 +13,7 @@ import {
   colorScheme,
   effect,
   Path2D,
+  reduceMotion,
 } from "nsh";
 import {
   KUBAI_DUOTONE_ICONS,
@@ -241,15 +242,13 @@ export interface KubaiIconProps {
 export function KubaiIcon(props: KubaiIconProps) {
   const sz = props.size ?? 15;
   const progress = new AnimatedValue(0);
-  const lit = new AnimatedValue(
-    (props.active?.() ?? false) || (props.hovered?.() ?? false) ? 1 : 0
-  );
+  let wasHovered = props.hovered?.() ?? false;
+  let wasActive = props.active?.() ?? false;
+  const lit = new AnimatedValue(wasActive || wasHovered ? 1 : 0);
 
   let motionAnim: ReturnType<typeof Animated.timing> | null = null;
   let colorAnim: ReturnType<typeof Animated.timing> | null = null;
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
-  let wasHovered = false;
-  let wasActive = props.active?.() ?? false;
 
   const resolveName = (): KubaiIconName =>
     typeof props.name === "function" ? props.name() : props.name;
@@ -288,11 +287,24 @@ export function KubaiIcon(props: KubaiIconProps) {
     const hovered = props.hovered?.() ?? false;
     const isActive = props.active?.() ?? false;
 
-    animateLit(hovered || isActive ? 1 : 0);
+    const illuminated = hovered || isActive;
+    if (reduceMotion()) {
+      clearHoverTimer();
+      motionAnim?.stop();
+      colorAnim?.stop();
+      progress.set(0);
+      lit.set(illuminated ? 1 : 0);
+      wasHovered = hovered;
+      wasActive = isActive;
+      return;
+    }
+
+    // 回收行和更新未读数时，亮度不变就不安排动画。
+    if (illuminated !== (wasHovered || wasActive)) animateLit(illuminated ? 1 : 0);
 
     if (hovered && !wasHovered) {
       clearHoverTimer();
-      // Subtle hover-intent guard: avoids noisy flickering when cursor sweeps rapidly down the sidebar
+      // 鼠标快速掠过时不启动位移动画。
       hoverTimer = setTimeout(() => {
         hoverTimer = null;
         if (props.hovered?.()) {
@@ -303,7 +315,7 @@ export function KubaiIcon(props: KubaiIconProps) {
       clearHoverTimer();
       animateProgress(0, LEAVE_MS);
     } else if (!hovered && isActive && !wasActive) {
-      // Discrete gentle confirmation nudge on click/keyboard selection (Apple HIG discrete feedback)
+      // 键盘选中时轻移一次。
       clearHoverTimer();
       motionAnim?.stop();
       const nudgeIn = Animated.timing(progress, {
@@ -316,8 +328,8 @@ export function KubaiIcon(props: KubaiIconProps) {
         duration: 220,
         easing: "linear",
       });
-      motionAnim = nudgeIn;
-      void Animated.sequence([nudgeIn, settleOut]).start();
+      motionAnim = Animated.sequence([nudgeIn, settleOut]);
+      void motionAnim.start();
     }
 
     wasHovered = hovered;

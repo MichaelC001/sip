@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 用 videoArtifacts 的任务和作品类型约束视频接口。depends on SipEngine from "sip-native" and domain interfaces from ../types
- * [OUTPUT]: shutdownAgentPool 在应用退出时释放本机 Agent。batchMarkArticlesRead 按文章 ID 标记列表已读。getArticle 允许预取时关闭已读写入。`generateXhsSlides`/`generateArticleXhsSlides`/`generateBookXhsSlides` 支持 `streamKey` 流式进度/取消与 `aiWarning` 诊断回传；新增 getSettingsWriteEpoch/bumpSettingsWriteEpoch 拦截 saveSettings 写入代次以防止慢返回读取覆盖最新设置；新增 listSystemFonts 与 deleteBookFont 字体接口（importBookFont 支持 applyToBook）。study 按单集连接原生精听操作。按快照标识恢复上一版单集。缓存分类清理与单集识别控制。文章列表（`listArticles`）与节目接口均提供 `offset` 偏移量与 `hasMore` 后续页标识，个人源与动态源刷新直接返回 `personalFeeds`。 独立保存 Cohere 选择。分组移动/拖拽排序与订阅桶排序（`reorderFolders`/`saveSubscriptionOrder`）返回保存后的顺序。新增 translateBilingualParagraphs 批量双语对照翻译、hydrateWeiboArticle 微博长文按需水合、restorePersonalFeeds 与 batchMarkSourcesRead 订阅批量整理接口。exports typed async sipApi methods covering local folders, Bootstrap, walk preview translation, RSS, Discovery, Media/ASR, Knowledge Highlights, WeRead book modes and chapters, poster preview and save, 选文翻译、查词、生词出处与复习、设置
+ * [OUTPUT]: 文章与节目可按 afterId 续页。listEpisodes 在分页前按标题、播放状态和分组筛选。shutdownAgentPool 在应用退出时释放本机 Agent。batchMarkArticlesRead 按文章 ID 标记列表已读。getArticle 允许预取时关闭已读写入。`generateXhsSlides`/`generateArticleXhsSlides`/`generateBookXhsSlides` 支持 `streamKey` 流式进度/取消与 `aiWarning` 诊断回传；新增 getSettingsWriteEpoch/bumpSettingsWriteEpoch 拦截 saveSettings 写入代次以防止慢返回读取覆盖最新设置；新增 listSystemFonts 与 deleteBookFont 字体接口（importBookFont 支持 applyToBook）。study 按单集连接原生精听操作。按快照标识恢复上一版单集。缓存分类清理与单集识别控制。文章列表（`listArticles`）与节目接口均提供 `offset` 偏移量与 `hasMore` 后续页标识，个人源与动态源刷新直接返回 `personalFeeds`。 独立保存 Cohere 选择。分组移动/拖拽排序与订阅桶排序（`reorderFolders`/`saveSubscriptionOrder`）返回保存后的顺序。新增 translateBilingualParagraphs 批量双语对照翻译、hydrateWeiboArticle 微博长文按需水合、restorePersonalFeeds 与 batchMarkSourcesRead 订阅批量整理接口。exports typed async sipApi methods covering local folders, Bootstrap, walk preview translation, RSS, Discovery, Media/ASR, Knowledge Highlights, WeRead book modes and chapters, poster preview and save, 选文翻译、查词、生词出处与复习、设置
  * [POS]: Single IPC gateway between TSX store/components and the Rust ext/sip-native engine
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -264,6 +264,7 @@ export const sipApi = {
     onlyUnread?: boolean;
     query?: string;
     sort?: "latest" | "recommended";
+    afterId?: string;
     sessionId?: string;
     refreshSeed?: number;
     limit?: number;
@@ -456,7 +457,9 @@ export const sipApi = {
     limit = 80,
     offset = 0,
     collection?: "link" | "local",
-    platform?: string
+    platform?: string,
+    scopeShowIds?: string[],
+    filters?: { afterId?: string; titleQuery?: string; playbackFilter?: "unread" | "transcribed" }
   ) =>
     rpc<{
       episodes: MediaEpisode[];
@@ -470,6 +473,8 @@ export const sipApi = {
       offset,
       ...(collection ? { collection } : {}),
       ...(platform ? { platform } : {}),
+      ...(scopeShowIds !== undefined ? { scopeShowIds } : {}),
+      ...filters,
     }),
 
   loadMoreShowHistory: (showId: string, count = 50) =>

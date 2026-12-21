@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh (Text, View, signal, JSX), Icons (Check, Ico), KubaiIcon, kubaiIconsData (KubaiIconName)
- * [OUTPUT]: exports SidebarEditCheckRow preserving left navigation icons with a lightweight right-side 16×16 circular check indicator (zero layout jitter, zero left bars)
+ * [OUTPUT]: 勾选状态与辅助功能同步。exports SidebarEditCheckRow preserving left navigation icons with a lightweight right-side 16×16 circular check indicator (zero layout jitter, zero left bars)
  * [POS]: Shared row primitive used by Sidebar and SidebarSubscriptions during in-place sidebar editing
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -27,6 +27,7 @@ export function SidebarEditCheckRow(props: {
       testID={props.testID}
       role="checkbox"
       accessibilityLabel={props.label}
+      accessibilityState={{ checked: props.checked() }}
       onPress={props.onToggle}
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}

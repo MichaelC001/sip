@@ -1,5 +1,5 @@
 //! [INPUT]: 独立临时目录、Tokio 和三座本地数据库。
-//! [OUTPUT]: make_test_state 提供隔离的 SipState。
+//! [OUTPUT]: make_test_state 提供独立的 SipState 和标题快照。
 //! [POS]: 供问答、翻译和 WebDAV 测试共用。只在测试构建中加载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{book_db::BookDb, book_server::BookAssetServer, rss_db::RssDb, state::SipState};
@@ -41,6 +41,7 @@ pub(crate) fn make_test_state(dir: &Path) -> SipState {
         stream_rank_sessions: Mutex::new(HashMap::new()),
         stream_rank_order: Mutex::new(std::collections::VecDeque::new()),
         stream_profile_cache: Mutex::new(None),
+        media_titles: Default::default(),
         data_dir: dir.to_path_buf(),
     }
 }

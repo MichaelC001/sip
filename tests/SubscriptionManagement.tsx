@@ -1,10 +1,10 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { mount } from "nsh";
+import { mount, Storage } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { SipShell } from "../src/components/SipShell";
@@ -159,6 +159,7 @@ sipApi.bootstrap = async () => ({
   } as unknown as UnifiedSettings,
 });
 sipApi.detectAgents = async () => ({ agents: [] });
+sipApi.exportHighlightsMarkdown = async () => { throw new Error("导出笔记失败"); };
 sipApi.tasks = async () => ({ tasks: [] });
 sipApi.listArticles = async () => ({ articles: sampleArticles });
 sipApi.getArticle = async () => ({ article: { ...sampleArticles[0], isRead: true } });
@@ -168,23 +169,36 @@ sipApi.syncQiaomu = async () => ({
 });
 sipApi.refreshPersonal = async () => ({ added: 0, count: 0, personalFeeds: personalList });
 sipApi.refreshSocial = async () => ({ added: 0, count: 0, personalFeeds: personalList });
-sipApi.hackerbooksFetch = async () => ({ data: [] });
+let catalogLoads = 0;
+sipApi.hackerbooksFetch = async () => {
+  catalogLoads++;
+  return { data: [] };
+};
+// 用本地检索结果读回五个独立来源的调用次数。没有结果也须计入。
+let onlineCalls = 0;
+function countOnline(q?: string | null) {
+  if (q?.includes("稀缺货币") || q?.includes("example.org/private")) onlineCalls++;
+}
 let searchAttempts = 0;
 let slowSearchInFlight = false;
+let refreshAttempts = 0;
 sipApi.queryDiscovery = async (_col, q) => {
+  countOnline(q);
   if (q === "timeout" && ++searchAttempts === 1) throw new Error("模拟断网");
   const duplicate = q === "slow" && slowSearchInFlight;
+  const refresh = q === "fresh" && ++refreshAttempts > 1;
+  if (refresh) await new Promise<void>(resolve => setTimeout(resolve, 240));
   if (q === "slow") {
     slowSearchInFlight = true;
     await new Promise<void>((resolve) => setTimeout(resolve, 400));
     slowSearchInFlight = false;
   }
   return {
-  items: ["latent", "timeout", "slow"].includes(q?.toLowerCase() ?? "")
+  items: ["latent", "timeout", "slow", "fresh"].includes(q?.toLowerCase() ?? "")
     ? [
         {
           id: "blog-latent",
-          name: duplicate ? "重复请求" : "Latent Space Notes",
+          name: duplicate ? "重复请求" : refresh ? "更新后的独立博客 " + refreshAttempts : "Latent Space Notes",
           subtitle: "独立博客",
           description: "AI Engineering Notes",
           collection: "blogs",
@@ -200,36 +214,77 @@ sipApi.queryDiscovery = async (_col, q) => {
   };
 };
 let videoAttempts = 0;
+let podcastAttempts = 0;
+let remoteAttempts = 0;
 sipApi.youtubeSearch = async (q) => {
+  countOnline(q);
+  if (q === "latent-slow" || q === "latent-retry") {
+    if (q === "latent-slow") await new Promise<void>(resolve => setTimeout(resolve, 1500));
+    if (q === "latent-retry" && ++remoteAttempts === 1) throw Error("模拟服务器繁忙");
+    return {
+      signedIn: false,
+      results: [{
+        kind: "channel", title: "远端访谈频道", author: "合成作者", feedUrl: "https://example.org/channel",
+        source: "youtube", isVideo: true, subscribed: false,
+      }],
+    };
+  }
   if (q === "offline" && ++videoAttempts === 1) throw new Error("模拟频道断网");
   return { results: [], signedIn: false };
 };
-sipApi.bilibiliSearch = async () => ({ results: [], signedIn: false });
+sipApi.bilibiliSearch = async (q) => {
+  countOnline(q);
+  return { results: [], signedIn: false };
+};
+// 精选推荐不使用在线服务。断网用例首轮失败，下一轮返回带调用次数的卡片。
+sipApi.youtubeAuthStatus = async () => ({ signedIn: false });
+sipApi.bilibiliAuthStatus = async () => ({ signedIn: false });
+sipApi.tedAuthStatus = async () => ({ signedIn: false });
+sipApi.getSocialConfig = async () => ({
+  showSocial: true, weiboCookieConfigured: false, weiboCookieMask: "",
+  twitterApiConfigured: false, twitterApiMask: "", xCookieConfigured: false, xCookieMask: "",
+});
+let tedRequests = 0;
+sipApi.tedBrowse = async (topic = "newest") => {
+  if (await Storage.getItem("test.tedUnavailable") !== "1") return { topic, results: [] };
+  const attempt = ++tedRequests;
+  await new Promise<void>(resolve => setTimeout(resolve, 80));
+  if (attempt === 1) throw new Error("模拟推荐断网");
+  return { topic, results: [{
+    kind: "video", source: "ted", slug: "river-" + attempt, id: "river", videoId: "river",
+    title: "河流的记忆", author: "河畔观察", feedUrl: "https://example.org/river",
+    subscribed: false, hasSubtitles: true, duration: 342,
+  }] };
+};
 sipApi.tedSearch = async () => ({ results: [] });
 sipApi.searchSocialContent = async (q, platform) => {
   if (q === "content-error") throw new Error("模拟内容搜索断网");
   return { platform, items: [], supportsContentSearch: true };
 };
-sipApi.searchMedia = async (q) => ({
-  results: q.toLowerCase().includes("latent")
-    ? [
-        {
-          title: "Latent Space Podcast",
-          origTitle: "Latent Space",
-          author: "swyx",
-          intro: "AI Engineering Podcast",
-          feedUrl: "https://feeds.megaphone.fm/latentspace",
-          source: "podcast",
-          isVideo: false,
-          hasDeep: false,
-          curated: false,
-          subscribed: false,
-        },
-      ]
-    : [],
-  warning: null,
-});
+sipApi.searchMedia = async (q) => {
+  countOnline(q);
+  return {
+    results: q.toLowerCase().includes("latent")
+      ? [
+          {
+            title: q === "latent-retry" && ++podcastAttempts > 1 ? "重复拉取了成功来源" : "Latent Space Podcast",
+            origTitle: "Latent Space",
+            author: "swyx",
+            intro: "AI Engineering Podcast",
+            feedUrl: "https://feeds.megaphone.fm/latentspace",
+            source: "podcast",
+            isVideo: false,
+            hasDeep: false,
+            curated: false,
+            subscribed: false,
+          },
+        ]
+      : [],
+    warning: null,
+  };
+};
 sipApi.searchSocialPeople = async (q, platform = "all", limit = 36) => {
+  countOnline(q);
   const low = q.toLowerCase();
   if (low.includes("karpathy")) {
     return {
@@ -391,7 +446,19 @@ const mockHighlights = Array.from({ length: 55 }, (_, i) => ({
 sipApi.listHighlights = async () => ({ highlights: mockHighlights });
 
 sipApi.hybridSearchKnowledge = async ({ query }) => ({
-  hits: query.includes("信息源")
+  hits: query === "推荐调用数"
+    ? [{
+        kind: "article", id: "ted-probe", title: `演讲推荐 ${tedRequests} 次`,
+        subtitle: "仅用于离线测试。", snippet: "", url: "", sourceKind: "personal",
+        score: 1, matchedTerms: [query],
+      }]
+    : query === "检索调用数"
+    ? [{
+        kind: "article", id: "probe", title: `在线检索 ${onlineCalls} 次`,
+        subtitle: `书目读取 ${catalogLoads} 次`, snippet: "仅用于离线测试。", url: "", sourceKind: "personal",
+        score: 1, matchedTerms: [query],
+      }]
+    : query.includes("信息源")
     ? [
         {
           kind: "article",

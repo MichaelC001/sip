@@ -1,11 +1,12 @@
 /**
- * [INPUT]: depends on nsh primitives (computed, effect, keymap, Scroll, signal, Text, View), Dialog/Input from "nsh/base", sipApi, appStore, bookStore, hackerBooks, discoverSearch, commandCatalog, CommandSearchCanvas, PreviewDrawer, SipArt (SipSpinner), Icons, format utilities, tokens
- * [OUTPUT]: 形态 2 宽屏 Spotlight 搜索浮层与命令面板（按需挂载 + animation="none" 瞬时唤起 + 紧凑态固定 620×520 防首帧高度跳变；空输入/> 为紧凑命令面板且支持 keywords 隐藏词检索；输入关键词平滑展开为 920×680 书店式全站+全网发现搜索画布，支持 ↑/↓/回车 全键盘选择并打开或预览结果，点击金句直达目标金句定位，点击预览在浮层内切入 PreviewDrawer 并可按 Esc 分层返回搜索结果，订阅原地生效不关窗）。exports CommandModal, dismissCommandStep
- * [POS]: SipShell 内的全局搜索。输入变化即作废上一次请求，同词并发提交只查一次。
+ * [INPUT]: SipShell 传入 WorkspaceCommands。i18n 提供搜索提示。commandSearch 分开调度本地和在线结果。depends on nsh primitives (computed, effect, keymap, Scroll, signal, Text, View), Dialog/Input from "nsh/base", sipApi, appStore, bookStore, hackerBooks, discoverSearch, commandCatalog, CommandSearchCanvas, PreviewDrawer, SipArt (SipSpinner), Icons, format utilities, tokens
+ * [OUTPUT]: 全局查词时才加载推荐书目。仅本地模式禁用链接直达和在线补查。CommandModal 区分自动查询和手动刷新。按内容限定面板高度。dismissCommandStep 依次退出预览和搜索。
+ * [POS]: 全局命令与搜索入口。优先读取本地库，异步补齐各平台结果，按键值跟随选择。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, computed, effect, keymap, Scroll, signal, Text, View, type ViewRef } from "nsh";
 import { Dialog, Input } from "nsh/base";
+import { t } from "../utils/i18n";
 import { sipApi } from "../api/client";
 import {
   commandOpen,
@@ -25,23 +26,21 @@ import {
   tryPromptSocialLogin,
   updateQiaomuSourceMeta,
 } from "../store/appStore";
+import { createCommandSearch } from "../store/commandSearch";
 import { openBookReader } from "../store/bookStore";
 import type {
   BrainSearchHit,
   DiscoverPreviewTarget,
-  DiscoveryItem,
   HackerBookEntry,
-  MediaSearchResult,
   QiaomuSource,
-  SocialSearchPerson,
 } from "../types";
-import { buildLinkDirectSpec, type CommandSearchScope, normDiscoverUrl } from "../utils/discoverSearch";
+import { buildLinkDirectSpec, normDiscoverUrl } from "../utils/discoverSearch";
 import { looksLikeLink } from "../utils/format";
 import { SIP_ACCENT } from "../utils/tokens";
-import { buildCommandCatalog, type CommandAction } from "./commandCatalog";
+import { buildCommandCatalog, type CommandAction, type WorkspaceCommands } from "./commandCatalog";
 import { type CommandNavItem, CommandSearchCanvas } from "./CommandSearchCanvas";
 import { loadCatalog, matchesBookName, type Catalog } from "./hackerBooks";
-import { CommandIcon, Ico, Link2, Search, X } from "./Icons";
+import { Check, CommandIcon, Ico, Link2, Search, X } from "./Icons";
 import { PreviewDrawer } from "./PreviewDrawer";
 import { SipSpinner } from "./SipArt";
 
@@ -54,49 +53,31 @@ export function dismissCommandStep(): boolean {
   return true;
 }
 
-export function CommandModal() {
+export function CommandModal(props: { workspace: WorkspaceCommands }) {
   const query = signal("");
   const localCatalogQuery = signal("");
   const previewTarget = signal<DiscoverPreviewTarget | null>(null);
   const linkSubscribing = signal(false);
   const wechatDajialaConfigured = signal(false);
   const wechatMpConfigured = signal(false);
-  const knowledgeHits = signal<BrainSearchHit[]>([]);
-  const knowledgeTotal = signal(0);
-  const liveMediaResults = signal<MediaSearchResult[]>([]);
-  const curatedMediaResults = signal<MediaSearchResult[]>([]);
-  const mediaWarning = signal<string | null>(null);
-  const socialResults = signal<SocialSearchPerson[]>([]);
-  const rssResults = signal<DiscoveryItem[]>([]);
   const hbCatalog = signal<Catalog | null>(null);
-  const searchingLocal = signal(false);
-  const searchingSocial = signal(false);
-  const searchingMedia = signal(false);
-  const searchingRss = signal(false);
-  const loadingMoreScope = signal<string | null>(null);
-  const deepFetchedKeys = signal<Record<string, boolean>>({});
+  const search = createCommandSearch();
+  const {
+    knowledgeHits, knowledgeTotal, rssResults, socialResults, mediaResults,
+    searchingLocal, searchingSocial, searchingMedia, searchingRss, searchingDiscover,
+    loadingMoreScope, deepFetchedKeys,
+  } = search;
   const subscribingKey = signal<string | null>(null);
   const selectedCmdIdx = signal(0);
   const cmdNavigated = signal(false);
   const wideNavItems = signal<CommandNavItem[]>([]);
   const wideNavIdx = signal(-1);
+  const commandHeight = signal(254);
+  const filterHeight = signal(48);
+  const resultHeight = signal(205);
   const searchPending = signal(false);
   const cmdItemRefs = new Map<string, ViewRef>();
 
-  const mediaResults = computed<MediaSearchResult[]>(() => {
-    const base = liveMediaResults();
-    const seenUrls = new Set(base.map((r) => normDiscoverUrl(r.feedUrl)));
-    return [
-      ...base,
-      ...curatedMediaResults().filter((it) => !seenUrls.has(normDiscoverUrl(it.feedUrl))),
-    ];
-  });
-  const searchingDiscover = computed(
-    () => searchingSocial() || searchingMedia() || searchingRss()
-  );
-
-  let searchSeq = 0;
-  let runningQuery = "";
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let localQueryTimer: ReturnType<typeof setTimeout> | null = null;
   let socialConfigFetched = false;
@@ -114,22 +95,8 @@ export function CommandModal() {
 
   function clearSearchResults() {
     clearTimer();
-    searchSeq++;
-    runningQuery = "";
-    knowledgeHits.set([]);
-    knowledgeTotal.set(0);
-    liveMediaResults.set([]);
-    curatedMediaResults.set([]);
-    mediaWarning.set(null);
-    socialResults.set([]);
-    rssResults.set([]);
-    searchingLocal.set(false);
-    searchingSocial.set(false);
-    searchingMedia.set(false);
-    searchingRss.set(false);
+    search.reset();
     searchPending.set(false);
-    loadingMoreScope.set(null);
-    deepFetchedKeys.set({});
   }
 
   function closeModal() {
@@ -157,13 +124,13 @@ export function CommandModal() {
 
   activeCommandStepDismisser = dismissStep;
   cleanup(() => {
-    clearTimer();
-    searchSeq++;
+    clearSearchResults();
     if (activeCommandStepDismisser === dismissStep) activeCommandStepDismisser = null;
   });
 
   effect(() => {
     if (!commandOpen()) {
+      search.holdQuery.set(false);
       clearSearchResults();
       previewTarget.set(null);
       query.set("");
@@ -174,8 +141,11 @@ export function CommandModal() {
       cmdNavigated.set(false);
       wideNavItems.set([]);
       wideNavIdx.set(-1);
-      return;
     }
+  });
+
+  // 只执行命令或检索本机时，不加载和排序整份推荐书目。
+  function prepareDiscovery() {
     if (!socialConfigFetched) {
       socialConfigFetched = true;
       void sipApi
@@ -193,17 +163,28 @@ export function CommandModal() {
         .then((cat) => hbCatalog.set(cat))
         .catch(() => {});
     }
-  });
+  }
 
-  const allCommands = computed<CommandAction[]>(() => buildCommandCatalog());
+  const allCommands = computed<CommandAction[]>(() => buildCommandCatalog(props.workspace));
   const isCommandOnlyMode = computed(() => query().trim().startsWith(">"));
   const isLinkMode = computed(() => {
     const raw = query().trim();
-    return Boolean(raw) && !raw.startsWith(">") && looksLikeLink(raw);
+    return !search.libraryOnly() && Boolean(raw) && !raw.startsWith(">") && looksLikeLink(raw);
   });
   const isWideSearchMode = computed(
     () => Boolean(previewTarget()) || (query().trim() !== "" && !isCommandOnlyMode())
   );
+
+  // 只测量内容。输入框保持在原位，长列表在面板内滚动。
+  const panelHeight = computed(() => {
+    if (previewTarget()) return 680;
+    if (isLinkMode()) return 420;
+    if (isWideSearchMode()) {
+      const min = search.libraryOnly() ? 214 : 336;
+      return Math.min(680, Math.max(min, resultHeight() + filterHeight() + 118));
+    }
+    return Math.min(520, Math.max(206, commandHeight() + 88));
+  });
 
   const ESSENTIAL_COMMAND_IDS = [
     "nav-inbox",
@@ -260,202 +241,24 @@ export function CommandModal() {
     return matches;
   });
 
-  async function runUnifiedSearch(rawQ: string) {
+  function runUnifiedSearch(rawQ: string, manual = false) {
     const q = rawQ.trim();
     clearTimer();
-    if (!q || q.startsWith(">") || looksLikeLink(q)) {
+    if (manual && search.holdQuery()) {
+      search.holdQuery.set(false);
+      return;
+    }
+    if (!q || q.startsWith(">") || isLinkMode()) {
       clearSearchResults();
       return;
     }
-    if (runningQuery === q) return;
-    runningQuery = q;
-    const seq = ++searchSeq;
-    const socialOn = sipSettings().showSocial !== false;
+    const refresh = manual && !searchPending();
     searchPending.set(false);
-    searchingLocal.set(true);
-    searchingRss.set(true);
-    searchingMedia.set(true);
-    searchingSocial.set(socialOn);
-    mediaWarning.set(null);
-    loadingMoreScope.set(null);
-    deepFetchedKeys.set({});
-
-    const localPromise = sipApi
-      .hybridSearchKnowledge({ query: q, limit: 12 })
-      .then((res) => {
-        if (seq !== searchSeq) return;
-        knowledgeHits.set(res.hits ?? []);
-        knowledgeTotal.set(res.total ?? (res.hits ?? []).length);
-      })
-      .catch(() => {
-        if (seq === searchSeq) {
-          knowledgeHits.set([]);
-          knowledgeTotal.set(0);
-        }
-      })
-      .finally(() => {
-        if (seq === searchSeq) searchingLocal.set(false);
-      });
-
-    const discoveryPromise = sipApi
-      .queryDiscovery("all", q, 30)
-      .then((dRes) => {
-        if (seq !== searchSeq) return;
-        const items = dRes.items ?? [];
-        rssResults.set(items.filter((it) => it.kind === "rss"));
-        curatedMediaResults.set(
-          items
-            .filter((it) => it.kind === "media")
-            .map((it) => ({
-              title: it.name,
-              origTitle: it.name,
-              author: it.subtitle,
-              intro: it.description,
-              cover: it.cover ?? null,
-              feedUrl: it.url,
-              source: it.isVideo ? "youtube" : "podcast",
-              isVideo: it.isVideo,
-              hasDeep: it.hasDeep,
-              curated: true,
-              subscribed: false,
-            }))
-        );
-      })
-      .catch(() => {
-        if (seq === searchSeq) {
-          rssResults.set([]);
-          curatedMediaResults.set([]);
-        }
-      })
-      .finally(() => {
-        if (seq === searchSeq) searchingRss.set(false);
-      });
-
-    const socialPromise = socialOn
-      ? sipApi
-          .searchSocialPeople(q, "all", 36)
-          .then((sRes) => {
-            if (seq !== searchSeq) return;
-            socialResults.set(sRes.results ?? []);
-          })
-          .catch(() => {
-            if (seq === searchSeq) socialResults.set([]);
-          })
-          .finally(() => {
-            if (seq === searchSeq) searchingSocial.set(false);
-          })
-      : Promise.resolve();
-
-    const mediaPromise = Promise.all([
-      sipApi.searchMedia(q).catch(() => ({
-        results: [] as MediaSearchResult[],
-        warning: "音视频暂时无法加载，请稍后重试",
-      })),
-      sipApi.bilibiliSearch(q, "channel", 8).catch(() => ({ results: [], signedIn: false })),
-      sipApi.youtubeSearch(q, "channel", 8).catch(() => ({ results: [], signedIn: false })),
-    ])
-      .then(([mRes, biliRes, ytRes]) => {
-        if (seq !== searchSeq) return;
-        const merged: MediaSearchResult[] = [];
-        const seen = new Set<string>();
-        const pushRow = (row: MediaSearchResult) => {
-          const key = row.feedUrl.trim().toLowerCase().replace(/\/+$/, "");
-          if (!key || seen.has(key)) return;
-          seen.add(key);
-          merged.push(row);
-        };
-        for (const b of biliRes.results ?? []) {
-          pushRow({
-            title: b.title,
-            origTitle: b.title,
-            author: b.author,
-            intro: b.intro ?? "",
-            cover: b.cover ?? null,
-            feedUrl: b.feedUrl,
-            genre: "B 站 UP 主",
-            episodes: b.episodes ?? null,
-            source: "bilibili",
-            isVideo: true,
-            hasDeep: false,
-            curated: false,
-            subscribed: b.subscribed,
-          });
-        }
-        for (const y of ytRes.results ?? []) {
-          pushRow({
-            title: y.title,
-            origTitle: y.title,
-            author: y.author,
-            intro: y.intro ?? "",
-            cover: y.cover ?? null,
-            feedUrl: y.feedUrl,
-            genre: "YouTube 频道",
-            episodes: null,
-            source: "youtube",
-            isVideo: true,
-            hasDeep: false,
-            curated: false,
-            subscribed: y.subscribed,
-          });
-        }
-        for (const r of mRes.results ?? []) {
-          pushRow(r);
-        }
-        liveMediaResults.set(merged);
-        mediaWarning.set(merged.length > 0 ? null : (mRes.warning ?? null));
-      })
-      .finally(() => {
-        if (seq === searchSeq) searchingMedia.set(false);
-      });
-
-    try {
-      await Promise.all([localPromise, discoveryPromise, socialPromise, mediaPromise]);
-    } finally {
-      if (seq === searchSeq) runningQuery = "";
+    if (!search.libraryOnly()) {
+      prepareDiscovery();
+      localCatalogQuery.set(q);
     }
-  }
-
-  async function handleLoadMore(scope: CommandSearchScope, socialPlatform: string) {
-    const q = query().trim();
-    if (!q) return;
-    const key = scope === "social" ? `social:${socialPlatform}` : scope;
-    if (loadingMoreScope() || deepFetchedKeys()[key]) return;
-    const seq = searchSeq;
-    loadingMoreScope.set(key);
-    try {
-      if (scope === "social") {
-        const res = await sipApi.searchSocialPeople(
-          q,
-          socialPlatform === "all" ? "all" : socialPlatform,
-          50
-        );
-        if (seq !== searchSeq) return;
-        const existing = socialResults();
-        const seen = new Set(existing.map((p) => normDiscoverUrl(p.inputUrl)));
-        const appended = (res.results ?? []).filter(
-          (p) => !seen.has(normDiscoverUrl(p.inputUrl))
-        );
-        if (appended.length > 0) {
-          socialResults.set([...existing, ...appended]);
-        }
-        deepFetchedKeys.set({ ...deepFetchedKeys(), [key]: true });
-      } else if (scope === "local") {
-        const res = await sipApi.hybridSearchKnowledge({ query: q, limit: 30 });
-        if (seq !== searchSeq) return;
-        knowledgeHits.set(res.hits ?? []);
-        knowledgeTotal.set(res.total ?? (res.hits ?? []).length);
-        deepFetchedKeys.set({ ...deepFetchedKeys(), [key]: true });
-      } else if (scope === "rss") {
-        const res = await sipApi.queryDiscovery("all", q, 60);
-        if (seq !== searchSeq) return;
-        rssResults.set((res.items ?? []).filter((it) => it.kind === "rss"));
-        deepFetchedKeys.set({ ...deepFetchedKeys(), [key]: true });
-      }
-    } catch {
-      // Keep current results intact on transient failure
-    } finally {
-      if (seq === searchSeq && loadingMoreScope() === key) loadingMoreScope.set(null);
-    }
+    search.searchAll(q, sipSettings().showSocial !== false, refresh);
   }
 
   effect(() => {
@@ -467,15 +270,16 @@ export function CommandModal() {
     // 在等待新词输入完成前，让旧词的所有响应和键盘目标失效。
     localCatalogQuery.set("");
     clearSearchResults();
-    if (!rawQ || rawQ.startsWith(">") || looksLikeLink(rawQ)) return;
+    if (!rawQ) search.holdQuery.set(false);
+    if (!rawQ || rawQ.startsWith(">") || isLinkMode()) return;
+    const library = search.libraryOnly();
     searchPending.set(true);
     localQueryTimer = setTimeout(() => {
-      localCatalogQuery.set(rawQ);
+      if (library) searchPending.set(false);
+      else localCatalogQuery.set(rawQ);
+      search.searchLocal(rawQ);
     }, 80);
-    searchTimer = setTimeout(() => {
-      localCatalogQuery.set(rawQ);
-      void runUnifiedSearch(rawQ);
-    }, 220);
+    if (!library) searchTimer = setTimeout(() => runUnifiedSearch(rawQ), 220);
   });
 
   effect(() => {
@@ -500,8 +304,9 @@ export function CommandModal() {
           }
           const len = visibleCommands().length;
           if (len === 0) return;
+          const firstMove = !cmdNavigated() && !isCommandOnlyMode();
           cmdNavigated.set(true);
-          selectedCmdIdx.update((i) => (i + 1) % len);
+          selectedCmdIdx.update(i => firstMove ? 0 : (i + 1) % len);
         },
         up: () => {
           if (isWideSearchMode()) {
@@ -566,8 +371,7 @@ export function CommandModal() {
       navList[idx]!.run();
       return;
     }
-    localCatalogQuery.set(query().trim());
-    void runUnifiedSearch(query());
+    runUnifiedSearch(query(), true);
   }
 
   function handleOpenLocalHit(h: BrainSearchHit) {
@@ -614,7 +418,7 @@ export function CommandModal() {
         closeModal();
         return;
       }
-      notify(`订阅「${opts.label}」失败：${String(e)}`, "error");
+      notify(t("command.sourceSubscribeError", { name: opts.label, error: String(e) }), "error");
     } finally {
       subscribingKey.set(null);
     }
@@ -670,7 +474,7 @@ export function CommandModal() {
         closeModal();
         return;
       }
-      notify(`订阅失败：${String(e)}`, "error");
+      notify(t("command.subscribeError", { error: String(e) }), "error");
     } finally {
       linkSubscribing.set(false);
     }
@@ -700,18 +504,19 @@ export function CommandModal() {
         <View
           onPress={() => {}}
           focusable={false}
+          testID="command-surface"
           class="rounded-2xl bg-card border border-border overflow-hidden flex-col shadow-2xl"
           style={
             isWideSearchMode()
-              ? { width: 920, maxWidth: "94%", height: 680, maxHeight: "86%" }
-              : { width: 620, maxWidth: "92%", height: 520, maxHeight: "82%" }
+              ? { width: 920, maxWidth: "94%", height: panelHeight(), maxHeight: "86%" }
+              : { width: 620, maxWidth: "92%", height: panelHeight(), maxHeight: "82%" }
           }
         >
         <View
           class="flex-1 flex-col min-h-0"
           style={{ display: previewTarget() ? "none" : "flex" }}
         >
-              {/* Top Search Input Row */}
+              {/* 输入与提交 */}
               <View class="flex-row items-center gap-2.5 px-4 py-3 border-b border-border">
                 <Ico
                   icon={isLinkMode() ? Link2 : Search}
@@ -722,7 +527,7 @@ export function CommandModal() {
                   testID="command-input"
                   value={query()}
                   autoFocus
-                  placeholder="搜内容、粘贴链接，或 > 搜命令"
+                  placeholder={t(search.libraryOnly() ? "command.localHint" : "command.hint")}
                   onChange={(e) => query.set(e.value)}
                   onSubmit={handleSubmit}
                   class="flex-1 text-[14px] text-foreground"
@@ -730,24 +535,45 @@ export function CommandModal() {
                 <If when={searchPending() || searchingLocal() || searchingDiscover()}>
                   <SipSpinner size={13} color={SIP_ACCENT.mark} />
                 </If>
+                <If when={search.ready() && !isCommandOnlyMode()}>
+                  <View
+                    testID="command-local-only"
+                    role="checkbox"
+                    accessibilityLabel={t("command.localOnly")}
+                    accessibilityState={{ checked: search.localOnly() }}
+                    class="flex-row items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-muted"
+                    style={{ cursor: "pointer" }}
+                    onPress={() => {
+                      void search.chooseLocal(!search.localOnly(), Boolean(query().trim()))
+                        .catch(() => notify(t("command.prefFailure"), "error"));
+                    }}
+                  >
+                    <View
+                      class={search.localOnly()
+                        ? "items-center justify-center rounded bg-primary"
+                        : "rounded border border-muted-foreground"}
+                      style={{ width: 13, height: 13 }}
+                    >
+                      <If when={search.localOnly()}><Ico icon={Check} size={10} class="text-primary-foreground" /></If>
+                    </View>
+                    <Text class="text-[12px] font-medium text-foreground">{t("command.localOnly")}</Text>
+                  </View>
+                </If>
                 <If when={isWideSearchMode() && !isLinkMode()}>
                   <View
                     testID="command-submit-btn"
-                    accessibilityLabel="执行搜索"
-                    onPress={() => {
-                      localCatalogQuery.set(query().trim());
-                      void runUnifiedSearch(query());
-                    }}
+                    accessibilityLabel={t(search.holdQuery() ? "command.onlineSearch" : "command.runSearch")}
+                    onPress={() => runUnifiedSearch(query(), true)}
                     role="button"
                     style={{ cursor: "pointer" }}
                     class="rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80"
                   >
-                    <Text class="text-[12px] font-medium text-primary-foreground">搜索</Text>
+                    <Text class="text-[12px] font-medium text-primary-foreground">{t(search.holdQuery() ? "command.onlineSearch" : "command.search")}</Text>
                   </View>
                 </If>
                 <View
                   testID="command-clear-btn"
-                  accessibilityLabel={query().trim() !== "" ? "清空搜索词" : "关闭命令面板"}
+                  accessibilityLabel={query().trim() !== "" ? t("common.clearSearch") : t("command.close")}
                   onPress={() => {
                     if (query().trim() !== "") {
                       query.set("");
@@ -767,17 +593,18 @@ export function CommandModal() {
               <If
                 when={isWideSearchMode()}
                 else={
-                  <Scroll smoothWheel class="flex-1" contentClass="p-2.5 gap-0.5">
+                  <Scroll smoothWheel class="flex-1">
+                    <View class="p-2.5 gap-0.5 shrink-0" onLayout={e => commandHeight.set(Math.ceil(e.bounds.size.height))}>
                     <If when={isCommandOnlyMode()}>
                       <Text class="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
-                        命令面板
+                        {t("command.panel")}
                       </Text>
                     </If>
                     <If
                       when={visibleCommands().length > 0}
                       else={
                         <View class="py-10 items-center">
-                          <Text class="text-[13px] text-muted-foreground">没有匹配的命令</Text>
+                          <Text class="text-[13px] text-muted-foreground">{t("command.noCommands")}</Text>
                         </View>
                       }
                     >
@@ -788,7 +615,12 @@ export function CommandModal() {
                           return (
                             <View
                               testID={cmd().id}
-                              ref={(r) => cmdItemRefs.set(cmd().id, r)}
+                              accessibilityLabel={cmd().label}
+                              accessibilityState={{ selected: isSel() }}
+                              ref={r => {
+                                if (r) cmdItemRefs.set(cmd().id, r);
+                                else cmdItemRefs.delete(cmd().id);
+                              }}
                               onPress={() => runCommand(cmd())}
                               role="button"
                               style={{ cursor: "pointer" }}
@@ -823,14 +655,19 @@ export function CommandModal() {
                         }}
                       </Each>
                     </If>
+                    </View>
                   </Scroll>
                 }
               >
                 <CommandSearchCanvas
                   query={() => query()}
                   isLinkMode={() => isLinkMode()}
+                  libraryOnly={search.libraryOnly}
                   searchingLocal={() => searchingLocal() || searchPending()}
-                  searchingDiscover={() => searchingDiscover()}
+                  waiting={searchPending}
+                  onMeasureFilters={filterHeight.set}
+                  onMeasureResults={resultHeight.set}
+                  failedIn={search.failedIn}
                   searchingSocial={() => searchingSocial()}
                   searchingMedia={() => searchingMedia()}
                   searchingRss={() => searchingRss()}
@@ -839,7 +676,8 @@ export function CommandModal() {
                   knowledgeHits={() => knowledgeHits()}
                   knowledgeTotal={() => knowledgeTotal()}
                   mediaResults={() => mediaResults()}
-                  mediaWarning={() => mediaWarning()}
+                  failedSources={search.failedSources}
+                  onRetry={search.retryFailed}
                   socialResults={() => socialResults()}
                   rssResults={() => rssResults()}
                   qiaomuMatches={() => qiaomuMatches()}
@@ -870,7 +708,9 @@ export function CommandModal() {
                   onPreviewTarget={(target) => previewTarget.set(target)}
                   onSubscribeSource={(opts) => void handleSubscribeSource(opts)}
                   onOpenSubscribedChannel={handleOpenSubscribedChannel}
-                  onLoadMore={(scope, pf) => void handleLoadMore(scope, pf)}
+                  onLoadMore={(scope, pf) => {
+                    void search.loadMore(scope, pf).catch(() => notify(t("command.loadError"), "error"));
+                  }}
                   onOpenBookDiscover={(bq) => {
                     closeModal();
                     openDiscoverBookFromCommand(bq);
@@ -887,24 +727,24 @@ export function CommandModal() {
                 />
               </If>
 
-              {/* Footer Shortcut Legend */}
+              {/* 当前可用按键 */}
               <View class="flex-row items-center justify-between px-4 py-2 border-t border-border bg-muted">
                 <View class="flex-row items-center gap-1.5">
                   <Ico icon={CommandIcon} size={11} class="text-muted-foreground" />
                   <Text class="text-[11px] text-muted-foreground">
                     {isWideSearchMode()
-                      ? "↑↓ 选择 · ↵ 打开 · > 搜命令"
-                      : "↑↓ 选择 · ↵ 执行 · 输入关键词即搜"}
+                      ? t("command.navigate")
+                      : t("command.run")}
                   </Text>
                 </View>
-                <Text class="text-[11px] text-muted-foreground">ESC 关闭</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("command.escape")}</Text>
               </View>
         </View>
         <If when={previewTarget()}>
-          {(t) => (
+          {(target) => (
             <PreviewDrawer
-              target={t}
-              backLabel="返回搜索结果"
+              target={target}
+              backLabel={t("command.back")}
               embedded
               onBack={() => previewTarget.set(null)}
               onOpenContent={closeModal}

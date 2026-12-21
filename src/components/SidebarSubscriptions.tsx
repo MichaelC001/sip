@@ -1,6 +1,6 @@
 /**
- * [INPUT]: appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
- * [OUTPUT]: exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
+ * [INPUT]: List 借用侧栏滚动视口。appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
+ * [OUTPUT]: 订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
  * [POS]: Sidebar 的「订阅」核心区块，按“主题与人”统一组织所有订阅源（形态筛选交由中间栏 StreamList），严格保持零左竖线与零悬停抖动
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import {
   Clipboard,
   computed,
   effect,
+  List,
   openUrl,
   Overlay,
   PanResponder,
@@ -777,16 +778,14 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
         dropRefs.set(id, { ref: currentEl, meta });
       }
       return () => {
-        dropRefs.delete(id);
+        // 重排时新行能先于旧行注册。只释放当前行持有的引用。
+        if (dropRefs.get(id)?.ref === currentEl) dropRefs.delete(id);
       };
     });
     return (el: ViewRef | null) => {
+      if (activeId && dropRefs.get(activeId)?.ref === currentEl) dropRefs.delete(activeId);
       currentEl = el;
-      if (el && activeId) {
-        dropRefs.set(activeId, { ref: el, meta: getMeta() });
-      } else if (!el && activeId) {
-        dropRefs.delete(activeId);
-      }
+      if (el && activeId) dropRefs.set(activeId, { ref: el, meta: getMeta() });
     };
   }
 
@@ -1290,7 +1289,9 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           <DropLine />
         </If>
         <View
-          testID={p.testID}
+          testID={p.testID ?? `sidebar-member-${m().subKey}`}
+          accessibilityLabel={m().title}
+          accessibilityState={{ selected: isMemberActive(m()) }}
           ref={rowRef}
           {...dragHandlers}
           onMouseEnter={() => rowHovered.set(true)}
@@ -1636,7 +1637,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
 
           <If when={allFlatMembers().length > 0}>
             <View class="gap-0.5 pt-1">
-              <Each of={allFlatMembers()}>
+              <List
+                viewport="parent"
+                each={allFlatMembers()}
+                keyExtractor={(m) => m.subKey}
+                estimatedItemSize={30}
+                contentClass="gap-0.5"
+              >
                 {(m) => (
                   <SidebarEditCheckRow
                     testID={`sidebar-edit-sub-${m().id}`}
@@ -1647,7 +1654,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                     onToggle={() => void toggleSidebarHiddenKey(m().subKey)}
                   />
                 )}
-              </Each>
+              </List>
             </View>
           </If>
         </View>
@@ -1810,6 +1817,8 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                         <View class="flex-row items-center gap-1 flex-1 min-w-0">
                           <View
                             testID={`sidebar-folder-toggle-${index()}`}
+                            accessibilityLabel={folder()}
+                            accessibilityState={{ expanded: expanded() }}
                             onPress={() => {
                               if (Date.now() < suppressPressUntil) return;
                               toggleFolderExpanded(folder());
@@ -1886,7 +1895,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
 
                   <If when={expanded()}>
                     <View class="gap-[1px] pb-1">
-                      <Each of={members()}>
+                      <List
+                        viewport="parent"
+                        each={members()}
+                        keyExtractor={(m) => m.subKey}
+                        estimatedItemSize={26}
+                        contentClass="gap-[1px]"
+                      >
                         {(m) => (
                           <SubMemberRow
                             member={m()}
@@ -1895,7 +1910,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                             paddingLeft={24}
                           />
                         )}
-                      </Each>
+                      </List>
                       <If when={members().length === 0}>
                         <Text class="pl-[24px] py-1 text-[11px] text-muted-foreground/65">
                           拖拽或右键任意订阅移入
@@ -2069,7 +2084,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                     </View>
                     <If when={isExpanded()}>
                       <View class="gap-[1px]">
-                        <Each of={subMembers()}>
+                        <List
+                          viewport="parent"
+                          each={subMembers()}
+                          keyExtractor={(m) => m.subKey}
+                          estimatedItemSize={26}
+                          contentClass="gap-[1px]"
+                        >
                           {(m) => (
                             <SubMemberRow
                               member={m()}
@@ -2078,7 +2099,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                               paddingLeft={34}
                             />
                           )}
-                        </Each>
+                        </List>
                         <If when={totalCatalogCount() > subMembers().length}>
                           <View
                             onPress={() => openDiscoverPage("qiaomu", div())}
@@ -2119,6 +2140,8 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                       <View class="gap-[1px]">
                         <View
                           testID={`sidebar-kind-group-${grp().id}`}
+                          accessibilityLabel={grp().label}
+                          accessibilityState={{ expanded: !isCollapsed() }}
                           role="button"
                           onPress={() =>
                             collapsedKinds.update((prev) => ({
@@ -2148,7 +2171,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                             <If when={grp().hasHn}>
                               <HnQuickRow testID="sidebar-hn-entry" />
                             </If>
-                            <Each of={grp().items}>
+                            <List
+                              viewport="parent"
+                              each={grp().items}
+                              keyExtractor={(m) => m.subKey}
+                              estimatedItemSize={26}
+                              contentClass="gap-[1px]"
+                            >
                               {(m) => (
                                 <SubMemberRow
                                   member={m()}
@@ -2157,7 +2186,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                                   paddingLeft={14}
                                 />
                               )}
-                            </Each>
+                            </List>
                           </View>
                         </If>
                       </View>
@@ -2171,7 +2200,13 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
               <HnQuickRow testID="sidebar-hn-entry" />
             </If>
 
-            <Each of={orderedFlatMembers()}>
+            <List
+              viewport="parent"
+              each={orderedFlatMembers()}
+              keyExtractor={(m) => m.subKey}
+              estimatedItemSize={26}
+              contentClass="gap-[1px]"
+            >
               {(m) => (
                 <SubMemberRow
                   member={m()}
@@ -2180,7 +2215,7 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
                   paddingLeft={10}
                 />
               )}
-            </Each>
+            </List>
           </If>
 
           <If

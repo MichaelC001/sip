@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (signal, Text, View), StarterPack, SocialSearchPerson, SocialConfigStatus, DiscoverPrimitives, SipButton, Icons, platformBadgeMeta
- * [OUTPUT]: exports DiscoverStarterPacks (cross-platform curated one-click subscription bundles) and ConnectedPlatformsStrip (single-row non-wrapping follow-import prompt for connected platforms)
+ * [OUTPUT]: 按可用宽度切换一列和两列，卡片操作与标题分开占位。exports DiscoverStarterPacks (cross-platform curated one-click subscription bundles) and ConnectedPlatformsStrip (single-row non-wrapping follow-import prompt for connected platforms)
  * [POS]: Mounted in DiscoverView overview tab to improve cold-start subscription conversion and surface one-click follow imports without wrapping or overflow
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -135,6 +135,7 @@ export function DiscoverStarterPacks(props: {
   onOpenSettings: () => void;
 }) {
   const expandedPackId = signal<string | null>(null);
+  const columns = signal(2);
   const busyPackId = signal<string | null>(null);
 
   async function handleSubscribeAll(pack: StarterPack) {
@@ -149,14 +150,18 @@ export function DiscoverStarterPacks(props: {
 
   return (
     <If when={props.packs().length > 0}>
-      <View testID="discover-starter-packs" class="flex-col gap-3">
+      <View
+        testID="discover-starter-packs"
+        onLayout={e => columns.set(e.bounds.size.width < 820 ? 1 : 2)}
+        class="flex-col gap-3"
+      >
         <DiscoverSectionHeader
           title="主题订阅包"
           subtitle="前 4 组免登录即订，后 2 组需先连接对应平台"
         />
 
         <View class="flex-col gap-2.5">
-          <Each of={chunkRows(props.packs(), 2)}>
+          <Each of={chunkRows(props.packs(), columns())}>
             {(row) => (
               <View class="flex-row gap-3 items-start">
                 <Each of={row()}>
@@ -186,14 +191,14 @@ export function DiscoverStarterPacks(props: {
                       >
                         <View class="flex-row items-start justify-between gap-2">
                           <View class="flex-1 min-w-0 flex-col gap-0.5">
-                            <View class="flex-row items-center gap-2">
+                            <View class="flex-row flex-wrap items-center gap-2">
                               <View
                                 class="items-center justify-center rounded-lg bg-sip-dot/10"
                                 style={{ width: 24, height: 24 }}
                               >
                                 <Ico icon={Layers} size={13} class={SIP_ACCENT.text} />
                               </View>
-                              <Text class="text-[13.5px] font-semibold text-foreground line-clamp-1">
+                              <Text testID={`discover-pack-title-${pack().id}`} class="text-[13.5px] font-semibold text-foreground line-clamp-1">
                                 {pack().title}
                               </Text>
                               <View
@@ -298,7 +303,7 @@ export function DiscoverStarterPacks(props: {
                     );
                   }}
                 </Each>
-                <If when={row().length < 2}>
+                <If when={row().length < columns()}>
                   <View class="flex-1" />
                 </If>
               </View>

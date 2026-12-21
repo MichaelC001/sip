@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -628,4 +628,25 @@ test("X 登录弹窗支持独立窗口提示并可切换至浏览器凭证模式
   await app.type("id:social-login-manual-cookie", "auth_token=manual_test_token_123456");
   await app.press("id:social-login-manual-save");
   await app.waitFor("text:已保存 X 登录凭证，实时时间线与书签已就绪");
+});
+
+test("单张图片失败后提供重试，保留相邻图片和当前阅读位置", async () => {
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN", clock: {} });
+  await app.setViewport(980, 640);
+  await app.failImages("https://cdn.bsky.app/*/bafkreidemo@jpeg");
+  await app.waitFor("id:sidebar-all-subs");
+  await app.press("id:sidebar-all-subs");
+  await app.waitFor("id:stream-modality-social");
+  await app.press("id:stream-modality-social");
+  await app.waitFor("id:gallery-unavailable-0");
+  expect(app.shows("id:gallery-unavailable-1")).toBe(false);
+  const first = "id:social-image-item >> nth=0";
+  const other = "id:social-image-item >> nth=1";
+  const position = app.layout(other);
+  await app.press(first);
+  await app.waitFor("id:gallery-unavailable-0");
+  expect(app.layout(other)?.y).toBe(position?.y);
+  expect(app.shows("id:media-lightbox-image")).toBe(false);
+  await app.press(other);
+  await app.waitFor("text:图片预览 · 2 / 2");
 });

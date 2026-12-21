@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [INPUT]: DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
+ * [OUTPUT]: 跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -44,7 +44,6 @@ import type {
 } from "../types";
 import {
   classifyClipboardUrl,
-  formatDuration,
   isLikelyMediaUrl,
   isLikelySocialUrl,
   looksLikeLink,
@@ -76,6 +75,7 @@ import {
   scopeSupportsContent,
   type DiscoverSearchScope,
 } from "./DiscoverScopeBar";
+import { createTedOverview, DiscoverTedOverview } from "./DiscoverTedOverview";
 import { DiscoverSocialTab } from "./DiscoverSocialTab";
 import {
   ConnectedPlatformsStrip,
@@ -134,22 +134,27 @@ function dividerIcon(div: string): string {
   }
 }
 
+// 首帧使用目标栏目，避免直达图书或博主时挂载精选推荐。
+function requestedTab(): DiscoverTab | undefined {
+  const ch = activeChannel();
+  if (ch.mode !== "discover") return;
+  if (ch.tab === "social" && sipSettings().showSocial !== false) return "social";
+  if (ch.tab === "books" || ch.tab === "blogs" || ch.tab === "media" || ch.tab === "qiaomu") return ch.tab;
+}
+
 const localJob = signal("");
 
 export function DiscoverView() {
   const initialReturn = pendingDiscoverReturn();
   if (initialReturn) pendingDiscoverReturn.set(null);
-  const activeTab = signal<DiscoverTab>(initialReturn?.tab ?? "overview");
+  const activeTab = signal<DiscoverTab>(requestedTab() ?? initialReturn?.tab ?? "overview");
+  const query = signal(pendingDiscoverQuery() ?? "");
+  const previewTarget = signal<DiscoverPreviewTarget | null>(pendingDiscoverPreview());
 
   effect(() => {
     const ch = activeChannel();
-    if (ch.mode === "discover" && (ch.tab === "books" || ch.tab === "blogs" || ch.tab === "media")) {
-      activeTab.set(ch.tab);
-    } else if (ch.mode === "discover" && ch.tab === "social" && sipSettings().showSocial !== false) {
-      activeTab.set("social");
-    } else if (ch.mode === "discover" && ch.tab === "qiaomu") {
-      activeTab.set("qiaomu");
-    }
+    const tab = requestedTab();
+    if (tab) activeTab.set(tab);
     const div = pendingDiscoverQiaomuDivider();
     if (ch.mode === "discover" && div) {
       qiaomuDivider.set(div);
@@ -163,9 +168,6 @@ export function DiscoverView() {
       scheduleSearch(pq, 0);
     }
   });
-
-  const query = signal("");
-  const previewTarget = signal<DiscoverPreviewTarget | null>(null);
 
   effect(() => {
     const pending = pendingDiscoverPreview();
@@ -219,21 +221,7 @@ export function DiscoverView() {
   const wechatRss = signal<DiscoveryItem[]>([]);
   const wechatDajialaConfigured = signal(false);
   const wechatMpConfigured = signal(false);
-  const tedOverviewTalks = signal<
-    Array<{
-      id: string;
-      slug: string;
-      title: string;
-      author: string;
-      intro?: string;
-      cover?: string | null;
-      feedUrl: string;
-      duration?: number | null;
-      publishedText?: string;
-      hasSubtitles?: boolean | null;
-    }>
-  >([]);
-  const tedOverviewLoaded = signal(false);
+  const tedOverview = createTedOverview();
   const videoHubPreferredPlatform = signal<"youtube" | "bilibili" | "ted" | null>(null);
   const videoHubImportTrigger = signal<{
     platform: "youtube" | "bilibili" | "ted";
@@ -357,22 +345,6 @@ export function DiscoverView() {
       notify(`加载发现目录失败：${String(e)}`, "error");
     }
   }
-
-  // Load latest TED talks for Overview recommendations (public API, no TED login required)
-  effect(() => {
-    if (tedOverviewLoaded()) return;
-    tedOverviewLoaded.set(true);
-    void sipApi
-      .tedBrowse("newest", 6)
-      .then((res) => {
-        if (res.results && res.results.length > 0) {
-          tedOverviewTalks.set(res.results.slice(0, 6));
-        }
-      })
-      .catch(() => {
-        tedOverviewLoaded.set(false);
-      });
-  });
 
   let socialSearchSeq = 0;
   async function loadSocialDirectory(q: string, platform: string) {
@@ -1801,87 +1773,14 @@ export function DiscoverView() {
                     />
                   </If>
 
-                  {/* TED 最新演讲推荐（免登录公开直连） */}
-                  <If when={tedOverviewTalks().length > 0}>
-                    <View testID="discover-ted-overview-section" class="flex-col gap-3">
-                      <DiscoverSectionHeader
-                        title="TED 最新演讲"
-                        subtitle="直取官方字幕，点击预览或加入视听库"
-                        actionLabel="浏览全部 →"
-                        onAction={() => {
-                          videoHubPreferredPlatform.set("ted");
-                          activeTab.set("media");
-                        }}
-                      />
-                      <View class="flex-col gap-2.5">
-                        <Each of={chunkRows(tedOverviewTalks(), 2)}>
-                          {(row) => (
-                            <View class="flex-row gap-3">
-                              <Each of={row()}>
-                                {(talk) => (
-                                  <View
-                                    testID={`discover-ted-card-${talk().slug}`}
-                                    role="button"
-                                    style={{ cursor: "pointer" }}
-                                    onPress={() =>
-                                      previewTarget.set({
-                                        kind: "media",
-                                        input: talk().feedUrl,
-                                        title: talk().title,
-                                        isVideo: true,
-                                      })
-                                    }
-                                    class="flex-1 min-w-0 rounded-xl border border-border bg-card p-3 flex-row items-center gap-3 hover:bg-accent active:opacity-80"
-                                  >
-                                    <If
-                                      when={Boolean(talk().cover)}
-                                      else={
-                                        <View
-                                          class="rounded-lg bg-muted items-center justify-center shrink-0"
-                                          style={{ width: 92, height: 54 }}
-                                        >
-                                          <Ico icon={Tv} size={18} class="text-muted-foreground" />
-                                        </View>
-                                      }
-                                    >
-                                      <Image
-                                        src={talk().cover!}
-                                        style={{ width: 92, height: 54 }}
-                                        class="rounded-lg bg-muted object-cover shrink-0"
-                                      />
-                                    </If>
-                                    <View class="flex-1 min-w-0 flex-col gap-1">
-                                      <Text class="line-clamp-2 text-[13px] font-semibold leading-[18px] text-foreground">
-                                        {talk().title}
-                                      </Text>
-                                      <View class="flex-row items-center gap-1.5">
-                                        <Text class="line-clamp-1 text-[11.5px] text-muted-foreground">
-                                          {talk().author}
-                                        </Text>
-                                        <If when={Boolean(talk().duration)}>
-                                          <Text class="text-[11px] text-muted-foreground">
-                                            {`· ${formatDuration(talk().duration!)}`}
-                                          </Text>
-                                        </If>
-                                        <If when={talk().hasSubtitles === true}>
-                                          <Text class="text-[10.5px] font-medium text-[#C82317] dark:text-[#FF7B72]">
-                                            官方字幕
-                                          </Text>
-                                        </If>
-                                      </View>
-                                    </View>
-                                  </View>
-                                )}
-                              </Each>
-                              <If when={row().length < 2}>
-                                <View class="flex-1" />
-                              </If>
-                            </View>
-                          )}
-                        </Each>
-                      </View>
-                    </View>
-                  </If>
+                  <DiscoverTedOverview
+                    overview={tedOverview}
+                    onBrowse={() => {
+                      videoHubPreferredPlatform.set("ted");
+                      activeTab.set("media");
+                    }}
+                    onPreview={(input, title) => previewTarget.set({ kind: "media", input, title, isVideo: true })}
+                  />
 
                   {/* 乔木精选 · 栏目 (4 Equal Editorial Shelves) */}
                   <View class="flex-col gap-3">

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
- * [OUTPUT]: 分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
+ * [INPUT]: workspaceLayout 提供播放列宽。listeningSession 控制精听与队列。StudyDialog 操作字幕和时间轴。subtitleAt 定位当前句。Popup 在根层显示菜单。SipTooltip 提供播放器与顶栏按钮自定义悬停提示。WalkView 提供漫步返回按钮。SIP_ACCENT 提供品牌橙。youtubePlayer 提供 YouTube 内嵌桥接与原生流容灾。depends on nsh primitives (AudioPlayer, Video, WebView, Clipboard, openUrl), mediaSurface 与 PlaybackControls, appStore, bookStore (bookServer), Splitter, MediaCompanionPanel, MediaTranscriptBody, Icons, SipPixelFriend
+ * [OUTPUT]: 播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别反馈音频与原生视频播放失败。在暂停、切集与卸载时强制落盘未满 45 秒的收听/观看心跳，杜绝短时段精听漏记。exports MediaWorkspace 视频点按、全屏、节目倍速与逐句跳转 with official YouTube embed-first playback (6s prewarm, 20s start/buffer watchdogs, chrome-free shield), 3-tier native stream failover with mid-play stall watchdog & pre-expiry renewal, in-video bilingual subtitle overlay, zero-reload native fullscreen, draggable split ratio, and collapsible companion panel
  * [POS]: Right main pane of SipShell when browsing Video & Podcast (SubCast) channels
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -56,6 +56,7 @@ import {
   mediaBusyLabel,
   mediaFullscreen,
   mediaPanelWidth,
+  mediaPanelVisible,
   unifiedSettings,
   notify,
   openEpisode,
@@ -137,8 +138,9 @@ import { Splitter } from "./Splitter";
 import { ReaderReturnButton } from "./AmbientRecallCards";
 import { isFromWalk, WalkReturn } from "./WalkView";
 
-const MIN_STAGE_WIDTH = 380;
-const MIN_PANEL_WIDTH = 290;
+import {
+  PLAYER_MIN as MIN_STAGE_WIDTH, COMPANION_MIN as MIN_PANEL_WIDTH, PLAYER_GUTTER,
+} from "../utils/workspaceLayout";
 const EMBED_BLOCK_TTL_MS = 5 * 60_000;
 const sessionEmbedBlocked = new Set<string>();
 const sessionPreferNative = new Set<string>();
@@ -156,9 +158,14 @@ function isEmbedUnreachable(): boolean {
   return Date.now() < embedBlockedUntil;
 }
 
-export function MediaWorkspace() {
+export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigation?: () => void } = {}) {
   const activeTab = signal<CompanionTab>("transcript");
-  const panelOpen = signal(true);
+  const panelOpen = mediaPanelVisible;
+  const navigationVisible = () => props.sidebarInline ?? sidebarVisible();
+  const toggleNavigation = () => {
+    if (props.onToggleNavigation) props.onToggleNavigation();
+    else sidebarVisible.update(v => !v);
+  };
 
   effect(() => {
     const epId = activeEpisodeDetail()?.episode.id;
@@ -213,7 +220,7 @@ export function MediaWorkspace() {
   const maxPanelWidth = computed(() => {
     const total = workspaceWidth();
     if (total <= 0) return 680;
-    return Math.max(MIN_PANEL_WIDTH, Math.min(680, total - MIN_STAGE_WIDTH - 8));
+    return Math.max(MIN_PANEL_WIDTH, Math.min(680, total - MIN_STAGE_WIDTH - PLAYER_GUTTER));
   });
 
   /** Responsive right-panel width: adapts gracefully on narrow windows without clipping or crushing the stage. */
@@ -221,7 +228,7 @@ export function MediaWorkspace() {
     const total = workspaceWidth();
     const desired = mediaPanelWidth();
     if (total <= 0) return desired;
-    if (total < MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + 8) {
+    if (total < MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + PLAYER_GUTTER) {
       return Math.max(250, Math.min(desired, Math.floor(total * 0.42)));
     }
     return Math.max(MIN_PANEL_WIDTH, Math.min(desired, maxPanelWidth()));
@@ -2288,6 +2295,7 @@ export function MediaWorkspace() {
 
   return (
     <View
+      testID="media-workspace"
       onLayout={(e) => {
         if (e.bounds.size.width > 0) workspaceWidth.set(e.bounds.size.width);
       }}
@@ -2348,10 +2356,11 @@ export function MediaWorkspace() {
           <>
             {/* LEFT STAGE COLUMN (.ep-leftcol): Adaptive width with guaranteed readable minWidth */}
             <View
+              testID="media-stage"
               class="flex-1 min-w-0 flex-col overflow-hidden relative"
               style={{
                 minWidth:
-                  workspaceWidth() >= MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + 8
+                  workspaceWidth() >= MIN_STAGE_WIDTH + MIN_PANEL_WIDTH + PLAYER_GUTTER
                     ? MIN_STAGE_WIDTH
                     : 280,
               }}
@@ -2368,14 +2377,16 @@ export function MediaWorkspace() {
                 >
                   <View class="flex-row items-center gap-2 flex-1 min-w-0 overflow-hidden">
                     <View
-                      onPress={() => sidebarVisible.update((v) => !v)}
+                      testID="media-navigation"
+                      onPress={toggleNavigation}
                       role="button"
-                      tooltip={<SipTooltip label={() => (sidebarVisible() ? "收起侧栏" : "展开侧栏")} />}
+                      accessibilityLabel={navigationVisible() ? "收起侧栏" : "展开侧栏"}
+                      tooltip={<SipTooltip label={() => (navigationVisible() ? "收起侧栏" : "展开侧栏")} /> }
                       style={{ cursor: "pointer", flexShrink: 0 }}
                       class="p-1.5 rounded-md hover:bg-muted active:opacity-75"
                     >
                       <Ico
-                        icon={sidebarVisible() ? PanelLeftClose : PanelLeftOpen}
+                        icon={navigationVisible() ? PanelLeftClose : PanelLeftOpen}
                         size={15}
                         class="text-muted-foreground"
                       />

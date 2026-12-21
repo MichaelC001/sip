@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on nsh primitives (computed, effect, Scroll, signal, Text, View), Input from "nsh/base", sipApi, epubBasket store, appStore (notify), bookStore (openBookReader, reloadBooks), Icons, SipButton, SipDialog
- * [OUTPUT]: exports EpubMakerDialog — 1-step cross-channel & cross-modality EPUB 3 generator with smart metadata defaults, 4-theme live typographic cover preview, chapter reordering, auto-fulltext/transcript/highlights/bookshelf toggles, Finder reveal, and Kindle push
- * [POS]: Global dialog driven by src/store/epubBasket.ts for turning selected articles & transcribed/deep-read audio/video episodes into polished EPUB 3 books
+ * [INPUT]: epubBasket 提供章节与顺序。sipApi 写入 EPUB。bookStore 打开新书。
+ * [OUTPUT]: EpubMakerDialog 预览封面、编排章节并确认导出。
+ * [POS]: 全局制书对话框。文章和转写内容共用同一份章节列表。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
@@ -351,7 +351,7 @@ export function EpubMakerDialog() {
               </View>
             </View>
 
-            {/* Live mini book cover preview */}
+            {/* 封面预览 */}
             <View
               class="rounded-md p-3 justify-between shrink-0 shadow-sm border"
               style={{
@@ -366,10 +366,10 @@ export function EpubMakerDialog() {
                   style={{ width: 22, height: 2, backgroundColor: activeTheme().accent }}
                 />
                 <Text
-                  class="text-[8px] line-clamp-1"
+                  class="text-[10px] line-clamp-1"
                   style={{ color: activeTheme().muted }}
                 >
-                  SIP 文摘 · {epubBasketItems().length} 篇
+                  文摘 · {epubBasketItems().length} 篇
                 </Text>
                 <Text
                   class="text-[11.5px] font-semibold leading-[15px] line-clamp-5"
@@ -383,7 +383,7 @@ export function EpubMakerDialog() {
                 style={{ borderColor: activeTheme().rule }}
               >
                 <Text
-                  class="text-[8.5px] line-clamp-1"
+                  class="text-[10px] line-clamp-1"
                   style={{ color: activeTheme().ink }}
                 >
                   {author().trim() || "Sip 精选合集"}

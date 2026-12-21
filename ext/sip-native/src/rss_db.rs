@@ -1,6 +1,6 @@
 /**
- * [INPUT]: rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
- * [OUTPUT]: 批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及零 Schema 迁移的 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
+ * [INPUT]: rss_fts 升级并维护全文索引键。rss_unsubscribe 在单个事务内移除订阅和普通缓存。depends on rusqlite::{Connection, params}, crate::discovery::lookup_bestblogs_wechat_for_legacy_t5t6, serde, serde_json, chrono
+ * [OUTPUT]: 混合文字中的英文字母忽略大小写。检索字面量并转义通配符。重复同步内容相同时只更新抓取时间。最新列表按末行 ID 续读。先筛选有效划线再分页。单源统计仅读取该源。批量已读区分文章 ID 和订阅源 ID。目录检查与名称查询跳过未读聚合。已退订源的保留文章不再混入订阅流。提供 `list_articles_paged` 偏移分页、记忆闪电多池召回（`AmbientArticleCandidate`/`recall_ambient_article_candidates`，含剪藏/收藏/剔除批量已读后的真实已读/库内延伸）与持久缓存/忽略表（`ambient_recall_cache`/`ambient_dismissed`）、旧 `rss.t5t6.com` 微信公众号订阅自动迁移至 BestBlogs 源及 `FTS5 trigram + 零分配 INSTR/LIKE 正文与作者融合召回`（覆盖 1–2 字中文短词、英文缩写与中英混合检索）。支持精选源本地别名/跨模态分组/订阅态覆盖与公众号目录默认收敛、节目自定义名称与批量更新（含事务删除、恢复与批量标已读）、侧栏排序模式与展开记忆（`sidebarSortMode`/`sidebarExpandedFolders`）、任意订阅桶手动排序（`subscription_order`）与拖拽重排（`reorder_feed_folders`）以及订阅入库时间/内容活跃度聚合。支持社交动态与学习统计开关、动态元字段、study_pulse 与 hn_discussions 讨论缓存表。阅读状态和收藏独立保存，保留历史数据表。 保存频道倍速、精读语速。按名称移动现有分组，保留订阅关系。exports RssDb, HnDiscussionRow and core RSS domain models (PersonalFeed, QiaomuSource, RssArticle, SipSettings 含海报与 HN 双轨默认值)
  * [POS]: Local SQLite persistence layer for Sip RSS feeds, Qiaomu cache, read/bookmark state, and typography preferences
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -587,102 +587,62 @@ pub fn build_fts5_trigram_query(q: &str) -> Option<String> {
     }
 }
 
-fn append_article_body_and_meta_fallback(sql: &mut String, bind: &mut Vec<String>, tok: &str) {
-    if !tok.is_ascii() {
-        sql.push_str(
-            "INSTR(COALESCE(a.content_html,''), ?) > 0
-             OR INSTR(COALESCE(a.rewrite_title,''), ?) > 0
-             OR INSTR(COALESCE(a.rewrite_body,''), ?) > 0
-             OR INSTR(COALESCE(a.translation_md,''), ?) > 0
-             OR INSTR(COALESCE(NULLIF(qs.custom_name,''), pf.title, os.name, qs.name, ''), ?) > 0
-             OR INSTR(COALESCE(am.labels_json,''), ?) > 0
-             OR INSTR(COALESCE(am.doc_note,''), ?) > 0",
-        );
-        for _ in 0..7 {
-            bind.push(tok.to_string());
-        }
-    } else {
-        sql.push_str(
-            "COALESCE(a.content_html,'') LIKE ?
-             OR COALESCE(a.rewrite_title,'') LIKE ?
-             OR COALESCE(a.rewrite_body,'') LIKE ?
-             OR COALESCE(a.translation_md,'') LIKE ?
-             OR COALESCE(NULLIF(qs.custom_name,''), pf.title, os.name, qs.name, '') LIKE ?
-             OR COALESCE(am.labels_json,'') LIKE ?
-             OR COALESCE(am.doc_note,'') LIKE ?",
-        );
-        let pat = format!("%{tok}%");
-        for _ in 0..7 {
-            bind.push(pat.clone());
-        }
-    }
+// 搜索框中的 % 和 _ 是文字。保留 LIKE 的 ASCII 大小写匹配。
+fn literal_pattern(token: &str) -> String {
+    let literal = token.replace('!', "!!").replace('%', "!%").replace('_', "!_");
+    format!("%{literal}%")
 }
-fn append_article_short_token_clause(sql: &mut String, bind: &mut Vec<String>, tok: &str) {
-    if !tok.is_ascii() {
-        // CJK / non-ASCII short token: zero-allocation INSTR scan across title, summary, source, meta, AND full body columns
-        sql.push_str(
-            " AND (INSTR(a.title, ?) > 0
-                OR INSTR(COALESCE(a.title_zh,''), ?) > 0
-                OR INSTR(a.summary, ?) > 0
-                OR INSTR(COALESCE(a.content_html,''), ?) > 0
-                OR INSTR(COALESCE(a.rewrite_title,''), ?) > 0
-                OR INSTR(COALESCE(a.rewrite_body,''), ?) > 0
-                OR INSTR(COALESCE(a.translation_md,''), ?) > 0
-                OR INSTR(COALESCE(NULLIF(qs.custom_name,''), pf.title, os.name, NULLIF(a.source_name,''), qs.name, ''), ?) > 0
-                OR INSTR(COALESCE(am.labels_json,''), ?) > 0
-                OR INSTR(COALESCE(am.doc_note,''), ?) > 0)",
-        );
-        for _ in 0..10 {
-            bind.push(tok.to_string());
+
+// 表达式仅由下方固定列名组成。用户输入一律经参数传递。
+fn append_literal_matches(
+    sql: &mut String,
+    bind: &mut Vec<String>,
+    token: &str,
+    columns: &[&str],
+) {
+    let pattern = token.bytes().any(|b| b.is_ascii_alphabetic()).then(|| literal_pattern(token));
+    for (index, column) in columns.iter().enumerate() {
+        if index != 0 {
+            sql.push_str(" OR ");
         }
-    } else {
-        // ASCII 1-2 char token (e.g. "AI", "Go", "X"): SQLite LIKE is ASCII case-insensitive without LOWER() allocation
-        sql.push_str(
-            " AND (a.title LIKE ?
-                OR COALESCE(a.title_zh,'') LIKE ?
-                OR a.summary LIKE ?
-                OR COALESCE(a.content_html,'') LIKE ?
-                OR COALESCE(a.rewrite_title,'') LIKE ?
-                OR COALESCE(a.rewrite_body,'') LIKE ?
-                OR COALESCE(a.translation_md,'') LIKE ?
-                OR COALESCE(NULLIF(qs.custom_name,''), pf.title, os.name, NULLIF(a.source_name,''), qs.name, '') LIKE ?
-                OR COALESCE(am.labels_json,'') LIKE ?
-                OR COALESCE(am.doc_note,'') LIKE ?)",
-        );
-        let pat = format!("%{tok}%");
-        for _ in 0..10 {
-            bind.push(pat.clone());
+        if let Some(pattern) = &pattern {
+            sql.push_str(column);
+            sql.push_str(" LIKE ? ESCAPE '!'");
+            bind.push(pattern.clone());
+        } else {
+            // 只判断是否命中。大段 UTF-8 正文按字节匹配，跳过字符位置计算。
+            if matches!(*column, "a.content_html" | "a.rewrite_body" | "a.translation_md") {
+                sql.push_str(&format!("INSTR(CAST({column} AS BLOB), CAST(? AS BLOB))>0"));
+            } else {
+                sql.push_str(&format!("INSTR({column}, ?)>0"));
+            }
+            bind.push(token.to_owned());
         }
     }
 }
 
-fn append_highlight_short_token_clause(sql: &mut String, bind: &mut Vec<String>, tok: &str) {
-    if !tok.is_ascii() {
-        sql.push_str(
-            " AND (INSTR(quote_orig, ?) > 0
-                OR INSTR(quote_zh, ?) > 0
-                OR INSTR(note, ?) > 0
-                OR INSTR(source_title, ?) > 0
-                OR INSTR(source_author, ?) > 0
-                OR INSTR(COALESCE(tags_json,''), ?) > 0)",
-        );
-        for _ in 0..6 {
-            bind.push(tok.to_string());
-        }
-    } else {
-        sql.push_str(
-            " AND (quote_orig LIKE ?
-                OR quote_zh LIKE ?
-                OR note LIKE ?
-                OR source_title LIKE ?
-                OR source_author LIKE ?
-                OR COALESCE(tags_json,'') LIKE ?)",
-        );
-        let pat = format!("%{tok}%");
-        for _ in 0..6 {
-            bind.push(pat.clone());
-        }
-    }
+fn append_article_body_and_meta_fallback(sql: &mut String, bind: &mut Vec<String>, token: &str) {
+    append_literal_matches(sql, bind, token, &[
+        "a.content_html", "a.rewrite_title", "a.rewrite_body", "a.translation_md",
+        "COALESCE(NULLIF(qs.custom_name,''), pf.title, os.name, qs.name)",
+        "am.labels_json", "am.doc_note",
+    ]);
+}
+
+fn append_article_short_token_clause(sql: &mut String, bind: &mut Vec<String>, token: &str) {
+    sql.push_str(" AND (");
+    append_literal_matches(sql, bind, token, &["a.title", "a.title_zh", "a.summary", "a.source_name"]);
+    sql.push_str(" OR ");
+    append_article_body_and_meta_fallback(sql, bind, token);
+    sql.push(')');
+}
+
+fn append_highlight_short_token_clause(sql: &mut String, bind: &mut Vec<String>, token: &str) {
+    sql.push_str(" AND (");
+    append_literal_matches(sql, bind, token, &[
+        "quote_orig", "quote_zh", "note", "source_title", "source_author", "tags_json",
+    ]);
+    sql.push(')');
 }
 
 pub struct RssDb {
@@ -908,11 +868,15 @@ impl RssDb {
             [],
         );
         let db = Self { conn };
+        crate::rss_fts::install(&db.conn)?;
         let _ = db.migrate_clean_highlight_colors();
         let _ = db.migrate_qiaomu_wechat_opt_in();
         let _ = db.migrate_legacy_t5t6_wechat_feeds();
-        let _ = db.repair_corrupted_readability_html();
-        db.ensure_fts5_indexes()?;
+        // 旧版抓取器才会写入二进制正文。修复成功后，启动时跳过全库正文扫描。
+        const BODY_REPAIR: &str = "readability_binary_repair_v1";
+        if db.get_kv(BODY_REPAIR).as_deref() != Some("1") && db.repair_corrupted_readability_html().is_ok() {
+            let _ = db.set_kv(BODY_REPAIR, "1");
+        }
         Ok(db)
     }
 
@@ -939,76 +903,6 @@ impl RssDb {
         conn.pragma_update(None, "cache_size", -16000_i64)?;
         conn.pragma_update(None, "mmap_size", 134_217_728_i64)?;
         Ok(Self { conn })
-    }
-
-    fn ensure_fts5_indexes(&self) -> Result<()> {
-        self.conn.execute_batch(
-            "
-            CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
-                article_id UNINDEXED,
-                title,
-                title_zh,
-                summary,
-                source_name,
-                tokenize='trigram'
-            );
-            CREATE TRIGGER IF NOT EXISTS trg_articles_fts_ai AFTER INSERT ON articles BEGIN
-                DELETE FROM articles_fts WHERE article_id = NEW.id;
-                INSERT INTO articles_fts(article_id, title, title_zh, summary, source_name)
-                VALUES (NEW.id, NEW.title, COALESCE(NEW.title_zh,''), NEW.summary, NEW.source_name);
-            END;
-            CREATE TRIGGER IF NOT EXISTS trg_articles_fts_au AFTER UPDATE ON articles BEGIN
-                DELETE FROM articles_fts WHERE article_id = OLD.id;
-                INSERT INTO articles_fts(article_id, title, title_zh, summary, source_name)
-                VALUES (NEW.id, NEW.title, COALESCE(NEW.title_zh,''), NEW.summary, NEW.source_name);
-            END;
-            CREATE TRIGGER IF NOT EXISTS trg_articles_fts_ad AFTER DELETE ON articles BEGIN
-                DELETE FROM articles_fts WHERE article_id = OLD.id;
-            END;
-
-            CREATE VIRTUAL TABLE IF NOT EXISTS highlights_fts USING fts5(
-                highlight_id UNINDEXED,
-                quote_orig,
-                quote_zh,
-                note,
-                source_title,
-                tags_json,
-                tokenize='trigram'
-            );
-            CREATE TRIGGER IF NOT EXISTS trg_highlights_fts_ai AFTER INSERT ON highlights BEGIN
-                DELETE FROM highlights_fts WHERE highlight_id = NEW.id;
-                INSERT INTO highlights_fts(highlight_id, quote_orig, quote_zh, note, source_title, tags_json)
-                SELECT NEW.id, NEW.quote_orig, COALESCE(NEW.quote_zh,''), COALESCE(NEW.note,''), NEW.source_title, COALESCE(NEW.tags_json,'[]')
-                WHERE NEW.deleted_at IS NULL;
-            END;
-            CREATE TRIGGER IF NOT EXISTS trg_highlights_fts_au AFTER UPDATE ON highlights BEGIN
-                DELETE FROM highlights_fts WHERE highlight_id = OLD.id;
-                INSERT INTO highlights_fts(highlight_id, quote_orig, quote_zh, note, source_title, tags_json)
-                SELECT NEW.id, NEW.quote_orig, COALESCE(NEW.quote_zh,''), COALESCE(NEW.note,''), NEW.source_title, COALESCE(NEW.tags_json,'[]')
-                WHERE NEW.deleted_at IS NULL;
-            END;
-            CREATE TRIGGER IF NOT EXISTS trg_highlights_fts_ad AFTER DELETE ON highlights BEGIN
-                DELETE FROM highlights_fts WHERE highlight_id = OLD.id;
-            END;
-            ",
-        )?;
-        if self.get_kv("fts5_trigram_v1").as_deref() != Some("1") {
-            self.conn.execute_batch(
-                "
-                BEGIN;
-                DELETE FROM articles_fts;
-                INSERT INTO articles_fts(article_id, title, title_zh, summary, source_name)
-                SELECT id, title, COALESCE(title_zh,''), summary, source_name FROM articles;
-                DELETE FROM highlights_fts;
-                INSERT INTO highlights_fts(highlight_id, quote_orig, quote_zh, note, source_title, tags_json)
-                SELECT id, quote_orig, COALESCE(quote_zh,''), COALESCE(note,''), source_title, COALESCE(tags_json,'[]')
-                FROM highlights WHERE deleted_at IS NULL;
-                COMMIT;
-                ",
-            )?;
-            self.set_kv("fts5_trigram_v1", "1")?;
-        }
-        Ok(())
     }
 
     /// One-time & idempotent opt-in migration: separates curated WeChat directory (`131` opt-in sources)
@@ -1840,7 +1734,20 @@ impl RssDb {
     }
 
     pub fn list_personal_feeds(&self) -> Result<Vec<PersonalFeed>> {
-        let mut stmt = self.conn.prepare(
+        self.personal_feed_rows(None)
+    }
+
+    pub fn get_personal_feed(&self, id: &str) -> Result<Option<PersonalFeed>> {
+        Ok(self.personal_feed_rows(Some(id))?.into_iter().next())
+    }
+
+    fn personal_feed_rows(&self, id: Option<&str>) -> Result<Vec<PersonalFeed>> {
+        // 将单源约束放进聚合子查询。只限定外层仍需统计全部订阅。
+        let (scope, feed) = match id {
+            Some(_) => ("AND a.source_id = ?1", "WHERE f.id = ?1"),
+            None => ("", ""),
+        };
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT f.id, f.title, f.url, f.group_name, f.site_url, f.updated_at, f.last_error,
                     COALESCE(s.unread_count, 0) AS unread_count,
                     COALESCE(NULLIF(f.feed_kind,''), 'rss') AS feed_kind,
@@ -1858,12 +1765,13 @@ impl RssDb {
                       SUM(CASE WHEN r.article_id IS NULL THEN 1 ELSE 0 END) AS unread_count
                FROM articles a
                LEFT JOIN read_state r ON r.article_id = a.id
-               WHERE a.origin IN ('personal', 'social')
+               WHERE a.origin IN ('personal', 'social') {scope}
                GROUP BY a.source_id
              ) s ON s.source_id = f.id
-             ORDER BY f.group_name, f.title",
-        )?;
-        let rows = stmt.query_map([], |r| {
+             {feed}
+             ORDER BY f.group_name, f.title"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(id), |r| {
             Ok(PersonalFeed {
                 id: r.get(0)?,
                 title: r.get(1)?,
@@ -1882,12 +1790,7 @@ impl RssDb {
                 latest_published_ts: r.get(14)?,
             })
         })?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
-    }
-
-    pub fn get_personal_feed(&self, id: &str) -> Result<Option<PersonalFeed>> {
-        let feeds = self.list_personal_feeds()?;
-        Ok(feeds.into_iter().find(|f| f.id == id))
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn upsert_articles(&mut self, articles: &[RssArticle]) -> Result<usize> {
@@ -1895,17 +1798,20 @@ impl RssDb {
         let tx = self.conn.transaction()?;
         let mut added = 0usize;
         {
-            let mut exists_stmt =
-                tx.prepare_cached("SELECT 1 FROM articles WHERE id = ?1 LIMIT 1")?;
-            let mut tombstone_stmt = tx.prepare_cached(
-                "SELECT 1 FROM rss_sync_tombstones WHERE scope = 'article' AND item_id = ?1 LIMIT 1",
+            let mut status = tx.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM rss_sync_tombstones WHERE scope='article' AND item_id=?1),
+                        EXISTS(SELECT 1 FROM articles WHERE id=?1)",
             )?;
-            for a in articles {
-                if tombstone_stmt.exists(params![a.id])? {
-                    continue;
-                }
-                let existed = exists_stmt.exists(params![a.id])?;
-                tx.execute(
+            // 重复拉取保留抓取时间语义。内容完全相同时，不触发发布字段索引或全文索引更新。
+            // 与下方插入共用参数顺序。IS 同时比较空值和非空值。
+            let mut touch = tx.prepare_cached(
+                "UPDATE articles SET fetched_at=?18 WHERE id=?1 AND
+                 (source_id,source_name,origin,title,title_zh,summary,link,image,
+                  audio_url,video_url,published,published_ts,content_html,
+                  rewrite_title,rewrite_body,translation_md,social_meta_json)
+                 IS (?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?19)",
+            )?;
+            let mut upsert = tx.prepare_cached(
                 "INSERT INTO articles(
                     id, source_id, source_name, origin, title, title_zh, summary, link,
                     image, audio_url, video_url, published, published_ts,
@@ -1984,7 +1890,14 @@ impl RssDb {
                      THEN articles.social_meta_json
                      ELSE COALESCE(excluded.social_meta_json, articles.social_meta_json)
                    END",
-                params![
+            )?;
+            for a in articles {
+                let (removed, existed): (bool, bool) = status
+                    .query_row([&a.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                if removed {
+                    continue;
+                }
+                let values = params![
                     a.id,
                     a.source_id,
                     a.source_name,
@@ -2004,8 +1917,11 @@ impl RssDb {
                     a.translation_md,
                     now,
                     a.social_meta_json
-                ],
-                )?;
+                ];
+                if existed && touch.execute(values)? == 1 {
+                    continue;
+                }
+                upsert.execute(values)?;
                 if !existed {
                     added += 1;
                 }
@@ -2071,18 +1987,35 @@ impl RssDb {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<RssArticle>> {
+        self.list_articles_after(
+            origin, source_id, divider, group_name, only_bookmarked, only_unread,
+            query, limit, offset, None,
+        )
+    }
+
+    pub(super) fn list_articles_after(
+        &self,
+        origin: Option<&str>,
+        source_id: Option<&str>,
+        divider: Option<&str>,
+        group_name: Option<&str>,
+        only_bookmarked: bool,
+        only_unread: bool,
+        query: Option<&str>,
+        limit: i64,
+        offset: i64,
+        after_id: Option<&str>,
+    ) -> Result<Vec<RssArticle>> {
         let safe_limit = limit.clamp(1, 501);
-        let safe_offset = offset.max(0);
-        let parsed = query
+        let mut safe_offset = offset.max(0);
+        let mut parsed = query
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(crate::query_dsl::ParsedQuery::parse);
         let use_dsl = parsed.as_ref().is_some_and(|p| p.has_structured_filters());
-        let sql_limit = if use_dsl {
-            ((safe_offset + safe_limit) * 4).clamp(200, 4000)
-        } else {
-            safe_limit
-        };
+        // 计数在选页后批量填充。先用有效划线的文章 ID 做筛选，避免用占位零判断。
+        let highlights = parsed.as_mut().and_then(|p| p.has_highlights.take());
+        let filter_rows = use_dsl && parsed.as_ref().is_some_and(|p| !p.is_empty());
         let mut sql = String::from(
             "SELECT a.id, a.source_id,
                     COALESCE(NULLIF(qs.custom_name,''), NULLIF(pf.title,''), NULLIF(os.name,''), NULLIF(a.source_name,''), qs.name, a.source_id) AS sname,
@@ -2111,6 +2044,23 @@ impl RssDb {
              WHERE 1=1",
         );
         let mut bind: Vec<String> = Vec::new();
+        // 用主表定位已读或取消收藏的末行。后台新增文章不改变下一页的起点。
+        // 末行已删除时沿用偏移量。排序的最后一项为正序，比较时反转符号。
+        if let Some(id) = after_id.filter(|s| !s.is_empty()) {
+            let cursor = self.conn.prepare_cached(
+                "SELECT published_ts, fetched_at, rowid FROM articles WHERE id=?"
+            )?.query_row([id], |r| {
+                Ok([r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?])
+            }).optional()?;
+            if let Some(keys) = cursor {
+                sql.push_str(
+                    " AND (a.published_ts, a.fetched_at, -a.rowid) <
+                      (CAST(? AS INTEGER), CAST(? AS INTEGER), -CAST(? AS INTEGER))",
+                );
+                bind.extend(keys.map(|key| key.to_string()));
+                safe_offset = 0;
+            }
+        }
         let has_explicit_source = source_id.is_some_and(|s| !s.is_empty());
         // 退订后，收藏与笔记仍可打开原文。订阅流只展示未被移除的源。
         if !only_bookmarked && !has_explicit_source && matches!(origin, Some("all" | "article" | "personal" | "social")) {
@@ -2121,13 +2071,14 @@ impl RssDb {
             );
         }
         if let Some(o) = origin.filter(|s| !s.is_empty()) {
+            // 多种来源共用发布时间索引。对文本枚举加一元 +，避开按来源分段再全量排序。
             if o == "all" {
                 sql.push_str(
-                    " AND a.origin IN ('qiaomu', 'personal', 'social', 'obsidian') AND (a.origin != 'qiaomu' OR qs.id IS NULL OR qs.subscribed = 1)",
+                    " AND +a.origin IN ('qiaomu', 'personal', 'social', 'obsidian') AND (a.origin != 'qiaomu' OR qs.id IS NULL OR qs.subscribed = 1)",
                 );
             } else if o == "article" {
                 sql.push_str(
-                    " AND a.origin IN ('qiaomu', 'personal', 'obsidian') AND (a.origin != 'qiaomu' OR qs.id IS NULL OR qs.subscribed = 1)",
+                    " AND +a.origin IN ('qiaomu', 'personal', 'obsidian') AND (a.origin != 'qiaomu' OR qs.id IS NULL OR qs.subscribed = 1)",
                 );
             } else {
                 sql.push_str(" AND a.origin = ?");
@@ -2157,6 +2108,10 @@ impl RssDb {
         if only_unread {
             sql.push_str(" AND rs.article_id IS NULL");
         }
+        if let Some(want) = highlights {
+            sql.push_str(if want { " AND a.id IN " } else { " AND a.id NOT IN " });
+            sql.push_str("(SELECT source_id FROM highlights WHERE deleted_at IS NULL)");
+        }
         if !use_dsl {
             if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                 for raw in q.split_whitespace().map(str::trim).filter(|s| !s.is_empty()) {
@@ -2174,21 +2129,13 @@ impl RssDb {
                 }
             }
         }
-        if use_dsl || safe_offset == 0 {
-            sql.push_str(&format!(
-                " ORDER BY a.published_ts DESC, a.fetched_at DESC LIMIT {}",
-                sql_limit
-            ));
-        } else {
-            sql.push_str(&format!(
-                " ORDER BY a.published_ts DESC, a.fetched_at DESC LIMIT {} OFFSET {}",
-                sql_limit, safe_offset
-            ));
+        // 复合条件逐条匹配，收满本页即停。固定候选上限会截断稀疏结果。
+        sql.push_str(" ORDER BY a.published_ts DESC, a.fetched_at DESC, a.rowid ASC");
+        if !filter_rows {
+            sql.push_str(&format!(" LIMIT {safe_limit} OFFSET {safe_offset}"));
         }
-        let mut stmt = self.conn.prepare(&sql)?;
-        let params_refs: Vec<&dyn rusqlite::ToSql> =
-            bind.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
-        let rows = stmt.query_map(params_refs.as_slice(), |r| {
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(&bind), |r| {
             let labels_raw: String = r.get(19)?;
             let labels = serde_json::from_str::<Vec<String>>(&labels_raw).unwrap_or_default();
             let note_raw: String = r.get(20)?;
@@ -2226,13 +2173,14 @@ impl RssDb {
         })?;
         let mut items: Vec<RssArticle> = Vec::new();
         let mut skipped_dsl = 0_i64;
-        for art in rows.flatten() {
+        for art in rows {
+            let art = art?;
             if let Some(ref pq) = parsed {
-                if use_dsl && !pq.matches_article(&art) {
+                if filter_rows && !pq.matches_article(&art) {
                     continue;
                 }
             }
-            if use_dsl && skipped_dsl < safe_offset {
+            if filter_rows && skipped_dsl < safe_offset {
                 skipped_dsl += 1;
                 continue;
             }
@@ -2249,7 +2197,7 @@ impl RssDb {
             let hl_sql = format!(
                 "SELECT source_id, COUNT(*) FROM highlights WHERE deleted_at IS NULL AND source_id IN ({placeholders}) GROUP BY source_id"
             );
-            let mut hl_stmt = self.conn.prepare(&hl_sql)?;
+            let mut hl_stmt = self.conn.prepare_cached(&hl_sql)?;
             let id_refs: Vec<&dyn rusqlite::ToSql> = items
                 .iter()
                 .map(|a| &a.id as &dyn rusqlite::ToSql)
@@ -2667,10 +2615,10 @@ impl RssDb {
                     if raw.chars().count() >= 3 {
                         let fts_tok = format!("\"{}\"", raw.replace('"', "\"\""));
                         sql.push_str(
-                            " AND (id IN (SELECT highlight_id FROM highlights_fts WHERE highlights_fts MATCH ?) OR source_author LIKE ?)",
+                            " AND (id IN (SELECT highlight_id FROM highlights_fts WHERE highlights_fts MATCH ?) OR source_author LIKE ? ESCAPE '!')",
                         );
                         bind.push(fts_tok);
-                        bind.push(format!("%{raw}%"));
+                        bind.push(literal_pattern(raw));
                     } else {
                         append_highlight_short_token_clause(&mut sql, &mut bind, raw);
                     }
@@ -2914,8 +2862,8 @@ impl RssDb {
             if idx > 0 {
                 sql.push_str(" OR ");
             }
-            sql.push_str("(quote_orig LIKE ? OR quote_zh LIKE ? OR note LIKE ? OR tags_json LIKE ?)");
-            let pat = format!("%{term}%");
+            sql.push_str("(quote_orig LIKE ? ESCAPE '!' OR quote_zh LIKE ? ESCAPE '!' OR note LIKE ? ESCAPE '!' OR tags_json LIKE ? ESCAPE '!')");
+            let pat = literal_pattern(term);
             for _ in 0..4 {
                 bind.push(Box::new(pat.clone()));
             }

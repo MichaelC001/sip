@@ -1,0 +1,12 @@
+# locales/
+> L2 | Parent: ../AGENTS.md
+
+discover 提供 TED 推荐、字幕与重试文案。
+command 覆盖操作分组、来源标签、链接动作、仅本地、恢复联网与偏好保存失败。统一阅读布局操作、搜索分类、键盘提示、空结果和分来源重试文案。
+
+zh-CN.json: 简体中文界面词典。nsh 生成翻译键类型。
+zh-TW.json: 繁體中文介面詞典。鍵名與參數對齊簡體中文。
+en.json: 英文界面词典。与系统语言解析共用 BCP 47 标签。
+ja.json: 日文界面词典。保持同一组格式化参数。
+
+[PROTOCOL]: Update this header on change, then check AGENTS.md

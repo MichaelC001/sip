@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (PanResponder, signal, View)
- * [OUTPUT]: exports Splitter draggable vertical pane divider with col-resize cursor and double-click reset
+ * [OUTPUT]: 单击不保存窄窗下的临时列宽。exports Splitter draggable vertical pane divider with col-resize cursor and double-click reset
  * [POS]: Reusable column resizer used across SipShell (Sidebar/StreamList), ArticleReader (Inspector), and MediaWorkspace (Video/Companion Panel)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -31,6 +31,12 @@ export function Splitter(props: SplitterProps) {
   const resolveMax = () => (typeof props.max === "function" ? props.max() : props.max);
   const clamp = (w: number) => Math.round(Math.min(resolveMax(), Math.max(props.min, w)));
 
+  function finishDrag() {
+    dragging.set(false);
+    // 临时受限的列宽只在用户真正拖动后保存。
+    if (lastWidth !== startWidth) props.onCommit?.(lastWidth);
+  }
+
   const pan = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -46,14 +52,8 @@ export function Splitter(props: SplitterProps) {
         props.onChange(next);
       }
     },
-    onPanResponderRelease: () => {
-      dragging.set(false);
-      props.onCommit?.(lastWidth);
-    },
-    onPanResponderTerminate: () => {
-      dragging.set(false);
-      props.onCommit?.(lastWidth);
-    },
+    onPanResponderRelease: finishDrag,
+    onPanResponderTerminate: finishDrag,
   });
 
   return (

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on chrono, rss_db::{RssArticle, HighlightItem}
- * [OUTPUT]: 旧暂存文章按已读状态匹配。exports ParsedQuery Omnivore-style composable Query DSL parser and matchers for articles and highlights
+ * [OUTPUT]: 仅按阅读时长筛选时估算分钟数。旧暂存文章按已读状态匹配。exports ParsedQuery Omnivore-style composable Query DSL parser and matchers for articles and highlights
  * [POS]: Unified query grammar powering global search, local folder filters, and conditional Obsidian export filters in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -250,20 +250,22 @@ impl ParsedQuery {
             }
         }
 
-        let mins = if art.reading_minutes > 0 {
-            art.reading_minutes
-        } else {
-            estimate_reading_minutes(art.content_html.as_deref().unwrap_or(&art.summary))
-        };
-        for op in &self.time_filters {
-            let ok = match *op {
-                TimeOp::Lt(v) => mins < v,
-                TimeOp::Lte(v) => mins <= v,
-                TimeOp::Gt(v) => mins > v,
-                TimeOp::Gte(v) => mins >= v,
+        if !self.time_filters.is_empty() {
+            let mins = if art.reading_minutes > 0 {
+                art.reading_minutes
+            } else {
+                estimate_reading_minutes(art.content_html.as_deref().unwrap_or(&art.summary))
             };
-            if !ok {
-                return false;
+            for op in &self.time_filters {
+                let ok = match *op {
+                    TimeOp::Lt(v) => mins < v,
+                    TimeOp::Lte(v) => mins <= v,
+                    TimeOp::Gt(v) => mins > v,
+                    TimeOp::Gte(v) => mins >= v,
+                };
+                if !ok {
+                    return false;
+                }
             }
         }
 

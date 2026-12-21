@@ -1,8 +1,8 @@
 /**
- * [INPUT]: depends on serde, serde_json, state::SipState, rss_db::{HighlightItem, RssArticle, AmbientArticleCandidate}, stream_ranker::tokenize_with_concepts, media::resolve_scenario_provider, subcast_core::{ctx::NoopSink, db, llm, model::{Segment, short_hash}, ops, settings}
- * [OUTPUT]: exports cross-modal bilingual hybrid search across highlights, full-history articles, books, Obsidian notes, and ALL SubCast media episodes (including `tr_cache`/`title-zh` translated Chinese titles and transcript/guide/deep-read content, with exact + multi-token + CJK/EN bigram IDF cosine + RRF fusion) and multi-source precision-gated Ambient Recall ("记忆闪电") recommender (L1 highlights/doc_notes/clippings/bookmarks + L2 genuinely read articles/episodes/books + L3 extension fallback, persistent cache & dismiss, async Chat-LLM bilingual concept expansion & strict editor reranker with one-sentence connection reasons)
+ * [INPUT]: media_titles 按需查译名。knowledge_search 读取候选、证据并融合排序。依赖 serde, serde_json, state::SipState, rss_db::{HighlightItem, RssArticle, AmbientArticleCandidate}, stream_ranker::tokenize_with_concepts, media::resolve_scenario_provider, subcast_core::{ctx::NoopSink, db, llm, model::{Segment, short_hash}, ops, settings}
+ * [OUTPUT]: 关联检索只读取候选节目的译名、导读和识别状态。exports cross-modal bilingual hybrid search across highlights, full-history articles, books, Obsidian notes, and ALL SubCast media episodes (including `tr_cache`/`title-zh` translated Chinese titles and transcript/guide/deep-read content, with exact + multi-token + CJK/EN bigram IDF cosine + RRF fusion) and multi-source precision-gated Ambient Recall ("记忆闪电") recommender (L1 highlights/doc_notes/clippings/bookmarks + L2 genuinely read articles/episodes/books + L3 extension fallback, persistent cache & dismiss, async Chat-LLM bilingual concept expansion & strict editor reranker with one-sentence connection reasons)
  * [POS]: Local privacy-first personal knowledge brain powering Ambient Recall ("记忆闪电") while reading, Cmd+K Spotlight, and sip-mcp retrieval
- * [PROTOCOL]: Update this header on change, then check GEMINI.md
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
 use anyhow::Result;
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use subcast_core::ctx::NoopSink;
 use subcast_core::llm;
-use subcast_core::model::{short_hash, Segment};
+use subcast_core::model::short_hash;
 
 const AMBIENT_CACHE_TTL_MS: i64 = 7 * 24 * 3_600_000;
 const ALLOWED_RELATIONS: &[&str] = &["呼应", "补充", "反差", "演进", "背景", "延伸"];
@@ -1137,12 +1137,23 @@ struct CandidateDoc {
     is_book_item: bool,
 }
 
+struct AmbientEpisode {
+    id: String,
+    title: String,
+    show: String,
+    snippet: String,
+    link: String,
+    duration: f64,
+    published: i64,
+    video: bool,
+    remembered: bool,
+}
+
 fn recall_ambient_episode_docs(
     state: &SipState,
     seed_fts_terms: &[String],
     seed_short_terms: &[String],
-) -> Vec<(String, String, String, String, String, f64, i64, bool, bool)> {
-    let custom_show_names = state.rss_read().get_media_show_names();
+) -> Result<Vec<AmbientEpisode>> {
     let needles: Vec<String> = seed_fts_terms
         .iter()
         .chain(seed_short_terms.iter())
@@ -1151,129 +1162,74 @@ fn recall_ambient_episode_docs(
         .take(12)
         .collect();
     if needles.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
+    let custom_show_names = state.rss_read().get_media_show_names();
     let conn = state.subcast.db.lock();
-    let mut tr_map: HashMap<String, String> = HashMap::new();
-    if let Ok(mut st) = conn.prepare("SELECT key, value FROM tr_cache") {
-        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        {
-            for (k, v) in rows.flatten() {
-                tr_map.insert(k, v);
-            }
-        }
-    }
-    let mut title_zh_blobs: HashMap<String, String> = HashMap::new();
-    if let Ok(mut st) = conn.prepare("SELECT episode_id, data FROM blobs WHERE kind = 'title-zh'") {
-        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        {
-            for (eid, val) in rows.flatten() {
-                if !val.trim().is_empty() {
-                    title_zh_blobs.insert(eid, val);
-                }
-            }
-        }
-    }
-    let mut rich_ep_ids: HashSet<String> = HashSet::new();
-    let mut blob_snippets: HashMap<String, String> = HashMap::new();
-    if let Ok(mut st) = conn.prepare(
-        "SELECT episode_id, SUBSTR(data, 1, 2000) FROM blobs WHERE kind IN ('guide', 'article')",
-    ) {
-        if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        {
-            for (eid, data) in rows.flatten() {
-                rich_ep_ids.insert(eid.clone());
-                let clean = strip_markup_and_urls(&data, 600);
-                if !clean.is_empty() {
-                    blob_snippets.entry(eid).or_insert(clean);
-                }
-            }
-        }
-    }
-    if let Ok(mut st) = conn.prepare("SELECT episode_id FROM transcripts") {
-        if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) {
-            for eid in rows.flatten() {
-                rich_ep_ids.insert(eid);
-            }
-        }
-    }
-
+    let mut translated = crate::media_titles::TitleLookup::new(&conn)?;
+    // 排序时只搬运行号和排序键。按原规则优先取听过的节目，最多查 500 集。
+    let mut statement = conn.prepare_cached(
+        "WITH recent AS MATERIALIZED (
+            SELECT rowid AS rid, COALESCE(progress,0)>0.01 AS played, published
+            FROM episodes ORDER BY played DESC, published DESC, rowid ASC LIMIT 500
+         )
+         SELECT e.id, e.show_id, COALESCE(NULLIF(e.user_title,''), e.title),
+                CASE WHEN e.show_id='single' OR s.kind='single' THEN COALESCE(
+                  (SELECT data FROM blobs WHERE episode_id=e.id AND kind='single-author'), s.title, '')
+                  ELSE COALESCE(s.title,'') END,
+                COALESCE(e.duration,0.0), COALESCE(e.video_id,'')!='', COALESCE(e.link,''),
+                COALESCE(e.notes,''), COALESCE(e.published,0),
+                (r.played OR COALESCE(e.watched_override,'') IN ('done','watched')
+                 OR EXISTS(SELECT 1 FROM transcripts t WHERE t.episode_id=e.id)),
+                (SELECT data FROM blobs WHERE episode_id=e.id AND kind='title-zh'),
+                (SELECT SUBSTR(data,1,2000) FROM blobs WHERE episode_id=e.id AND kind='guide'),
+                (SELECT SUBSTR(data,1,2000) FROM blobs WHERE episode_id=e.id AND kind='article')
+         FROM recent r JOIN episodes e ON e.rowid=r.rid LEFT JOIN shows s ON s.id=e.show_id
+         ORDER BY r.played DESC,r.published DESC,r.rid ASC",
+    )?;
     let mut out = Vec::new();
-    if let Ok(mut st) = conn.prepare(
-        "SELECT e.id, e.show_id, e.title, COALESCE(s.title, ''), COALESCE(e.duration, 0.0),
-                (e.video_id IS NOT NULL AND e.video_id != ''), COALESCE(e.link, ''),
-                COALESCE(e.notes, ''), COALESCE(e.published, 0), COALESCE(e.progress, 0.0),
-                COALESCE(e.watched_override, '')
-         FROM episodes e
-         LEFT JOIN shows s ON s.id = e.show_id
-         ORDER BY CASE WHEN e.progress > 0.01 THEN 0 ELSE 1 END, e.published DESC
-         LIMIT 500",
-    ) {
-        if let Ok(rows) = st.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, f64>(4)?,
-                r.get::<_, bool>(5)?,
-                r.get::<_, String>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, i64>(8)?,
-                r.get::<_, f64>(9)?,
-                r.get::<_, String>(10)?,
-            ))
-        }) {
-            for (id, show_id, title, show_title, dur, is_video, link, notes, pub_ts, prog, watched) in
-                rows.flatten()
-            {
-                let show_name = custom_show_names
-                    .get(&show_id)
-                    .filter(|s| !s.trim().is_empty())
-                    .cloned()
-                    .unwrap_or(show_title);
-                let ai_k = short_hash(&format!("bilingual-ai-v2|zh-CN|{}", title), 24);
-                let tr_k = short_hash(&format!("zh-CN|{}", title), 24);
-                let zh_title = tr_map
-                    .get(&ai_k)
-                    .or_else(|| tr_map.get(&tr_k))
-                    .or_else(|| title_zh_blobs.get(&id))
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty() && s != title.trim());
-                let display_title = zh_title.clone().unwrap_or_else(|| title.clone());
-                let snippet = blob_snippets
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_else(|| strip_markup_and_urls(&notes, 400));
-                let hay_low = format!(
-                    "{title} {} {snippet}",
-                    zh_title.as_deref().unwrap_or("")
-                )
-                .to_lowercase();
-                if !needles.iter().any(|n| hay_low.contains(n)) {
-                    continue;
-                }
-                let is_memory =
-                    prog > 0.01 || watched == "watched" || rich_ep_ids.contains(&id);
-                out.push((
-                    id,
-                    display_title,
-                    show_name,
-                    snippet,
-                    link,
-                    dur,
-                    pub_ts,
-                    is_video,
-                    is_memory,
-                ));
-                if out.len() >= 48 {
-                    break;
-                }
-            }
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let title: String = row.get(2)?;
+        let zh = translated.get(&title, row.get(10)?)?;
+        let guide: Option<String> = row.get(11)?;
+        let article: Option<String> = row.get(12)?;
+        let remembered = guide.is_some() || article.is_some() || row.get::<_, bool>(9)?;
+        let notes = row.get_ref(7)?.as_str()?;
+        let snippet = guide
+            .as_deref()
+            .into_iter()
+            .chain(article.as_deref())
+            .map(|text| strip_markup_and_urls(text, 600))
+            .find(|text| !text.is_empty())
+            .unwrap_or_else(|| strip_markup_and_urls(notes, 400));
+        let hay = format!("{title} {} {snippet}", zh.as_deref().unwrap_or("")).to_lowercase();
+        if !needles.iter().any(|n| hay.contains(n)) {
+            continue;
+        }
+        let show_id: String = row.get(1)?;
+        let show = custom_show_names
+            .get(&show_id)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or(row.get(3)?);
+        out.push(AmbientEpisode {
+            id: row.get(0)?,
+            title: zh.unwrap_or(title),
+            show,
+            snippet,
+            link: row.get(6)?,
+            duration: row.get(4)?,
+            published: row.get(8)?,
+            video: row.get(5)?,
+            remembered,
+        });
+        if out.len() >= 48 {
+            break;
         }
     }
-    out
+    Ok(out)
 }
 
 fn collect_and_score_ambient_candidates(
@@ -1526,9 +1482,13 @@ fn collect_and_score_ambient_candidates(
 
     // 3. SubCast Media Episodes (L2 listened/transcribed/guided vs L3 extension)
     if !ctx.is_short_explicit_query || relaxed_for_ai {
-        for (ep_id, display_title, show_name, snippet, link, dur, pub_ts, is_video, is_memory) in
-            recall_ambient_episode_docs(state, &ctx.seed_fts_terms, &ctx.seed_short_terms)
+        for episode in recall_ambient_episode_docs(state, &ctx.seed_fts_terms, &ctx.seed_short_terms)
+            .unwrap_or_default()
         {
+            let AmbientEpisode {
+                id: ep_id, title: display_title, show: show_name, snippet, link,
+                duration: dur, published: pub_ts, video: is_video, remembered: is_memory,
+            } = episode;
             if ctx.exclude_source_id.as_deref() == Some(ep_id.as_str()) {
                 continue;
             }
@@ -2273,481 +2233,82 @@ pub fn dismiss_ambient_connection(
     Ok(json!({ "ok": true }))
 }
 
-fn extract_around_keyword(raw: &str, needle_low: &str, max_chars: usize) -> String {
-    let cleaned: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if cleaned.is_empty() {
-        return String::new();
-    }
-    let chars: Vec<char> = cleaned.chars().collect();
-    if chars.len() <= max_chars {
-        return cleaned;
-    }
-    let low = cleaned.to_lowercase();
-    if let Some(byte_pos) = low.find(needle_low) {
-        let char_pos = low[..byte_pos].chars().count();
-        let start = char_pos.saturating_sub(max_chars / 3);
-        let end = (start + max_chars).min(chars.len());
-        let slice: String = chars[start..end].iter().collect();
-        return if start > 0 { format!("…{slice}") } else { slice };
-    }
-    chars.into_iter().take(max_chars).collect()
-}
-
-/// Cross-modal hybrid search across Highlights, Articles (RSS + Obsidian), Media Episodes (full history + zh titles + transcripts), and Books with RRF fusion.
-pub fn hybrid_search_knowledge(
-    state: &SipState,
-    query: &str,
-    source_types: Option<&[String]>,
-    limit: usize,
-) -> Result<Value> {
-    hybrid_search_knowledge_sorted(state, query, source_types, limit, "relevance")
-}
-
-pub fn hybrid_search_knowledge_sorted(
-    state: &SipState,
-    query: &str,
-    source_types: Option<&[String]>,
-    limit: usize,
-    sort: &str,
-) -> Result<Value> {
-    let clean_q = query.trim();
-    if clean_q.is_empty() {
-        return Ok(json!({ "hits": [], "total": 0 }));
-    }
-    let q_low = clean_q.to_lowercase();
-    let q_tokens: Vec<String> = clean_q
-        .split_whitespace()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let q_terms = extract_terms(clean_q);
-    let q_tf = term_freq(&q_terms);
-    let filter_set: Option<HashSet<String>> = source_types.and_then(|arr| {
-        if arr.is_empty() {
-            None
-        } else {
-            Some(arr.iter().map(|s| s.to_ascii_lowercase()).collect())
-        }
-    });
-
-    let allow = |k: &str| -> bool {
-        match &filter_set {
-            None => true,
-            Some(set) => set.contains("all") || set.contains(k),
-        }
-    };
-
-    let mut raw_docs: Vec<(BrainSearchHit, String)> = Vec::new();
-
-    if allow("highlight") || allow("weread") || allow("obsidian") || allow("media") || allow("book") {
-        let (matched_hls, recent_hls) = {
-            let db = state.rss_read();
-            let m = db.list_highlights(None, Some(clean_q)).unwrap_or_default();
-            let r = db.list_highlights_limit(100).unwrap_or_default();
-            (m, r)
-        };
-        let mut seen_hl_ids: HashSet<String> = HashSet::new();
-        for h in matched_hls.into_iter().chain(recent_hls.into_iter()) {
-            if !seen_hl_ids.insert(h.id.clone()) {
-                continue;
-            }
-            if !allow("highlight") && !allow(&h.source_kind) {
-                continue;
-            }
-            let text = format!(
-                "{} {} {} {} {}",
-                h.quote_orig,
-                h.quote_zh,
-                h.note,
-                h.source_title,
-                h.tags.join(" ")
-            );
-            raw_docs.push((
-                BrainSearchHit {
-                    kind: "highlight".to_string(),
-                    id: h.id,
-                    title: h.source_title,
-                    subtitle: format!("{} · {}", h.source_kind, h.source_author),
-                    snippet: h.quote_orig.chars().take(240).collect(),
-                    url: h.source_url,
-                    source_kind: h.source_kind,
-                    score: 0.0,
-                    matched_terms: Vec::new(),
-                    published_at: normalize_epoch_ms(h.created_at),
-                },
-                text,
-            ));
-        }
-    }
-
-    if allow("article") || allow("rss") || allow("obsidian") {
-        let mut seen_article_ids: HashSet<String> = HashSet::new();
-        let (matched_arts, recent_arts) = {
-            let db = state.rss_read();
-            let m = db
-                .list_articles(None, None, None, None, false, false, Some(clean_q), 80)
-                .unwrap_or_default();
-            let r = db
-                .list_articles(None, None, None, None, false, false, None, 40)?;
-            (m, r)
-        };
-        for a in matched_arts.into_iter().chain(recent_arts.into_iter()) {
-            if !seen_article_ids.insert(a.id.clone()) {
-                continue;
-            }
-            let k = if a.origin == "obsidian" {
-                "obsidian"
-            } else {
-                "rss"
-            };
-            if !allow("article") && !allow(k) {
-                continue;
-            }
-            let text = format!(
-                "{} {} {} {} {} {}",
-                a.title,
-                a.title_zh.as_deref().unwrap_or(""),
-                a.summary,
-                a.source_name,
-                a.doc_note.as_deref().unwrap_or(""),
-                a.labels.join(" ")
-            );
-            raw_docs.push((
-                BrainSearchHit {
-                    kind: if a.origin == "obsidian" {
-                        "obsidian".to_string()
-                    } else {
-                        "article".to_string()
-                    },
-                    id: a.id,
-                    title: a.title_zh.unwrap_or(a.title),
-                    subtitle: a.source_name,
-                    snippet: a.summary.chars().take(240).collect(),
-                    url: a.link,
-                    source_kind: a.origin,
-                    score: 0.0,
-                    matched_terms: Vec::new(),
-                    published_at: normalize_epoch_ms(a.published_ts),
-                },
-                text,
-            ));
-        }
-    }
-
-    if allow("episode") || allow("media") {
-        let custom_show_names = state.rss_read().get_media_show_names();
-        let primary_needle = q_tokens.first().map(String::as_str).unwrap_or(q_low.as_str());
-        let like_pat = format!("%{primary_needle}%");
-
-        struct LightEpisode {
-            id: String,
-            show_id: String,
-            title: String,
-            show_title: String,
-            duration: f64,
-            is_video: bool,
-            link: String,
-            published: Option<i64>,
-        }
-
-        let (all_eps, tr_map, title_zh_blobs, content_snippets) = {
-            let conn = state.subcast.db.lock();
-            let mut eps_out: Vec<LightEpisode> = Vec::new();
-            if let Ok(mut st) = conn.prepare(
-                "SELECT e.id, e.show_id, e.title, COALESCE(s.title, ''), COALESCE(e.duration, 0.0),
-                        (e.video_id IS NOT NULL AND e.video_id != ''), COALESCE(e.link, ''), e.published
-                 FROM episodes e
-                 LEFT JOIN shows s ON s.id = e.show_id
-                 ORDER BY e.published DESC",
-            ) {
-                if let Ok(rows) = st.query_map([], |r| {
-                    Ok(LightEpisode {
-                        id: r.get(0)?,
-                        show_id: r.get(1)?,
-                        title: r.get(2)?,
-                        show_title: r.get(3)?,
-                        duration: r.get(4)?,
-                        is_video: r.get(5)?,
-                        link: r.get(6)?,
-                        published: r.get(7)?,
-                    })
-                }) {
-                    eps_out.extend(rows.flatten());
-                }
-            }
-
-            let mut tr_cache_map: HashMap<String, String> = HashMap::new();
-            if let Ok(mut st) = conn.prepare("SELECT key, value FROM tr_cache") {
-                if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-                    for (k, v) in rows.flatten() {
-                        tr_cache_map.insert(k, v);
-                    }
-                }
-            }
-
-            let mut blob_titles: HashMap<String, String> = HashMap::new();
-            if let Ok(mut st) = conn.prepare("SELECT episode_id, data FROM blobs WHERE kind = 'title-zh'") {
-                if let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-                    for (eid, val) in rows.flatten() {
-                        if !val.trim().is_empty() {
-                            blob_titles.insert(eid, val);
-                        }
-                    }
-                }
-            }
-
-            let mut snippets: HashMap<String, String> = HashMap::new();
-            if !primary_needle.is_empty() {
-                if let Ok(mut st) = conn.prepare(
-                    "SELECT episode_id, segments FROM transcripts WHERE segments LIKE ?1 LIMIT 60",
-                ) {
-                    if let Ok(rows) = st.query_map([&like_pat], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                    }) {
-                        for (eid, raw_segs) in rows.flatten() {
-                            if let Ok(segs) = serde_json::from_str::<Vec<Segment>>(&raw_segs) {
-                                if let Some(hit_seg) = segs
-                                    .iter()
-                                    .find(|s| s.text.to_lowercase().contains(primary_needle))
-                                {
-                                    snippets.insert(eid, hit_seg.text.chars().take(220).collect());
-                                    continue;
-                                }
-                            }
-                            snippets.insert(eid, extract_around_keyword(&raw_segs, primary_needle, 180));
-                        }
-                    }
-                }
-                if let Ok(mut st) = conn.prepare(
-                    "SELECT episode_id, kind, data FROM blobs
-                     WHERE kind IN ('zh', 'zh:zh-CN', 'article', 'qiaomu-deep', 'summary', 'guide') AND data LIKE ?1 LIMIT 60",
-                ) {
-                    if let Ok(rows) = st.query_map([&like_pat], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                        ))
-                    }) {
-                        for (eid, kind, data) in rows.flatten() {
-                            if snippets.contains_key(&eid) {
-                                continue;
-                            }
-                            if kind == "zh" || kind.starts_with("zh:") {
-                                if let Ok(lines) = serde_json::from_str::<Vec<Option<String>>>(&data) {
-                                    if let Some(line) = lines
-                                        .into_iter()
-                                        .flatten()
-                                        .find(|l| l.to_lowercase().contains(primary_needle))
-                                    {
-                                        snippets.insert(eid, line.chars().take(220).collect());
-                                        continue;
-                                    }
-                                }
-                            }
-                            snippets.insert(eid, extract_around_keyword(&data, primary_needle, 180));
-                        }
-                    }
-                }
-            }
-
-            (eps_out, tr_cache_map, blob_titles, snippets)
-        };
-
-        let mut matched_count = 0usize;
-        let mut fallback_recent = 0usize;
-        for ep in all_eps {
-            let show_name = custom_show_names
-                .get(&ep.show_id)
-                .filter(|s| !s.trim().is_empty())
-                .cloned()
-                .unwrap_or_else(|| ep.show_title.clone());
-            let ai_k = short_hash(&format!("bilingual-ai-v2|zh-CN|{}", ep.title), 24);
-            let tr_k = short_hash(&format!("zh-CN|{}", ep.title), 24);
-            let zh_title = tr_map
-                .get(&ai_k)
-                .or_else(|| tr_map.get(&tr_k))
-                .or_else(|| title_zh_blobs.get(&ep.id))
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty() && s != ep.title.trim());
-            let content_hit = content_snippets.get(&ep.id).cloned();
-
-            let combined = format!(
-                "{} {} {} {}",
-                ep.title,
-                zh_title.as_deref().unwrap_or(""),
-                show_name,
-                content_hit.as_deref().unwrap_or("")
-            );
-            let comb_low = combined.to_lowercase();
-            let direct_hit = content_hit.is_some()
-                || comb_low.contains(&q_low)
-                || q_tokens.iter().any(|t| comb_low.contains(t))
-                || q_terms.iter().any(|t| comb_low.contains(t));
-
-            if direct_hit {
-                if matched_count >= 160 {
-                    continue;
-                }
-                matched_count += 1;
-            } else if fallback_recent < 24 {
-                fallback_recent += 1;
-            } else {
-                continue;
-            }
-
-            let mins = ep.duration.floor() as i64 / 60;
-            let dur_label = if mins >= 60 {
-                format!("{}h{}m", mins / 60, mins % 60)
-            } else if mins >= 1 {
-                format!("{}m", mins)
-            } else {
-                String::new()
-            };
-            let subtitle = match (show_name.is_empty(), dur_label.is_empty()) {
-                (false, false) => format!("{show_name} · {dur_label}"),
-                (false, true) => show_name.clone(),
-                (true, false) => dur_label,
-                (true, true) => "音视频单集".to_string(),
-            };
-            let display_title = zh_title.clone().unwrap_or_else(|| ep.title.clone());
-            let snippet = if let Some( snip ) = content_hit {
-                snip
-            } else if zh_title.is_some() {
-                ep.title.chars().take(220).collect()
-            } else {
-                show_name
-            };
-            let source_kind = if ep.is_video {
-                "youtube".to_string()
-            } else {
-                "podcast".to_string()
-            };
-            raw_docs.push((
-                BrainSearchHit {
-                    kind: "episode".to_string(),
-                    id: ep.id,
-                    title: display_title,
-                    subtitle,
-                    snippet,
-                    url: ep.link,
-                    source_kind,
-                    score: 0.0,
-                    matched_terms: Vec::new(),
-                    published_at: ep.published.and_then(normalize_epoch_ms),
-                },
-                combined,
-            ));
-        }
-    }
-
-    if allow("book") {
-        let books = state.book_db.lock().list_books().unwrap_or_default();
-        for b in books {
-            let text = format!("{} {} {} {}", b.title, b.author, b.description, b.tags);
-            raw_docs.push((
-                BrainSearchHit {
-                    kind: "book".to_string(),
-                    id: b.id.clone(),
-                    title: b.title,
-                    subtitle: b.author,
-                    snippet: b.description.chars().take(220).collect(),
-                    url: format!("sip://book/{}", b.id),
-                    source_kind: "book".to_string(),
-                    score: 0.0,
-                    matched_terms: Vec::new(),
-                    published_at: normalize_epoch_ms(b.last_read_at.max(b.added_at)),
-                },
-                text,
-            ));
-        }
-    }
-
-    // Compute IDF + exact substring rank + cosine rank, then fuse with Reciprocal Rank Fusion (RRF)
-    let mut tfs = Vec::with_capacity(raw_docs.len());
-    let mut df: HashMap<String, usize> = HashMap::new();
-    for (_hit, text) in &raw_docs {
-        let terms = extract_terms(text);
-        let tf = term_freq(&terms);
-        for k in tf.keys() {
-            *df.entry(k.clone()).or_insert(0) += 1;
-        }
-        tfs.push(tf);
-    }
-    let n = (raw_docs.len().max(1)) as f64;
-    let idf: HashMap<String, f64> = df
-        .into_iter()
-        .map(|(k, c)| (k, ((n + 1.0) / (c as f64 + 1.0)).ln() + 1.0))
-        .collect();
-
-    let mut exact_ranked: Vec<(usize, f64)> = Vec::new();
-    let mut sem_ranked: Vec<(usize, f64, Vec<String>)> = Vec::new();
-    for (idx, (hit, text)) in raw_docs.iter().enumerate() {
-        let low = text.to_lowercase();
-        let title_low = hit.title.to_lowercase();
-        let mut ex_score = 0.0;
-        if title_low.contains(&q_low) {
-            ex_score += 3.0;
-        } else if q_tokens.len() > 1 && q_tokens.iter().all(|t| title_low.contains(t)) {
-            ex_score += 2.4;
-        }
-        if low.contains(&q_low) {
-            ex_score += 1.5;
-        } else if q_tokens.len() > 1 && q_tokens.iter().all(|t| low.contains(t)) {
-            ex_score += 1.2;
-        }
-        if ex_score > 0.0 {
-            exact_ranked.push((idx, ex_score));
-        }
-        let (cos, matched) = score_tf_idf_cosine(&q_tf, &tfs[idx], &idf);
-        if cos > 0.03 {
-            sem_ranked.push((idx, cos, matched));
-        }
-    }
-
-    exact_ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    sem_ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    let k_rrf = 30.0;
-    let mut rrf_scores: HashMap<usize, f64> = HashMap::new();
-    let mut matched_map: HashMap<usize, Vec<String>> = HashMap::new();
-    for (rank, (idx, _)) in exact_ranked.into_iter().enumerate() {
-        *rrf_scores.entry(idx).or_insert(0.0) += 1.2 / (k_rrf + rank as f64 + 1.0);
-    }
-    for (rank, (idx, _, terms)) in sem_ranked.into_iter().enumerate() {
-        *rrf_scores.entry(idx).or_insert(0.0) += 1.0 / (k_rrf + rank as f64 + 1.0);
-        matched_map.insert(idx, terms);
-    }
-
-    let mut ranked: Vec<(usize, f64)> = rrf_scores.into_iter().collect();
-    if sort.trim().eq_ignore_ascii_case("recent") {
-        ranked.sort_by(|a, b| {
-            let ta = raw_docs[a.0].0.published_at.unwrap_or(0);
-            let tb = raw_docs[b.0].0.published_at.unwrap_or(0);
-            tb.cmp(&ta)
-                .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
-        });
-    } else {
-        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    }
-
-    let cap = limit.clamp(1, 50);
-    let total = ranked.len();
-    let mut hits = Vec::new();
-    for (idx, sc) in ranked.into_iter().take(cap) {
-        let mut hit = raw_docs[idx].0.clone();
-        hit.score = (sc * 1000.0).round() / 10.0;
-        hit.matched_terms = matched_map.remove(&idx).unwrap_or_default();
-        hits.push(hit);
-    }
-
-    Ok(json!({ "hits": hits, "total": total }))
-}
+#[path = "knowledge_search.rs"]
+mod knowledge_search;
+pub use knowledge_search::{hybrid_search_knowledge, hybrid_search_knowledge_sorted};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambient_episodes_resolve_titles_aliases_and_memory_evidence() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        crate::knowledge_search_tests::seed_media(&state, 4)?;
+        state.rss_db.lock().set_media_show_name("pod", "自然观察")?;
+        {
+            let conn = state.subcast.db.lock();
+            conn.execute_batch(
+                "DELETE FROM transcripts WHERE episode_id!='audio-3';
+                 UPDATE episodes SET progress=2, notes='河岸正常水位' WHERE id='audio-0';
+                 UPDATE episodes SET watched_override='done' WHERE id='audio-1';
+                 UPDATE episodes SET user_title='自定的河岸札记', show_id='single' WHERE id='audio-2';
+                 INSERT INTO blobs(episode_id,kind,data) VALUES
+                 ('audio-0','guide','<p>河岸测量记录</p>'),
+                 ('audio-0','article','不优先的正文'),
+                 ('audio-0','title-zh','旧标题'),
+                 ('audio-2','single-author','野外录音师'),
+                 ('audio-3','article','<p>河岸植被分布</p>');",
+            )?;
+            let key = short_hash("bilingual-ai-v2|zh-CN|Field recording number 0", 24);
+            subcast_core::db::tr_put(&conn, &key, "河岸记录新译名")?;
+        }
+        let rows =
+            recall_ambient_episode_docs(&state, &["河岸".to_owned(), "湿地考察".to_owned()], &[])?;
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].id, "audio-0");
+        assert_eq!(rows[0].title, "河岸记录新译名");
+        assert_eq!(rows[0].show, "自然观察");
+        assert!(rows[0].snippet.contains("河岸测量记录"));
+        assert!(rows[1].snippet.contains("河岸植被分布"));
+        assert!(rows[1].remembered);
+        assert_eq!(rows[2].title, "自定的河岸札记");
+        assert_eq!(rows[2].show, "野外录音师");
+        assert!(!rows[2].remembered);
+        assert_eq!(rows[3].title, "湿地考察笔记 1");
+        assert!(rows[3].remembered);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "手动运行 Release 合成大库关联检索"]
+    fn ambient_library_scale() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        crate::knowledge_search_tests::seed_media(&state, 10_000)?;
+        state.subcast.db.lock().execute_batch(
+            "WITH RECURSIVE n(v) AS (VALUES(0) UNION ALL SELECT v+1 FROM n WHERE v<49999)
+             INSERT INTO tr_cache(key,value)
+             SELECT 'line-'||v,'潮位变化影响沿岸植物的生态分布。阳光退去后，植物的影子也消失了。' FROM n;
+             WITH RECURSIVE n(v) AS (VALUES(0) UNION ALL SELECT v+1 FROM n WHERE v<999)
+             INSERT INTO blobs(episode_id,kind,data)
+             SELECT 'audio-'||v,'guide','这是一段其他节目生成的导读。' FROM n;",
+        )?;
+        for round in 0..6 {
+            let start = std::time::Instant::now();
+            let hits = recall_ambient_episode_docs(&state, &["湿地考察".to_owned()], &[])?;
+            let elapsed = start.elapsed();
+            assert_eq!(hits.len(), 48);
+            assert_eq!(hits[0].id, "audio-9999");
+            println!(
+                "SIP_AMBIENT round={round} hits={} ms={:.3}",
+                hits.len(),
+                elapsed.as_secs_f64() * 1000.0
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn extracts_bilingual_cjk_and_english_terms() {

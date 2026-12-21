@@ -1,6 +1,6 @@
 /**
- * [INPUT]: study 提供时间轴与章节。transcript_history 提供上一版标识。transcription 控制转写。cohere 提供独立模型。walk_translation 提供批量标题 AI 翻译。depends on subcast_core::{ai, asr, db, llm, model, ops, settings}, state::{SipState, TaskSink}
- * [OUTPUT]: 按发布时间分页列出订阅和独立单集，并在单集迁移后自动跟随解析规范 ID。校验 SubCast 本机模型 ID。云端服务独立读取模型。规范化 Gemini 模型 ID 并支持本地 Agent 模型拉取、真实对话级连通性测试（`test_llm_provider`）、`resolve_scenario_provider` 未就绪服务商自动降级默认引擎、`translate_titles` 支持 `titleTranslateMode`/`titleProvider` 可配置 AI 批量标题翻译、按引擎签名（`title-zh-sig`）自动失效旧缓存、`force` 强制重译及 B 站/微软/谷歌免费多引擎回退、并发池状态查询/重置与任务取消；`resolve_video_stream` 支持按流模式（`native-hls`/`proxy-hls`/`mp4`）分步容灾解析。exports SubCast media subscription, multi-engine transcription, translation, AI Guide, AI Q&A, Article AI Q&A, and settings handlers
+ * [INPUT]: episode_query 统一节目筛选与分页。study 提供时间轴与章节。transcript_history 提供上一版标识。transcription 控制转写。cohere 提供独立模型。walk_translation 提供批量标题 AI 翻译。depends on subcast_core::{ai, asr, db, llm, model, ops, settings}, state::{SipState, TaskSink}
+ * [OUTPUT]: 保留 CLI 的列表入口。按发布时间分页列出订阅和独立单集，并在单集迁移后自动跟随解析规范 ID。校验 SubCast 本机模型 ID。云端服务独立读取模型。规范化 Gemini 模型 ID 并支持本地 Agent 模型拉取、真实对话级连通性测试（`test_llm_provider`）、`resolve_scenario_provider` 未就绪服务商自动降级默认引擎、`translate_titles` 支持 `titleTranslateMode`/`titleProvider` 可配置 AI 批量标题翻译、按引擎签名（`title-zh-sig`）自动失效旧缓存、`force` 强制重译及 B 站/微软/谷歌免费多引擎回退、并发池状态查询/重置与任务取消；`resolve_video_stream` 支持按流模式（`native-hls`/`proxy-hls`/`mp4`）分步容灾解析。exports SubCast media subscription, multi-engine transcription, translation, AI Guide, AI Q&A, Article AI Q&A, and settings handlers
  * [POS]: Native Rust bridge unifying SubCast's video/podcast/ASR/LLM engine into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -244,6 +244,7 @@ pub fn list_shows(state: &SipState) -> Result<Value> {
     }))
 }
 
+// 保留原有 MCP 和 CLI 调用签名。应用内筛选和翻页走同一个查询。
 pub fn list_episodes(
     state: &SipState,
     show_id: Option<&str>,
@@ -252,29 +253,14 @@ pub fn list_episodes(
     limit: i64,
     offset: i64,
 ) -> Result<Value> {
-    let (norm_show, norm_collection) = match show_id.map(str::trim) {
-        Some("__link__") => (None, Some("link")),
-        Some("__local__") => (None, Some("local")),
-        other => (other.filter(|s| !s.is_empty()), collection.map(str::trim).filter(|s| !s.is_empty())),
-    };
-    let norm_platform = platform.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
-    let mut val = episode_page(
-        &state.subcast.db.lock(),
-        norm_show,
-        norm_collection,
-        norm_platform.as_deref(),
-        limit.clamp(1, 200),
-        offset.max(0),
-    )?;
-    if let Some(sid) = norm_show {
-        let (can_load, exhausted, total) = crate::show_history::show_history_status(state, sid);
-        if let Some(obj) = val.as_object_mut() {
-            obj.insert("canLoadRemoteHistory".into(), json!(can_load));
-            obj.insert("remoteHistoryExhausted".into(), json!(exhausted));
-            obj.insert("totalEpisodes".into(), json!(total));
-        }
-    }
-    Ok(val)
+    crate::episode_query::list(state, crate::episode_query::EpisodeQuery {
+        show_id: show_id.map(str::to_owned),
+        collection: collection.map(str::to_owned),
+        platform: platform.map(str::to_owned),
+        limit: Some(limit),
+        offset: Some(offset),
+        ..Default::default()
+    })
 }
 
 pub fn delete_episode(state: &SipState, id: &str, delete_managed_file: bool) -> Result<Value> {
@@ -321,124 +307,6 @@ pub fn rename_episode(state: &SipState, id: &str, title: &str) -> Result<Value> 
         "updated": updated,
         "episode": ep
     }))
-}
-
-// recent_episodes 仅含历史。保留订阅中的新节目和独立单集，跳过已取消订阅的缓存。
-fn episode_page(
-    conn: &rusqlite::Connection,
-    show: Option<&str>,
-    collection: Option<&str>,
-    platform: Option<&str>,
-    limit: i64,
-    offset: i64,
-) -> Result<Value> {
-    let mut stmt = conn.prepare(
-        "SELECT e.id,e.show_id,e.guid,COALESCE(NULLIF(e.user_title,''),e.title),e.published,e.duration,e.audio_url,e.video_id,e.link,
-         COALESCE(NULLIF(e.cover,''),s.cover,(SELECT json_extract(b.data, '$.cover') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')),
-         e.transcript_url,e.transcript_type,e.progress,
-         EXISTS(SELECT 1 FROM transcripts t WHERE t.episode_id=e.id),
-         CASE WHEN e.show_id='single' OR s.kind='single' THEN
-           (SELECT b.data FROM blobs b WHERE b.episode_id=e.id AND b.kind='single-author')
-           ELSE COALESCE(s.title,(SELECT json_extract(b.data, '$.title') FROM blobs b WHERE b.episode_id=e.show_id AND b.kind='show-json')) END,
-         e.deep, e.watched_override, e.origin, e.platform, e.content_hash
-         FROM episodes e LEFT JOIN shows s ON s.id=e.show_id
-         WHERE (
-           (?1 IS NOT NULL AND e.show_id=?1)
-           OR (?1 IS NULL AND ?2 = 'link' AND e.show_id='single' AND e.origin='link')
-           OR (?1 IS NULL AND ?2 = 'local' AND e.show_id='single' AND e.origin='local')
-           OR (?1 IS NULL AND ?2 IS NULL AND (s.id IS NOT NULL OR e.show_id='single'))
-         )
-         AND (?3 IS NULL OR LOWER(COALESCE(e.platform, '')) = ?3)
-         ORDER BY e.published DESC,e.rowid DESC LIMIT ?4 OFFSET ?5")?;
-    let mut rows = stmt.query_map(
-        rusqlite::params![
-            show.filter(|s| !s.is_empty()),
-            collection.filter(|s| !s.is_empty()),
-            platform.filter(|s| !s.is_empty()),
-            limit + 1,
-            offset
-        ],
-        |r| {
-            Ok(subcast_core::model::Episode {
-                id: r.get(0)?, show_id: r.get(1)?, guid: r.get(2)?, title: r.get(3)?, published: r.get(4)?,
-                duration: r.get(5)?, audio_url: r.get(6)?, video_id: r.get(7)?, link: r.get(8)?, cover: r.get(9)?,
-                notes: None, transcript_url: r.get(10)?, transcript_type: r.get(11)?, progress: r.get(12)?,
-                has_transcript: r.get(13)?, show_title: r.get(14)?, deep: r.get(15)?, watched_override: r.get(16)?,
-                origin: r.get(17)?, platform: r.get(18)?, content_hash: r.get(19)?,
-            })
-        },
-    )?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let more = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    Ok(json!({"episodes":rows,"hasMore":more}))
-}
-
-#[test]
-fn mixed_episode_page_includes_unplayed_and_preserves_ties() -> Result<()> {
-    let conn = db::open(std::path::Path::new(":memory:"))?;
-    conn.execute_batch("INSERT INTO shows(id,kind,title,feed_url) VALUES('a','podcast','A','a'),('b','youtube','B','b');
-        INSERT INTO episodes(id,show_id,guid,title,published,origin,platform) VALUES
-        ('1','a','1','earlier',1,'','podcast'),('2','b','2','new video',3,'','youtube'),('3','a','3','new podcast',3,'','podcast'),
-        ('4','single','local:/tmp/a.mp3','local',2,'local','local'),('5','removed','5','unsubscribed',4,'','podcast'),
-        ('6','single','yt:abc','link yt',5,'link','youtube');")?;
-    let first = episode_page(&conn, None, None, None, 2, 0)?;
-    assert_eq!(first["episodes"][0]["id"], "6");
-    assert_eq!(first["episodes"][1]["id"], "3");
-    assert_eq!(first["hasMore"], true);
-    let links = episode_page(&conn, None, Some("link"), None, 20, 0)?;
-    assert_eq!(links["episodes"].as_array().unwrap().len(), 1);
-    assert_eq!(links["episodes"][0]["id"], "6");
-    let locals = episode_page(&conn, None, Some("local"), None, 20, 0)?;
-    assert_eq!(locals["episodes"].as_array().unwrap().len(), 1);
-    assert_eq!(locals["episodes"][0]["id"], "4");
-    assert_eq!(episode_page(&conn, Some("b"), None, None, 80, 0)?["episodes"].as_array().unwrap().len(), 1);
-    Ok(())
-}
-
-#[test]
-fn episode_page_falls_back_to_show_json_for_deleted_show() -> Result<()> {
-    let mut conn = db::open(std::path::Path::new(":memory:"))?;
-    let show = subcast_core::model::Show {
-        id: "del-show".into(),
-        kind: "podcast".into(),
-        title: "Archived Show".into(),
-        cover: Some("https://example.com/archived.jpg".into()),
-        feed_url: "https://example.com/archived.xml".into(),
-        ..Default::default()
-    };
-    db::upsert_show(&conn, &show)?;
-    db::upsert_episodes(
-        &mut conn,
-        &[subcast_core::model::Episode {
-            id: "ep-surviving".into(),
-            show_id: show.id.clone(),
-            guid: "g1".into(),
-            title: "Surviving Ep".into(),
-            published: Some(1_000),
-            ..Default::default()
-        }],
-    )?;
-    db::save_transcript(
-        &conn,
-        &subcast_core::model::Transcript {
-            episode_id: "ep-surviving".into(),
-            source: "asr".into(),
-            language: "zh".into(),
-            segments: vec![subcast_core::model::Segment {
-                speaker: None,
-                start: 0.0,
-                end: 1.0,
-                text: "text".into(),
-                words: None,
-            }],
-        },
-    )?;
-    db::delete_show(&conn, &show.id, None)?;
-    let page = episode_page(&conn, Some(&show.id), None, None, 80, 0)?;
-    let ep = &page["episodes"][0];
-    assert_eq!(ep["showTitle"], "Archived Show");
-    assert_eq!(ep["cover"], "https://example.com/archived.jpg");
-    Ok(())
 }
 
 #[test]

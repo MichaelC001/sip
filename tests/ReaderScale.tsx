@@ -1,0 +1,162 @@
+/**
+ * [INPUT]: 读取测试存储中的订阅规模和显示偏好。使用真实 SipShell。
+ * [OUTPUT]: 本地注入 CLI 更新状态。可生成百段编号长文。分页前模拟外部同步已读标记。第 245 集有字幕，属于指定分组。
+ * [POS]: 大库首屏、切文、搜索与窄窗回归的独立入口。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { mount, Storage } from "nsh";
+import { Window } from "nsh/desktop";
+import { sipApi } from "../src/api/client";
+import { SipShell } from "../src/components/SipShell";
+import { activeChannel, sipSettings } from "../src/store/appStore";
+import { cliUpdateRuns, cliUpdatesMap, cliUpdateToastSession } from "../src/store/agentUpdates";
+import type { PersonalFeed, RssArticle, UnifiedSettings } from "../src/types";
+
+const titles = [
+  "在城市边缘，寻找一片安静的水面",
+  "声音的地图，记录清晨的鸟鸣",
+  "为什么我们会记住一座桥",
+  "把漫长的冬季交给阅读",
+  "在图书馆的角落重新认识纸张",
+  "风从河口来，带着城市的另一种节奏",
+];
+const names = ["自然笔记", "声景观察", "城市与建筑", "独立书店周刊", "纸上博物馆", "散步指南"];
+const paragraphs = [
+  "清晨六点，沿河的小路还没有人。前一晚下过雨，石板的缝隙里积着细细的水，几只白鹭正站在对岸的浅滩上。",
+  "我们把录音机放在一块平整的石头上。回放时，最先听见的是风。仔细再听，还有芦苇的摩擦、桥上传来的车轮声，以及两种时远时近的鸟鸣。",
+  "在地图上，这条河只是一条细线。沿着它走半小时，才知道每个转弯都有不同的声音。河水流过矮堰时，会盖住街道上所有的动静。",
+  "我把每次停留的地方画在纸上，标好时间。下次再来，打算换一个方向走，看看黄昏里又有什么变化。",
+];
+const articles: RssArticle[] = Array.from({ length: 120 }, (_, i) => ({
+  id: "article-" + i, sourceId: "feed-" + (i % names.length),
+  sourceName: names[i % names.length], origin: "personal",
+  title: titles[i % titles.length] + (i < titles.length ? "" : " · " + (i + 1)),
+  summary: paragraphs[i % paragraphs.length], link: "", publishedTs: Math.floor(Date.now()/1000) - i * 1350 - 180,
+  isRead: false, isBookmarked: false, hasRewrite: false, hasTranslation: false, readingMinutes: 3,
+}));
+let longArticle = false;
+let paged = false;
+let syncBeforeNextPage = false;
+let feeds: PersonalFeed[] = [];
+let settings = {
+  sip: { ...sipSettings(), autoTranslateTitles: false, autoTranslateSubtitles: false,
+    globalShortcutsEnabled: false, showThumbnails: false, sidebarWidth: 226, streamWidth: 320 },
+  providers: [], subcast: {},
+} as unknown as UnifiedSettings;
+activeChannel.set({ mode: "all", label: "全部订阅" });
+sipApi.bootstrap = async () => {
+  const count = Number(await Storage.getItem("audit.size")) || 1000;
+  const update = await Storage.getItem("audit.update");
+  if (update) {
+    cliUpdatesMap.set({
+      sample: {
+        id: "sample", kind: "sample", name: "Sample", installedVersion: "1", latestVersion: "2",
+        runnable: false, command: "", binaryPath: "", realPath: "",
+      },
+    });
+    if (update === "running") {
+      cliUpdateRuns.set({ sample: { phase: "running" } });
+      cliUpdateToastSession.set({
+        targets: [{ kind: "sample", name: "Sample", from: "1", to: "2" }], shownKeys: [],
+      });
+    }
+  }
+  longArticle = Boolean(await Storage.getItem("audit.long"));
+  const paging = await Storage.getItem("audit.paged");
+  paged = Boolean(paging);
+  syncBeforeNextPage = paging === "sync";
+  const grouped = await Storage.getItem("audit.group");
+  const wide = await Storage.getItem("audit.wide");
+  if (wide) Object.assign(settings.sip, { sidebarWidth: 320, streamWidth: 460, inspectorWidth: 480 });
+  if (grouped === "kind") settings.sip.sidebarSubGrouping = "kind";
+  const groupName = grouped === "folder" || grouped === "mixed" ? "我的频道" : "";
+  const media = grouped === "mixed" || grouped === "audio";
+  const shows = media ? ["scope", "elsewhere"].map(id => ({
+    id, title: id === "scope" ? "我的电台" : "外部电台", kind: "podcast", feedUrl: "test:" + id,
+    newCount: 0, unplayed: 1, updatedAt: 1,
+  })) : [];
+  if (media) {
+    settings.sip.autoFetchSubtitles = false;
+    const episodes = Array.from({ length: 245 }, (_, i) => ({
+      id: "ep-" + i, guid: "guid-" + i, title: i < 120 ? "组外节目 " + i : "组内节目 " + (i - 119),
+      showId: i < 120 ? "elsewhere" : "scope", published: 1790000000 - i,
+      duration: 60, progress: 0, hasTranscript: i === 244, deep: false,
+    }));
+    sipApi.listEpisodes = async (_, limit = 80, offset = 0, _collection, _platform, scope, filters) => {
+      const start = episodes.findIndex(e => e.id === filters?.afterId) + 1;
+      if (start) offset = 0;
+      const list = episodes.slice(start).filter(e =>
+        (!scope || scope.includes(e.showId)) &&
+        (!filters?.titleQuery || e.title.includes(filters.titleQuery)) &&
+        (filters?.playbackFilter !== "transcribed" || e.hasTranscript));
+      return { episodes: list.slice(offset, offset + limit), hasMore: offset + limit < list.length };
+    };
+    sipApi.listShows = async () => ({ shows });
+    sipApi.refreshMedia = async () => ({ added: 0 });
+    sipApi.setEpisodeProgress = async () => ({ ok: true });
+    sipApi.getEpisodeDetail = async id => ({
+      episode: episodes.find(e => e.id === id)!, chat: [], isFavorite: false,
+    });
+  }
+  feeds = Array.from({ length: count }, (_, i) => ({
+    id: "feed-" + i, title: names[i] ?? "阅读来源 " + i, url: "",
+    updatedAt: count - i, unreadCount: 1 + i % 17, feedKind: "rss", groupName,
+  }));
+  return {
+    qiaomuSources: [], personalFeeds: feeds, folders: groupName || media ? ["我的频道"] : [],
+    shows, showGroups: media ? { scope: "我的频道" } : undefined, settings,
+  };
+};
+sipApi.getSettings = async () => settings;
+sipApi.saveSettings = async (patch) => settings = { ...settings, ...patch };
+sipApi.listArticles = async (opts) => {
+  if (syncBeforeNextPage && opts.onlyUnread && (opts.afterId || opts.offset)) {
+    syncBeforeNextPage = false;
+    for (const row of articles.slice(0, 13)) row.isRead = true;
+  }
+  const start = articles.findIndex(a => a.id === opts.afterId) + 1;
+  const matched = articles.slice(start).filter(a => (!opts.query || a.title.includes(opts.query)) &&
+    (!opts.onlyBookmarked || a.isBookmarked) && (!opts.onlyUnread || !a.isRead) &&
+    (!opts.sourceId || a.sourceId === opts.sourceId));
+  const offset = start ? 0 : opts.offset ?? 0;
+  const limit = paged ? 12 : opts.limit ?? 120;
+  return {
+    articles: matched.slice(offset, offset + limit).map(a => ({ ...a })),
+    hasMore: offset + limit < matched.length,
+  };
+};
+sipApi.getArticle = async (id, opts) => {
+  const row = articles.find(a => a.id === id)!;
+  if (opts?.markRead !== false) row.isRead = true;
+  const copy = longArticle
+    ? Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 段 · ${paragraphs[i % paragraphs.length]}`)
+    : [row.summary, ...paragraphs.filter(p => p !== row.summary)];
+  copy.push("河畔观察手记 · " + (Number(id.slice(8)) + 1) + " 篇");
+  return { article: { ...row, contentHtml: copy.map(p => "<p>" + p + "</p>").join("") } };
+};
+sipApi.setArticleRead = async (id, read) => {
+  articles.find(a => a.id === id)!.isRead = read;
+  return { ok: true };
+};
+sipApi.setArticleBookmark = async (id, bookmarked) => {
+  articles.find(a => a.id === id)!.isBookmarked = bookmarked;
+  return { ok: true };
+};
+sipApi.recordLearningHeartbeat = async () => ({ ok: true });
+sipApi.detectAgents = async () => ({ agents: [] });
+sipApi.checkAgentUpdates = async () => ({ updates: [], checkedAt: 0 });
+sipApi.tasks = async () => ({ tasks: [] });
+sipApi.listHighlights = async () => ({ highlights: [] });
+sipApi.getVocabBook = async () => ({
+  words: [], due: [], stats: { total: 0, dueCount: 0, masteredCount: 0, todayReviewed: 0 },
+});
+sipApi.refreshPersonal = async () => ({ added: 0, count: 0, personalFeeds: feeds });
+sipApi.syncQiaomu = async () => ({
+  sources: [], sync: { count: 0, hasMore: false, nextCursor: null },
+});
+sipApi.getDailyBriefing = async () => { throw Error("测试不联网"); };
+mount(() => (
+  <Window id="main" title="Sip" defaultSize={{ width: 1380, height: 860 }} titleBar={{ style: "hidden", height: 36 }}>
+    <SipShell />
+  </Window>
+));

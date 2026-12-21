@@ -132,7 +132,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 - **高速多引擎翻译与长难句**：支持 **智能切换 / 微软 Edge / Google / Google2 / Yandex / DeepL 免费** 引擎（批量并发与 5 分钟端点熔断冷却）及语境 AI 翻译；可设双语顺序（`原文在上` / `中文在上`）与 4 套排印样式。英文精读自动标注 8 级难词并支持一键长难句语法剖析（主干 / 意群 / 从句 / 难点）。
 - **词光（Word Atlas）与 FSRS 复习**：内嵌预编译 SQLite 只读词典实现亚毫秒离线查词，联动词光 512px 插画、英美真人音频、搭配与词族辨析；支持 FSRS 闪卡复习、合一式字母方框拼写练习，以及一键同步 AnkiConnect。
-- **主动记忆闪电与宽屏 `⌘K`**：阅读新内容时若命中跨模态历史笔记，顶栏轻柔浮现「记忆闪电」胶囊，可一键跳回播客原声或带着旧摘录向 AI 发起「对照追问」；按 `⌘K` 打开四路流式宽屏搜索，毫秒级跨文章、笔记、书库、播客与全网检索。
+- **记忆闪电与全局搜索**　阅读时点「记忆闪电」可回听播客原声，或带上旧摘录向 AI 提问。按 `⌘K` 查文章、划线、书籍和节目。搜索会先展示本地命中，再分批补齐其他来源。某个来源失败时，点「重试」只补查失败项。
 
 <p align="center">
   <img src="docs/images/vocab-atlas.webp" width="100%" alt="知识本生词本 FSRS 闪卡界面，展示词光插画、英美真人发音、B2 职场标签与语境原句">
@@ -183,8 +183,21 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 </details>
 
+### 阅读与搜索快捷键
+
+下面是当前源码版的快捷键。输入文字时，单键操作会让位给编辑框。Windows 和 Linux 上用 `Ctrl` 代替 `⌘`。
+
+| 想做的事 | 操作 |
+| --- | --- |
+| 专心读一篇长文 | 按 `F` 收起导航和文章列表，按 `Esc` 退出。播放页的 `F` 切换全屏。 |
+| 连续翻篇 | 按 `J` 读下一篇，按 `K` 返回上一篇。专注时也能用。 |
+| 调出导航或笔记 | 按 `[` 切换左栏，按 `H` 打开笔记。`]` 切换伴读栏或字幕栏。 |
+| 查找当前列表或字幕 | 按 `⌘F`。在文章列表按回车可立即查找。 |
+| 查本地内容或在线来源 | 按 `⌘K`。用方向键选择，按回车打开。输入 `>` 可查命令。 |
+
 ## 数据和隐私
 
+- **仅本地搜索**　全局搜索默认会向在线来源查询。查找私人笔记时，在输入前勾选「仅本地」。Sip 会记住选择，网址也按本地关键词处理。取消勾选后，框内已有的词要再次提交才会用于联网搜索。已发送的查询无法撤回。
 - 阅读进度、订阅、划线、笔记与本机密钥保存在设备上的 SQLite 与受限权限文件中。音视频订阅、字幕和模型默认与同机 SubCast 共用。订阅刷新、在线书源、微信读书同步和模型下载需要联网。
 - **社区共享默认开启。** Sip 会查询 SubCast 社区缓存。符合条件的字幕、导读、精读和 AI 图文卡片可能上传到共享服务。处理私密材料前，请避开这些功能。详见 [共享逻辑](ext/sip-native/src/cards.rs) 和 [安全与数据说明](SECURITY.md)。
 - 使用在线翻译、云端转写或 AI 伴读时，所选内容、音频或上下文会发送给相应服务。本机 CLI Agent 也可能调用付费云服务。只把本机 MCP 的访问令牌交给你信任的客户端。
@@ -276,6 +289,10 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 - **Source-Cited AI, Cards & Explainer Videos.** Chat alongside the text with `[S1]` clickable citations, collapsible `<think>` traces, interactive mindmap / SVG / HTML / Infographic artifacts, inline image generation, multi-ratio illustrated card decks, and pure-client 1080p AI explainer videos (6 palettes, TTS + ambient BGM ducking, VideoToolbox MP4 export). Route 9 AI workflows independently across local CLI agents (Claude Code, Codex, Kimi, Qwen, Antigravity) or cloud/local APIs (ChatGPT OAuth, DeepSeek, OpenRouter, Gemini, Ollama).
 - **Bilingual Mastery, Knowledge Hub & Posters.** Fast 6-engine free translation (Edge, Google, Google2, Yandex, DeepL Free) plus context-aware AI translation, 8-level difficult-word highlights, sentence grammar analysis, Word Atlas illustrated flashcards & spelling drills with AnkiConnect export, Active Recall pills, widescreen `⌘K` 4-way streaming search, and 48 offline Joka quote posters.
 - **Native Craft, Cloud Sync & Local MCP.** Five light/dark editorial themes, 4 UI languages (Simplified/Traditional Chinese, English, Japanese), cross-modal learning stats with a 24-hour clock, 7-domain sync over either local cloud-drive folders (iCloud / OneDrive / Nutstore) or WebDAV, and an embedded local MCP server (`127.0.0.1:41937/mcp`) with separated read/write Bearer tokens.
+
+**Reading and search in the source build.** Press `F` to focus on an article, `J` or `K` to move between articles, and `Esc` to restore the columns. Press `[` for navigation and `]` for notes or subtitles. Use `⌘F` to search the current list or transcript. Use `Ctrl` in place of `⌘` on Windows and Linux.
+
+**Local search.** `⌘K` searches both your library and online sources by default. Select **Local only** before typing a private query. Sip remembers the choice and treats pasted links as search text. When you uncheck it, submit the current query again to search online. Earlier requests cannot be recalled.
 
 **Privacy and costs.** Reading history, notes, and local keys stay on your device. Sip shares media data with the local SubCast installation by default. Community cache sharing is on by default: eligible transcripts, guides, deep reads, and AI card decks may be uploaded to SubCast. Avoid those features for confidential material. Online translation, cloud transcription, and AI providers receive the selected text, audio, or context. Local CLI agents may still invoke paid cloud services. Local transcription requires downloading a model first. See [SECURITY.md](SECURITY.md) and [ext/sip-native/src/cards.rs](ext/sip-native/src/cards.rs).
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on computed, signal, Text, View from "nsh", Icons (Ico, Keyboard, RotateCcw), SipButton, SipTooltip (formatPlatformShortcut), ShortcutRecorderControl (KeycapGroup, ShortcutConflictInfo, ShortcutPillSwitch, ShortcutRecorderControl), appStore (notify, sipSettings, updateSipTypography), and globalShortcuts (GLOBAL_SHORTCUT_DEFS, areGlobalShortcutsAtDefault, buildGlobalShortcutsPatch, findGlobalShortcutConflict, formatGlobalShortcutLabel, globalShortcutStatuses, resolveGlobalShortcuts)
- * [OUTPUT]: exports SettingsShortcutsPanel featuring Rockshot-style system-wide global shortcut management with live recording, conflict detection/swap, OS occupancy feedback, master switch, and grouped platform-aware in-app shortcut reference
+ * [OUTPUT]: 按上下文列出专注、伴读和播放快捷键。exports SettingsShortcutsPanel featuring Rockshot-style system-wide global shortcut management with live recording, conflict detection/swap, OS occupancy feedback, master switch, and grouped platform-aware in-app shortcut reference
  * [POS]: Settings › 快捷键 dedicated page inside SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -40,13 +40,14 @@ const IN_APP_SHORTCUT_GROUPS: readonly ReferenceShortcutGroup[] = [
       ["Mod+K", "命令面板"],
       ["Mod+Shift+A", "后台任务中心"],
       ["Mod+V", "剪贴板链接直读或预览"],
-      ["[ / ]", "切换侧栏 / AI 助手"],
+      ["[ / ]", "切换侧栏 / 伴读或字幕栏"],
       ["Esc", "关闭弹层 / 退出全屏"],
     ],
   },
   {
     title: "阅读与双语",
     items: [
+      ["F / Esc", "专注阅读 / 恢复分栏"],
       ["T", "切换双语 / 中文 / 原文"],
       ["j / k", "下一篇 / 上一篇（含漫步）"],
       ["e", "归档并切下一篇"],

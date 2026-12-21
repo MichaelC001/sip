@@ -1,10 +1,12 @@
 /**
- * [INPUT]: depends on Image, signal, Text, View from "nsh", resolveSocialMediaUrl from "../utils/socialMeta", showImageContextMenu from "../utils/mediaContextMenu", and PixelSize from image onLoad
- * [OUTPUT]: exports AdaptiveMediaGrid smart aspect-ratio image gallery (explicit pixel heights preventing flex-row collapse, full-proportion single images, adaptive 2/3/4/9 grids, long-image indicator, zero hover jitter, shared ratio cache, zero-clutter native right-click copy/download menu)
- * [POS]: Reusable inline media gallery across ArticleReader, SocialStreamView, and quoted social posts
+ * [INPUT]: socialMeta 解析图片地址。mediaContextMenu 生成图片菜单。gallery 提供本地化文案。
+ * [OUTPUT]: AdaptiveMediaGrid 按图片比例排列单图、长图和多图。加载失败的图片可单独重试。
+ * [POS]: 文章、动态和引用共用。图片尺寸跨页面复用，失败状态仅在当前图片内保存。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Image, signal, Text, View } from "nsh";
+import { t } from "../utils/i18n";
+import { Ico, RefreshCw } from "./Icons";
 import { showImageContextMenu } from "../utils/mediaContextMenu";
 import { resolveSocialMediaUrl } from "../utils/socialMeta";
 
@@ -57,39 +59,61 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
     }
   }
 
-  function Tile(p: { url: string; idx: number; height: number; targetRatio: number; rounded?: string }) {
-    const r = () => getRatio(p.url, p.targetRatio);
-    const useContain = () => ratioDiffers(r(), p.targetRatio);
-    const resolvedSrc = () => resolveSocialMediaUrl(p.url, "image");
+  function Tile(p: {
+    url: string; idx: number; height: number; targetRatio: number; rounded?: string;
+    single?: boolean; width?: number; long?: boolean;
+  }) {
+    const failed = signal<string | null>(null);
+    const source = () => resolveSocialMediaUrl(p.url, "image");
+    const retry = () => failed() === source();
+    const fit = () => {
+      if (p.long) return "cover";
+      if (p.single || ratioDiffers(getRatio(p.url, p.targetRatio), p.targetRatio)) return "contain";
+      return "cover";
+    };
     return (
       <View
         testID={props.testID}
-        accessibilityLabel={`查看图片 ${p.idx + 1}`}
-        onPress={() => props.onOpen(p.idx)}
+        accessibilityLabel={retry() ? `${t("gallery.unavailable")} · ${t("gallery.retry")}` : t("gallery.open", { n: p.idx + 1 })}
+        onPress={() => {
+          if (retry()) failed.set(null);
+          else props.onOpen(p.idx);
+        }}
         onContextMenu={(e) =>
           showImageContextMenu(
-            {
-              src: resolvedSrc(),
-              title: props.title,
-              originUrl: props.originUrl,
-              onZoom: () => props.onOpen(p.idx),
-            },
+            { src: source(), title: props.title, originUrl: props.originUrl, onZoom: () => props.onOpen(p.idx) },
             e.pagePosition
           )
         }
         role="button"
-        style={{ cursor: "zoom-in", height: p.height }}
-        class={`flex-1 min-w-0 ${p.rounded ?? (props.compact ? "rounded-xl" : "rounded-2xl")} overflow-hidden border border-border bg-muted/50 active:opacity-85`}
+        style={{
+          cursor: retry() ? "pointer" : "zoom-in", height: p.height,
+          width: p.single ? p.width ?? "100%" : undefined,
+          maxWidth: p.long ? (props.compact ? 280 : 440) : undefined,
+        }}
+        class={`${p.single ? "" : "flex-1 min-w-0"} ${p.rounded ?? (props.compact ? "rounded-xl" : "rounded-2xl")} relative overflow-hidden border border-border bg-muted/50`}
       >
-        <Image
-          src={resolvedSrc()}
-          onLoad={(e) => recordLoad(p.url, e)}
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: useContain() ? "contain" : "cover",
-          }}
-        />
+        <If when={retry()} else={
+          <Image
+            src={source()}
+            onLoad={(e) => recordLoad(p.url, e)}
+            onError={() => failed.set(source())}
+            style={{ width: "100%", height: "100%", objectFit: fit(), objectPosition: p.long ? "top" : undefined }}
+          />
+        }>
+          <View testID={`gallery-unavailable-${p.idx}`} class="flex-1 items-center justify-center gap-1.5 px-1">
+            <Text class="text-center text-[11px] text-muted-foreground line-clamp-2">{t("gallery.unavailable")}</Text>
+            <View class="flex-row items-center gap-1">
+              <Ico icon={RefreshCw} size={12} class="text-foreground" />
+              <Text class="text-[12px] font-medium text-foreground">{t("gallery.retry")}</Text>
+            </View>
+          </View>
+        </If>
+        <If when={p.long && !retry()}>
+          <View style={{ pointerEvents: "none" }} class="absolute right-2.5 bottom-2.5 rounded-full bg-black/65 px-2.5 py-1">
+            <Text class="text-[11px] font-medium text-white">{t("gallery.openFull")}</Text>
+          </View>
+        </If>
       </View>
     );
   }
@@ -110,100 +134,20 @@ export function AdaptiveMediaGrid(props: AdaptiveMediaGridProps) {
           const maxSingleH = props.maxSingleHeight ?? (props.compact ? 240 : 500);
           const radius = props.compact ? "rounded-xl" : "rounded-2xl";
 
-          // 1 Image: Natural full-frame display (zero forced crop unless extreme long-image)
+          // 单图按原比例展开。长图保留顶端预览，点击进入完整灯箱。
           if (list.length === 1) {
             const url = list[0];
-            const resolvedSrc = resolveSocialMediaUrl(url, "image");
-            const r = () => getRatio(url, 16 / 10);
-            const isLong = () => r() < 0.45;
-            const isPortrait = () => !isLong() && r() < 1.0;
-
-            const singleRatio = () => clamp(r(), 0.45, 2.5);
-            const boxW = () =>
-              isPortrait()
-                ? Math.min(containerW(), Math.max(180, Math.round(maxSingleH * singleRatio())))
-                : containerW();
-            const boxH = () => clamp(Math.round(boxW() / singleRatio()), 140, maxSingleH);
-
+            const ratio = () => getRatio(url, 16 / 10);
+            const isLong = () => ratio() < 0.45;
+            const width = () => !isLong() && ratio() < 1
+              ? Math.min(containerW(), Math.max(180, Math.round(maxSingleH * ratio())))
+              : containerW();
             return (
-              <If
-                when={isLong()}
-                else={
-                  <View
-                    testID={props.testID}
-                    onPress={() => props.onOpen(0)}
-                    onContextMenu={(e) =>
-                      showImageContextMenu(
-                        {
-                          src: resolvedSrc,
-                          title: props.title,
-                          originUrl: props.originUrl,
-                          onZoom: () => props.onOpen(0),
-                        },
-                        e.pagePosition
-                      )
-                    }
-                    role="button"
-                    style={{
-                      cursor: "zoom-in",
-                      width: isPortrait() ? boxW() : "100%",
-                      height: boxH(),
-                    }}
-                    class={`${radius} overflow-hidden border border-border bg-muted/40`}
-                  >
-                    <Image
-                      src={resolvedSrc}
-                      onLoad={(e) => recordLoad(url, e)}
-                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                    />
-                  </View>
-                }
-              >
-                <View
-                  testID={props.testID}
-                  onPress={() => props.onOpen(0)}
-                  onContextMenu={(e) =>
-                    showImageContextMenu(
-                      {
-                        src: resolvedSrc,
-                        title: props.title,
-                        originUrl: props.originUrl,
-                        onZoom: () => props.onOpen(0),
-                      },
-                      e.pagePosition
-                    )
-                  }
-                  role="button"
-                  style={{
-                    cursor: "zoom-in",
-                    width: "100%",
-                    maxWidth: props.compact ? 280 : 440,
-                    height: maxSingleH,
-                  }}
-                  class={`${radius} overflow-hidden border border-border bg-muted/40 relative`}
-                >
-                  <Image
-                    src={resolvedSrc}
-                    onLoad={(e) => recordLoad(url, e)}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      objectFit: "cover",
-                      objectPosition: "top",
-                    }}
-                  />
-                  <View
-                    style={{ pointerEvents: "none" }}
-                    class="absolute right-2.5 bottom-2.5 rounded-full bg-black/65 px-2.5 py-1"
-                  >
-                    <Text class="text-[11px] font-medium text-white">长图 · 点击看全图</Text>
-                  </View>
-                </View>
-              </If>
+              <Tile url={url} idx={0} single long={isLong()} width={width()} targetRatio={ratio()} rounded={radius}
+                height={isLong() ? maxSingleH : clamp(Math.round(width() / clamp(ratio(), 0.45, 2.5)), 140, maxSingleH)} />
             );
           }
 
-          // 2 Images: Side-by-side preserving average natural aspect ratio (e.g. two 16:9 stay 16:9)
           if (list.length === 2) {
             const avgRatio = () => clamp((getRatio(list[0], 16 / 10) + getRatio(list[1], 16 / 10)) / 2, 0.72, 1.95);
             const tileW = () => Math.max(80, (containerW() - 10) / 2);

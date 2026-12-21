@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 为 Sip 的单集数据库注册上一版快照。depends on subcast_core::ctx::{CoreCtx, ProgressEvent}, rss_db::{RssArticle, RssDb}, tokio::runtime::Runtime
- * [OUTPUT]: exports SipState singleton (with bounded preview article cache, unified resolver, and `#[cfg(test)]` temp-dir data isolation), TaskStatus progress tracker, live stream text/status hub, and CLI concurrency/abort registries
+ * [OUTPUT]: 每个 SipState 独立保存媒体标题快照。exports SipState singleton (with bounded preview article cache, unified resolver, and `#[cfg(test)]` temp-dir data isolation), TaskStatus progress tracker, live stream text/status hub, and CLI concurrency/abort registries
  * [POS]: Process-wide native runtime container shared by all SipEngine RPC routes in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -55,6 +55,7 @@ pub struct SipState {
     pub book_db: Arc<Mutex<BookDb>>,
     pub book_server: BookAssetServer,
     pub subcast: Arc<CoreCtx>,
+    pub(crate) media_titles: crate::media_titles::MediaTitles,
     pub tasks: Arc<Mutex<HashMap<String, TaskStatus>>>,
     pub streams: Arc<Mutex<HashMap<String, String>>>,
     pub stream_statuses: Arc<Mutex<HashMap<String, String>>>,
@@ -278,6 +279,7 @@ impl SipState {
                     stream_rank_sessions: Mutex::new(HashMap::new()),
                     stream_rank_order: Mutex::new(VecDeque::new()),
                     stream_profile_cache: Mutex::new(None),
+                    media_titles: Default::default(),
                     data_dir,
                 });
                 let hook_state = Arc::clone(&arc);
