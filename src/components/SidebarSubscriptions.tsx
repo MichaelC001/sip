@@ -1,5 +1,5 @@
 /**
- * [INPUT]: List 借用侧栏滚动视口。appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
+ * [INPUT]: 单条节目和信息源退订使用 SubscriptionRemoveDialog。List 借用侧栏滚动视口。appStore 提供订阅源、跨模态分组索引、星标置顶列表（sidebarPinnedKeys）、手动排序映射与侧栏排序/展开状态。sidebarOrder 提供纯排序、重排计算与拖拽命中解析。FeedGroups 与 SettingsObsidianPanel 提供弹窗与整理台直达。SipTooltip 提供自定义悬停提示。
  * [OUTPUT]: 订阅列表按 28 pt 估算行高，选中行跟随主题色。订阅与编辑行按稳定订阅键复用。exports SidebarSubscriptions（极简 2 按钮顶栏：`+` 新增菜单含轻量新建分组、`···` 极简视图/排序子菜单与管理入口 + 极简层级右键菜单：`移至分组`/`更多` 二级子菜单与原生 SF Symbols + 「全部订阅」跨形态入口 + 统一纯未读/未听角标语义 + 播客/视频「全部标为已听/已看」+ 任意源/精选栏目星标置顶一级区 + 可选自定义分组 + 「乔木精选」折叠合集 + 所有未分组多模态订阅源统一平铺与跨组拖拽；编辑侧栏时隐藏个人源）
  * [POS]: Sidebar 的「订阅」核心区块，按“主题与人”统一组织所有订阅源（形态筛选交由中间栏 StreamList），严格保持零左竖线与零悬停抖动
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -25,8 +25,6 @@ import {
   batchMarkSourcesRead,
   clipArrival,
   deleteFeedFolder,
-  deleteMediaShowById,
-  deletePersonalFeedById,
   enterSidebarEditMode,
   escapeDismissTick,
   feedFolders,
@@ -70,6 +68,7 @@ import {
   updateQiaomuSourceMeta,
   updateSipTypography,
 } from "../store/appStore";
+import { requestSubscriptionRemoval } from "./SubscriptionRemoveDialog";
 import {
   isSidebarKeyHidden,
   isSidebarModuleVisible,
@@ -1118,9 +1117,9 @@ export function SidebarSubscriptions(_props: SidebarSubscriptionsProps) {
           if (member.kind === "qiaomu") {
             void updateQiaomuSourceMeta(member.id, { subscribed: false });
           } else if (member.kind === "rss" || member.kind === "social") {
-            void deletePersonalFeedById(member.id);
+            requestSubscriptionRemoval({ kind: "feed", id: member.id, title: member.title });
           } else if (member.kind === "show") {
-            void deleteMediaShowById(member.id);
+            requestSubscriptionRemoval({ kind: "show", id: member.id, title: member.title });
           } else if (member.kind === "obsidian" && member.rawObsidian) {
             showFolderDialog(member.rawObsidian, true);
           }

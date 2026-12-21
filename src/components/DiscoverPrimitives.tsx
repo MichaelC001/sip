@@ -1,10 +1,11 @@
 /**
  * [INPUT]: depends on nsh primitives (Image, Text, View), Input from "nsh/base", Icons, SipButton, SipTooltip, and tokens (SIP_ACCENT)
- * [OUTPUT]: exports shared Discover UI primitives (DiscoverSectionHeader, DiscoverToolbar, DiscoverFilterInput, DiscoverMonogram, DiscoverSourceCard, DiscoverNoticeBar, cleanTemplateDescription, formatCleanHost, chunkRows)
+ * [OUTPUT]: 筛选框清空后保留输入焦点。组字时不执行搜索。exports shared Discover UI primitives (DiscoverSectionHeader, DiscoverToolbar, DiscoverFilterInput, DiscoverMonogram, DiscoverSourceCard, DiscoverNoticeBar, cleanTemplateDescription, formatCleanHost, chunkRows)
  * [POS]: Unified editorial directory design system shared across DiscoverView, WechatCatalogPanel, DiscoverBooksPanel, DiscoverSocialTab, and DiscoverManageTab
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Image, Text, View } from "nsh";
+import { Image, signal, Text, View, type InputRef } from "nsh";
+import { t } from "../utils/i18n";
 import { Input } from "nsh/base";
 import { Check, Ico, Search, X } from "./Icons";
 import { SipButton } from "./SipButton";
@@ -176,32 +177,41 @@ export function DiscoverFilterInput(props: {
   testID?: string;
   width?: number;
 }) {
+  let field: InputRef | undefined;
+  let composing = false;
+  const focused = signal(false);
   const placeholderText = () =>
     typeof props.placeholder === "function" ? props.placeholder() : props.placeholder;
 
   return (
     <View
-      class="flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5"
+      class={`flex-row items-center gap-2 rounded-lg border bg-card pl-3 pr-1 h-9 ${focused() ? "border-primary" : "border-border"}`}
       style={props.width ? { width: props.width } : { flex: 1, minWidth: 180 }}
     >
       <Ico icon={Search} size={13} class="text-muted-foreground" />
       <View class="flex-1 min-w-0">
         <Input
           testID={props.testID}
+          ref={ref => { field = ref; }}
+          accessibilityLabel={placeholderText()}
+          onFocus={() => focused.set(true)}
+          onBlur={() => { composing = false; focused.set(false); }}
+          onCompositionChange={e => { composing = e.composing; }}
           value={props.value()}
           placeholder={placeholderText()}
           onChange={(e) => props.onChange(e.value)}
-          onSubmit={props.onSubmit}
+          onSubmit={() => { if (!composing) props.onSubmit?.(); }}
           class="w-full text-[12.5px] text-foreground"
         />
       </View>
-      <If when={props.value().trim() !== ""}>
+      <If when={props.value() !== ""}>
         <View
-          onPress={() => props.onChange("")}
+          testID={props.testID ? props.testID + "-clear" : undefined}
+          onPress={() => { props.onChange(""); field?.focus(); }}
           role="button"
-          accessibilityLabel="清空筛选"
+          accessibilityLabel={t("discover.reset")}
           style={{ cursor: "pointer" }}
-          class="p-0.5 rounded hover:bg-accent active:opacity-75"
+          class="w-7 h-7 items-center justify-center rounded-md hover:bg-accent active:opacity-75"
         >
           <Ico icon={X} size={12} class="text-muted-foreground" />
         </View>

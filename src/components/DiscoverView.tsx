@@ -1,10 +1,10 @@
 /**
- * [INPUT]: DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
+ * [OUTPUT]: 分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, computed, effect, Image, List, Picker, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, List, Picker, Scroll, type ScrollRef, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -13,7 +13,6 @@ import {
   importLocalMediaViaPicker,
   mediaShows,
   notify,
-  obsidianSources,
   openSettingsPage,
   openSingleUrlInReader,
   pendingDiscoverPreview,
@@ -24,7 +23,6 @@ import {
   previewSession,
   qiaomuSources,
   selectChannel,
-  sidebarVisible,
   sipSettings,
   subscribeSmart,
   tryPromptSocialLogin,
@@ -43,7 +41,6 @@ import type {
   StarterPack,
 } from "../types";
 import {
-  classifyClipboardUrl,
   isLikelyMediaUrl,
   isLikelySocialUrl,
   looksLikeLink,
@@ -51,7 +48,7 @@ import {
 } from "../utils/format";
 import { platformBadgeMeta } from "../utils/socialMeta";
 import { t } from "../utils/i18n";
-import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
+import { SIP_ACCENT } from "../utils/tokens";
 import { bilibiliAuth, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { DiscoverBooksPanel } from "./DiscoverBooksPanel";
 import {
@@ -59,6 +56,8 @@ import {
   DiscoverSearchModeToggle,
   type DiscoverResultMode,
 } from "./DiscoverContentResults";
+import { DiscoverHeader, type DiscoverTab, type DiscoverFinder } from "./DiscoverHeader";
+import { createDirectory, DirectoryState } from "./DiscoverDirectory";
 import { DiscoverManageTab } from "./DiscoverManageTab";
 import {
   chunkRows,
@@ -71,7 +70,6 @@ import {
 import {
   DiscoverScopeBar,
   parseScopePrefix,
-  scopePlaceholder,
   scopeSupportsContent,
   type DiscoverSearchScope,
 } from "./DiscoverScopeBar";
@@ -85,7 +83,6 @@ import {
 import { refreshTedAuthStatus, tedAuth } from "./TedLoginDialog";
 import { refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
 import {
-  ArrowLeft,
   Check,
   Download,
   FileAudio,
@@ -93,10 +90,8 @@ import {
   Globe,
   Headphones,
   Ico,
-  Link2,
   Mail,
   MessageCircle,
-  PanelLeftOpen,
   Plus,
   Search,
   Tv,
@@ -113,7 +108,6 @@ import { TranscriptionProgress } from "./TranscriptionControls";
 import { VideoPlatformHub } from "./VideoPlatformHub";
 import { WechatCatalogPanel } from "./WechatCatalogPanel";
 
-type DiscoverTab = "overview" | "books" | "media" | "social" | "qiaomu" | "wechat" | "blogs" | "manage";
 const QIAOMU_DIVIDERS = ["全部", "微信公众号", "播客", "Newsletter", "博客与资讯"] as const;
 const MEDIA_TOPICS = ["全部", "AI", "科技", "商业", "人物", "中文"] as const;
 
@@ -144,7 +138,7 @@ function requestedTab(): DiscoverTab | undefined {
 
 const localJob = signal("");
 
-export function DiscoverView() {
+export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>void }) {
   const initialReturn = pendingDiscoverReturn();
   if (initialReturn) pendingDiscoverReturn.set(null);
   const activeTab = signal<DiscoverTab>(requestedTab() ?? initialReturn?.tab ?? "overview");
@@ -216,9 +210,14 @@ export function DiscoverView() {
   const readwiseOverview = signal<SocialSearchPerson[]>([]);
 
   // Catalog state
-  const mediaPicks = signal<DiscoveryItem[]>([]);
-  const featuredRss = signal<DiscoveryItem[]>([]);
-  const wechatRss = signal<DiscoveryItem[]>([]);
+  const media = createDirectory("media",80);
+  const featured = createDirectory("featured",40);
+  const wechat = createDirectory("wechat",400);
+  const mediaPicks = media.items;
+  const featuredRss = featured.items;
+  const wechatRss = wechat.items;
+  let finder: DiscoverFinder | null = null;
+  const focusSearch = () => finder?.focus();
   const wechatDajialaConfigured = signal(false);
   const wechatMpConfigured = signal(false);
   const tedOverview = createTedOverview();
@@ -233,7 +232,8 @@ export function DiscoverView() {
   const blogQuery = signal("");
   const blogLimit = signal(80);
   const blogLoading = signal(false);
-  const catalogLoaded = signal(false);
+  const socialFailed = signal(false);
+  const readwiseFailed = signal(false);
 
   // Filters & bottom import drawers
   const mediaTopic = signal<string>("全部");
@@ -285,64 +285,49 @@ export function DiscoverView() {
     }
   }
 
-  async function loadInitialCatalogs() {
-    if (catalogLoaded()) return;
-    catalogLoaded.set(true);
-    try {
-      const [mRes, fRes, wRes, bRes] = await Promise.all([
-        sipApi.queryDiscovery("media", "", 80),
-        sipApi.queryDiscovery("featured", "", 40),
-        sipApi.queryDiscovery("wechat", "", 400),
-        sipApi.queryDiscovery("blogs", "", 80),
-      ]);
+  function loadPlatformStatus() {
+    void sipApi
+      .getSocialConfig()
+      .then((c) => {
+        socialConfig.set(c);
+        wechatDajialaConfigured.set(Boolean(c.wechatDajialaConfigured));
+        wechatMpConfigured.set(Boolean(c.wechatMpConfigured));
+      })
+      .catch(() => {});
+    if (youtubeSignedIn() === null) void refreshYouTubeAuthStatus();
+    if (bilibiliAuth() === null) void refreshBilibiliAuthStatus();
+    if (tedAuth() === null) void refreshTedAuthStatus();
+    if (sipSettings().showSocial !== false) {
       void sipApi
-        .getSocialConfig()
-        .then((c) => {
-          socialConfig.set(c);
-          wechatDajialaConfigured.set(Boolean(c.wechatDajialaConfigured));
-          wechatMpConfigured.set(Boolean(c.wechatMpConfigured));
-        })
+        .getStarterPacks()
+        .then((res) => starterPacks.set(res.packs ?? []))
         .catch(() => {});
-      if (youtubeSignedIn() === null) void refreshYouTubeAuthStatus();
-      if (bilibiliAuth() === null) void refreshBilibiliAuthStatus();
-      if (tedAuth() === null) void refreshTedAuthStatus();
-      if (sipSettings().showSocial !== false) {
-        void sipApi
-          .getStarterPacks()
-          .then((res) => starterPacks.set(res.packs ?? []))
-          .catch(() => {});
-      }
-      mediaPicks.set(mRes.items);
-      featuredRss.set(fRes.items);
-      wechatRss.set(wRes.items);
-      if (!blogSeq) blogItems.set(bRes.items);
-      blogTotal.set(bRes.total);
-      if (sipSettings().showSocial !== false) {
-        if (socialPlatform() === "readwise_x") {
-          const isDefaultThreads = readwiseMode() === "threads" && !socialBrowseQuery().trim();
-          void loadReadwiseLeaderboard(
-            readwiseMode(),
-            socialBrowseQuery(),
-            readwiseLimit(),
-            false,
-            isDefaultThreads,
-          );
-          if (!isDefaultThreads) {
-            void sipApi
-              .getReadwiseLeaderboard({ mode: "threads", query: "", limit: 6, refresh: false })
-              .then((r) => {
-                if (r.items.length > 0) readwiseOverview.set(r.items.slice(0, 6));
-              })
-              .catch(() => {});
-          }
-        } else {
-          void loadSocialDirectory(socialBrowseQuery(), socialPlatform());
-          void loadReadwiseLeaderboard("threads", "", 60, false, true);
+    }
+  }
+
+  function loadPeople() {
+    if (sipSettings().showSocial !== false) {
+      if (socialPlatform() === "readwise_x") {
+        const isDefaultThreads = readwiseMode() === "threads" && !socialBrowseQuery().trim();
+        void loadReadwiseLeaderboard(
+          readwiseMode(),
+          socialBrowseQuery(),
+          readwiseLimit(),
+          false,
+          isDefaultThreads,
+        );
+        if (!isDefaultThreads) {
+          void sipApi
+            .getReadwiseLeaderboard({ mode: "threads", query: "", limit: 6, refresh: false })
+            .then((r) => {
+              if (r.items.length > 0) readwiseOverview.set(r.items.slice(0, 6));
+            })
+            .catch(() => {});
         }
+      } else {
+        void loadSocialDirectory(socialBrowseQuery(), socialPlatform());
+        void loadReadwiseLeaderboard("threads", "", 60, false, true);
       }
-    } catch (e) {
-      catalogLoaded.set(false);
-      notify(`加载发现目录失败：${String(e)}`, "error");
     }
   }
 
@@ -353,6 +338,8 @@ export function DiscoverView() {
       return;
     }
     const seq = ++socialSearchSeq;
+    socialFailed.set(false);
+    socialBrowseItems.set([]);
     socialBrowseLoading.set(true);
     try {
       const res = await sipApi.searchSocialPeople(q, platform);
@@ -367,13 +354,14 @@ export function DiscoverView() {
         if (typeof res.zhihuAuthExpired === "boolean") zhihuAuthExpired.set(res.zhihuAuthExpired);
       }
     } catch {
-      // ignore transient network errors
+      if (seq === socialSearchSeq) socialFailed.set(true);
     } finally {
       if (seq === socialSearchSeq) socialBrowseLoading.set(false);
     }
   }
 
   let readwiseSeq = 0;
+  let lastRank = "";
   async function loadReadwiseLeaderboard(
     mode: "threads" | "tweets",
     q: string,
@@ -382,6 +370,13 @@ export function DiscoverView() {
     seedOverview = false,
   ) {
     const seq = ++readwiseSeq;
+    const rank = mode+":"+q;
+    if (rank!==lastRank) {
+      lastRank = rank;
+      readwiseItems.set([]);
+      readwiseTotal.set(0);
+    }
+    readwiseFailed.set(false);
     readwiseLoading.set(true);
     try {
       const res = await sipApi.getReadwiseLeaderboard({ mode, query: q, limit, refresh });
@@ -394,13 +389,27 @@ export function DiscoverView() {
         }
       }
     } catch {
-      // Ignore transient network errors
+      if (seq === readwiseSeq) readwiseFailed.set(true);
     } finally {
       if (seq === readwiseSeq) readwiseLoading.set(false);
     }
   }
 
-  void loadInitialCatalogs();
+  // 本地目录独立启动。直达某个平台时不读取无关的账号清单。
+  let peopleRequested = false;
+  loadPlatformStatus();
+  effect(()=>{
+    if (trimmedQuery() && !isPastedLink()) return;
+    const tab=activeTab();
+    if (tab==="media" || tab==="overview") media.ensure();
+    if (tab==="overview") featured.ensure();
+    if (tab==="wechat") wechat.ensure();
+    if ((tab==="blogs" || tab==="overview") && !blogSeq) void loadBlogs("",80);
+    if (!peopleRequested && (tab==="social" || tab==="overview")) {
+      peopleRequested=true;
+      loadPeople();
+    }
+  });
 
   // 输入时立即作废旧请求，等待期间不允许旧卡片响应订阅。
   function resetSearch() {
@@ -766,6 +775,8 @@ export function DiscoverView() {
   cleanup(() => {
     searchSeq++;
     blogSeq++;
+    socialSearchSeq++;
+    readwiseSeq++;
     if (searchTimer) clearTimeout(searchTimer);
     if (blogTimer) clearTimeout(blogTimer);
   });
@@ -1322,31 +1333,35 @@ export function DiscoverView() {
     );
   }
 
-  function TabChip(props: { id: DiscoverTab; label: string }) {
-    const active = () => activeTab() === props.id;
-    return (
-      <View
-        testID={`discover-tab-${props.id}`}
-        onPress={() => activeTab.set(props.id)}
-        role="button"
-        style={{ cursor: "pointer" }}
-        class={
-          active()
-            ? "rounded-full border border-transparent bg-primary px-3.5 py-1.5 items-center justify-center"
-            : "rounded-full border border-transparent bg-muted hover:bg-accent px-3.5 py-1.5 items-center justify-center active:opacity-75"
-        }
-      >
-        <Text
-          class={
-            active()
-              ? "text-[12.5px] font-medium text-primary-foreground"
-              : "text-[12.5px] text-muted-foreground"
-          }
-        >
-          {props.label}
-        </Text>
-      </View>
-    );
+  // == 每个栏目和当前检索保留各自的位置。预览返回后等列表提交布局。 ==
+  const offsets = new Map<string,number>();
+  let scroll:ScrollRef|null=null;
+  let frame:number|undefined;
+  let surface="";
+  let inTransition=false;
+  function reveal(key:string) {
+    if (frame!==undefined) cancelAnimationFrame(frame);
+    surface=key;
+    inTransition=true;
+    frame=requestAnimationFrame(()=>{
+      frame=undefined;
+      scroll?.scrollTo({y:offsets.get(surface) ?? 0,animated:false});
+      inTransition=false;
+    });
+  }
+  function surfaceKey() {
+    return trimmedQuery() && !isPastedLink() ? "results" : activeTab();
+  }
+  effect(()=>{
+    const key=surfaceKey();
+    if (previewTarget()) return;
+    if (key!==surface) reveal(key);
+  });
+  cleanup(()=>{ if(frame!==undefined)cancelAnimationFrame(frame); });
+  function changeQuery(raw:string) {
+    offsets.delete("results");
+    handleSearchInputChange(raw);
+    if (surfaceKey()==="results") reveal("results");
   }
 
   return (
@@ -1354,179 +1369,20 @@ export function DiscoverView() {
       when={previewTarget()}
       else={
         <View testID="discover-view" class="flex-1 bg-background overflow-hidden">
-          <Scroll smoothWheel class="flex-1" contentClass="px-10 pb-16 items-center">
-            {/* Invisible macOS Titlebar Drag Strip */}
-            <View desktop={{ windowDrag: true }} class="w-full" style={{ height: 32 }} />
-
-            <View class="w-full flex-col gap-6" style={{ maxWidth: 960 }}>
-              {/* Unified Minimal Header + Global Search + Tab Strip */}
-              <View class="flex-col gap-3.5 pb-4 border-b border-border">
-                <View class="flex-row items-center justify-between gap-2">
-                  <View class="flex-row items-center gap-2.5">
-                    <If when={!sidebarVisible()}>
-                      <View
-                        onPress={() => sidebarVisible.set(true)}
-                        role="button"
-                        accessibilityLabel="展开边栏"
-                        tooltip={<SipTooltip label="展开边栏" />}
-                        style={{
-                          cursor: "pointer",
-                          height: SIP_LAYOUT.TOOLBAR_BTN_H,
-                          width: SIP_LAYOUT.TOOLBAR_BTN_H,
-                        }}
-                        class="items-center justify-center rounded-md border border-border bg-card hover:bg-accent active:opacity-75"
-                      >
-                        <Ico icon={PanelLeftOpen} size={15} class="text-muted-foreground" />
-                      </View>
-                    </If>
-                    <Text class="text-[24px] font-semibold tracking-tight text-foreground">探索发现</Text>
-                    <If when={(trimmedQuery() === "" || isPastedLink()) && activeTab() !== "overview"}>
-                      <View
-                        testID="discover-back-overview-btn"
-                        onPress={() => activeTab.set("overview")}
-                        role="button"
-                        style={{ cursor: "pointer" }}
-                        class="flex-row items-center gap-1 rounded-full bg-muted px-2.5 py-1 hover:bg-accent active:opacity-75"
-                      >
-                        <Ico icon={ArrowLeft} size={12} class="text-muted-foreground" />
-                        <Text class="text-[11.5px] text-muted-foreground">精选推荐</Text>
-                      </View>
-                    </If>
-                  </View>
-                  <View class="flex-row items-center gap-2">
-                    <SipButton
-                      testID="discover-tab-manage"
-                      label={`已订阅 ${obsidianSources().length + personalFeeds().length + mediaShows().filter((s) => s.id !== "single").length} ›`}
-                      variant={activeTab() === "manage" ? "primary" : "ghost"}
-                      size="sm"
-                      onPress={() => activeTab.set(activeTab() === "manage" ? "overview" : "manage")}
-                    />
-                    <SipButton
-                      testID="discover-folder"
-                      label="添加本地文件夹"
-                      icon={Plus}
-                      variant="secondary"
-                      size="sm"
-                      onPress={() => showFolderDialog()}
-                    />
-                  </View>
-                </View>
-
-                <View class="flex-row items-center gap-2 rounded-xl border border-border bg-card px-2.5 py-1.5">
-                  <If when={!isPastedLink()}>
-                    <DiscoverScopeBar
-                      scope={searchScope}
-                      onSelectScope={handleSelectScope}
-                      socialConfig={socialConfig}
-                      youtubeSignedIn={() => Boolean(youtubeSignedIn())}
-                      bilibiliSignedIn={() => Boolean(bilibiliAuth()?.signedIn)}
-                      tedSignedIn={() => Boolean(tedAuth()?.signedIn)}
-                      showSocial={() => sipSettings().showSocial !== false}
-                      onOpenSettings={() => openSettingsPage("social")}
-                    />
-                  </If>
-                  <Ico
-                    icon={isPastedLink() ? Link2 : Search}
-                    size={14}
-                    class={isPastedLink() ? `${SIP_ACCENT.text} ml-1` : "text-muted-foreground"}
-                  />
-                  <View class="flex-1 min-w-0">
-                    <Input
-                      testID="discover-search-input"
-                      value={query()}
-                      placeholder={scopePlaceholder(
-                        searchScope(),
-                        sipSettings().showSocial !== false,
-                      )}
-                      onChange={(e) => handleSearchInputChange(e.value)}
-                      onSubmit={() => {
-                        if (isPastedLink()) handleLinkPreview();
-                        else void runUnifiedSearch(query());
-                      }}
-                      class="w-full text-[13.5px] text-foreground"
-                    />
-                  </View>
-
-                  <If when={trimmedQuery() !== ""}>
-                    <View
-                      testID="discover-search-clear"
-                      onPress={() => handleSearchInputChange("")}
-                      role="button"
-                      accessibilityLabel="清空搜索"
-                      style={{ cursor: "pointer" }}
-                      class="p-1 rounded hover:bg-accent active:opacity-75"
-                    >
-                      <Ico icon={X} size={13} class="text-muted-foreground" />
-                    </View>
-                  </If>
-
-                  <If when={trimmedQuery() !== "" && !isPastedLink()}>
-                    <SipButton
-                      size="xs"
-                      variant="primary"
-                      label="搜索"
-                      loadingLabel="搜索中…"
-                      loading={searching}
-                      onPress={() => void runUnifiedSearch(query())}
-                    />
-                  </If>
-
-                  <If when={isPastedLink()}>
-                    <View class="flex-row items-center gap-1.5">
-                      <If when={classifyClipboardUrl(trimmedQuery())?.kind === "single_post"}>
-                        <SipButton
-                          testID="discover-link-clip-btn"
-                          size="xs"
-                          variant="accent"
-                          label="精读此条"
-                          onPress={() => {
-                            const url = trimmedQuery();
-                            handleSearchInputChange("");
-                            void openSingleUrlInReader(url);
-                          }}
-                        />
-                      </If>
-                      <SipButton
-                        testID="discover-link-preview-btn"
-                        size="xs"
-                        variant="secondary"
-                        label="预览"
-                        onPress={handleLinkPreview}
-                      />
-                      <SipButton
-                        testID="discover-link-subscribe-btn"
-                        size="xs"
-                        variant="primary"
-                        label="订阅"
-                        loadingLabel="订阅中…"
-                        loading={linkBusy}
-                        onPress={() => void handleLinkDirectSubscribe()}
-                      />
-                    </View>
-                  </If>
-                </View>
-
-                <If when={trimmedQuery() === "" || isPastedLink()}>
-                  <View class="flex-row flex-wrap items-center gap-2">
-                    <TabChip id="overview" label={t("discover.tabFeatured")} />
-                    <TabChip id="books" label={t("discover.tabBooks")} />
-                    <TabChip id="media" label={t("discover.tabMedia")} />
-                    <If when={sipSettings().showSocial !== false}>
-                      <TabChip id="social" label={t("discover.tabSocial")} />
-                    </If>
-                    <TabChip
-                      id="qiaomu"
-                      label={`${t("nav.featured")}${qiaomuSources().length > 0 ? ` (${qiaomuSources().length})` : ""}`}
-                    />
-                    <TabChip id="wechat" label={t("discover.tabWechat")} />
-                    <TabChip
-                      id="blogs"
-                      label={`${t("discover.tabBlogs")}${blogTotal() > 0 ? ` (${blogTotal()})` : ""}`}
-                    />
-                  </View>
-                </If>
-              </View>
-
+          <DiscoverHeader
+            tab={activeTab} select={next=>{
+              if (next===activeTab()) { offsets.delete(next); reveal(next); }
+              activeTab.set(next);
+            }} blogs={blogTotal} query={query}
+            scope={searchScope} setScope={handleSelectScope} config={socialConfig}
+            change={changeQuery} composing={raw=>{ resetSearch(); query.set(raw); }}
+            submit={()=>void runUnifiedSearch(query())} searching={searching}
+            preview={handleLinkPreview} subscribe={()=>void handleLinkDirectSubscribe()} subscribing={linkBusy}
+            register={value=>{ finder=value;props.register(value); }}/>
+          <Scroll testID="discover-scroll" smoothWheel class="flex-1" contentClass="px-6 pt-5 pb-16 items-center"
+            ref={ref=>{scroll=ref;reveal(surfaceKey());}}
+            onScroll={e=>{ if (!inTransition && !previewTarget()) offsets.set(surface,Math.max(0,e.offset.y)); }}>
+            <View class="w-full flex-col gap-6" style={{ maxWidth: 1040 }}>
               {/* ── LIVE SEARCH RESULTS ────────────────────────────────────────── */}
               <If when={trimmedQuery() !== "" && !isPastedLink()}>
                 <View testID="discover-search-results" class="flex-col gap-5">
@@ -1898,11 +1754,13 @@ export function DiscoverView() {
                   <View class="flex-col gap-3.5">
                     <DiscoverSectionHeader
                       title="视频与播客精选"
-                      actionLabel={`全部 ${mediaPicks().length} 档 →`}
+                      actionLabel={mediaPicks().length ? `全部 ${mediaPicks().length} 档 →` : t("discover.catalogAllMedia")}
                       onAction={() => activeTab.set("media")}
                     />
 
                     <View class="flex-col gap-5">
+                      <DirectoryState id="discover-overview-media" name={t("discover.tabMedia")} loading={media.loading()}
+                        failed={media.failed()} empty={!mediaPicks().length} retry={media.retry}/>
                       <Each of={chunkRows(mediaPicks().slice(0, 8), 4)}>
                         {(row) => (
                           <View class="flex-row gap-4">
@@ -1965,11 +1823,13 @@ export function DiscoverView() {
                   <View class="flex-col gap-3">
                     <DiscoverSectionHeader
                       title="中文精选博客"
-                      actionLabel={`全部 ${blogTotal() || 894} 博客 →`}
+                      actionLabel={blogTotal() ? `全部 ${blogTotal()} 博客 →` : t("discover.catalogAllBlogs")}
                       onAction={() => activeTab.set("blogs")}
                     />
 
                     <View class="flex-col gap-2.5">
+                      <DirectoryState id="discover-overview-featured" name={t("discover.tabBlogs")} loading={featured.loading()}
+                        failed={featured.failed()} empty={!featuredRss().length} retry={featured.retry}/>
                       <Each of={chunkRows(featuredRss().slice(0, 6), 2)}>
                         {(row) => (
                           <View class="flex-row gap-3">
@@ -2149,9 +2009,14 @@ export function DiscoverView() {
                         </Each>
                       </View>
                       <Text class="text-[11.5px] text-muted-foreground">
-                        {`${filteredMediaPicks().length} 档精选节目`}
+                        {filteredMediaPicks().length ? `${filteredMediaPicks().length} 档精选节目` : ""}
                       </Text>
                     </View>
+
+                    <DirectoryState id="discover-picks" name={t("discover.tabMedia")} loading={media.loading()}
+                      failed={media.failed()} empty={!filteredMediaPicks().length} retry={media.retry}
+                      emptyTitle={t("discover.mediaEmpty")} hint={t("discover.mediaHint")}
+                      filtered={mediaTopic()!=="全部"} reset={()=>mediaTopic.set("全部")} search={focusSearch}/>
 
                     <List
                       viewport="parent"
@@ -2195,7 +2060,7 @@ export function DiscoverView() {
                   sipSettings().showSocial !== false
                 }
               >
-                <DiscoverSocialTab
+                <DiscoverSocialTab failed={socialFailed} rankFailed={readwiseFailed} focusSearch={focusSearch}
                   socialBrowseQuery={socialBrowseQuery}
                   setSocialBrowseQuery={(q) => socialBrowseQuery.set(q)}
                   socialPlatform={socialPlatform}
@@ -2306,6 +2171,10 @@ export function DiscoverView() {
                     </View>
                   </View>
 
+                  <DirectoryState id="discover-columns" name={t("nav.featured")} loading={false}
+                    failed={false} empty={!filteredQiaomuBrowse().length} retry={focusSearch}
+                    emptyTitle={t("discover.filterEmpty")} filtered={!!qiaomuLocalQuery().trim() || qiaomuDivider()!=="全部"}
+                    reset={()=>{qiaomuLocalQuery.set("");qiaomuDivider.set("全部");}} search={focusSearch}/>
                   <List
                     viewport="parent"
                     contentClass="gap-2.5"
@@ -2327,6 +2196,8 @@ export function DiscoverView() {
 
               {/* ── TAB 5: 微信公众号 ──────────────────────────────────────────── */}
               <If when={(trimmedQuery() === "" || isPastedLink()) && activeTab() === "wechat"}>
+                <DirectoryState id="discover-public-list" loading={wechat.loading()} name={t("discover.tabWechat")}
+                  failed={wechat.failed()} empty={!wechatRss().length} retry={wechat.retry}/>
                 <WechatCatalogPanel
                   items={() => wechatRss()}
                   dajialaConfigured={() => wechatDajialaConfigured()}
@@ -2365,22 +2236,11 @@ export function DiscoverView() {
                     />
                   </View>
 
-                  <If when={blogFailed()}>
-                    <DiscoverNoticeBar message="博客目录暂时无法加载" actionLabel="重试" actionTestID="blog-search-retry"
-                      onAction={() => void loadBlogs(blogQuery(), blogLimit())} />
-                  </If>
-                  <If
-                    when={blogItems().length > 0}
-                    else={
-                      <If when={!blogLoading() && !blogFailed()}>
-                        <View class="rounded-xl border border-border bg-card px-5 py-8 items-center">
-                          <Text class="text-[12.5px] text-muted-foreground">
-                            {blogQuery().trim() ? `未找到与「${blogQuery().trim()}」相关的独立博客` : "暂无独立博客"}
-                          </Text>
-                        </View>
-                      </If>
-                    }
-                  >
+                  <DirectoryState id="blog-search" name={t("discover.tabBlogs")} loading={blogLoading()}
+                    failed={blogFailed()} empty={!blogItems().length} retry={()=>void loadBlogs(blogQuery(),blogLimit())}
+                    emptyTitle={t("discover.blogEmpty")} hint={t("discover.blogHint")} filtered={!!blogQuery().trim()}
+                    reset={()=>{blogQuery.set("");blogLimit.set(80);void loadBlogs("",80);}} search={focusSearch}/>
+                  <If when={blogItems().length>0}>
                     <List
                       viewport="parent"
                       contentClass="gap-2.5"
@@ -2419,7 +2279,7 @@ export function DiscoverView() {
 
               {/* ── TAB 7: 已订阅管理 ──────────────────────────────────────────── */}
               <If when={(trimmedQuery() === "" || isPastedLink()) && activeTab() === "manage"}>
-                <DiscoverManageTab />
+                <DiscoverManageTab browse={() => activeTab.set("overview")} />
               </If>
             </View>
           </Scroll>

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipShell、sipApi 与全类型订阅（乔木精选/RSS/动态/音视频/本地文件夹）合成数据。
- * [OUTPUT]: 隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
+ * [OUTPUT]: 模拟单条退订失败与重试、独立节目目录故障。隔离平台登录与推荐接口。模拟推荐断网和导出笔记失败。统计推荐书目读取和探针词触发的站外查询。模拟手动刷新、快播客、慢视频和频道故障。模拟移组失败、首次 RSS 退订失败和断网搜索。覆盖全局搜索慢响应与同词并发。为 SubscriptionManagement.test.tsx 提供离线隔离窗口，含多平台社交订阅与批量移组/标已读/退订/撤销模拟接口。
  * [POS]: 回归测试专用宿主入口，不读写本机数据库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -169,6 +169,22 @@ sipApi.syncQiaomu = async () => ({
 });
 sipApi.refreshPersonal = async () => ({ added: 0, count: 0, personalFeeds: personalList });
 sipApi.refreshSocial = async () => ({ added: 0, count: 0, personalFeeds: personalList });
+sipApi.listShows = async () => ({ shows });
+sipApi.refreshMedia = async () => ({ added: 0 });
+let removeAttempts = 0;
+sipApi.deletePersonalFeed = async (id) => {
+  if (await Storage.getItem("test.remove") === "retry" && ++removeAttempts === 1) {
+    throw new Error("模拟写入失败");
+  }
+  personalList = personalList.filter(f => f.id !== id);
+  return { personalFeeds: personalList };
+};
+sipApi.deleteShow = async (id) => {
+  await new Promise<void>(resolve => setTimeout(resolve, 1000));
+  shows = shows.filter(show => show.id !== id);
+  return { shows };
+};
+let mediaOffline = true;
 let catalogLoads = 0;
 sipApi.hackerbooksFetch = async () => {
   catalogLoads++;
@@ -184,6 +200,17 @@ let slowSearchInFlight = false;
 let refreshAttempts = 0;
 sipApi.queryDiscovery = async (_col, q) => {
   countOnline(q);
+  if (_col === "media" && !q && await Storage.getItem("test.directory") === "retry") {
+    if (mediaOffline) {
+      mediaOffline = false;
+      throw new Error("模拟节目目录离线");
+    }
+    return { items: [{
+      id: "recovered-podcast", name: "恢复的本地节目", subtitle: "播客", description: "访谈",
+      collection: "media", kind: "media", url: "https://example.org/show.xml",
+      tags: ["AI"], isVideo: false, hasDeep: false,
+    }], total: 1 };
+  }
   if (q === "timeout" && ++searchAttempts === 1) throw new Error("模拟断网");
   const duplicate = q === "slow" && slowSearchInFlight;
   const refresh = q === "fresh" && ++refreshAttempts > 1;

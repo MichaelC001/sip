@@ -21,7 +21,7 @@ Splitter.tsx: 单击不保存窄窗下的临时列宽。Reusable PanResponder-dr
 SidebarHeader.tsx: 字标、搜索与命令、后退和前进。按钮与键盘共用 SipShell 路由。
 Sidebar.tsx: 在临时侧栏选择完成后关闭抽屉。公开导航选中状态。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅虚拟列表的滚动视口。三抽屉左栏导航壳（组1高频阅读：今日细品/全部订阅/随机漫步/探索发现；组2书房：电子书架/剪藏与导入/收藏/知识本；组3订阅区委托），移除重复「精选栏目」，底栏提供全局「编辑侧栏」图标按钮（`sidebar-edit-btn`），编辑态顶栏仅保留单处轻文字 `完成`/Esc、底栏「恢复默认」与「已显示 X / Y」，折叠态图标栏 100% 同步显隐、空分区自动消失。
 SidebarEditRow.tsx: 向辅助功能提供勾选状态。侧栏原地编辑模式共用勾选行组件（保留左侧原图标，右侧 16×16 轻量圆形勾选指示器，零布局抖动与零左竖线）。
-SidebarSubscriptions.tsx: 订阅行按 28 pt 估算并用主题色显示选中状态。复用侧栏视口，按订阅键渲染可见的订阅行和编辑行。拖拽仅测量挂载行。侧栏纯粹「订阅」区块（不再混入全部订阅/链接导入/本地文件与未分组本地剪藏目录），极简 2 按钮顶栏（`+` 新增菜单 / `···` 含排序与 `flat`/`kind` 按形态分组二级子菜单及统一「管理订阅与分组…」，编辑态自动隐藏），极简右键菜单（频道收敛为 7 项含 `移至分组`/`更多` 二级子菜单与 SF Symbols，分组收敛为 5 项，移除上移/下移与批量管理冗余项），支持 `sidebarHiddenKeys` 单项与分组从侧栏隐藏（不退订）、原地编辑态全量勾选与按类型快切、星标置顶、自定义分组与跨组拖拽，并在「更多」子菜单为 YouTube 订阅提供「加载更早的历史视频」「拉取全部历史视频…」。
+SidebarSubscriptions.tsx: 单条退订先确认。订阅行按 28 pt 估算并用主题色显示选中状态。复用侧栏视口，按订阅键渲染可见的订阅行和编辑行。拖拽仅测量挂载行。侧栏纯粹「订阅」区块（不再混入全部订阅/链接导入/本地文件与未分组本地剪藏目录），极简 2 按钮顶栏（`+` 新增菜单 / `···` 含排序与 `flat`/`kind` 按形态分组二级子菜单及统一「管理订阅与分组…」，编辑态自动隐藏），极简右键菜单（频道收敛为 7 项含 `移至分组`/`更多` 二级子菜单与 SF Symbols，分组收敛为 5 项，移除上移/下移与批量管理冗余项），支持 `sidebarHiddenKeys` 单项与分组从侧栏隐藏（不退订）、原地编辑态全量勾选与按类型快切、星标置顶、自定义分组与跨组拖拽，并在「更多」子菜单为 YouTube 订阅提供「加载更早的历史视频」「拉取全部历史视频…」。
 KnowledgeHub.tsx: 「知识本」统一工作台壳，顶部单行分段 Tab 栏切换金句（`HighlightsView`）、生词本（`VocabView`）与学习统计（`StatsView`），仅开启单项时自动隐藏 Tab 栏。
 StreamList.tsx: 节目与文章共用主题描边和标题层级。恢复查询时保留阅读焦点。专注阅读时保留挂载，隐藏输入框释放焦点。列表查找覆盖本地全部页面。换词和重置保留当前单集。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。新增 `clips-hub-tabs` 聚合「剪藏与导入」分页栏（顶栏标题固定「剪藏与导入」，本地/网页剪藏目录配 Globe/Folder 图标与路径 Tooltip、统一总条数口径，竖向细分隔线后为 `音视频链接` / `本地音视频` 配 Link2/FileAudio 图标，支持右键星标置顶/重新扫描/编辑；二级工具栏在本地目录态补充未读数）。只滚动到未充分可见的条目。搜索可直接回车和清除。菜单仅标记当前列表。非当前单集通过右键菜单加入或移出待播队列（列表行不常驻待播按钮）。全频道文章流支持默认「最新」与本地个性化「推荐」排序切换、换一批重排、曝光批量上报、推荐理由微标及右键「多看这类 / 少看这类」即时反馈。二级工具栏全模态极简收口为排序分段（`最新 | 推荐` 或 HN `默认 | 高分 | 热议`）、条数与筛选漏斗 Popover（收口全部/仅未读/已收藏/有划线/有字幕/仅原创及一键重置，启用任意筛选时亮起角标）。「音视频链接 / 本地音视频」将轻量 `+ 导入` 入口收口至顶栏，链接平台筛选条与动态/书签统一为低干扰卡片芯片，音视频单集封面按视/音比例自适应并走防盗链代理与图标兜底。文章/动态/收藏/X书签与音视频列表均采用原生虚拟 `<List>` 按视口渲染，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes`）。 菜单由 Popup 绘制，顶栏与 HN 图标按钮统一接入自定义 `SipTooltip`。在「收藏」模式下顶部提供「站内收藏 | X 书签」分段 Tab 切换（关闭 X 书签开关时自动隐藏）。仅在聚合「全部动态」呈现轻量化发现博主 `+` 按钮；动态模式下按已订阅平台动态呈现带未读数筛选芯片、`SocialAvatar`/`PlatformIcon` 头像与矢量品牌角标、去重短博摘要、论坛/视觉/短博体裁自适应与 6 级缩略图兜底。文章与节目列表、筛选和搜索。
 ArticleFlow.tsx: 文章标题区展示原文、来源与阅读估时。文末预告下一篇。已读状态和收藏由 appStore 写入。
@@ -82,14 +82,16 @@ CommandSearchCards.tsx: 翻译操作和类型标签。选中项跟随滚动。�
 CommandSearchCanvas.tsx: 按用户语言列出账号检索费用。本地模式仅呈现库内命中。分类和重试跟随界面语言。分类和平台随关键词保留。卡片和键盘共用可见行。分区失败保留成功卡片。只重试失败来源。形态 2 宽屏 Cmd+K 的探索发现式搜索画布，提供吸顶范围胶囊（全部 / 博主账号 / 播客与视频 / 站内已有 / RSS 与精选 / 图书）、博主二级平台筛选（X / 微博 / 即刻 / Bluesky）、人物意图优先排序、两级渐进展开（总览 `4–6 → 10`，单分类 `10 → 20 → 搜索更多结果`）与扁平有序键盘导航投影（`CommandNavItem`）。
 CommandModal.tsx: 首次全局查词时加载推荐书目。本地模式下网址按普通词查找。使用 SipShell 的分栏操作。区分手动刷新与自动查询。按内容实测高度设置上下限。本地库先行。在线检索延后至输入停顿。空查询按下方向键从第一项开始。输入立即作废旧结果。同词并发请求只提交一次。形态 2 宽屏 Spotlight 搜索浮层与命令面板（按需挂载 + `animation="none"` 瞬时唤起 + 紧凑态固定 `620×520` 消除首帧下拉闪动与 `NSVisualEffectView` 闪烁；空输入/> 为紧凑命令面板；输入关键词自动展开为 920×680 探索发现式搜索画布，采用四路独立流式返回与按需深搜追加结果，支持 `↑`/`↓`/`Enter` 全键盘流式锚定选择并直达深层金句定位，未按方向键回车原地搜索不误跳，点击预览在浮层内切入 `PreviewDrawer` 并支持返回搜索结果，订阅原地生效不关窗）。
 PreviewDrawer.tsx: Full-height editorial preview canvas for SubCast Media shows (with playable episodes and auto-bilingual titles before subscribing), Social feeds (incl. Readwise X accounts, Mastodon/Substack/GitHub/HN/V2EX/Reddit, with native login & open-in-browser error recovery), Qiaomu curated columns (with subscribe/unsubscribe toggle and open stream), and RSS/Blog/WeChat feeds; supports embedded mode inside `CommandModal`.
-DiscoverPrimitives.tsx: 探索发现统一书店策展设计原语（`DiscoverSectionHeader` / `DiscoverFilterInput` / `DiscoverMonogram` / `DiscoverSourceCard` 含最多两行简介排版 / `DiscoverNoticeBar` / `cleanTemplateDescription` / `formatCleanHost` / `chunkRows`），负责消除重复模板文案、提供首字/图标视觉锚点、统一零抖动 `SipButton` 与紧凑筛选栏。
-DiscoverSocialTab.tsx: 探索发现「社交动态」独立 Tab，整合紧凑单行搜索栏、多平台筛选胶囊、X/即刻/微博/知乎/HN 语境式登录与导入提示条及 Readwise 热藏榜。
-DiscoverManageTab.tsx: 探索发现「已订阅」独立 Tab，提供模态筛选、实时检索、分组圆角清单、干净域名显示与克制退订操作。
+DiscoverPrimitives.tsx: 清空筛选后保留输入焦点。探索发现统一书店策展设计原语（`DiscoverSectionHeader` / `DiscoverFilterInput` / `DiscoverMonogram` / `DiscoverSourceCard` 含最多两行简介排版 / `DiscoverNoticeBar` / `cleanTemplateDescription` / `formatCleanHost` / `chunkRows`），负责消除重复模板文案、提供首字/图标视觉锚点、统一零抖动 `SipButton` 与紧凑筛选栏。
+DiscoverSocialTab.tsx: 账号与榜单独立重试。探索发现「社交动态」独立 Tab，整合紧凑单行搜索栏、多平台筛选胶囊、X/即刻/微博/知乎/HN 语境式登录与导入提示条及 Readwise 热藏榜。
+DiscoverManageTab.tsx: 统一筛选本地文件夹、订阅源和节目。退订先确认。探索发现「已订阅」独立 Tab，提供模态筛选、实时检索、分组圆角清单、干净域名显示与克制退订操作。
 DiscoverScopeBar.tsx: 搜索框左侧前置范围下拉选择器（`Popup` + `SipPopoverCard`），按「已连接 / 免登录公开」两列分组展示平台范围、快捷前缀提示与「管理平台连接与登录」入口，纯限定搜索范围且零换行抖动。
 DiscoverStarterPacks.tsx: 订阅包按卡片区宽度切换一列和两列。发现页首屏「单行一键导入关注提示条」（`ConnectedPlatformsStrip`，仅展示可导入关注的已连接平台且永不换行溢出）与「主题订阅包」（`DiscoverStarterPacks`）批量订阅卡片。
 DiscoverContentResults.tsx: 切换平台账号和内容。显示可阅读或可关注的结果。失败提示由 DiscoverView 提供。
 DiscoverTedOverview.tsx: 精选页首次显示才读取 TED。失败后保留手动重试。切换栏目保留结果。
-DiscoverView.tsx: 按入口初始化栏目、查询和预览。持有本页 TED 请求状态。搜索按范围失效。失败时保留原词并提供重试。从指南直达博客、音视频或图书。书店式探索发现工作台，收紧公共顶栏（标题旁轻量返回精选胶囊 + 统一搜索栏内置前置范围下拉 + 8 个分段 Tab）、统一 2 列策展来源卡与 4 列无边框音视频封面墙，补齐独立博客实时检索与分页展开，按来源展示上下文返回标签并还原原标签页状态。
+DiscoverHeader.tsx: 固定栏目和跨平台搜索。输入法确认后提交。链接预览与订阅分开。
+DiscoverDirectory.tsx: 独立请求媒体、博客精选与公开目录。反馈区分失败、筛空与空目录。
+DiscoverView.tsx: 按栏目和检索保存滚动位置。按入口初始化栏目、查询和预览。持有本页 TED 请求状态。搜索按范围失效。失败时保留原词并提供重试。从指南直达博客、音视频或图书。书店式探索发现工作台，收紧公共顶栏（标题旁轻量返回精选胶囊 + 统一搜索栏内置前置范围下拉 + 8 个分段 Tab）、统一 2 列策展来源卡与 4 列无边框音视频封面墙，补齐独立博客实时检索与分页展开，按来源展示上下文返回标签并还原原标签页状态。
 AdaptiveMediaGrid.tsx: 单图、长图和多图共用加载与重试。失败时保持原来的布局。自适应自然比例图片画廊组件（`onLayout` 测量容器宽并赋予显式像素高度避免 NSH flex 塌陷，自动代理兜底、按 `onLoad` 真实宽高比动态适配单图完整展示、长图标签、2/3/4/9 宫格排版、轻量比例缓存与零打扰原生右键复制/下载菜单），供 `ArticleReader` 与 `SocialStreamView` 共用。
 BrandIcon.tsx: 集中化 AI 厂商/本机 Agent/模型家族彩色品牌图标组件（31 枚 3x 透明 PNG 源自 yetone/magpie MIT & @lobehub/icons MIT，支持按模型 ID 自动推断厂商图标 `inferBrandId`）、Magpie 同款 4 格递增推理强度柱状图 `EffortBars` 及通用推理档解析 `resolveProviderEfforts`（保障 Codex CLI 等原生支持推理档的模型始终可配置）。
 KubaiIcon.tsx: 双色图层按当前主题混色。静态首帧不调度动画。尊重系统减少动态效果偏好。基于 `kubai087/kubai-icons`（MIT）Duotone 数据的 NSH 原生 60fps Canvas 动态双色图标组件（联动 5 套四字主题强调色与明暗模式，hover/选中触发语义微动效且零布局抖动），统一用于左栏全部导航、工具栏、编辑态与订阅文件夹图标。
@@ -133,12 +135,13 @@ SettingsFeedsPanel.tsx: 复用 FeedGroups 与 SubscriptionManager，提供 860×
 SubscriptionManager.tsx: 更换筛选取消确认。失败项保持选中。仅成功且可恢复的项目进入撤销。跨模态订阅整理台组件（搜索、模态与平台筛选、24h新增/高频未读/已静默/异常沉寂智能筛选、多维排序、整行勾选、全选/反选、就近结果反馈、批量移组/新建分组/标已读/静默/确认退订与一键撤销恢复）。
 SubscriptionManagerParts.tsx: BatchAction 决定忙碌反馈。确认区提示不可撤销的订阅。SubscriptionManager 的单行视图（`SubscriptionRow`）、筛选项（`FilterChip`）与底部批量操作坞/撤销条（`SubscriptionBatchDock`）。
 subscriptionManagerModel.ts: createRowSearch 在筛选或排序变化后重建索引。输入只做匹配。SubscriptionManager 的纯数据建模、健康分桶与多维排序模块。
-SettingsObsidianPanel.tsx: 发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
+SettingsObsidianPanel.tsx: 发现页可传入筛选后的文件夹。发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
 WeReadSettings.tsx: 书架弹窗与设置复用同步配置。列出暂停和隐藏的书并提供恢复。
 SettingsBrainMcpPanel.tsx: 注册搜索定位点 mcp、doctor。先显示三项可复制示例。展开后显示全部工具。手动配置和测试默认收起。
 SettingsAboutPanel.tsx: 注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
 ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`、`ShortcutPillSwitch`、`ShortcutRecorderControl`），支持点击录制、固定槽位零抖动清空/重置与冲突互换提示栏。
 SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页面标注专注和全屏按键。独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
+SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
 ArticleDeleteDialog.tsx: 本地 Markdown / 网页剪藏文章删除确认弹窗（`仅从列表移除` 写入 tombstone vs `移入废纸篓` 调用 macOS 原生废纸篓 API）。
 GlobalShortcutHud.tsx: 后台触发全局快捷键时的非抢焦点悬浮 HUD 轻提示窗（`Window kind="overlay"`，仅在桌面端且 Sip 非聚焦时展示）。
 UpdateWhatsNewCard.tsx: 右下角非模态「Sip 已更新」亮点说明浮窗，按 `version#build` 每版严格只弹一次、支持 Esc 关闭、自动避让 Toast 与随机漫步底部栏、提供「完整更新日志」外链与「知道了」确认。
@@ -147,7 +150,7 @@ OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位
 OnboardingOverlay.tsx: 关于页手动打开四季指南。提供播客试听、海外资讯双语试读、AI 伴读与主题对照。仅点击下载时获取离线模型。
 SettingsJump.ts: 注册当前设置卡片。取消过期定位。在布局提交后显示目标卡片或页首。
 SettingsView.tsx: Mod+F 查找，方向键浏览，回车定位到卡片。Esc 先清空查询。窄窗用临时侧栏。返回按钮展示原文、节目或原栏目的标题。搜索框回车直达首项。4 组 12 项全屏设置中心（外观与阅读 / 内容与书库 / AI 与连接 / 系统，含独立「快捷键」分页），顶部内置全局设置搜索索引与一键跳转。
-SipShell.tsx: 侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。设置期间推迟更新建议。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
+SipShell.tsx: 承载侧栏与发现页的退订确认。发现页优先处理本地查找与清空。侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。设置期间推迟更新建议。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
 
 WatchFolders.tsx: 浏览并选择多个目录（支持递归扫描子文件夹）。SipShell 启动定时检查，手动扫描共用去重逻辑。
 WebDavSettings.tsx: 全站多端云同步配置卡片与后台静默同步钩子（useWebDavSync），在设置与书架弹窗复用，支持「云盘文件夹（iCloud / OneDrive / 坚果云本地盘，免密码一键开启）」与「WebDAV（坚果云安全页直达 + 剪贴板填密）」，提供 7 项同步内容范围开关（电子书/订阅分组/播客视频节目/已读收藏/跨模态金句/生词本/AI 阅读记忆）、子文件夹扫描开关与浏览目录入口，已配置时默认收起表单只呈摘要。

@@ -1,0 +1,133 @@
+/**
+ * [INPUT]: SubscriptionManagement 提供目录故障、单条退订与试读的离线宿主。
+ * [OUTPUT]: 验证分类独立恢复、固定搜索栏、筛选重置、退订确认与失败重试。
+ * [POS]: 探索发现的端到端回归。只修改测试宿主的内存清单。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { expect, open, test } from "nsh/test";
+
+async function discover(storage: Record<string, string> = {}, pause = false) {
+  const app = await open("./SubscriptionManagement.tsx", { platform: "macos", locale: "zh-CN", storage, ...(pause ? { clock: {} } : {}) });
+  await app.waitFor("id:sidebar-discover-btn");
+  await app.press("id:sidebar-discover-btn");
+  await app.waitFor("id:discover-header");
+  return app;
+}
+
+test("节目目录离线时栏目仍可浏览，单独重试后恢复节目", async () => {
+  using app = await discover({ "test.directory": "retry" });
+  await app.waitFor("id:discover-overview-media-failed");
+  expect(app.shows("id:discover-qiaomu-col-Newsletter")).toBe(true);
+  await app.press("id:discover-tab-media");
+  await app.waitFor("id:discover-picks-retry");
+  await app.press("id:discover-picks-retry");
+  await app.waitFor("text:恢复的本地节目");
+  expect(app.shows("id:discover-picks-failed")).toBe(false);
+  await app.press("id:discover-tab-overview");
+  await app.waitFor("text:恢复的本地节目");
+  expect(app.shows("id:discover-overview-media-failed")).toBe(false);
+});
+
+test("滚动、跨栏目与搜索恢复原位，清空筛选可继续键入", async () => {
+  using app = await discover();
+  await app.setViewport(980, 640);
+  const header = "id:discover-header";
+  const anchor = "id:discover-qiaomu-col-Newsletter";
+  const search = "id:discover-search-input";
+  await app.waitFor(anchor);
+  await app.wait(220);
+  const headerTop = app.layout(header)!.y;
+  const before = app.layout(anchor)!.y;
+  await app.scroll("id:discover-scroll", 254);
+  await app.wait(330);
+  const scrolled = app.layout(anchor)!.y;
+  expect(before - scrolled > 90).toBe(true);
+  expect(app.layout(header)!.y).toBe(headerTop);
+  await app.press("id:discover-tab-qiaomu");
+  const filter = "id:discover-qiaomu-filter-input";
+  await app.type(filter, "不存在的源");
+  await app.waitFor("id:discover-columns-reset");
+  await app.press("id:discover-columns-reset");
+  expect(app.value(filter)).toBe("");
+  await app.type(filter, "x");
+  await app.press(filter + "-clear");
+  await app.keyboard.press("a");
+  expect(app.value(filter)).toBe("a");
+  await app.press("id:discover-tab-overview");
+  await app.wait(340);
+  expect(Math.abs(app.layout(anchor)!.y - scrolled) < 6).toBe(true);
+  await app.keyboard.press("mod+f");
+  await app.keyboard.press("z");
+  expect(app.value(search)).toBe("z");
+  await app.keyboard.press("escape");
+  await app.wait(340);
+  expect(app.value(search)).toBe("");
+  expect(Math.abs(app.layout(anchor)!.y - scrolled) < 6).toBe(true);
+});
+
+test("空目录可以直接进入搜索", async () => {
+  using app = await discover();
+  await app.press("id:discover-tab-media");
+  await app.waitFor("id:discover-picks-search");
+  await app.press("id:discover-picks-search");
+  await app.keyboard.press("s");
+  expect(app.value("id:discover-search-input")).toBe("s");
+  await app.keyboard.press("escape");
+  await app.press("id:discover-tab-blogs");
+  await app.waitFor("id:blog-search-empty");
+});
+
+test("组合筛选无结果时只需一次点击即可恢复全部订阅", async () => {
+  using app = await discover();
+  await app.press("id:discover-tab-manage");
+  const show = "id:discover-remove-show-show-1";
+  await app.waitFor(show);
+  await app.press("id:discover-manage-media");
+  expect(app.accessibility("id:discover-manage-media")?.selected).toBe(true);
+  expect(app.shows("id:discover-remove-feed-rss-simon")).toBe(false);
+  await app.type("id:discover-manage-filter", "simon");
+  await app.waitFor("id:discover-manage-reset");
+  await app.press("id:discover-manage-reset");
+  await app.waitFor(show);
+  expect(app.accessibility("id:discover-manage-all")?.selected).toBe(true);
+  expect(app.value("id:discover-manage-filter")).toBe("");
+  expect(app.shows("id:discover-remove-feed-rss-simon")).toBe(true);
+});
+
+test("节目退订可按 Esc 取消，写入中禁止重复操作", async () => {
+  using app = await discover({}, true);
+  await app.press("id:discover-tab-manage");
+  const show = "id:discover-remove-show-show-1";
+  const confirm = "id:subscription-remove-confirm";
+  await app.press(show);
+  await app.waitFor(confirm);
+  expect(app.shows("text:已转写的单集会保留，未转写的单集将被移除。此操作无法撤销。")).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows(confirm)).toBe(false);
+  expect(app.shows(show)).toBe(true);
+  await app.press(show);
+  await app.press(confirm);
+  expect(app.accessibility(confirm)?.disabled).toBe(true);
+  await app.keyboard.press("escape");
+  expect(app.shows(confirm)).toBe(true);
+  await app.wait(1050);
+  await app.waitFor("text:已移除节目订阅");
+  expect(app.shows(show)).toBe(false);
+  expect(app.shows(confirm)).toBe(false);
+});
+
+test("订阅源退订失败保留确认框，成功后只移除目标", async () => {
+  using app = await discover({ "test.remove": "retry" });
+  await app.press("id:discover-tab-manage");
+  const source = "id:discover-remove-feed-rss-simon";
+  const confirm = "id:subscription-remove-confirm";
+  await app.press(source);
+  await app.press(confirm);
+  await app.waitFor("id:subscription-remove-failed");
+  expect(app.shows(source)).toBe(true);
+  await app.press(confirm);
+  await app.waitFor("text:已取消 RSS 订阅（收藏文章已保留）");
+  expect(app.shows(source)).toBe(false);
+  expect(app.shows("id:discover-remove-feed-soc-x-noisy")).toBe(true);
+  expect(app.shows(confirm)).toBe(false);
+});

@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SettingsView 注册当前查找框。navigation 提供栏目历史方向。workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
+ * [INPUT]: SubscriptionRemoveDialog 统一确认侧栏和发现页的退订。DiscoverHeader 和 SettingsView 注册当前查找框。navigation 提供栏目历史方向。workspaceLayout 分配窗口宽度。SipDialog 提供跨弹窗的反馈层。FontPicker 提供全局本机字体选择器。自定义选文工具时屏蔽页面快捷键。 study 区分字幕搜索和弹窗。playback 在节目页接收快捷键。MediaLightbox 提供全局全屏图片灯箱。depends on nsh primitives (keymap), appStore, useFolderScan, FeedGroupDialog, LocalFolderDialog, SelectionTools, WordCard, WalkView, walk, Sidebar, StreamList, ArticleReader, MediaWorkspace, DiscoverView, HighlightsView, VocabView, SettingsView, CommandModal, PosterModal, OnboardingOverlay
  * [OUTPUT]: 设置内 Mod+F 查找设置，Esc 先清空查询。侧栏和键盘共用后退与前进。优先返回关联文章、设置、预览和漫步。专注和全屏期间推迟更新建议。专注阅读保留当前文章和伴读状态。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。Mod+F 重新聚焦列表搜索。输入结束后可用 J/K 浏览结果，在播放页查找字幕。窗口前后台切换同步触发阅读心跳刷盘（`handleAppLifecycleChange`）。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页不响应文章/媒体单字母快捷键。L 仅在媒体页快进，灯箱激活时 ←/→/H/L/Home/End 切图、=/−/0 缩放、O 打开原图、Esc 优先退出灯箱。Toast 用底色区分错误。T 键在阅读与动态页循环切换双语模式。漫步页支持 ←/→、J/K 与空格切换并受弹层守卫拦截。启动直接进入工作区。使用指南仅手动打开。exports SipShell borderless Readwise-style desktop workspace with scoped global keyboard shortcuts and zero redundant top TitleBar
  * [POS]: Top-level UI shell orchestrating full-height 3-pane layout, Knowledge Studio views, global keymap, and modals
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -101,12 +101,14 @@ import { CommandModal, dismissCommandStep } from "./CommandModal";
 import { closeTopPopup, openPopupCount } from "./Popup";
 import { dismissTopSipDialog, openSipDialogCount, sipDialogEpoch, activeDialogToastSlot, SipToastLayer } from "./SipDialog";
 import { SipTooltip, isMacPlatform } from "./SipTooltip";
+import type { DiscoverFinder } from "./DiscoverHeader";
 import { DiscoverView } from "./DiscoverView";
 import { ForYouView } from "./ForYouView";
 import { KnowledgeHub } from "./KnowledgeHub";
 import { MediaLightbox } from "./MediaLightbox";
 import { MediaWorkspace } from "./MediaWorkspace";
 import { OnboardingOverlay } from "./OnboardingOverlay";
+import { SubscriptionRemoveDialog } from "./SubscriptionRemoveDialog";
 import { ArticleDeleteDialog } from "./ArticleDeleteDialog";
 import { GlobalShortcutHud } from "./GlobalShortcutHud";
 import { XBookmarkDeleteDialog } from "./XBookmarkDeleteDialog";
@@ -419,6 +421,7 @@ export function SipShell(props: PosterOptions = {}) {
     focusStreamSearch();
   };
   let settingsFinder: SettingsFinder | null = null;
+  let discoverFinder: DiscoverFinder | null = null;
   const drawerOpen = signal(false);
   const columns = computed(() => fitWorkspace({
     width: windowSize().width || 1380,
@@ -511,6 +514,7 @@ export function SipShell(props: PosterOptions = {}) {
     }
     if (overlayBlocked()) return;
     if (activeChannel().mode === "settings") settingsFinder?.focus();
+    else if (activeChannel().mode === "discover") discoverFinder?.focus();
     else if (isStreamNavigableView() || searchOpen()) revealSearch();
     else if (!pane()) media("find");
   }, { when: "notEditing" });
@@ -630,6 +634,7 @@ export function SipShell(props: PosterOptions = {}) {
         return;
       }
       if (sidebarEditMode() || drawerOpen()) { closeDrawer(); return; }
+      if (activeChannel().mode === "discover" && discoverFinder?.cancel()) return;
       if (readingFocus()) { toggleFocus(); return; }
       if (searchOpen()) {
         closeStreamSearch();
@@ -1002,7 +1007,7 @@ export function SipShell(props: PosterOptions = {}) {
         }
       >
         <If when={activeChannel().mode === "discover"}>
-          <DiscoverView />
+          <DiscoverView register={finder=>{ discoverFinder=finder; }} />
         </If>
         <If when={walking()}><WalkView /></If>
         <If when={fromWalk()}>
@@ -1070,6 +1075,7 @@ export function SipShell(props: PosterOptions = {}) {
       <BookMetaScraperModal />
       <SystemFontModal />
       <ArticleDeleteDialog />
+      <SubscriptionRemoveDialog />
       <XBookmarkDeleteDialog />
       <GlobalShortcutHud />
       <OnboardingOverlay />

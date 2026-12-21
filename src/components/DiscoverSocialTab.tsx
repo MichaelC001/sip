@@ -1,10 +1,12 @@
 /**
- * [INPUT]: depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
- * [OUTPUT]: exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
+ * [INPUT]: DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
+ * [OUTPUT]: 切换平台只展示对应账号。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Text, View } from "nsh";
+import { DirectoryState } from "./DiscoverDirectory";
+import { t } from "../utils/i18n";
 import { openSettingsPage, selectChannel, socialLoginPrompt } from "../store/appStore";
 import type { SocialSearchPerson } from "../types";
 import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
@@ -34,6 +36,9 @@ export interface DiscoverSocialTabProps {
   toggleMorePlatforms: () => void;
   socialBrowseItems: () => SocialSearchPerson[];
   socialBrowseLoading: () => boolean;
+  failed: () => boolean;
+  rankFailed: () => boolean;
+  focusSearch: () => void;
   xLiveAvailable: () => boolean;
   jikeLiveAvailable: () => boolean;
   setJikeLiveAvailable: (v: boolean) => void;
@@ -71,7 +76,9 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
     const on = () => props.socialPlatform() === p.id;
     return (
       <View
+        testID={`discover-platform-${p.id}`} accessibilityLabel={p.label} accessibilityState={{selected:on()}}
         onPress={() => {
+          if (on()) return;
           props.setSocialPlatform(p.id);
           props.onSearchDirectory(props.socialBrowseQuery(), p.id);
         }}
@@ -320,6 +327,10 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
         when={props.socialPlatform() === "readwise_x"}
         else={
           <View class="flex-col gap-2.5">
+            <DirectoryState id="discover-people" name={t("discover.tabSocial")} failed={props.failed()}
+              loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
+              emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
+              retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
             <Each of={chunkRows(props.socialBrowseItems(), 2)}>
               {(row) => (
                 <View class="flex-row gap-3">
@@ -365,6 +376,9 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
           </View>
 
           <View class="flex-col gap-2.5">
+            <DirectoryState id="discover-rank" name="Readwise" failed={props.rankFailed()}
+              loading={props.readwiseLoading()} empty={!props.readwiseItems().length}
+              emptyTitle={t("discover.rankEmpty")} retry={()=>props.onLoadReadwise(props.readwiseMode(),props.socialBrowseQuery(),props.readwiseLimit())}/>
             <Each of={chunkRows(props.readwiseItems(), 2)}>
               {(row) => (
                 <View class="flex-row gap-3">

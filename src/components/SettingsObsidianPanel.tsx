@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 从 appStore 读取订阅。sipApi 提供本机目录建议、选取和导出。SipDialog 提供统一弹窗壳。
- * [OUTPUT]: SettingsObsidianSection、LocalFolderDialog 与弹窗开关。
+ * [OUTPUT]: SettingsObsidianSection 可限制展示的文件夹。另提供 LocalFolderDialog 与弹窗开关。
  * [POS]: 发现、订阅设置和侧栏共用本地文件夹流程。确认添加后才读取正文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -246,7 +246,7 @@ export function LocalFolderDialog() {
   );
 }
 
-export function SettingsObsidianSection(props:{compact?:boolean}={}) {
+export function SettingsObsidianSection(props:{compact?:boolean; sources?:()=>ObsidianSource[]}={}) {
   const exporting = signal(false);
   const clipFolderPath = signal("");
   const clipIsDefault = signal(true);
@@ -392,7 +392,7 @@ export function SettingsObsidianSection(props:{compact?:boolean}={}) {
         </View>
         <SipButton label="添加文件夹" testID="folder-add" icon={Plus} variant="secondary" onPress={()=>showFolderDialog()} />
       </View>
-      <Each of={obsidianSources()}>
+      <Each of={props.sources ? props.sources() : obsidianSources()}>
         {(s,i)=>(
           <View class={row}>
             <View role="button" class="flex-1 min-w-0 gap-1" style={{cursor:"pointer"}}
