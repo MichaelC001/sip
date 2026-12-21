@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on assets/independent-blogs.json.gz, assets/bestblogs-wechat.json, assets/qiaomu-source-descriptions.json, subcast_core::picks, serde
- * [OUTPUT]: exports unified discovery search over Featured RSS, BestBlogs-backed WeChat RSS (including legacy t5t6→BestBlogs resolver), 894 Independent Blogs, Qiaomu curated source descriptions, and SubCast Video/Podcast Picks
+ * [OUTPUT]: exports unified discovery search over Featured RSS, BestBlogs-backed WeChat RSS (including legacy t5t6→BestBlogs resolver), 1,332 Independent Blogs (Chinese + Global), Qiaomu curated source descriptions, and SubCast Video/Podcast Picks
  * [POS]: Discovery catalog module serving Sip's unified Subscribe & Discover dialog and legacy WeChat RSS migration
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
@@ -63,7 +63,7 @@ static INDEPENDENT_BLOGS: Lazy<Vec<DiscoveryItem>> = Lazy::new(|| {
             let description = if !desc.is_empty() {
                 desc.to_string()
             } else if b.tags.is_empty() {
-                "中文独立博客 RSS 订阅".to_string()
+                "独立博客 RSS 订阅".to_string()
             } else {
                 b.tags.join(" · ")
             };
@@ -325,7 +325,7 @@ pub fn query_discovery(collection: &str, query: &str, limit: usize) -> (Vec<Disc
             .collect()
     };
     let total = filtered.len();
-    let items = filtered.into_iter().take(limit.clamp(1, 200)).collect();
+    let items = filtered.into_iter().take(limit.clamp(1, 2000)).collect();
     (items, total)
 }
 
@@ -398,14 +398,25 @@ mod tests {
         );
         let blogs = independent_blogs();
         assert!(
-            blogs.len() >= 800,
-            "expected >= 800 curated independent blogs, got {}",
+            blogs.len() >= 1300,
+            "expected >= 1300 curated independent blogs, got {}",
             blogs.len()
         );
+        let ids: std::collections::HashSet<&str> = blogs.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(ids.len(), blogs.len(), "independent blog IDs must be unique");
         assert!(
             blogs.iter().all(|it| !it.description.trim().is_empty()
-                && it.description != "中文独立博客 RSS 订阅"),
+                && it.description != "中文独立博客 RSS 订阅"
+                && it.description != "独立博客 RSS 订阅"),
             "every independent blog should have a curated description"
+        );
+        assert!(
+            blogs.iter().any(|it| it.name == "Paul Graham - Essays"),
+            "expected newly merged Paul Graham - Essays blog"
+        );
+        assert!(
+            blogs.iter().any(|it| it.name == "Dwarkesh Podcast"),
+            "expected newly merged Dwarkesh Podcast blog"
         );
     }
 }

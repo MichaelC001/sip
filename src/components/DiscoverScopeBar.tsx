@@ -127,7 +127,7 @@ export function scopePlaceholder(scope: DiscoverSearchScope, showSocial: boolean
     case "xiaohongshu":
       return "搜小红书博主…";
     case "blogs":
-      return "搜中文独立博客…";
+      return "搜独立博客…";
     default:
       return showSocial
         ? "搜博主、频道、文章，或粘贴链接…"
