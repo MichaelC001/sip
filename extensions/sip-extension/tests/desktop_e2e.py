@@ -1,0 +1,217 @@
+"""
+[INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
+[OUTPUT]: 返回实际文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
+[POS]: 仅显式验收时加载已构建的 MV3 包。只模拟选文译文，禁用自动配对和外部网络。
+[PROTOCOL]: Update this header on change, then check AGENTS.md
+
+在仓库根目录设置 SIP_EXT_EVIDENCE 为截图输出目录后运行：
+  SIP_MV3_E2E_PYTHON="$(head -1 "$(command -v playwright)" | cut -c3-)" \
+    cargo test --manifest-path ext/sip-native/Cargo.toml --locked --lib -- \
+    --exact browser_reading::integration::extension_clip_roundtrip --nocapture
+使用 SIP_MV3_DIR 可指定另一份已构建的 chrome-mv3 目录。
+"""
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+from reading_e2e import (
+    ARTICLE_HTML, PAGE, QUOTE, SECOND, click_receipt, drag_text, highlighted_second,
+    open_menu, set_settings,
+)
+
+NOTE = "核对第二处引文所说的独立结果"
+ADD, UPDATE = "/api/ext/highlight/add", "/api/ext/highlight/update"
+CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
+LIST = "/api/ext/highlights/by-url"
+ALLOWED = {ADD, UPDATE, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
+
+
+@contextmanager
+def isolated_proxy(port, token):
+    """只向这个测试进程刚启动的 Sip 转发白名单请求，忽略系统代理。"""
+    if not (1024 < port <= 65535 and port != 41937 and token):
+        raise ValueError("必须使用临时 Sip 端口和令牌")
+    bridge = f"http://127.0.0.1:{port}"
+    events, denied = [], []
+    committed, opened = Event(), Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def reply(self, status, raw=b"", mime="application/json"):
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_CONNECT(self):
+            self.reply(403)
+
+        def route(self):
+            url = urlsplit(self.path)
+            path = url.path
+            if self.command == "GET" and self.path == article:
+                return self.reply(200, PAGE.format(body=ARTICLE_HTML).encode(), "text/html; charset=utf-8")
+            if f"{url.scheme}://{url.netloc}" != bridge or path == "/api/ext/auto-pair":
+                if path.startswith("/api/") or url.netloc.endswith(":41937"):
+                    denied.append(path)
+                return self.reply(403)
+            if path not in ALLOWED and path != "/api/ext/lookup":
+                denied.append(path)
+                return self.reply(403)
+            raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            body = json.loads(raw) if raw else {}
+            if path == "/api/ext/lookup":
+                assert body["text"] == QUOTE and SECOND in body["sentence"]
+                return self.reply(200, json.dumps({
+                    "ok": True, "mode": "translate", "translation": "清楚的记录让变化更易于理解。"
+                }).encode())
+            if path == CLIP:
+                assert body["url"] == article and body["openInSip"] is False
+                assert QUOTE in body["html"] and "<img" not in body["html"]
+                assert not body.get("image") and not body.get("markdown")
+            headers = {k: v for k, v in self.headers.items()
+                       if k.lower() in {"authorization", "content-type", "origin", "x-sip-extension"}}
+            remote = HTTPConnection("127.0.0.1", port, timeout=8)
+            try:
+                remote.request(self.command, path + ("?" + url.query if url.query else ""), raw, headers)
+                response = remote.getresponse()
+                data = response.read()
+                events.append((path, body, response.status, json.loads(data)))
+                self.reply(response.status, data)
+                if path == CLIP and response.status == 200:
+                    committed.set()
+                if path == OPEN and response.status == 200:
+                    opened.set()
+            finally:
+                remote.close()
+
+        do_GET = route
+        do_POST = route
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        origin = f"http://127.0.0.1:{server.server_port}"
+        article = origin + "/article"
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield origin, bridge, events, committed, opened
+        finally:
+            server.shutdown()
+            thread.join()
+    assert not denied, denied
+
+
+def check_article(page, cdp, url, committed, opened, evidence):
+    page.goto(url)
+    expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
+    drag_text(page, page.locator("#quote-second"), QUOTE)
+    card = page.get_by_role("dialog", name="Sip 语境查词与高亮")
+    card.get_by_role("button", name="高亮保存").click()
+    card.get_by_role("textbox", name="批注").fill(NOTE)
+    card.get_by_role("button", name="保存批注", exact=True).click()
+    expect(card.get_by_text("批注已保存", exact=True)).to_be_visible()
+    highlighted_second(page)
+    page.screenshot(path=evidence / "01-saved-note.png")
+
+    def restored(screenshot):
+        page.reload()
+        highlighted_second(page)
+        open_menu(page)
+        page.get_by_role("button", name=QUOTE, exact=True).click()
+        dialog = page.get_by_role("dialog", name="已保存划线批注")
+        expect(dialog.get_by_role("textbox")).to_have_value(NOTE)
+        page.screenshot(path=evidence / screenshot)
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+
+    restored("02-restored-note.png")
+    for attempt in range(2):
+        if attempt:
+            page.reload()
+            highlighted_second(page)
+        open_menu(page)
+        page.get_by_role("button", name="剪藏到 Sip", exact=True).click()
+        if not attempt:
+            assert committed.wait(8), "首次剪藏未返回成功"
+            page.wait_for_function("""() => Array.from(document.querySelectorAll("html > .sip-ext-root"))
+                .some(node => node.style.pointerEvents === "none" && node.shadowRoot === null)""")
+        else:
+            click_receipt(page, cdp, "在 Sip 中读", evidence / "03-open-receipt.png")
+            assert opened.wait(5)
+    restored("04-linked-note.png")
+
+
+def run(port, token):
+    extension = Path(os.getenv("SIP_MV3_DIR", Path(__file__).resolve().parents[1] / ".output/chrome-mv3")).resolve()
+    manifest = json.loads((extension / "manifest.json").read_text())
+    assert manifest["manifest_version"] == 3 and manifest["background"]["service_worker"]
+    evidence = Path(os.environ["SIP_EXT_EVIDENCE"]).resolve()
+    evidence.mkdir(parents=True, exist_ok=True)
+    with isolated_proxy(port, token) as (origin, bridge, events, committed, opened), \
+            TemporaryDirectory(prefix="sip-mv3-desktop-") as profile, sync_playwright() as pw:
+        context = pw.chromium.launch_persistent_context(
+            profile, channel="chromium", headless=True, locale="en-US",
+            viewport={"width": 1240, "height": 840}, ignore_default_args=["--disable-extensions"],
+            args=[
+                f"--disable-extensions-except={extension}", f"--load-extension={extension}",
+                f"--proxy-server={origin}", "--proxy-bypass-list=<-loopback>",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                "--disable-background-networking", "--disable-component-update",
+                "--disable-quic", "--disable-sync", "--no-first-run",
+            ],
+        )
+        context.set_default_timeout(7000)
+        page = context.pages[0]
+        try:
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+            assert worker.url.startswith("chrome-extension://")
+            set_settings(worker, bridge, token=token)
+            check_article(page, context.new_cdp_session(page), origin + "/article", committed, opened, evidence)
+        except Exception:
+            page.screenshot(path=evidence / "failure.png")
+            raise
+        finally:
+            context.close()
+            (evidence / "requests.json").write_text(json.dumps(
+                [{"path": path, "status": status} for path, _, status, _ in events], indent=2))
+    assert all(status == 200 and reply["ok"] for _, _, status, reply in events)
+    assert sum(path == LIST for path, *_ in events) >= 4
+
+    def exchanges(path):
+        return [(body, reply) for route, body, _, reply in events if path == route]
+
+    (payload, added), = exchanges(ADD)
+    saved = added["highlight"]
+    (updated, _), = exchanges(UPDATE)
+    assert updated == {"id": saved["id"], "note": NOTE}
+    anchor = json.loads(payload["anchorJson"])
+    assert anchor["quote"]["exact"] == QUOTE and SECOND in anchor["sentence"]
+    first, second = exchanges(CLIP)
+    article_id = first[1]["articleId"]
+    assert second[1]["articleId"] == article_id
+    assert first[1]["highlightsImported"] == 1 and second[1]["highlightsImported"] == 0
+    (request, _), = exchanges(OPEN)
+    assert request == {"articleId": article_id}
+    restored, = exchanges(LIST)[-1][1]["highlights"]
+    assert restored["id"] == saved["id"] and restored["sourceId"] == article_id
+    assert restored["note"] == NOTE and restored["anchorJson"] == payload["anchorJson"]
+    return {"articleId": article_id, "highlightId": saved["id"], "note": NOTE,
+            "quoteOrig": QUOTE, "sourceUrl": origin + "/article", "anchorJson": payload["anchorJson"]}
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("请使用启用断言的 Python 运行验收")
+    json.dump(run(**json.load(sys.stdin)), sys.stdout)

@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [INPUT]: 复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
+ * [OUTPUT]: 按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执，主动继续阅读优先。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,10 +29,47 @@ const MAX_CLIP_IMAGES: usize = 30;
 const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_CLIP_VIDEO_BYTES: usize = 80 * 1024 * 1024;
 
-static PENDING_CLIP_ARRIVAL: Lazy<Mutex<Option<Value>>> = Lazy::new(|| Mutex::new(None));
+static PENDING_CLIP_ARRIVAL: Lazy<Mutex<VecDeque<Value>>> = Lazy::new(|| Mutex::new(VecDeque::new()));
+
+fn announce_clip(arrival: Value) {
+    let mut queue = PENDING_CLIP_ARRIVAL.lock();
+    let open = arrival["openInSip"] == true;
+    if let Some(id) = arrival["articleId"].as_str().filter(|s| !s.is_empty()) {
+        if !open && queue.iter().any(|old| old["articleId"] == id && old["openInSip"] == true) { return; }
+        queue.retain(|old| old["articleId"] != id);
+    }
+    if open {
+        // 只执行最后一次点击，避免几秒后旧回执把用户从当前文章带走。
+        queue.retain(|old| old["openInSip"] != true);
+        queue.push_front(arrival);
+    } else {
+        queue.push_back(arrival);
+    }
+    if queue.len() > 32 {
+        let i = usize::from(queue[0]["openInSip"] == true);
+        queue.remove(i);
+    }
+}
 
 pub fn take_pending_clip_arrival() -> Option<Value> {
-    PENDING_CLIP_ARRIVAL.lock().take()
+    PENDING_CLIP_ARRIVAL.lock().pop_front()
+}
+
+// 后台窗口只接收用户点过的「在 Sip 中读」，普通保存留到下次前台刷新。
+pub fn take_pending_open() -> Option<Value> {
+    let mut queue = PENDING_CLIP_ARRIVAL.lock();
+    if queue.front().is_some_and(|v| v["openInSip"] == true) {
+        return queue.pop_front();
+    }
+    None
+}
+
+pub(crate) fn open_saved_clip(state: &SipState, article_id: &str) -> Result<Value> {
+    let target = crate::browser_reading::reading_target(state, article_id)?;
+    announce_clip(target);
+    #[cfg(all(target_os = "macos", not(test)))]
+    let _ = std::process::Command::new("open").args(["-b", "ai.qiaomu.sip"]).spawn();
+    Ok(json!({"ok":true, "articleId":article_id}))
 }
 
 pub fn clip_folder_display_name(state: &SipState) -> (PathBuf, String) {
@@ -67,21 +104,60 @@ fn strip_leading_yaml_frontmatter(raw: &str) -> &str {
     raw
 }
 
-fn choose_clip_md_path(clip_dir: &Path, clean_title: &str, url: &str) -> PathBuf {
-    let url_hash = short_hash(url);
-    let candidate = clip_dir.join(format!("{clean_title}.md"));
-    if candidate.exists() {
-        let same_source = std::fs::read_to_string(&candidate)
-            .map(|c| c.contains(url))
-            .unwrap_or(false);
-        if same_source {
-            candidate
-        } else {
-            clip_dir.join(format!("{clean_title} ({url_hash}).md"))
-        }
-    } else {
-        candidate
+// -- 只认文件头的来源字段。正文提到相同链接、重名文件和软链接都不能覆盖。 --
+fn same_clip(path: &Path, url: &str) -> bool {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return false;
     }
+    let Ok(raw) = std::fs::read_to_string(path) else { return false };
+    let mut lines = raw.trim_start_matches('\u{feff}').lines();
+    if lines.next() != Some("---") {
+        return false;
+    }
+    let source = lines.take_while(|line| line.trim() != "---")
+        .find_map(|line| line.strip_prefix("source:"));
+    source.is_some_and(|link| {
+        let link = link.trim().trim_matches(['\'', '"']);
+        crate::knowledge::normalize_match_url(link) == crate::knowledge::normalize_match_url(url)
+    })
+}
+
+fn choose_clip_md_path(clip_dir: &Path, clean_title: &str, url: &str) -> PathBuf {
+    let mut candidate = clip_dir.join(format!("{clean_title}.md"));
+    let hash = short_hash(url);
+    let mut n = 0;
+    while candidate.symlink_metadata().is_ok() && !same_clip(&candidate, url) {
+        n += 1;
+        let suffix = if n == 1 { hash.clone() } else { format!("{hash}-{n}") };
+        candidate = clip_dir.join(format!("{clean_title} ({suffix}).md"));
+    }
+    candidate
+}
+
+fn clip_path(state: &SipState, dir: &Path, title: &str, url: &str) -> Result<PathBuf> {
+    // 标题改变或用户重命名文件时，仍只在当前剪藏目录内复用原文。
+    let matches = crate::browser_reading::saved_articles(&state.rss_read(), url)?;
+    for (_, path) in matches {
+        if let Some(path) = path.map(PathBuf::from) {
+            if path.parent() == Some(dir) && same_clip(&path, url) {
+                return Ok(path);
+            }
+        }
+    }
+    Ok(choose_clip_md_path(dir, title, url))
+}
+
+fn write_new_clip(path: &Path, content: &str, url: &str) -> Result<()> {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(content.as_bytes())?;
+    if let Err(err) = tmp.persist_noclobber(path) {
+        // 并发保存同一篇时，复用先完成的那一份。
+        if !same_clip(path, url) {
+            return Err(err.error.into());
+        }
+    }
+    Ok(())
 }
 
 pub fn default_clip_folder() -> PathBuf {
@@ -656,6 +732,37 @@ pub fn set_clip_folder(state: &Arc<SipState>, folder_path: &str) -> Result<Value
     }))
 }
 
+// -- 以实际文件路径定位文章，不依赖列表顺序或分页。入库失败时不发成功回执。 --
+fn index_clip(
+    state: &Arc<SipState>,
+    dir: &Path,
+    is_default: bool,
+    path: &Path,
+) -> Result<(ObsidianSource, String, RssArticle)> {
+    let source = ensure_clip_folder_mounted(state, dir, is_default)?;
+    let canon = obsidian_source::normalize_folder_path(&std::fs::canonicalize(path)?);
+    let id = obsidian_source::obsidian_article_id_for_path(Path::new(&canon));
+    {
+        let db = state.rss_db.lock();
+        if path != Path::new(&canon) {
+            db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(path))?;
+        }
+        db.clear_article_tombstone(&id)?;
+    }
+    obsidian_source::scan_obsidian_source(state, &source.id)?;
+    let article = state.rss_read().get_article(&id)?
+        .ok_or_else(|| anyhow!("剪藏文件已保存，但正文未能入库"))?;
+    Ok((source, canon, article))
+}
+
+fn attach_clip_highlights(state: &SipState, url: &str, id: &str) -> Result<usize> {
+    let count = crate::browser_reading::attach_saved_highlights(&state.rss_db.lock(), url, id)?;
+    if count > 0 {
+        obsidian_source::writeback_article_to_obsidian(state, id)?;
+    }
+    Ok(count)
+}
+
 struct WrittenClip {
     extracted: ExtractedArticle,
     md_path: PathBuf,
@@ -684,7 +791,17 @@ async fn extract_and_write_clip(
 
     let clean_title = sanitize_filename(&extracted.title);
     let url_hash = short_hash(&extracted.url);
-    let md_path = choose_clip_md_path(&clip_dir, &clean_title, &extracted.url);
+    let md_path = clip_path(state, &clip_dir, &clean_title, &extracted.url)?;
+    if same_clip(&md_path, &extracted.url) {
+        return Ok(WrittenClip {
+            extracted,
+            md_path,
+            clip_dir,
+            is_default,
+            image_count: 0,
+            has_video: video_url.is_some(),
+        });
+    }
     let asset_slug = format!("clip-{url_hash}");
 
     let mut body_md = extracted.content_markdown.clone();
@@ -732,7 +849,7 @@ async fn extract_and_write_clip(
         final_cover.as_deref(),
         final_video.as_deref(),
     );
-    std::fs::write(&md_path, final_md.as_bytes())?;
+    write_new_clip(&md_path, &final_md, &extracted.url)?;
 
     Ok(WrittenClip {
         extracted,
@@ -763,42 +880,12 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
         has_video,
     } = written;
 
-    let source = ensure_clip_folder_mounted(state, &clip_dir, is_default)?;
-    {
-        let db = state.rss_db.lock();
-        let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&md_path));
-        if let Ok(canon) = std::fs::canonicalize(&md_path) {
-            let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&canon));
-        }
-    }
-    let _ = obsidian_source::scan_obsidian_source(state, &source.id)?;
-
-    let canon_md = std::fs::canonicalize(&md_path)
-        .unwrap_or_else(|_| md_path.clone())
-        .to_string_lossy()
-        .to_string();
-
-    let clipped_article = {
-        let db = state.rss_db.lock();
-        let articles = db.list_articles(
-            Some("obsidian"),
-            Some(&source.id),
-            None,
-            None,
-            false,
-            false,
-            None,
-            500,
-        )?;
-        articles
-            .into_iter()
-            .find(|a| a.local_path.as_deref() == Some(canon_md.as_str()) || a.link == extracted.url)
-    };
+    let (source, canon_md, clipped_article) = index_clip(state, &clip_dir, is_default, &md_path)?;
     let sources = state.rss_db.lock().list_obsidian_sources()?;
 
     Ok(json!({
         "ok": true,
-        "title": extracted.title,
+        "title": clipped_article.title,
         "url": extracted.url,
         "engine": extracted.engine,
         "filePath": canon_md,
@@ -808,6 +895,77 @@ pub async fn clip_url_to_local_folder(state: &Arc<SipState>, url: &str) -> Resul
         "source": source,
         "sources": sources,
         "article": clipped_article,
+    }))
+}
+
+/// Fetches and extracts a web article strictly in memory (zero disk writes),
+/// caches it in Sip's preview article store so `ArticleReader` can display it
+/// natively, and returns the transient `RssArticle`.
+pub async fn preview_web_article(state: &Arc<SipState>, url: &str) -> Result<Value> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(anyhow!("仅支持预览 http:// 或 https:// 链接"));
+    }
+    let extracted = fetch_and_extract_article(state, trimmed, true).await?;
+    let host = reqwest::Url::parse(&extracted.url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_default();
+    let source_name = extracted
+        .site_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| (!host.is_empty()).then_some(host))
+        .unwrap_or_else(|| "网页预览".to_string());
+    let summary = extracted
+        .excerpt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| extracted.text_content.chars().take(220).collect());
+    let content_html = if !extracted.content_html.trim().is_empty() {
+        extracted.content_html.clone()
+    } else {
+        extracted.content_markdown.clone()
+    };
+    let reading_minutes = ((extracted.text_content.chars().count() as i32) / 350).max(1);
+    let article = crate::rss_db::RssArticle {
+        id: format!("preview-web:{}", short_hash(&extracted.url)),
+        source_id: "preview:web".into(),
+        source_name,
+        origin: "personal".into(),
+        title: extracted.title,
+        title_zh: None,
+        summary,
+        link: extracted.url,
+        image: extracted.lead_image,
+        audio_url: None,
+        video_url: None,
+        published: extracted.published_time,
+        published_ts: chrono::Utc::now().timestamp_millis(),
+        content_html: Some(content_html),
+        rewrite_title: None,
+        rewrite_body: None,
+        translation_md: None,
+        is_read: false,
+        is_bookmarked: false,
+        has_rewrite: false,
+        has_translation: false,
+        local_path: None,
+        labels: Vec::new(),
+        doc_note: None,
+        triage_status: String::new(),
+        reading_minutes,
+        highlight_count: 0,
+        social_meta_json: None,
+    };
+    state.cache_preview_articles(std::slice::from_ref(&article));
+    Ok(json!({
+        "ok": true,
+        "article": article,
     }))
 }
 
@@ -946,22 +1104,24 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         let source_id = clipped["source"]["id"].as_str().unwrap_or("").to_string();
         let source_name = clipped["source"]["name"].as_str().unwrap_or("网页剪藏").to_string();
         let title = clipped["title"].as_str().unwrap_or(&url).to_string();
-        let article_id = clipped["article"]["id"].as_str().map(ToString::to_string);
+        let article_id = clipped["article"]["id"].as_str()
+            .ok_or_else(|| anyhow!("未能取得剪藏编号"))?;
         let image_count = clipped["imageCount"].as_u64().unwrap_or(0) as usize;
 
+        let highlights_imported = attach_clip_highlights(state, &url, article_id)?;
         if !source_id.is_empty() {
-            *PENDING_CLIP_ARRIVAL.lock() = Some(json!({
+            announce_clip(json!({
                 "sourceId": source_id,
                 "sourceName": source_name,
                 "title": title,
                 "articleId": article_id,
                 "imageCount": image_count,
-                "highlightsImported": 0,
+                "highlightsImported": highlights_imported,
                 "openInSip": open_in_sip,
                 "ts": chrono::Utc::now().timestamp_millis(),
             }));
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(test)))]
         if open_in_sip {
             let _ = std::process::Command::new("open")
                 .args(["-b", "ai.qiaomu.sip"])
@@ -978,7 +1138,7 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
             "sourceId": source_id,
             "articleId": article_id,
             "imageCount": image_count,
-            "highlightsImported": 0,
+            "highlightsImported": highlights_imported,
             "openedInSip": open_in_sip,
         }));
     }
@@ -987,9 +1147,9 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         .unwrap_or(&url)
         .to_string();
     let author = non_empty_str(payload, "author").map(ToString::to_string);
-    let site_name = non_empty_str(payload, "site").map(ToString::to_string);
+    let site_name = non_empty_str(payload, "site").or_else(|| non_empty_str(payload, "siteName")).map(ToString::to_string);
     let published_time = non_empty_str(payload, "published").map(ToString::to_string);
-    let excerpt = non_empty_str(payload, "description").map(ToString::to_string);
+    let excerpt = non_empty_str(payload, "description").or_else(|| non_empty_str(payload, "excerpt")).map(ToString::to_string);
     let lead_image = non_empty_str(payload, "image")
         .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
         .map(ToString::to_string);
@@ -1030,72 +1190,36 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
 
     let clean_title = sanitize_filename(&title);
     let url_hash = short_hash(&url);
-    let md_path = choose_clip_md_path(&clip_dir, &clean_title, &url);
-
-    let mut body_md = raw_md.to_string();
-    if !body_md.contains("![") {
-        if let Some(ref cover) = lead_image {
-            body_md = format!("![]({cover})\n\n{body_md}");
+    let md_path = clip_path(state, &clip_dir, &clean_title, &url)?;
+    let image_count = if same_clip(&md_path, &url) {
+        0
+    } else {
+        let mut body_md = raw_md.to_string();
+        if !body_md.contains("![") {
+            if let Some(ref cover) = lead_image {
+                body_md = format!("![]({cover})\n\n{body_md}");
+            }
         }
-    }
-
-    let asset_slug = format!("clip-{url_hash}");
-    let (localized_md, image_count) =
-        localize_markdown_images(state, &body_md, &url, &clip_dir, &asset_slug).await;
-
-    let tag_refs: Vec<&str> = extra_tags.iter().map(String::as_str).collect();
-    let final_md = build_obsidian_clipper_markdown(&extracted, &localized_md, &tag_refs);
-    std::fs::write(&md_path, final_md.as_bytes())?;
-
-    let source = ensure_clip_folder_mounted(state, &clip_dir, is_default)?;
-    {
-        let db = state.rss_db.lock();
-        let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&md_path));
-        if let Ok(canon) = std::fs::canonicalize(&md_path) {
-            let _ = db.clear_article_tombstone(&obsidian_source::obsidian_article_id_for_path(&canon));
-        }
-    }
-    let _ = obsidian_source::scan_obsidian_source(state, &source.id)?;
-
-    let canon_md = std::fs::canonicalize(&md_path)
-        .unwrap_or_else(|_| md_path.clone())
-        .to_string_lossy()
-        .to_string();
-
-    let clipped_article = {
-        let db = state.rss_db.lock();
-        let articles = db.list_articles(
-            Some("obsidian"),
-            Some(&source.id),
-            None,
-            None,
-            false,
-            false,
-            None,
-            500,
-        )?;
-        articles
-            .into_iter()
-            .find(|a| a.local_path.as_deref() == Some(canon_md.as_str()) || a.link == url)
+        let asset_slug = format!("clip-{url_hash}");
+        let (localized_md, count) =
+            localize_markdown_images(state, &body_md, &url, &clip_dir, &asset_slug).await;
+        let tag_refs: Vec<&str> = extra_tags.iter().map(String::as_str).collect();
+        let final_md = build_obsidian_clipper_markdown(&extracted, &localized_md, &tag_refs);
+        write_new_clip(&md_path, &final_md, &url)?;
+        count
     };
-    let article_id = clipped_article.as_ref().map(|a| a.id.clone());
 
-    let mut highlights_imported = 0usize;
+    let (source, canon_md, clipped_article) = index_clip(state, &clip_dir, is_default, &md_path)?;
+    let article_id = clipped_article.id;
+    let title = clipped_article.title;
+    let mut highlights_imported = attach_clip_highlights(state, &url, &article_id)?;
     if let Some(hls) = payload.get("highlights").and_then(Value::as_array) {
         if !hls.is_empty() {
-            let existing_quotes: std::collections::HashSet<String> = if let Some(ref aid) = article_id {
-                state
-                    .rss_db
-                    .lock()
-                    .list_highlights_for_source(aid)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|h| h.quote_orig.trim().to_string())
-                    .collect()
-            } else {
-                std::collections::HashSet::new()
-            };
-            let mut seen = existing_quotes;
+            let mut seen: std::collections::HashSet<String> = state.rss_read()
+                .list_highlights_for_source(&article_id)?
+                .into_iter()
+                .map(|h| h.quote_orig.trim().to_string())
+                .collect();
             for hl in hls {
                 let text = hl
                     .get("text")
@@ -1110,7 +1234,7 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
                 let color = hl.get("color").and_then(Value::as_str).unwrap_or("amber");
                 let hl_payload = json!({
                     "sourceKind": "obsidian",
-                    "sourceId": article_id.as_deref().unwrap_or(""),
+                    "sourceId": article_id,
                     "sourceTitle": title,
                     "sourceAuthor": author.as_deref().unwrap_or(""),
                     "sourceUrl": url,
@@ -1127,7 +1251,7 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     }
 
     let now_ms = chrono::Utc::now().timestamp_millis();
-    *PENDING_CLIP_ARRIVAL.lock() = Some(json!({
+    announce_clip(json!({
         "sourceId": source.id,
         "sourceName": source.name,
         "title": title,
@@ -1138,7 +1262,7 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         "ts": now_ms,
     }));
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     if open_in_sip {
         let _ = std::process::Command::new("open")
             .args(["-b", "ai.qiaomu.sip"])
@@ -1200,10 +1324,35 @@ mod tests {
     }
 
     #[test]
+    fn same_title_or_link_in_body_never_replaces_a_local_document() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        let url = "https://reading.example.invalid/Field?x=1";
+        let local = dir.join("Notes.md");
+        let prose = format!("---\nsource: {url}0\n---\nA reference to {url}.");
+        std::fs::write(&local, &prose)?;
+        let other = choose_clip_md_path(dir, "Notes", url);
+        assert_ne!(local, other);
+        std::fs::write(&other, "用户的另一篇笔记")?;
+        let fresh = choose_clip_md_path(dir, "Notes", url);
+        assert_ne!(fresh, other);
+        assert_ne!(fresh, local);
+        assert!(write_new_clip(&other, "不应写入", url).is_err());
+        assert_eq!(std::fs::read_to_string(other)?, "用户的另一篇笔记");
+        assert_eq!(std::fs::read_to_string(local)?, prose);
+        Ok(())
+    }
+
+    #[test]
     fn pending_clip_arrival_drains_once() {
-        *PENDING_CLIP_ARRIVAL.lock() = Some(json!({ "title": "Test Arrival" }));
-        let first = take_pending_clip_arrival();
+        announce_clip(json!({ "articleId": "first" }));
+        announce_clip(json!({ "articleId": "second" }));
+        announce_clip(json!({ "articleId": "second", "openInSip": true, "title": "Test Arrival" }));
+        announce_clip(json!({ "articleId": "second" }));
+        let first = take_pending_open();
         assert_eq!(first.unwrap()["title"], "Test Arrival");
+        assert!(take_pending_open().is_none());
+        assert_eq!(take_pending_clip_arrival().unwrap()["articleId"], "first");
         assert!(take_pending_clip_arrival().is_none());
     }
 

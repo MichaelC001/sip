@@ -17,5 +17,6 @@
 - about-wechat-qr.jpg — 关于页微信二维码。
 - fonts/ — 默认字体和开源字体的离线字样。见 [fonts/AGENTS.md](fonts/AGENTS.md)。
 - platforms/ — 15 个社交平台官网抓取并归一化的 64×64 PNG 图标，见 [platforms/AGENTS.md](platforms/AGENTS.md)。
+- assistant-avatars/ — 六张助理本地头像。由助理和侧栏共用。[头像地图](assistant-avatars/AGENTS.md)。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

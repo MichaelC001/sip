@@ -25,6 +25,14 @@ fn is_official_clipper_autopair(origin: &str, clipper_hdr: &str) -> bool {
     origin.trim() == OFFICIAL_QIAOMU_CLIPPER_ORIGIN && clipper_hdr.trim() == "1"
 }
 
+fn is_sip_extension_autopair(origin: &str, ext_hdr: &str) -> bool {
+    let clean = origin.trim();
+    ext_hdr.trim() == "1"
+        && (clean.starts_with("chrome-extension://")
+            || clean.starts_with("safari-web-extension://")
+            || clean.starts_with("moz-extension://"))
+}
+
 #[derive(Clone, Debug)]
 pub struct McpServerInfo {
     pub port: u16,
@@ -122,7 +130,9 @@ pub fn start_mcp_server(state: Arc<SipState>) {
     });
 
     let port_res = state.rt.block_on(async move {
-        let listener = match TcpListener::bind(("127.0.0.1", PREFERRED_MCP_PORT)).await {
+        // 集成测试由系统分配端口，避免占用日常浏览器的配对入口。
+        let preferred = if cfg!(test) { 0 } else { PREFERRED_MCP_PORT };
+        let listener = match TcpListener::bind(("127.0.0.1", preferred)).await {
             Ok(l) => l,
             Err(_) => TcpListener::bind("127.0.0.1:0").await?,
         };
@@ -618,4 +628,29 @@ fn auto_pair_allows_only_official_clipper_origin() {
         "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "1"
     ));
+}
+
+#[test]
+fn sip_extension_autopair_accepts_extension_origins_only() {
+    assert!(is_sip_extension_autopair(
+        "safari-web-extension://1234-5678",
+        "1"
+    ));
+    assert!(is_sip_extension_autopair(
+        "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+        "1"
+    ));
+    assert!(is_sip_extension_autopair(
+        "moz-extension://uuid-value",
+        "1"
+    ));
+    assert!(!is_sip_extension_autopair(
+        "safari-web-extension://1234-5678",
+        ""
+    ));
+    assert!(!is_sip_extension_autopair(
+        "https://evil.example.com",
+        "1"
+    ));
+    assert!(!is_sip_extension_autopair("", "1"));
 }

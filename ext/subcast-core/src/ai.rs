@@ -849,6 +849,37 @@ pub async fn ask_episode_with_fallback(
     allow_notes_fallback: bool,
     sink: &dyn ProgressSink,
 ) -> Result<(String, Vec<ChatTurn>)> {
+    ask_episode_with_fallback_req(
+        ctx,
+        episode_id,
+        question,
+        provider_override,
+        model_override,
+        instruction_override,
+        lang_code,
+        reset_history,
+        save_history,
+        allow_notes_fallback,
+        None,
+        sink,
+    )
+    .await
+}
+
+pub async fn ask_episode_with_fallback_req(
+    ctx: &CoreCtx,
+    episode_id: &str,
+    question: &str,
+    provider_override: Option<&str>,
+    model_override: Option<&str>,
+    instruction_override: Option<&str>,
+    lang_code: Option<&str>,
+    reset_history: bool,
+    save_history: bool,
+    allow_notes_fallback: bool,
+    request_id: Option<&str>,
+    sink: &dyn ProgressSink,
+) -> Result<(String, Vec<ChatTurn>)> {
     let ep = db::get_episode(&ctx.db.lock(), episode_id)?.ok_or_else(|| anyhow!("节目不存在"))?;
     let transcript_opt = db::get_transcript(&ctx.db.lock(), episode_id)?;
     if transcript_opt.is_none() && !allow_notes_fallback {
@@ -889,7 +920,11 @@ pub async fn ask_episode_with_fallback(
         .iter()
         .map(|h| llm::Message { role: h.role.clone(), content: h.content.clone() })
         .collect();
-    let req_id = format!("ask-{}", uuid::Uuid::new_v4().simple());
+    let req_id = request_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("ask-{}", uuid::Uuid::new_v4().simple()));
     let answer = ops::llm_chat(ctx, &req_id, &resolved.provider, &system, &msgs, Some(8000), Some(false), Some(false), sink).await?;
     history.push(ChatTurn {
         role: "assistant".into(),

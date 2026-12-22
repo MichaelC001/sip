@@ -1,11 +1,11 @@
 /**
- * [INPUT]: depends on Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
+ * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
  * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + Artifact renderer for Article, Media, and Book AI Q&A)
  * [POS]: Shared AI Artifact presentation layer mounted inside all 3 AI chat panels; clicking expand opens global AiArtifactModal
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, colorScheme, Image, signal, Text, View, WebView } from "nsh";
-import { TextView } from "nsh/base";
+import { cleanup, Clipboard, colorScheme, Image, signal, Text, View, WebView } from "nsh";
+import { TextView, type TextViewSelectionEvent } from "nsh/base";
 import { notify, openAiArtifactModal, sipSettings } from "../store/appStore";
 import { bookAppearance, bookServer } from "../store/bookStore";
 import {
@@ -15,12 +15,13 @@ import {
   type MindMapNode,
 } from "../utils/aiArtifacts";
 import { resolveBookWebFont } from "../utils/fonts";
-import { repairStreamingMarkdown } from "../utils/streamingMarkdown";
+import { repairCjkBareUrls, repairStreamingMarkdown } from "../utils/streamingMarkdown";
+import { createStreamingReveal } from "../utils/streamingReveal";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiImageArtifactCard } from "./AiImageArtifactCard";
 import { AiVideoArtifactCard } from "./AiVideoArtifactCard";
-import type { AiImageArtifactData, ImageAspectRatio } from "../utils/imageArtifacts";
+import type { AiImageArtifactData } from "../utils/imageArtifacts";
 import type { VideoEditHandler } from "../utils/videoArtifacts";
 import {
   Check,
@@ -50,7 +51,7 @@ export interface AiArtifactCardProps {
   onSeekSeconds?: (seconds: number) => void;
   onImagePress?: (event: { image: { src: string } }) => void;
   onEditVideo?: VideoEditHandler;
-  onRedrawImage?: (image: AiImageArtifactData, nextRatio: ImageAspectRatio) => void;
+  onOpenImageRedraw?: (image: AiImageArtifactData) => void;
   onImageToVideo?: (image: AiImageArtifactData) => void;
 }
 
@@ -68,7 +69,7 @@ export function AiArtifactCard(props: AiArtifactCardProps) {
       <AiImageArtifactCard
         image={() => props.artifact().image!}
         onImagePress={props.onImagePress}
-        onRedrawWithRatio={props.onRedrawImage}
+        onOpenRedrawDialog={props.onOpenImageRedraw}
         onTurnIntoVideo={props.onImageToVideo}
       />
     );
@@ -394,9 +395,10 @@ export interface AiArtifactMessageProps {
   class?: string;
   onImagePress?: (event: { image: { src: string } }) => void;
   onLinkPress?: (event: { url: string }) => void;
+  onSelectionChange?: (event: TextViewSelectionEvent) => void;
   onSeekSeconds?: (seconds: number) => void;
   onEditVideo?: VideoEditHandler;
-  onRedrawImage?: (image: AiImageArtifactData, nextRatio: ImageAspectRatio) => void;
+  onOpenImageRedraw?: (image: AiImageArtifactData) => void;
   onImageToVideo?: (image: AiImageArtifactData) => void;
 }
 
@@ -471,8 +473,13 @@ function ChatGeneratedImageCard(props: {
  * and upgrades mindmap/svg/html/video blocks into AiArtifactCard.
  */
 export function AiArtifactMessage(props: AiArtifactMessageProps) {
+  const revealed = createStreamingReveal(
+    props.markdown,
+    () => Boolean(props.streaming?.())
+  );
+  cleanup(() => revealed.dispose());
   const segments = () =>
-    splitAiArtifactSegments(props.markdown(), Boolean(props.streaming?.()));
+    splitAiArtifactSegments(revealed.text(), Boolean(props.streaming?.()));
 
   return (
     <View class="gap-1.5">
@@ -482,7 +489,9 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
           const chunks = () => {
             const raw = (seg() as { kind: "text"; content: string }).content;
             const prepared =
-              props.streaming?.() && isLast() ? repairStreamingMarkdown(raw) : raw;
+              props.streaming?.() && isLast()
+                ? repairStreamingMarkdown(raw)
+                : repairCjkBareUrls(raw);
             return splitTextAndLocalImages(prepared);
           };
           return (
@@ -502,6 +511,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                               selectable
                               onImagePress={props.onImagePress}
                               onLinkPress={props.onLinkPress}
+                              onSelectionChange={props.onSelectionChange}
                               streamingCaret={
                                 props.streaming?.() && isLastChunk()
                                   ? props.streamingCaret
@@ -533,7 +543,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                 onSeekSeconds={props.onSeekSeconds}
                 onImagePress={props.onImagePress}
                 onEditVideo={props.onEditVideo}
-                onRedrawImage={props.onRedrawImage}
+                onOpenImageRedraw={props.onOpenImageRedraw}
                 onImageToVideo={props.onImageToVideo}
               />
             </If>

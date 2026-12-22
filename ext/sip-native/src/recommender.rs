@@ -44,6 +44,8 @@ pub struct RecommendedItem {
     pub action_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 struct Candidate {
@@ -259,6 +261,7 @@ pub fn recommend_for_you(
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: (!a.link.trim().is_empty()).then(|| a.link.clone()),
                 },
                 has_transcript: false,
                 article_text: ArticleText::new(&a.title, &a.summary, pub_ms),
@@ -320,6 +323,7 @@ pub fn recommend_for_you(
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: ep.link.clone().filter(|s| !s.trim().is_empty()),
                 },
                 has_transcript: ep.has_transcript,
                 article_text: None,
@@ -384,6 +388,7 @@ pub fn recommend_for_you(
                     is_external: false,
                     action_kind: None,
                     action_url: None,
+                    url: None,
                 },
                 has_transcript: false,
                 article_text: None,
@@ -434,7 +439,8 @@ pub fn recommend_for_you(
                 serendipity: true,
                 is_external: true,
                 action_kind: Some(ext.action_kind),
-                action_url: Some(ext.action_url),
+                action_url: Some(ext.action_url.clone()),
+                url: (!ext.action_url.trim().is_empty()).then(|| ext.action_url),
             },
             tokens: tokenize_with_concepts(&ext.corpus_text),
             has_transcript: false,

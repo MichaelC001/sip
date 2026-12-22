@@ -1,0 +1,701 @@
+//! [INPUT]: 用户提问、近期日志、知识库命中与离线推荐卡。
+//! [OUTPUT]: 五分钟选读和观点对照直接从本机选材。与流式问答共用会话写入与取消。
+//! [POS]: 只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
+use super::{
+    AssistantMessage, AssistantToolCall, SipState, atomic_write, begin_assistant_chat,
+    best_markdown_link, display_model_name, ensure_heartbeat_md, heartbeat_md_path, load_config,
+    load_messages, picks, resolve_persona, save_config, save_messages, sip_open_link,
+    truncate_chars, unwrap_json_reply, user_md_path,
+};
+use super::{
+    heartbeat::read_recent_daily_logs,
+    profile::{
+        append_markdown_section, ensure_user_md, extract_memory_update, merge_user_md,
+        split_user_md,
+    },
+    tools::{execute_assistant_tool, extract_tool_calls, tool_display_label},
+};
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::{Arc, atomic::Ordering},
+};
+use subcast_core::{llm, ops, settings};
+
+pub(super) fn detect_recommend_intent(question: &str) -> Option<&'static str> {
+    const INTENT_KEYWORDS: &[&str] = &[
+        "值得看",
+        "值得听",
+        "值得读",
+        "有啥",
+        "有什么",
+        "看啥",
+        "听啥",
+        "读啥",
+        "看什么",
+        "听什么",
+        "读什么",
+        "推荐",
+        "挑点",
+        "找点",
+        "新源",
+        "好文章",
+        "好播客",
+        "好视频",
+        "新文章",
+        "新播客",
+        "新视频",
+        "值得讀",
+        "讀什麼",
+        "選一則",
+        "読むものを一つ",
+        "one thing worth reading",
+        "recommend",
+        "what to read",
+        "what to watch",
+        "what to listen",
+    ];
+    let q = question.to_lowercase();
+    let has_intent = INTENT_KEYWORDS.iter().any(|k| q.contains(k))
+        || ((q.contains("博客")
+            || q.contains("播客")
+            || q.contains("视频")
+            || q.contains("文章")
+            || q.contains("电子书")
+            || q.contains("podcast")
+            || q.contains("blog")
+            || q.contains("video")
+            || q.contains("article"))
+            && (q.contains("今天")
+                || q.contains("最近")
+                || q.contains("给")
+                || q.contains("找")
+                || q.contains("来")
+                || q.contains("推")
+                || q.contains("挑")));
+    if !has_intent {
+        return None;
+    }
+    let wants_media = [
+        "播客", "節目", "聽", "影片", "视频", "音频", "听", "podcast", "video", "watch", "listen",
+    ]
+    .iter()
+    .any(|k| q.contains(k));
+    let wants_book = ["电子书", "书籍", "书单", "哪本书", "几本书", "ebook"]
+        .iter()
+        .any(|k| q.contains(k));
+    let wants_article = ["文章", "博客", "newsletter", "blog", "article", "read"]
+        .iter()
+        .any(|k| q.contains(k));
+
+    match (wants_article, wants_media, wants_book) {
+        (false, true, false) => Some("media"),
+        (false, false, true) => Some("book"),
+        (true, false, false) => Some("article"),
+        _ => Some("all"),
+    }
+}
+
+fn format_brain_context(state: &SipState, query: &str) -> String {
+    let Ok(val) = crate::ambient_brain::hybrid_search_knowledge(state, query, None, 6) else {
+        return String::new();
+    };
+    let Some(hits) = val.get("hits").and_then(Value::as_array) else {
+        return String::new();
+    };
+    let mut lines = Vec::new();
+    for (idx, h) in hits.iter().take(6).enumerate() {
+        let kind = h.get("kind").and_then(Value::as_str).unwrap_or("item");
+        let id = h.get("id").and_then(Value::as_str).unwrap_or("");
+        let url = h.get("url").and_then(Value::as_str).unwrap_or("");
+        let title = h.get("title").and_then(Value::as_str).unwrap_or("");
+        let snippet = h.get("snippet").and_then(Value::as_str).unwrap_or("");
+        if title.is_empty() && snippet.is_empty() {
+            continue;
+        }
+        let open_link = if !id.is_empty() {
+            sip_open_link(kind, id)
+        } else {
+            url.to_string()
+        };
+        let label = truncate_chars(title, 48);
+        let head = if !open_link.is_empty() {
+            format!("[{label}]({open_link})")
+        } else {
+            label
+        };
+        let web = if url.starts_with("http://") || url.starts_with("https://") {
+            format!(" | 原链: {url}")
+        } else {
+            String::new()
+        };
+        lines.push(format!(
+            "[{}] ({}) {}{} — {}",
+            idx + 1,
+            kind,
+            head,
+            web,
+            truncate_chars(snippet, 120)
+        ));
+    }
+    lines.join("\n")
+}
+
+const SIP_PRODUCT_AND_TOOLS_GUIDE: &str = r#"【Sip（细品）产品能力手册】
+你是 Sip（细品）内置的私人学习助理，完全熟悉并能直接操作 Sip 的全部功能：
+- 外观与阅读设置：5 套主题（frost-amber 霜银琥珀 / pure-ink 素纸纯墨 / cloud-indigo 云石深靛 / bone-seal 骨瓷朱印 / celadon-rain 雨霁天青）、浅深色模式（system / light / dark）、字体字号行高、侧栏模块开关、双语阅读模式与顺序、字幕显示模式与顺序、界面语言。
+- 订阅与社交生态：RSS/Atom 博客、精选栏目、播客/YouTube/B站/TED/小宇宙节目、X/知乎/即刻/微博/小红书/Reddit/微信公众号/Bluesky/GitHub、本地 Obsidian 文件夹、微信读书同步。
+- 知识与输出：电子书架（EPUB/PDF/TXT）、划线笔记、FSRS 生词本、离线词典、每日简报、跨模态检索、网页/社交动态剪藏、EPUB 导出、Kindle/Anki/Obsidian 导出、WebDAV 多端同步、心跳与分层记忆（USER.md / MEMORY.md / HEARTBEAT.md / memory/*.md）。
+
+【工具调用协议（重要）】
+当用户让你查看或修改设置、管理订阅/关注账号、搜索全网或本机内容、剪藏、加笔记/生词、刷新、导出或同步时，**绝不要说“我看不到”或“我做不到”**。直接输出一行或多行工具调用指令（只输出指令，不要提前编造答案）：
+[SIP_TOOL] <工具名> <单行JSON参数>
+
+常用工具：
+- sip_get_settings {} —— 读取当前 Sip 全部设置、心跳参数与账号快照
+- sip_update_settings {"themeId":"bone-seal","colorMode":"dark","fontSize":18,"bilingualDefaultMode":"bilingual","showWalk":true,"heartbeatEnabled":true,"quietHoursStart":23} —— 直接修改并实时应用设置
+- sip_list_subscriptions {} —— 列出所有已订阅 RSS/社交账号、播客视频节目、Obsidian 文件夹和分组
+- sip_subscribe {"input":"https://... 或账号/关键词"} —— 订阅任意 RSS/播客/YouTube/B站/社交账号
+- sip_unsubscribe {"id":"..."} —— 退订来源
+- sip_discover_web {"query":"..."} —— 跨平台实时搜索发现（YouTube/B站/Reddit/HN/X/知乎/小红书/播客/博客/电子书）
+- sip_preview_source {"input":"..."} —— 预览订阅源
+- sip_refresh_feeds {} —— 刷新订阅内容
+- sip_search_knowledge {"query":"..."} —— 检索用户全部划线、文章、播客字幕、书籍和笔记
+- sip_list_articles {"only_unread":true,"limit":10} —— 列出文章
+- sip_list_episodes {"limit":10} —— 列出播客/视频单集
+- sip_get_episode {"id":"..."} —— 读取单集字幕/导读/精读
+- sip_list_books {} —— 列出电子书与进度
+- sip_list_highlights {"limit":15} —— 列出划线与笔记
+- sip_add_highlight {"source_title":"...","quote_orig":"...","note":"..."} —— 新增笔记
+- sip_save_url {"url":"https://..."} —— 剪藏网页
+- sip_clip_social {"url":"https://..."} —— 剪藏社交帖子/HN 讨论
+- sip_get_daily_briefing {} —— 读取今日简报
+- sip_get_recommendations {"limit":8} —— 获取个性化推荐
+- sip_get_learning_stats {} —— 读取跨模态学习统计
+- sip_research {"query":"..."} —— 跨平台深度调研
+- sip_fetch_content {"target":"..."} —— 抓取任意链接/单集/文章详情
+- sip_lookup_word {"word":"..."} —— 离线词典查词
+- sip_add_vocab {"word":"...","meaning":"..."} —— 加入生词本
+- sip_trigger_sync {} —— 触发多端同步
+- sip_update_user_profile {"append":"一句话读者档案线索"} —— 更新 USER.md 档案"#;
+
+struct CompletedTurn {
+    persona: super::ResolvedPersona,
+    model_label: Option<String>,
+    clean_answer: String,
+    picks: Vec<super::AssistantPickCard>,
+    executed_tools: Vec<AssistantToolCall>,
+    diff_parts: Vec<String>,
+}
+
+// 只在持有会话锁且确认请求仍有效时写入。
+fn save_turn(
+    state: &SipState,
+    messages: &mut Vec<AssistantMessage>,
+    question: &str,
+    result: CompletedTurn,
+) -> Result<AssistantMessage> {
+    // 同一毫秒的连续点击也要有不同的消息编号。
+    let now_ms = chrono::Utc::now().timestamp_millis().max(
+        messages
+            .last()
+            .map_or(0, |last| last.created_at.saturating_add(1)),
+    );
+    let mut cfg = load_config(&state.data_dir);
+    let CompletedTurn {
+        persona,
+        model_label,
+        clean_answer,
+        picks,
+        executed_tools,
+        diff_parts,
+    } = result;
+
+    messages.push(AssistantMessage {
+        id: format!("u-{now_ms}"),
+        role: "user".to_string(),
+        content: question.to_string(),
+        created_at: now_ms,
+        model: None,
+        persona_id: None,
+        persona_name: None,
+        persona_avatar: None,
+        kind: Some("chat".to_string()),
+        picks: Vec::new(),
+        tool_calls: Vec::new(),
+        memory_diff: None,
+        unread: false,
+    });
+    let assistant_msg = AssistantMessage {
+        id: format!("a-{}", now_ms + 1),
+        role: "assistant".to_string(),
+        content: clean_answer,
+        created_at: now_ms + 1,
+        model: model_label,
+        persona_id: Some(persona.id),
+        persona_name: Some(persona.name),
+        persona_avatar: Some(persona.avatar),
+        kind: Some("chat".to_string()),
+        picks,
+        tool_calls: executed_tools,
+        memory_diff: if diff_parts.is_empty() {
+            None
+        } else {
+            Some(diff_parts.join(" · "))
+        },
+        unread: false,
+    };
+    messages.push(assistant_msg.clone());
+    save_messages(&state.data_dir, messages)?;
+
+    if cfg.unread_proactive_streak != 0 {
+        cfg.unread_proactive_streak = 0;
+        let _ = save_config(&state.data_dir, &cfg);
+    }
+    Ok(assistant_msg)
+}
+
+fn short_read_intro(card: Option<&super::AssistantPickCard>, language: &str) -> &'static str {
+    let copy = match language {
+        "zh-TW" => [
+            "暫時沒有新的選讀。可以用這五分鐘練習一則畫線。",
+            "先讀這段就好，全文留到下次。",
+            "先試讀或試聽五分鐘，再決定要不要繼續。",
+            "從這段讀起。你會怎麼跟朋友解釋它？",
+            "剩下的時間剛好可以聽完這一段。",
+            "這一則估計能在五分鐘內讀完。",
+        ],
+        "en" => [
+            "No fresh picks right now. Try recalling a highlight instead.",
+            "Start with this passage and save the full piece for later.",
+            "Try the first five minutes and see if you want to continue.",
+            "Start here. How would you explain this idea to a friend?",
+            "You have time to finish this episode at normal speed.",
+            "This should fit into five minutes.",
+        ],
+        "ja" => [
+            "新しい候補はありません。ハイライトを一つ復習してみませんか。",
+            "まずはこの一節だけ。続きはまた今度。",
+            "最初の5分で、続けるか決めましょう。",
+            "ここから読み始めて、友人にどう説明するか考えてみましょう。",
+            "残りは通常速度で5分以内です。",
+            "5分以内で読めそうです。",
+        ],
+        _ => [
+            "暂时没有新的选读。可以用这五分钟回忆一条划线。",
+            "先读下面这段就好，全文留到下次。",
+            "先试读或试听五分钟，再决定要不要继续。",
+            "从这段读起。读完后，试着用一句话讲给朋友听。",
+            "按正常速度，剩下的内容预计能在五分钟内听完。",
+            "这一篇预计五分钟内能读完。",
+        ],
+    };
+    copy[match card {
+        None => 0,
+        Some(c) if c.sample_only && c.start_quote.is_some() => 1,
+        Some(c) if c.sample_only => 2,
+        Some(c) if c.start_quote.is_some() => 3,
+        Some(c) if c.kind == "media" => 4,
+        Some(_) => 5,
+    }]
+}
+
+pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Value> {
+    let question = payload
+        .get("question")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("请输入问题"))?;
+    let provider_id = payload
+        .get("providerId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let stream_key = payload
+        .get("streamKey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let requested_persona = payload.get("personaId").and_then(Value::as_str);
+
+    if payload["quickRead"] == true || payload["compareRead"] == true {
+        let request = begin_assistant_chat(state, stream_key);
+        let messages = load_messages(&state.data_dir);
+        let language = payload["language"].as_str().unwrap_or("zh-CN");
+        let (picks, reply) = if payload["compareRead"] == true {
+            super::perspectives::compare(state, &messages, language)?
+        } else {
+            let seed = chrono::Utc::now().timestamp() as u64;
+            let picks = picks::recommend(state, &messages, "all", 1, Some(5), seed);
+            let intro = short_read_intro(picks.first(), language);
+            (picks, intro)
+        };
+        let _guard = request.activity.lock();
+        request.require_active()?;
+        let mut messages = load_messages(&state.data_dir);
+        let persona = resolve_persona(&load_config(&state.data_dir), requested_persona);
+        let message = save_turn(
+            state,
+            &mut messages,
+            question,
+            CompletedTurn {
+                persona,
+                model_label: None,
+                clean_answer: reply.into(),
+                picks,
+                executed_tools: vec![],
+                diff_parts: vec![],
+            },
+        )?;
+        return Ok(json!({
+            "answer": reply, "model": "", "message": message, "messages": messages,
+            "memoryMarkdown": state.rss_read().get_sip_settings().ai_memory_markdown,
+            "heartbeatMarkdown": ensure_heartbeat_md(&state.data_dir),
+        }));
+    }
+
+    let resolved = settings::resolve_chat_provider(&state.subcast, provider_id, model)?;
+    if !settings::provider_ready(&resolved) {
+        return Err(anyhow!(
+            "当前模型尚未就绪，请在「设置 → AI 模型与本地 Agent」配置密钥或切换为本机 Agent（如 Claude Code / Codex / Gemini）"
+        ));
+    }
+
+    let request = begin_assistant_chat(state, stream_key);
+    let (persona, messages, memory_md, heartbeat_md, user_md) = {
+        let _guard = request.activity.lock();
+        request.require_active()?;
+        let memory_md = state.rss_db.lock().get_sip_settings().ai_memory_markdown;
+        (
+            resolve_persona(&load_config(&state.data_dir), requested_persona),
+            load_messages(&state.data_dir),
+            memory_md,
+            ensure_heartbeat_md(&state.data_dir),
+            ensure_user_md(state),
+        )
+    };
+    let recent_logs = read_recent_daily_logs(&state.data_dir, 3);
+    let brain_ctx = format_brain_context(state, question);
+
+    let picks = if let Some(kind_filter) = detect_recommend_intent(question) {
+        let seed = chrono::Utc::now().timestamp() as u64;
+        let budget = picks::time_budget(question);
+        let count = if [
+            "一篇",
+            "一条",
+            "一本",
+            "一个",
+            "一期",
+            "一則",
+            "一つ",
+            "one thing",
+        ]
+        .iter()
+        .any(|word| question.contains(word))
+        {
+            1
+        } else {
+            3
+        };
+        picks::recommend(state, &messages, kind_filter, count, budget, seed)
+    } else {
+        Vec::new()
+    };
+
+    let mut sys_parts = vec![
+        persona.voice_prompt.clone(),
+        SIP_PRODUCT_AND_TOOLS_GUIDE.to_string(),
+        "输出格式硬性要求：\n1. 若需要调用工具，仅输出 [SIP_TOOL] 行；无需调用工具时直接输出自然中文 Markdown 正文，严禁把回复包在 JSON 对象（如 {\"reply\": ...}）或代码块中，不使用 emoji。\n2. 凡是推荐或提及任何具体文章、播客、视频或电子书时，必须把标题写成可点击的 Markdown 链接（直接使用上下文提供的 sip://open/... 或 https://... 链接），不要只写纯文本书名号；绝不要编造上下文里不存在的链接。\n3. 若用户明确要求记住长期偏好，请在最终回复最后单独起一行写：[SIP_MEMORY_ADD] 一句话偏好\n4. 若用户明确要求修改心跳或总结规则，请在最终回复最后单独起一行写：[SIP_HEARTBEAT_ADD] 一句话规则\n5. 若用户透露了关于自己身份/行业/长期兴趣的新信息，请在最终回复最后单独起一行写：[SIP_USER_ADD] 一句话档案".to_string(),
+        format!("【读者档案与已连接账号 USER.md】\n{}", truncate_chars(&user_md, 2200)),
+    ];
+    if !memory_md.trim().is_empty() {
+        sys_parts.push(format!(
+            "【长期记忆 MEMORY.md】\n{}",
+            truncate_chars(&memory_md, 1400)
+        ));
+    }
+    sys_parts.push(format!(
+        "【心跳规则 HEARTBEAT.md】\n{}",
+        truncate_chars(&heartbeat_md, 800)
+    ));
+    if !recent_logs.is_empty() {
+        let logs_str = recent_logs
+            .iter()
+            .map(|(d, body)| format!("--- {d} ---\n{}", truncate_chars(body, 550)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sys_parts.push(format!("【近几日阅读日志】\n{logs_str}"));
+    }
+    if !brain_ctx.is_empty() {
+        sys_parts.push(format!("【本机知识库相关命中】\n{brain_ctx}"));
+    }
+    if !picks.is_empty() {
+        let pick_lines = picks
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let title = p.title_zh.as_deref().unwrap_or(&p.title);
+                let primary_link = best_markdown_link(
+                    &p.kind,
+                    &p.id,
+                    p.url.as_deref().or(p.action_url.as_deref()),
+                    p.is_external,
+                    p.action_kind.as_deref(),
+                    title,
+                );
+                let web = if p.is_external && p.action_kind.as_deref() == Some("preview_rss") {
+                    String::new()
+                } else {
+                    p.url
+                        .as_deref()
+                        .or(p.action_url.as_deref())
+                        .filter(|u| {
+                            (u.starts_with("http://") || u.starts_with("https://"))
+                                && *u != primary_link
+                        })
+                        .map(|u| format!(" | 原链: {u}"))
+                        .unwrap_or_default()
+                };
+                format!(
+                    "{}. [{}] [{}]({})（{}）{} — {}",
+                    i + 1,
+                    p.kind,
+                    title,
+                    primary_link,
+                    p.source_name,
+                    web,
+                    picks::evidence(p)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        sys_parts.push(format!(
+            "【阅读候选】优先讲清一个具体收获和它与读者的关联。限定时间时，按预计剩余时间推荐；只适合试读时指出可以先看的部分。摘要只提供线索，不虚构段落、页码、时间点或原话。保留候选的 Markdown 链接。\n{pick_lines}"
+        ));
+    }
+    let system = sys_parts.join("\n\n");
+
+    // 仅附带最近十六条对话。
+    let mut llm_msgs: Vec<llm::Message> = messages
+        .iter()
+        .rev()
+        .take(16)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|m| llm::Message {
+            role: m.role.clone(),
+            // 围绕刚才的限时选读追问时，保留实际读到的段落。
+            content: if m.role == "assistant"
+                && m.model.is_none()
+                && (m.picks.len() == 1
+                    || m.picks
+                        .iter()
+                        .any(|p| p.action_kind.as_deref() == Some("compare_source")))
+            {
+                let mut context = m.content.clone();
+                for card in m.picks.iter().take(2) {
+                    context.push_str(&format!("\n{}\n{}", card.title, picks::evidence(card)));
+                }
+                context
+            } else {
+                m.content.clone()
+            },
+        })
+        .collect();
+    llm_msgs.push(llm::Message {
+        role: "user".to_string(),
+        content: question.to_string(),
+    });
+
+    let mut executed_tools: Vec<AssistantToolCall> = Vec::new();
+    let mut settings_patch_accum = serde_json::Map::new();
+    let mut refresh_subscriptions = false;
+    let mut refresh_books = false;
+    let mut refresh_highlights = false;
+    let mut raw_final = String::new();
+
+    for round in 0..3 {
+        request.require_active()?;
+        let sink = state.stream_sink(stream_key);
+        let req_id = format!(
+            "{}:r{round}",
+            stream_key
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("assistant")
+        );
+        let answer_res = tokio::select! {
+            biased;
+            _ = request.cancelled() => Err(anyhow!("这次助理请求已取消")),
+            outcome = ops::llm_chat(
+                &state.subcast, &req_id, &resolved.provider, &system, &llm_msgs,
+                Some(1800), None, None, &sink,
+            ) => outcome,
+        };
+        request.require_active()?;
+        if let Some(k) = stream_key {
+            state.clear_stream(k);
+        }
+        let round_text = unwrap_json_reply(&answer_res?);
+        let calls = extract_tool_calls(&round_text);
+        if calls.is_empty() || round == 2 {
+            raw_final = round_text;
+            break;
+        }
+
+        let mut tool_results_text = Vec::new();
+        for (tool_name, tool_args) in calls.into_iter().take(4) {
+            request.require_active()?;
+            let label = tool_display_label(&tool_name);
+            if let Some(k) = stream_key {
+                state
+                    .stream_statuses
+                    .lock()
+                    .insert(k.to_string(), format!("正在执行：{label}…"));
+            }
+            let st_clone = Arc::clone(state);
+            let tn_clone = tool_name.clone();
+            let cancel = Arc::clone(&request.cancel);
+            let outcome = tokio::task::spawn_blocking(move || {
+                (!cancel.load(Ordering::Relaxed))
+                    .then(|| execute_assistant_tool(&st_clone, &tn_clone, &tool_args))
+            })
+            .await
+            .map_err(|e| anyhow!("执行助理操作失败：{e}"))?
+            .ok_or_else(|| anyhow!("这次助理请求已取消"))?;
+            request.require_active()?;
+            if let Some(Value::Object(m)) = outcome.settings_patch {
+                for (k, v) in m {
+                    settings_patch_accum.insert(k, v);
+                }
+            }
+            refresh_subscriptions |= outcome.refresh_subscriptions;
+            refresh_books |= outcome.refresh_books;
+            refresh_highlights |= outcome.refresh_highlights;
+            executed_tools.push(AssistantToolCall {
+                tool: tool_name.clone(),
+                label,
+                ok: outcome.ok,
+                summary: outcome.summary,
+            });
+            let serialized = serde_json::to_string(&outcome.output).unwrap_or_default();
+            tool_results_text.push(format!(
+                "【工具 {tool_name} 返回结果】\n{}",
+                truncate_chars(&serialized, 2400)
+            ));
+        }
+
+        llm_msgs.push(llm::Message {
+            role: "assistant".to_string(),
+            content: round_text,
+        });
+        llm_msgs.push(llm::Message {
+            role: "user".to_string(),
+            content: format!(
+                "{}\n\n请基于以上真实工具结果，用自然真人的中文 Markdown 口吻直接回复用户（禁止再输出 [SIP_TOOL] 除非确实还需要下一步操作，禁止包在 JSON 里）。",
+                tool_results_text.join("\n\n")
+            ),
+        });
+    }
+
+    if let Some(k) = stream_key {
+        state.stream_statuses.lock().remove(k);
+    }
+
+    // 最终答复不展示残留的工具调用。
+    let cleaned_lines: Vec<&str> = raw_final
+        .lines()
+        .filter(|l| !l.trim().starts_with("[SIP_TOOL]"))
+        .collect();
+    let stripped_final = cleaned_lines.join("\n").trim().to_string();
+    let (mut clean_answer, mem_append, hb_append, user_append) =
+        extract_memory_update(&stripped_final);
+    if clean_answer.is_empty() && !executed_tools.is_empty() {
+        let summaries: Vec<String> = executed_tools
+            .iter()
+            .map(|t| format!("{}（{}）", t.label, t.summary))
+            .collect();
+        clean_answer = format!("已为你完成：{}", summaries.join("、"));
+    }
+
+    let activity = request.activity.lock();
+    request.require_active()?;
+    let mut messages = load_messages(&state.data_dir);
+    let mut diff_parts = Vec::new();
+    let latest_mem = if let Some(addition) = mem_append {
+        let (memory, changed) = super::profile::edit_memory(state, |existing| {
+            append_markdown_section(existing, "助理对话补充偏好", &addition)
+        })?;
+        if changed {
+            diff_parts.push("已更新阅读记忆".to_string());
+        }
+        memory
+    } else {
+        state.rss_read().get_sip_settings().ai_memory_markdown
+    };
+    let mut latest_hb = ensure_heartbeat_md(&state.data_dir);
+    let mut latest_user = fs::read_to_string(user_md_path(&state.data_dir)).unwrap_or(user_md);
+    if let Some(addition) = hb_append {
+        let next = append_markdown_section(&latest_hb, "对话新增规则", &addition);
+        if next != latest_hb {
+            atomic_write(&heartbeat_md_path(&state.data_dir), &next)?;
+            latest_hb = next;
+            diff_parts.push("已更新心跳规则".to_string());
+        }
+    }
+    if let Some(addition) = user_append {
+        let (head, dossier) = split_user_md(&latest_user);
+        let next_head = append_markdown_section(&head, "对话补充档案", &addition);
+        if next_head != head {
+            let merged = merge_user_md(&next_head, &dossier);
+            atomic_write(&user_md_path(&state.data_dir), &merged)?;
+            latest_user = merged;
+            diff_parts.push("已更新读者档案".to_string());
+        }
+    }
+
+    let model_label = display_model_name(&resolved);
+    let assistant_msg = save_turn(
+        state,
+        &mut messages,
+        question,
+        CompletedTurn {
+            persona,
+            model_label: Some(model_label.clone()),
+            clean_answer: clean_answer.clone(),
+            picks,
+            executed_tools,
+            diff_parts,
+        },
+    )?;
+    drop(activity);
+
+    let settings_patch_out = if settings_patch_accum.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(settings_patch_accum)
+    };
+
+    Ok(json!({
+        "answer": clean_answer,
+        "model": model_label,
+        "message": assistant_msg,
+        "messages": messages,
+        "memoryMarkdown": latest_mem,
+        "heartbeatMarkdown": latest_hb,
+        "userProfileMarkdown": latest_user,
+        "effects": {
+            "settingsPatch": settings_patch_out,
+            "refreshSubscriptions": refresh_subscriptions,
+            "refreshBooks": refresh_books,
+            "refreshHighlights": refresh_highlights,
+        }
+    }))
+}

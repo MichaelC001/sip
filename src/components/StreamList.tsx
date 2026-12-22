@@ -25,7 +25,7 @@ import {
   episodes,
   escapeDismissTick,
   feedbackStreamArticle,
-  groupIndex,
+  getAggregatedGroupMembers,
   hnSort,
   importLocalMediaViaPicker,
   isEffectiveMediaView,
@@ -294,8 +294,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
         specific.push({ id: "media", label: "视听" });
       }
     } else if (ch.mode === "personal" && ch.groupName) {
-      const m = groupIndex().get(ch.groupName);
-      if (!m) return [];
+      const m = getAggregatedGroupMembers(ch.groupName);
       if (m.qiaomu.length + m.feeds.length + m.obsidian.length > 0) {
         specific.push({ id: "article", label: "文章" });
       }

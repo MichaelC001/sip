@@ -1656,7 +1656,7 @@ pub async fn ask_episode(
 ) -> Result<Value> {
     let episode_id = resolve_episode_id(state, episode_id)?;
     let sink = state.stream_sink(stream_key);
-    let res = ai::ask_episode_with_fallback(
+    let res = ai::ask_episode_with_fallback_req(
         &state.subcast,
         &episode_id,
         question,
@@ -1667,6 +1667,7 @@ pub async fn ask_episode(
         reset,
         true,
         allow_notes_fallback,
+        stream_key,
         &sink,
     )
     .await;
@@ -1714,7 +1715,11 @@ pub async fn ask_article(
     });
 
     let sink = state.stream_sink(stream_key);
-    let req_id = format!("article-qa:{}", chrono::Utc::now().timestamp_millis());
+    let req_id = stream_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("article-qa:{}", chrono::Utc::now().timestamp_millis()));
     let answer_res = ops::llm_chat(
         &state.subcast,
         &req_id,

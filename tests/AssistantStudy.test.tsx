@@ -1,0 +1,370 @@
+/**
+ * [INPUT]: 学习助理独立窗口与四种语言。
+ * [OUTPUT]: 验证五分钟选读、对照原文跳转、聊天命中跳转和重练同题隔离。覆盖复习反馈与带原句追问。保留原生截图。
+ * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { expect, open, test } from "nsh/test";
+
+type App = Awaited<ReturnType<typeof open>>;
+async function shot(app: App, name: string) {
+  try { await app.screenshot(".nsh/assistant-" + name + ".png"); }
+  catch (error) {
+    if (!String(error).includes("a screenshot needs a real platform")) throw error;
+  }
+}
+
+function fits(app: App, name: string, width: number) {
+  const frame = app.layout("id:assistant-" + name)!;
+  expect(frame).toBeTruthy();
+  if (frame.hidden || frame.clipped) throw new Error(name + " " + JSON.stringify(frame));
+  expect(frame.x).toBeGreaterThanOrEqual(-0.5);
+  expect(frame.x + frame.width).toBeLessThanOrEqual(width + 0.5);
+}
+
+test("空书库没有伪造内容", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 860, height: 740 });
+  await app.waitFor("id:learning-assistant-view");
+  expect(app.shows("id:assistant-next-step-card")).toBe(false);
+  await app.press("id:assistant-quick-practice");
+  await app.waitFor("id:assistant-practice-notice");
+  expect(app.storage()["assistant.question"]).toBeUndefined();
+  expect(app.shows("id:assistant-next-step-card")).toBe(false);
+});
+
+test("核对后明天练，下一项不泄露上一项的状态", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 860, height: 740, storage: { "assistant.scenario": "review" } });
+  await app.waitFor("id:assistant-next-step-reveal");
+  expect(app.texts().join(" ")).toContain("____");
+  expect(app.texts().join(" ").includes("active recall")).toBe(false);
+  expect(app.shows("id:assistant-next-step-answer")).toBe(false);
+  await shot(app, "cue");
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("id:assistant-next-step-answer");
+  expect(app.texts().join(" ")).toContain("active recall");
+  expect(app.shows("id:assistant-next-step-reveal")).toBe(false);
+  await shot(app, "answer");
+  await app.press("id:assistant-next-step-practice");
+  await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/snooze/24");
+  await app.waitFor("text:给你读过的文章留一道问题");
+  expect(app.shows("id:assistant-next-step-answer")).toBe(false);
+  expect(app.texts().join(" ")).toContain("如何记下一本书");
+  expect(app.texts().join(" ")).toContain("合上书以后");
+  await shot(app, "reading");
+  await app.press("id:assistant-next-step-swap");
+  await app.waitUntil(() => !app.shows("id:assistant-next-step-card"));
+});
+
+test("想起来了只记录回忆", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 765, height: 730, storage: { "assistant.scenario": "review" } });
+  await app.waitFor("id:assistant-next-step-write");
+  await app.type("id:assistant-next-step-write", "Active recall");
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("text:和原文一致");
+  await app.press("id:assistant-next-step-next");
+  await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/recalled/0");
+});
+
+test("追问接着原句和本次作答练习", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 765, height: 730, storage: { "assistant.scenario": "review" } });
+  await app.waitFor("id:assistant-next-step-write");
+  expect(app.texts().join(" ").includes("Active recall")).toBe(false);
+  await app.type("id:assistant-next-step-write", "主动复述");
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("text:帮我看看");
+  await app.press("id:assistant-next-step-discuss");
+  await app.waitUntil(() => app.storage()["assistant.usedSource"] === "yes");
+});
+
+for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
+  test("助理窄窗操作可见 · " + locale, async () => {
+    const width = 440;
+    using app = await open("./AssistantStudy.tsx", { platform: "windows", locale, width, height: 790, colorScheme: "dark", storage: { "assistant.scenario": "review" } });
+    await app.setViewport(width, 790);
+    await app.waitFor("id:assistant-next-step-reveal");
+    for (const name of ["header-persona-btn","memory-btn","pick-now-btn","next-step-reveal","next-step-defer","next-step-swap"]) fits(app, name, width);
+    await app.press("id:assistant-next-step-reveal");
+    await app.waitFor("id:assistant-next-step-answer");
+    await shot(app, "narrow-" + locale);
+    for (const name of ["next-step-next","next-step-practice","next-step-primary","next-step-discuss"]) fits(app, name, width);
+  });
+}
+
+function visible(app: App, id: string) {
+  const box = app.layout(`id:${id}`);
+  return box && !box.hidden && !box.clipped ? box : undefined;
+}
+
+test("长聊天顶部能找到今日建议，原文返回同一条聊天", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 900, height: 720,
+    storage: { "assistant.scenario": "history" }, reducedMotion: true });
+  await app.waitFor("id:assistant-jump-study");
+  await app.press("id:assistant-jump-study");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-card")));
+  await app.type("text:这周我读到了哪些相反的观点？", "未发送的自己的问题");
+  await app.scroll("id:assistant-conversation-scroll", 1080);
+  await app.waitUntil(() => !visible(app, "assistant-next-step-card"));
+  const frames = Array.from({ length: 24 }, (_, i) => `assistant-turn-history-${i + 1}`);
+  const id = frames.find((turn) => visible(app, turn) && visible(app, turn)!.y > 78)!;
+  expect(id).toBeTruthy();
+  const before = visible(app, id)!.y;
+  await app.press("id:assistant-jump-study");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-card")));
+  await shot(app, "from-history");
+  await app.press("id:assistant-next-step-primary");
+  await app.waitFor("id:article-scroll");
+  expect(app.texts().join(" ")).toContain("这是建议链接打开的合成原文。");
+  await app.waitUntil(() => app.storage()["assistant.lastAction"] === "article:a1/open/0");
+  await app.press("id:reader-return-btn");
+  await app.waitFor("id:learning-assistant-view");
+  await app.waitUntil(() => Math.abs((visible(app, id)?.y ?? 10000) - before) <= 3);
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.question"] === "未发送的自己的问题");
+});
+
+test("长聊天的三条快捷练习均可操作", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 540, height: 780,
+    storage: { "assistant.scenario": "history" }, reducedMotion: true });
+  await app.waitFor("id:assistant-quick-five");
+  fits(app, "quick-practice", 540);
+  await app.press("id:assistant-quick-practice");
+  await app.waitFor("id:assistant-practice-close");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-write")));
+  expect(app.storage()["assistant.excluded"]).toBe("article:a1");
+  expect(app.storage()["assistant.question"]).toBeUndefined();
+  expect(app.texts().join(" ").includes("active recall")).toBe(false);
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("id:assistant-next-step-answer");
+  expect(app.texts().join(" ")).toContain("主动回忆");
+  expect(app.texts().join(" ")).toContain("active recall");
+  await shot(app, "practice-from-history");
+  await app.press("id:assistant-practice-close");
+  await app.waitFor("text:给你读过的文章留一道问题");
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+  const actions = [["five", "我只有五分钟"], ["compare", "找个不同观点"]] as const;
+  for (const [index, [id, sample]] of actions.entries()) {
+    fits(app, `quick-${id}`, 540);
+    await app.press(`id:assistant-quick-${id}`);
+    await app.waitUntil(() => app.storage()["assistant.questionCount"] === String(index + 1));
+    expect(app.storage()["assistant.question"]).toBe(sample);
+    if (id === "compare") expect(app.storage()["assistant.compareRead"]).toBe("true");
+    await app.waitFor(`id:assistant-turn-a-${index}`);
+  }
+});
+
+test("临时练习的明天再练写给网页划线，保留当天的阅读建议", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width: 440, height: 790,
+    storage: { "assistant.scenario": "history" }, reducedMotion: true });
+  await app.setViewport(440, 790);
+  await app.press("id:assistant-quick-practice");
+  await app.waitFor("id:assistant-practice-close");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-reveal")));
+  fits(app, "practice-close", 440);
+  await app.press("id:assistant-next-step-reveal");
+  await app.press("id:assistant-next-step-practice");
+  await app.waitFor("text:给你读过的文章留一道问题");
+  expect(app.storage()["assistant.lastAction"]).toBe("highlight:h-demo/snooze/24");
+  expect(app.shows("id:assistant-practice-close")).toBe(false);
+  expect(app.storage()["assistant.question"]).toBeUndefined();
+});
+
+test("五分钟选读保留建议中的真实原句，打开长文后滚到该段", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 770, height: 770,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-open-a1");
+  expect(app.storage()["assistant.quickRead"]).toBe("zh-CN//");
+  expect(app.texts().join(" ")).toContain("一个你仍然回答不了的问题");
+  expect(app.texts().join(" ")).toContain("从这段读起");
+  await shot(app, "five-minutes");
+  await app.press("id:assistant-pick-open-a1");
+  await app.waitFor("id:article-document");
+  await app.wait(350);
+  const doc = app.layout("id:article-document")!;
+  const position = (app.layout("id:article-scroll")!.y - doc.y) / doc.height;
+  expect(position).toBeGreaterThan(0.54);
+  expect(position).toBeLessThan(0.77);
+  await shot(app, "five-minutes-article");
+});
+
+test("zh-CN 两段对照原句在窄窗可读，第二段能直接打开到原文位置", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 480, height: 810,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.waitFor("id:assistant-quick-compare");
+  await app.press("id:assistant-quick-compare");
+  await app.waitFor("id:assistant-compare-open-a1");
+  expect(app.storage()["assistant.compareRead"]).toBe("true");
+  const texts = app.texts().join(" ");
+  expect(texts).toContain("哪些问题");
+  expect(texts).toContain("一个你仍然回答不了的问题");
+  expect(texts).toContain("看不出分歧");
+  expect(app.shows("id:assistant-pick-open-a1")).toBe(false);
+  fits(app, "compare-open-h-demo", 480);
+  fits(app, "compare-open-a1", 480);
+  await shot(app, "compare-zh-CN");
+  await app.press("id:assistant-compare-open-a1");
+  await app.waitFor("id:article-document");
+  await app.wait(350);
+  const position = (app.layout("id:article-scroll")!.y - app.layout("id:article-document")!.y)
+    / app.layout("id:article-document")!.height;
+  expect(position).toBeGreaterThan(0.54);
+  expect(position).toBeLessThan(0.77);
+});
+
+test("点旧对话的第一段重查后来剪藏的原文，不写复习反馈", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 640, height: 800,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.waitFor("id:assistant-quick-compare");
+  await app.press("id:assistant-quick-compare");
+  await app.waitFor("id:assistant-compare-open-h-demo");
+  await app.press("id:assistant-compare-open-h-demo");
+  await app.waitFor("id:article-document");
+  expect(app.storage()["assistant.sourceId"]).toBe("h-demo");
+  expect(app.texts().join(" ")).toContain("从另一篇剪藏打开");
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+  await app.press("id:reader-return-btn");
+  await app.waitFor("id:assistant-compare-open-a1");
+});
+
+test("只有一道划线时可重抽，同题不沿用上次揭晓与草稿", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 760, height: 740,
+    storage: { "assistant.scenario": "review" }, reducedMotion: true });
+  const quick = "id:assistant-quick-practice";
+  const input = "id:assistant-next-step-write";
+  const button = "id:assistant-next-step-reveal";
+  const revealed = "id:assistant-next-step-answer";
+  const answer = "id:assistant-next-step-attempt";
+  await app.waitFor(quick);
+  await app.press(quick);
+  await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "1");
+  await app.waitFor("id:assistant-practice-close");
+  await app.type(input, "上一轮没有提交的笔记");
+
+  await app.press(quick);
+  await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "2");
+  await app.waitFor(input);
+  expect(app.storage()["assistant.excluded"]).toBe("highlight:h-demo");
+  expect(app.texts().join(" ")).not.toContain("active recall");
+  await app.type(input, "Active recall");
+  await app.press(button);
+  await app.waitFor("text:和原文一致");
+
+  await app.press(quick);
+  await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "3");
+  await app.waitFor(input);
+  expect(app.shows(revealed)).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("active recall");
+  await app.press(button);
+  await app.waitFor(revealed);
+  expect(app.shows(answer)).toBe(false);
+});
+
+test("搜索对话跳至首个真实命中，回车与上下按钮循环定位", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 720, height: 720,
+    storage: { "assistant.scenario": "search" }, reducedMotion: true });
+  await app.waitFor("id:ai-composer-tools");
+  await app.press("id:ai-composer-tools");
+  await app.press("text:搜索对话内容（⌘⇧F）");
+  await app.waitFor("id:assistant-find-bar");
+  const first = "assistant-turn-history-2";
+  const second = "assistant-turn-history-12";
+  const third = "assistant-turn-history-20";
+  const check = async (label: string, id: string) => {
+    await app.waitFor(`text:${label}`);
+    await app.waitUntil(() => Boolean(visible(app, id)));
+  };
+
+  await app.type("id:assistant-find-bar", "月相样本");
+  await check("1/3", first);
+  await app.keyboard.press("enter");
+  await check("2/3", second);
+  await app.press("label:下一处");
+  await check("3/3", third);
+  await app.press("label:下一处");
+  await check("1/3", first);
+  await app.press("label:上一处");
+  await check("3/3", third);
+  await app.clear("id:assistant-find-bar");
+  await app.type("id:assistant-find-bar", "没有这条记录");
+  await app.waitFor("text:无匹配");
+  expect(visible(app, third)).toBeTruthy();
+});
+
+test("助理书籍建议在下载或本地文件失败后可重试，成功时保留原书位置", async () => {
+  const { sipApi } = await import("../src/api/client");
+  const { activeChannel } = await import("../src/store/appStore");
+  const {
+    activeBookDetail, activeBookLoading, bookAppearance, bookQuickPrompts,
+    DEFAULT_BOOK_APPEARANCE, openBookReader, parseBookDeepLink,
+  } = await import("../src/store/bookStore");
+  const originalGetBook = sipApi.getBookDetail;
+  const originalFetch = globalThis.fetch;
+  const previous = {
+    channel: activeChannel(), detail: activeBookDetail(), loading: activeBookLoading(),
+    appearance: bookAppearance(), prompts: bookQuickPrompts(),
+  };
+  const book = {
+    id: "book-demo", filePath: "/fixture/missing.pdf", fileName: "missing.pdf", format: "pdf",
+    fileSize: 123, fileHash: "synthetic", title: "示例书籍", author: "作者", language: "zh",
+    status: "reading" as const, progressFraction: 0.2, lastCfi: "", lastPage: 3, totalPages: 30,
+    currentChapter: "第一章", readingSeconds: 50, isStarter: false, linkedOnly: false,
+    sourceTag: "fixture", addedAt: 1, lastReadAt: 2, highlightCount: 1,
+  };
+  const detail = {
+    book, bookUrl: "http://127.0.0.1:9521/book/book-demo?token=fixture", engineUrl: "about:blank",
+    coverUrl: "", bookmarks: [], chats: [], draft: "", prompts: [], appearance: DEFAULT_BOOK_APPEARANCE,
+  };
+  const origin = { mode: "assistant" as const, label: "学习助理" };
+  const target = parseBookDeepLink("sip://book/book-demo?page=19")!;
+  let navigations = 0;
+  let probes = 0;
+  const read = () => openBookReader(target.bookId, { ...target, keepReturnStack: true,
+    beforeNavigate: () => { navigations++; return true; },
+  });
+
+  try {
+    activeChannel.set(origin);
+    activeBookDetail.set(detail);
+    sipApi.getBookDetail = async () => { throw new Error("模拟 WebDAV 下载失败"); };
+    globalThis.fetch = async (_url, request) => {
+      expect(new Headers(request?.headers).get("range")).toBe("bytes=0-0");
+      probes++;
+      return new Response("Not Found", { status: 404 });
+    };
+
+    expect(await read()).toBe(false);
+    expect(activeChannel()).toBe(origin);
+    expect(activeBookLoading()).toBe(false);
+    expect(probes).toBe(0);
+
+    sipApi.getBookDetail = async () => detail;
+    expect(await read()).toBe(false);
+    expect(activeChannel()).toBe(origin);
+    expect(activeBookLoading()).toBe(false);
+    expect(probes).toBe(1);
+    expect(navigations).toBe(0);
+
+    let startProbe!: () => void;
+    const started = new Promise<void>((resolve) => { startProbe = resolve; });
+    let completeProbe!: (result: Response) => void;
+    const pending = new Promise<Response>((resolve) => { completeProbe = resolve; });
+    globalThis.fetch = async () => { startProbe(); return pending; };
+    const retry = read();
+    await started;
+    expect(activeChannel()).toBe(origin);
+    expect(navigations).toBe(0);
+    completeProbe(new Response("x", { status: 206 }));
+    expect(await retry).toBe(true);
+    expect(navigations).toBe(1);
+    expect(activeChannel().mode).toBe("book-reader");
+    expect(activeBookDetail()?.book.lastPage).toBe(19);
+  } finally {
+    sipApi.getBookDetail = originalGetBook;
+    globalThis.fetch = originalFetch;
+    activeChannel.set(previous.channel);
+    activeBookDetail.set(previous.detail);
+    activeBookLoading.set(previous.loading);
+    bookAppearance.set(previous.appearance);
+    bookQuickPrompts.set(previous.prompts);
+  }
+});

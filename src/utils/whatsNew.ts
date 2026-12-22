@@ -19,7 +19,7 @@ const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
     ver: "v0.5.2",
     date: "2026-12-22",
     get notes() {
-      return [t("release052.unread"), t("release052.switch"), t("release052.video")];
+      return [t("release052.study"), t("release052.browser"), t("release052.unread"), t("release052.switch"), t("release052.video")];
     },
   },
   {

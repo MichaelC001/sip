@@ -1,0 +1,201 @@
+/**
+ * [INPUT]: 页面提供临时练习轮次。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
+ * [OUTPUT]: 每轮单独保存作答和核对状态。同一道题再次练习时重新遮住原句。
+ * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { computed, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { actOnAssistantNextStep, assistantBusy, assistantNextStepBusy } from "../store/assistant";
+import { notify } from "../store/appStore";
+import type { AssistantNextStep } from "../types";
+import {
+  formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
+  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallCue, type NextStepTranslate,
+} from "../utils/assistantNextStep";
+import { t } from "../utils/i18n";
+import { SIP_ACCENT } from "../utils/tokens";
+import { EyeOff, Heart, Ico } from "./Icons";
+import { SipButton } from "./SipButton";
+import { SipTooltip } from "./SipTooltip";
+
+const tr: NextStepTranslate = (key, params) =>
+  params ? t(key as Parameters<typeof t>[0], params as never) : t(key as Parameters<typeof t>[0]);
+
+export function AssistantStudyCard(props: {
+  getStep: () => AssistantNextStep;
+  opening: () => boolean;
+  practiceRound: () => number | undefined;
+  practiceLoading: () => boolean;
+  endPractice: () => void;
+  changePractice: () => void;
+  onOpen: (step: AssistantNextStep) => unknown;
+  onDiscuss: (prompt: string) => unknown;
+}) {
+  const revealedAttempt = signal("");
+  const likedKey = signal("");
+  const attempt = signal({ id: "", text: "" });
+  const step = props.getStep;
+  const practicing = () => props.practiceRound() !== undefined;
+  const attemptId = () => practicing() ? `practice:${props.practiceRound()}:${step().key}` : `daily:${step().key}`;
+  const ownAnswer = () => attempt().id === attemptId() ? attempt().text : "";
+  const isReview = () => step().mode === "review";
+  const revealed = () => isReview() && revealedAttempt() === attemptId();
+  const compare = () => {
+    if (busy()) return;
+    revealedAttempt.set(attemptId());
+  };
+  const liked = () => likedKey() === step().key;
+  const busy = () => assistantNextStepBusy() || props.opening() || props.practiceLoading();
+  const hint = computed(() => recallCue(step()));
+  const primaryLabel = () => formatNextStepPrimaryAction(step(), revealed(), tr);
+  const title = () => formatNextStepTitle(step(), tr);
+  const source = () => formatNextStepSource(step(), tr);
+  const excerpt = () => !isReview() ? step().sourceExcerpt?.trim() : "";
+  const likeLabel = () => liked() ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike");
+
+  function endPractice() {
+    revealedAttempt.set("");
+    attempt.set({ id: "", text: "" });
+    props.endPractice();
+  }
+
+  async function respond(action: "snooze" | "skip" | "recalled" | "more_like" | "not_interested") {
+    if (busy() || (action === "more_like" && liked())) return;
+    const target = step();
+    if (!await actOnAssistantNextStep(target, action, action === "snooze" ? 24 : undefined)) return;
+    if (action === "more_like") likedKey.set(target.key);
+    else {
+      revealedAttempt.set("");
+      attempt.set({ id: "", text: "" });
+    }
+    if (practicing() && action !== "more_like") {
+      props.endPractice();
+      if (action === "skip") props.changePractice();
+    }
+    const messages = {
+      more_like: t("assistant.nextStepMoreLikeDone"), not_interested: t("assistant.nextStepLessLikeDone"),
+      skip: t("assistant.nextStepSkipped"), snooze: t("assistant.nextStepDeferred"),
+      recalled: t("assistant.nextStepRecalled"),
+    };
+    notify(messages[action]);
+  }
+
+  return (
+    <View class="w-full" style={{ maxWidth: 800 }}>
+      <View testID="assistant-next-step-card" class="rounded-2xl border border-border bg-card p-4 gap-2.5">
+        <View class="flex-row gap-2 items-center">
+          <Text class="text-[11px] font-medium text-sip-dot">{formatNextStepLabel(step(), tr)}</Text>
+          <View class="flex-1 min-w-0">
+            <Text class="text-[11.5px] text-muted-foreground line-clamp-1">{source() === title() ? "" : source()}</Text>
+          </View>
+          <If when={practicing()}>
+            <SipButton testID="assistant-practice-close" label={() => t("assistant.practiceClose")}
+              size="xs" variant="ghost" disabled={busy} onPress={endPractice} />
+          </If>
+          <If when={!revealed() && !practicing()}>
+            <View role="button" testID="assistant-next-step-like"
+              accessibilityLabel={likeLabel()} tooltip={<SipTooltip label={likeLabel} />}
+              style={{ cursor: "pointer", width: 28, height: 28 }}
+              class="rounded-md items-center justify-center hover:bg-accent"
+              onPress={() => void respond("more_like")}>
+              <Ico icon={Heart} size={14} class={liked() ? SIP_ACCENT.text : "text-muted-foreground"} />
+            </View>
+            <View role="button" testID="assistant-next-step-less" accessibilityLabel={t("assistant.nextStepLessLike")}
+              tooltip={<SipTooltip label={() => t("assistant.nextStepLessLike")} />}
+              style={{ cursor: "pointer", width: 28, height: 28 }}
+              class="rounded-md items-center justify-center hover:bg-accent"
+              onPress={() => void respond("not_interested")}>
+              <Ico icon={EyeOff} size={14} class="text-muted-foreground" />
+            </View>
+          </If>
+        </View>
+        <View class="gap-1">
+          <Text testID="assistant-next-step-title" class="text-[16px] font-semibold leading-[23px] text-foreground line-clamp-2">
+            {title()}
+          </Text>
+          <Text class="text-[12px] leading-[18px] text-muted-foreground line-clamp-2">
+            {formatNextStepReason(step(), tr)}
+          </Text>
+        </View>
+        <If when={Boolean(excerpt()) || (!revealed() && Boolean(hint()))}>
+          <View testID="assistant-next-step-cue" class="rounded-xl bg-secondary/45 px-3 py-2.5 gap-1">
+            <If when={Boolean(excerpt()) || hint()?.kind === "note"}>
+              <Text class="text-[11px] text-muted-foreground">
+                {excerpt() ? t("assistant.nextStepExcerpt") : t("assistant.nextStepNoteLabel")}
+              </Text>
+            </If>
+            <Text class="text-[13.5px] leading-[21px] text-foreground">{excerpt() || hint()?.text || ""}</Text>
+          </View>
+        </If>
+        <If when={revealed()}>
+          <View testID="assistant-next-step-answer" class="rounded-xl bg-secondary/45 px-3 py-2.5 gap-1.5">
+            <If when={Boolean(ownAnswer().trim())}>
+              <Text testID="assistant-next-step-attempt" class="text-[12px] leading-[18px] text-muted-foreground">
+                {matchesRecall(step(), ownAnswer())
+                  ? t("assistant.nextStepAnswerMatch")
+                  : t("assistant.nextStepAnswerCompare", { text: ownAnswer().trim() })}
+              </Text>
+            </If>
+            <Text class="text-[14px] leading-[22px] text-foreground">{step().recallAnswer || ""}</Text>
+            <If when={Boolean(step().recallAnswerZh) && step().recallAnswerZh !== step().recallAnswer}>
+              <Text class="text-[13px] leading-[20px] text-muted-foreground">{step().recallAnswerZh}</Text>
+            </If>
+            <If when={Boolean(step().recallNote) && step().recallNote !== step().recallAnswer}>
+              <Text class="text-[12px] leading-[18px] text-muted-foreground pt-1 border-t border-border/50">
+                {t("assistant.nextStepMyNote", { text: step().recallNote || "" })}
+              </Text>
+            </If>
+          </View>
+        </If>
+        <Text class="text-[13px] leading-[20px] text-foreground">{formatNextStepQuestion(step(), tr, revealed())}</Text>
+        <If when={isReview() && !revealed()}>
+          <Each of={[attemptId()]}>
+            {(id) => (
+              <Input testID="assistant-next-step-write" value={ownAnswer()}
+                placeholder={t("assistant.nextStepAnswerHint")} accessibilityLabel={t("assistant.nextStepAnswerHint")}
+                class="h-9 px-3 rounded-lg bg-background border border-border text-[13px] text-foreground"
+                onChange={(e) => {
+                  if (id() === attemptId()) attempt.set({ id: id(), text: e.value.slice(0, 500) });
+                }}
+                onSubmit={() => { if (id() === attemptId()) compare(); }} />
+            )}
+          </Each>
+        </If>
+        <View class="flex-row flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <View class="flex-row flex-wrap items-center gap-1">
+            <If when={revealed()}>
+              <SipButton testID="assistant-next-step-next" label={() => t("assistant.nextStepUnderstood")}
+                size="sm" variant="primary" disabled={busy} onPress={() => respond("recalled")} />
+              <SipButton testID="assistant-next-step-practice" label={() => t("assistant.nextStepPracticeAgain")}
+                size="sm" variant="secondary" disabled={busy} onPress={() => respond("snooze")} />
+            </If>
+            <If when={isReview() && !revealed()} else={
+              <SipButton testID="assistant-next-step-primary" label={primaryLabel} size="sm"
+                variant={() => revealed() ? "ghost" : "primary"} loading={props.opening} disabled={busy}
+                onPress={() => props.onOpen(step())} />
+            }>
+              <SipButton testID="assistant-next-step-reveal" label={primaryLabel} size="sm" variant="primary"
+                disabled={busy} onPress={compare} />
+            </If>
+            <If when={!isReview() || revealed()}>
+              <SipButton testID="assistant-next-step-discuss"
+                label={() => ownAnswer().trim() ? t("assistant.nextStepAnswerCoach")
+                  : isReview() ? t("assistant.nextStepPractice") : t("assistant.nextStepDiscuss")}
+                size="sm" variant="ghost" disabled={() => busy() || assistantBusy()}
+                onPress={() => props.onDiscuss(nextStepDiscussion(step(), tr, ownAnswer()))} />
+            </If>
+          </View>
+          <If when={!revealed()}>
+            <View class="flex-row flex-wrap items-center gap-1">
+              <SipButton testID="assistant-next-step-swap" label={() => t("assistant.nextStepSwap")}
+                size="xs" variant="ghost" disabled={busy} onPress={() => respond("skip")} />
+              <SipButton testID="assistant-next-step-defer" label={() => t("assistant.nextStepDefer")}
+                size="xs" variant="ghost" disabled={busy} onPress={() => respond("snooze")} />
+            </View>
+          </If>
+        </View>
+      </View>
+    </View>
+  );
+}

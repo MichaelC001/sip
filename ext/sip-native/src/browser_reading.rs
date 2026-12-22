@@ -1,0 +1,387 @@
+//! [INPUT]: 扩展送来的网页地址、划线锚点和剪藏后的文章编号。
+//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。返回继续阅读的目标。测试可接入隔离 Chromium。
+//! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
+use crate::{
+    knowledge::normalize_match_url,
+    rss_db::{HighlightItem, RssDb},
+    state::SipState,
+};
+use anyhow::{Result, ensure};
+use rusqlite::{OptionalExtension, params};
+use serde_json::{Value, json};
+
+/// 按浏览器和知识库共用的地址规则匹配。SQL 只预筛路径，保留查询串和路径大小写。
+pub(crate) fn saved_articles(db: &RssDb, url: &str) -> Result<Vec<(String, Option<String>)>> {
+    let target = normalize_match_url(url);
+    let prefix = target.split('?').next().unwrap_or_default();
+    let mut stmt = db.conn().prepare(
+        "SELECT a.id, a.link, m.local_path FROM articles a
+         LEFT JOIN article_meta m ON m.article_id = a.id
+         WHERE a.origin = 'obsidian' AND substr(a.link, 1, length(?1)) = ?1 COLLATE NOCASE
+         ORDER BY a.fetched_at DESC, a.rowid DESC",
+    )?;
+    let mut rows = stmt.query([prefix])?;
+    let mut matches = Vec::new();
+    while let Some(row) = rows.next()? {
+        if normalize_match_url(&row.get::<_, String>(1)?) == target {
+            matches.push((row.get(0)?, row.get(2)?));
+        }
+    }
+    Ok(matches)
+}
+
+/// 先剪藏、后划线。从本地正文找来源，无需再次请求原网站。
+pub(crate) fn link_and_find_duplicate(
+    db: &RssDb,
+    item: &mut HighlightItem,
+) -> Result<Option<HighlightItem>> {
+    if !item.external_id.starts_with("ext-hl:") || item.source_url.is_empty() {
+        return Ok(None);
+    }
+    let target = normalize_match_url(&item.source_url);
+    let mut stmt = db.conn().prepare(
+        "SELECT id,source_url FROM highlights WHERE external_id=?1 AND deleted_at IS NULL AND quote_orig=?2"
+    )?;
+    let existing = stmt.query_map(params![item.external_id, item.quote_orig], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in existing {
+        let (id, url) = row?;
+        if normalize_match_url(&url) == target {
+            return db.get_highlight(&id);
+        }
+    }
+    if item.source_kind != "article" || !item.source_id.is_empty() || target.is_empty() {
+        return Ok(None);
+    }
+    if let Some((id, _)) = saved_articles(db, &item.source_url)?.into_iter().next() {
+        item.source_kind = "obsidian".into();
+        item.source_id = id;
+    }
+    Ok(None)
+}
+
+/// 先划线、后剪藏。只认领该地址下尚未关联文章的浏览器划线，保留颜色、笔记和原编号。
+pub(crate) fn attach_saved_highlights(db: &RssDb, url: &str, article_id: &str) -> Result<usize> {
+    let target = normalize_match_url(url);
+    if target.is_empty() || article_id.is_empty() {
+        return Ok(0);
+    }
+    let mut stmt = db.conn().prepare(
+        "SELECT id,source_url FROM highlights WHERE deleted_at IS NULL AND source_kind='article'
+         AND source_id='' AND external_id GLOB 'ext-hl:*'",
+    )?;
+    let mut ids = vec![];
+    for result in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (id, link) = result?;
+        if normalize_match_url(&link) == target {
+            ids.push(id);
+        }
+    }
+    let mut count = 0;
+    for id in ids {
+        count += db.conn().execute(
+            "UPDATE highlights SET source_id=?1,source_kind='obsidian' WHERE id=?2 AND source_id=''",
+            params![article_id, id],
+        )?;
+    }
+    Ok(count)
+}
+
+/// 打开已保存的那一篇。回执只含真实文章编号，原网页切换不会改变目标。
+pub(crate) fn reading_target(state: &SipState, id: &str) -> Result<Value> {
+    ensure!(!id.is_empty(), "尚未取得剪藏编号");
+    let db = state.rss_read();
+    let article = db
+        .get_article(id)?
+        .filter(|a| a.origin == "obsidian")
+        .ok_or_else(|| anyhow::anyhow!("剪藏已移除，请重新剪藏"))?;
+    let last: Option<String> = db
+        .conn()
+        .query_row(
+            "SELECT id FROM highlights WHERE source_id=?1 AND deleted_at IS NULL
+         AND external_id GLOB 'ext-hl:*' ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(json!({
+        "articleId": article.id, "sourceId": article.source_id, "sourceName": article.source_name,
+        "title": article.title, "focusHighlightId": last, "openInSip": true,
+        "ts": chrono::Utc::now().timestamp_millis()
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{knowledge::add_highlight, test_state::make_test_state};
+    #[test]
+    fn saved_passage_follows_clipping_in_both_orders() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = make_test_state(dir.path());
+        let mut payload = json!({"sourceKind":"article","sourceUrl":"https://example.org/read#here",
+            "quoteOrig":"The same words in a different context.", "note":"我的想法", "color":"green",
+            "anchorJson":r#"{"quote":{"prefix":"chapter two","exact":"The same words in a different context."}}"#,
+            "externalId":"ext-hl:one"});
+        let a = add_highlight(&state, &payload)?["highlight"].clone();
+        assert_eq!(a["sourceId"], "");
+        payload["note"] = json!("");
+        let repeated = add_highlight(&state, &payload)?;
+        assert_eq!(repeated["highlight"]["id"], a["id"]);
+        assert_eq!(repeated["highlight"]["note"], "我的想法");
+        {
+            let db = state.rss_db.lock();
+            db.conn().execute(
+                "INSERT INTO articles (id, source_id, source_name, origin, title, link)
+                VALUES ('web-1','clip','浏览器','obsidian','Reading','https://example.org/read')",
+                [],
+            )?;
+            assert_eq!(
+                attach_saved_highlights(&db, "https://example.org/Read", "wrong")?,
+                0
+            );
+            assert_eq!(
+                attach_saved_highlights(&db, "https://example.org/read/", "web-1")?,
+                1
+            );
+            assert_eq!(
+                attach_saved_highlights(&db, "https://example.org/read", "web-1")?,
+                0
+            );
+            let saved = db.get_highlight(a["id"].as_str().unwrap())?.unwrap();
+            assert_eq!(saved.source_id, "web-1");
+            assert_eq!(saved.color, "emerald");
+            assert_eq!(saved.anchor_json, payload["anchorJson"]);
+        }
+        payload["externalId"] = json!("ext-hl:two");
+        let b = add_highlight(&state, &payload)?["highlight"].clone();
+        assert_ne!(a["id"], b["id"]);
+        assert_eq!(b["sourceId"], "web-1");
+        assert_eq!(b["sourceKind"], "obsidian");
+        assert_eq!(
+            reading_target(&state, "web-1")?["focusHighlightId"],
+            b["id"]
+        );
+        assert!(reading_target(&state, "missing").is_err());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+    use crate::{mcp_server, test_state::make_test_state, web_clipper};
+    use std::{fs, process::Command, sync::Arc, time::Duration};
+
+    // -- 服务端口、剪藏到达队列与文件监听器都是进程级资源，单独运行这一条。 --
+    #[test]
+    fn extension_clip_roundtrip() -> Result<()> {
+        const CHILD: &str = "SIP_TEST_ISOLATED_CLIP";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = tempfile::tempdir()?;
+            let data = dir.path().join("Sip");
+            let status = Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "browser_reading::integration::extension_clip_roundtrip",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("SIP_DATA_DIR", &data)
+                .env("SUBCAST_DATA_DIR", dir.path().join("Subcast"))
+                .env("SIP_USE_KEYCHAIN", "false")
+                .status()?;
+            ensure!(
+                status.success() && data.join("sip-rss.db").exists(),
+                "独立剪藏回归未通过"
+            );
+            return Ok(());
+        }
+
+        let data = std::path::PathBuf::from(std::env::var_os("SIP_DATA_DIR").unwrap());
+        ensure!(!data.exists(), "测试目录必须独立且为空");
+        let state = Arc::new(make_test_state(&data));
+        let folder = data.join("Web Clips");
+        let mounted = web_clipper::set_clip_folder(&state, folder.to_str().unwrap())?;
+        assert_eq!(mounted["isDefault"], false);
+        let (actual, default) = web_clipper::resolve_clip_folder(&state);
+        assert!(!default);
+        assert_eq!(actual.canonicalize()?, folder.canonicalize()?);
+
+        mcp_server::start_mcp_server(state.clone());
+        let server = mcp_server::get_mcp_info().expect("启动临时回环服务");
+        if let Some(python) = std::env::var_os("SIP_MV3_E2E_PYTHON") {
+            verify_browser(&state, &server, &folder, python)?;
+        }
+        state.rt.block_on(async {
+            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(15)).build()?;
+            let base = format!("http://127.0.0.1:{}", server.port);
+            let post = async |path: &str, body: &Value| -> Result<Value> {
+                let res = client.post(format!("{base}/api/{path}"))
+                    .bearer_auth(&server.token).header("X-Sip-Extension", "1")
+                    .json(body).send().await?;
+                let status = res.status();
+                let value: Value = res.json().await?;
+                ensure!(status.is_success() && value["ok"] == true, "{path}: {status} {}", value["error"]);
+                Ok(value)
+            };
+
+            let passage = "「A precise observation makes a better reading note.」";
+            let markup = format!("<html><head><title>Field notes</title></head><body><article><h1>Field notes</h1><p>{passage}</p><p>{}</p></article></body></html>",
+                "A reader can revisit the original passage, follow the reasoning and revise a question after a second reading. ".repeat(8));
+            let url = "https://reading.example.invalid/First";
+            let document = json!({"url":url, "title":"Field notes", "html":markup, "author":"River",
+                "siteName":"Example Review", "excerpt":"Close reading", "openInSip":false});
+            let mut highlight = json!({
+                "type":"SIP_HIGHLIGHT_ADD", "sourceKind":"article",
+                "sourceUrl":format!("{url}#essay"), "sourceTitle":"Field notes",
+                "sourceAuthor":"reading.example.invalid", "quoteOrig":passage,
+                "quoteZh":"细致的观察让阅读笔记更有用。", "color":"green",
+                "note":"先记下我的问题", "tags":["双语摘录"], "externalId":"ext-hl:00000001",
+                "anchorJson":json!({"quote":{"exact":passage,"prefix":"","suffix":"A reader"}}).to_string()
+            });
+            let one = post("ext/highlight/add", &highlight).await?["highlight"].clone();
+            assert_eq!(one["sourceId"], "");
+            let saved = post("clip/ingest", &document).await?;
+            let id = saved["articleId"].as_str().expect("HTML 入库后返回文章编号");
+            assert_eq!(saved["openedInSip"], false);
+            assert_eq!(saved["highlightsImported"], 1);
+            assert_eq!(saved["sourceId"], mounted["source"]["id"]);
+            let path = std::path::Path::new(saved["filePath"].as_str().unwrap()).canonicalize()?;
+            assert!(path.starts_with(folder.canonicalize()?));
+            assert!(fs::read_to_string(&path)?.contains(passage));
+            let item = state.rss_read().get_article(id)?.expect("真实剪藏文章");
+            assert_eq!(item.link, url);
+            assert!(item.content_html.as_deref().unwrap_or_default().contains(passage));
+            let note = json!({"id":one["id"], "note":"第二次阅读后\n的笔记"});
+            post("ext/highlight/update", &note).await?;
+            let rendered_note = "第二次阅读后 的笔记";
+            assert!(fs::read_to_string(&path)?.contains(rendered_note), "更新的批注应写回本地 Markdown");
+            let repeated = post("clip/ingest", &document).await?;
+            assert!(fs::read_to_string(&path)?.contains(rendered_note), "重复剪藏后必须保留本地批注");
+            assert_eq!(repeated["articleId"], id);
+            assert_eq!(repeated["highlightsImported"], 0);
+            let linked = state.rss_read().get_highlight(one["id"].as_str().unwrap())?.expect("保留原划线");
+            assert_eq!(linked.source_id, id);
+            assert_eq!(linked.note, note["note"]);
+            assert_eq!(linked.quote_orig, passage);
+            assert_eq!(linked.anchor_json, highlight["anchorJson"]);
+            assert_eq!(linked.color, "emerald");
+            assert_eq!(linked.quote_zh, highlight["quoteZh"]);
+            assert_eq!(linked.external_id, highlight["externalId"]);
+
+            // -- 用户在外部编辑器中添加正文和修改批注。原标题变更也复用同一文件。 --
+            let local_edit = fs::read_to_string(&path)?
+                .replacen(passage, &format!("{passage}\n\n自己的阅读札记。"), 1)
+                .replace(rendered_note, "手动修改的批注")
+                .replace("color:emerald", "color:sky");
+            fs::write(&path, &local_edit)?;
+            let mut renamed = document.clone();
+            renamed["title"] = json!("Revised title");
+            let again = post("clip/ingest", &renamed).await?;
+            assert_eq!(again["articleId"], id);
+            assert_eq!(again["filePath"], saved["filePath"]);
+            assert_eq!(fs::read_to_string(&path)?, local_edit);
+            let duplicate = post("ext/highlight/add", &highlight).await?;
+            assert_eq!(duplicate["deduplicated"], true);
+            assert_eq!(duplicate["highlight"]["note"], "手动修改的批注");
+            assert_eq!(duplicate["highlight"]["color"], "sky");
+            assert_eq!(duplicate["highlight"]["anchorJson"], highlight["anchorJson"]);
+            assert_eq!(state.rss_read().list_highlights_for_source(id)?.len(), 1);
+
+            // -- 第二篇先存为 Markdown，再从原网页划线。两篇引用相同句子。 --
+            let other = "https://reading.example.invalid/second";
+            let other_doc = json!({
+                "url":format!("{other}#first"), "title":"Another day", "markdown":passage, "openInSip":false
+            });
+            let md = post("clip/ingest", &other_doc).await?;
+            let other_id = md["articleId"].as_str().expect("Markdown 入库后返回文章编号");
+            assert_ne!(id, other_id);
+            highlight["sourceUrl"] = json!(format!("{other}#second"));
+            highlight["sourceTitle"] = json!("Another day");
+            highlight["externalId"] = json!("ext-hl:00000002");
+            let two = post("ext/highlight/add", &highlight).await?["highlight"].clone();
+            assert_eq!(two["sourceId"], other_id);
+            assert_eq!(two["sourceKind"], "obsidian");
+
+            highlight["sourceUrl"] = json!(url);
+            highlight["sourceTitle"] = json!("Field notes");
+            highlight["externalId"] = json!("ext-hl:00000003");
+            highlight["quoteOrig"] = json!("A reader can revisit the original passage");
+            let latest = post("ext/highlight/add", &highlight).await?["highlight"].clone();
+            assert_eq!(latest["sourceId"], id);
+            assert_ne!(one["id"], latest["id"]);
+            let refreshed = post("clip/ingest", &document).await?;
+            assert_eq!(refreshed["articleId"], id);
+            assert!(fs::read_to_string(&path)?.contains("自己的阅读札记。"));
+            let open = post("ext/clip/open", &json!({"articleId":id})).await?;
+            assert_eq!(open["articleId"], id);
+            let arrival = web_clipper::take_pending_clip_arrival().expect("优先继续阅读");
+            assert_eq!(arrival["articleId"], id);
+            assert_eq!(arrival["openInSip"], true);
+            assert_eq!(arrival["focusHighlightId"], latest["id"]);
+            let queued = web_clipper::take_pending_clip_arrival().unwrap();
+            assert_eq!(queued["articleId"], other_id);
+            assert_eq!(queued["openInSip"], false);
+            assert!(web_clipper::take_pending_clip_arrival().is_none());
+            Ok(())
+        })
+    }
+
+    // -- 只由显式选择的本地验收启用。临时令牌不进入命令行、日志和截图。 --
+    fn verify_browser(
+        state: &SipState,
+        server: &mcp_server::McpServerInfo,
+        folder: &std::path::Path,
+        python: std::ffi::OsString,
+    ) -> Result<()> {
+        use std::{io::Write, process::Stdio};
+
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/sip-extension/tests/desktop_e2e.py");
+        let mut child = Command::new(python)
+            .arg("-B")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let args = json!({"port":server.port, "token":server.token});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(args.to_string().as_bytes())?;
+        let output = child.wait_with_output()?;
+        ensure!(output.status.success(), "Chromium 扩展验收失败");
+        let ui: Value = serde_json::from_slice(&output.stdout)?;
+        let id = ui["articleId"].as_str().unwrap();
+        let db = state.rss_read();
+        let article = db.get_article(id)?.expect("浏览器剪藏文章");
+        assert_eq!(article.link, ui["sourceUrl"]);
+        assert_eq!(saved_articles(&db, &article.link)?.len(), 1);
+        assert_eq!(db.count_highlights()?, 1);
+        let items = db.list_highlights_for_source(id)?;
+        let [saved] = &items[..] else {
+            anyhow::bail!("文章必须恰好保留一处划线")
+        };
+        assert_eq!(saved.id, ui["highlightId"]);
+        assert_eq!(saved.anchor_json, ui["anchorJson"]);
+        assert_eq!(saved.note, ui["note"]);
+        assert_eq!(saved.quote_orig, ui["quoteOrig"]);
+        assert_eq!(saved.source_url, article.link);
+        let path = fs::canonicalize(article.local_path.unwrap())?;
+        assert_eq!(path.parent().unwrap(), folder.canonicalize()?);
+        let md = fs::read_to_string(path)?;
+        assert_eq!(md.matches(&saved.note).count(), 1);
+        assert!(md.contains(&saved.quote_orig));
+        let arrival = web_clipper::take_pending_clip_arrival().expect("主动打开剪藏");
+        assert_eq!(arrival["articleId"], id);
+        assert_eq!(arrival["openInSip"], true);
+        assert_eq!(arrival["focusHighlightId"], saved.id);
+        assert!(web_clipper::take_pending_clip_arrival().is_none());
+        eprintln!("PASS Chromium MV3 → Sip 回环 → SQLite、Markdown 与阅读队列，批注和定位一致");
+        Ok(())
+    }
+}

@@ -1,0 +1,394 @@
+//! [INPUT]: 各用例独立的临时书库、会话和提醒配置。
+//! [OUTPUT]: 复验五分钟选读、主动提醒、会话取消、偏好与工具写入。
+//! [POS]: 覆盖助理各入口共享的状态约束。
+//! [PROTOCOL]: Update this header on change, then check AGENTS.md
+use super::chat::detect_recommend_intent;
+use super::heartbeat::{
+    begin_heartbeat, finish_heartbeat, heartbeat_kind, read_recent_daily_logs,
+    should_heartbeat_speak, write_daily_log,
+};
+use super::profile::{append_markdown_section, build_reader_dossier, extract_memory_update};
+use super::tools::{execute_assistant_tool, extract_tool_calls};
+use super::*;
+use crate::test_state::make_test_state;
+use chrono::Local;
+use serde_json::json;
+
+#[test]
+fn heartbeat_gatekeeper_respects_disable_quiet_cap_and_backoff() {
+    let mut cfg = AssistantConfig::default();
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        None
+    );
+    cfg.onboarded = true;
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        Some("daily_pick")
+    );
+    // 跨午夜的安静时段。
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 23, "2026-12-22", "2026-W52", false),
+        None
+    );
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 6, "2026-12-22", "2026-W52", false),
+        None
+    );
+    // 关闭提醒。
+    cfg.heartbeat_enabled = false;
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        None
+    );
+    cfg.heartbeat_enabled = true;
+    // 每日上限。
+    cfg.proactive_count_date = "2026-12-22".to_string();
+    cfg.proactive_count_today = 2;
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        None
+    );
+    cfg.proactive_count_today = 0;
+    // 连续两次未读后暂停。
+    cfg.unread_proactive_streak = 2;
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        None
+    );
+    cfg.unread_proactive_streak = 0;
+    // 当天已经发送过建议。
+    cfg.last_daily_pick_date = "2026-12-22".to_string();
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 10, "2026-12-22", "2026-W52", false),
+        None
+    );
+    // 周日晚间触发周记。
+    assert_eq!(
+        should_heartbeat_speak(&cfg, 20, "2026-12-22", "2026-W52", true),
+        Some("summary")
+    );
+}
+
+fn assistant_test_message(id: &str, role: &str, unread: bool) -> AssistantMessage {
+    serde_json::from_value(json!({
+        "id": id, "role": role, "content": id,
+        "createdAt": chrono::Utc::now().timestamp_millis(), "unread": unread
+    }))
+    .unwrap()
+}
+
+#[test]
+fn assistant_new_chat_and_stop_invalidate_pending_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let first = begin_assistant_chat(&state, Some("assistant:first"));
+    let second = begin_assistant_chat(&state, Some("assistant:second"));
+    assert!(!first.active());
+    drop(first);
+    assert!(second.active());
+
+    state.subcast.cancel("assistant:second");
+    assert!(second.require_active().is_err());
+    drop(second);
+    assert!(!state.subcast.running("assistant:second"));
+    Ok(())
+}
+
+#[test]
+fn assistant_clear_and_rewind_invalidate_pending_writes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let activity = assistant_activity(&state.data_dir);
+    save_messages(
+        &state.data_dir,
+        &[
+            assistant_test_message("u", "user", false),
+            assistant_test_message("a", "assistant", false),
+        ],
+    )?;
+
+    let chat = begin_assistant_chat(&state, None);
+    rewind_chat(&state, 1)?;
+    assert!(!chat.active());
+    assert_eq!(load_messages(&state.data_dir)[0].id, "u");
+    drop(chat);
+
+    let heartbeat = begin_heartbeat(&activity, true).unwrap();
+    clear_chat(&state)?;
+    let now = Local::now();
+    let reply = finish_heartbeat(
+        &state,
+        &heartbeat,
+        true,
+        "daily_pick",
+        &now,
+        &now,
+        assistant_test_message("old", "assistant", true),
+    )?;
+    assert_eq!(reply["spoke"], false);
+    assert!(load_messages(&state.data_dir).is_empty());
+    Ok(())
+}
+
+#[test]
+fn assistant_heartbeat_does_not_return_after_reenable_or_during_chat() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let activity = assistant_activity(&state.data_dir);
+    let old = begin_heartbeat(&activity, false).unwrap();
+    update_config(
+        &state,
+        &json!({ "onboarded": true, "heartbeatEnabled": false }),
+    )?;
+    update_config(&state, &json!({ "heartbeatEnabled": true }))?;
+    let now = Local::now();
+    let reply = finish_heartbeat(
+        &state,
+        &old,
+        false,
+        "daily_pick",
+        &now,
+        &now,
+        assistant_test_message("old", "assistant", true),
+    )?;
+    assert_eq!(reply["spoke"], false);
+    assert_eq!(reply["config"]["heartbeatEnabled"], true);
+    assert!(load_messages(&state.data_dir).is_empty());
+
+    let next = begin_heartbeat(&activity, false).unwrap();
+    drop(old);
+    assert!(next.active());
+    assert!(begin_heartbeat(&activity, true).is_none());
+    let chat = begin_assistant_chat(&state, None);
+    assert!(!next.active());
+    assert!(begin_heartbeat(&activity, true).is_none());
+    drop(chat);
+    assert!(begin_heartbeat(&activity, false).is_none());
+    Ok(())
+}
+
+#[test]
+fn assistant_heartbeat_uses_latest_history_and_commits_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let activity = assistant_activity(&state.data_dir);
+    let cfg = AssistantConfig {
+        onboarded: true,
+        quiet_hours_start: 0,
+        quiet_hours_end: 0,
+        ..AssistantConfig::default()
+    };
+    save_config(&state.data_dir, &cfg)?;
+    let request = begin_heartbeat(&activity, false).unwrap();
+    save_messages(
+        &state.data_dir,
+        &[assistant_test_message("seen", "assistant", false)],
+    )?;
+
+    let now = Local::now();
+    let kind = heartbeat_kind(&cfg, &now).unwrap();
+    let reply = finish_heartbeat(
+        &state,
+        &request,
+        false,
+        kind,
+        &now,
+        &now,
+        assistant_test_message("new", "assistant", true),
+    )?;
+    assert_eq!(reply["spoke"], true);
+    assert_eq!(reply["messages"][0]["id"], "seen");
+    assert_eq!(reply["messages"][1]["id"], "new");
+    assert_eq!(reply["config"]["proactiveCountToday"], 1);
+
+    let reply = finish_heartbeat(
+        &state,
+        &request,
+        false,
+        kind,
+        &now,
+        &now,
+        assistant_test_message("duplicate", "assistant", true),
+    )?;
+    assert_eq!(reply["spoke"], false);
+    assert_eq!(load_messages(&state.data_dir).len(), 2);
+    Ok(())
+}
+
+#[test]
+fn memory_update_directive_strips_cleanly() {
+    let raw = "记下来了，以后多找偏工程实现的博客。\n<!--SIP_MEMORY_UPDATE:{\"memoryAppend\":\"优先工程实现博客\",\"heartbeatAppend\":\"安静时段改为 23:00-08:00\"}-->";
+    let (clean, mem, hb, _) = extract_memory_update(raw);
+    assert_eq!(clean, "记下来了，以后多找偏工程实现的博客。");
+    assert_eq!(mem.as_deref(), Some("优先工程实现博客"));
+    assert_eq!(hb.as_deref(), Some("安静时段改为 23:00-08:00"));
+
+    let merged = append_markdown_section("# MEMORY\n", "助理对话补充偏好", "优先工程实现博客");
+    let merged_again = append_markdown_section(&merged, "助理对话补充偏好", "优先工程实现博客");
+    assert_eq!(merged, merged_again);
+    assert!(merged.contains("- 优先工程实现博客"));
+
+    let plain = "好的，我记下来了。\n[SIP_MEMORY_ADD] 多找偏底层实现的文章\n[SIP_HEARTBEAT_ADD] 每日 23 点后不发消息\n[SIP_USER_ADD] 独立产品开发者";
+    let (clean2, mem2, hb2, usr2) = extract_memory_update(plain);
+    assert_eq!(clean2, "好的，我记下来了。");
+    assert_eq!(mem2.as_deref(), Some("多找偏底层实现的文章"));
+    assert_eq!(hb2.as_deref(), Some("每日 23 点后不发消息"));
+    assert_eq!(usr2.as_deref(), Some("独立产品开发者"));
+}
+
+#[test]
+fn tool_calls_parse_and_update_settings_persists() -> Result<()> {
+    let raw = "[SIP_TOOL] sip_update_settings {\"themeId\":\"bone-seal\",\"colorMode\":\"dark\",\"fontSize\":19}\n[SIP_TOOL] sip_list_subscriptions";
+    let calls = extract_tool_calls(raw);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "sip_update_settings");
+    assert_eq!(calls[0].1["themeId"], "bone-seal");
+    assert_eq!(calls[1].0, "sip_list_subscriptions");
+
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    let outcome = execute_assistant_tool(
+        &state,
+        "sip_update_settings",
+        &json!({ "themeId": "bone-seal", "colorMode": "dark", "fontSize": 19 }),
+    );
+    assert!(outcome.ok);
+    let saved = state.rss_db.lock().get_sip_settings();
+    assert_eq!(saved.theme_id, "bone-seal");
+    assert_eq!(saved.color_mode, "dark");
+    assert_eq!(saved.font_size, 19);
+
+    let dossier = build_reader_dossier(&state);
+    assert!(dossier.contains("骨瓷朱印"));
+    assert!(!dossier.to_lowercase().contains("cookie="));
+    Ok(())
+}
+
+#[test]
+fn unwrap_json_reply_handles_wrapper_and_preserves_markdown() {
+    let wrapped = r#"{"reply":"嗨，我在呢。\n\n昨天给你挑了两篇。"}"#;
+    assert_eq!(
+        unwrap_json_reply(wrapped),
+        "嗨，我在呢。\n\n昨天给你挑了两篇。"
+    );
+
+    let fenced = "```json\n{\"reply\": \"你好，今天想聊点什么？\"}\n```";
+    assert_eq!(unwrap_json_reply(fenced), "你好，今天想聊点什么？");
+
+    let normal = "推荐先看 [测试文章](sip://open/article/abc)。";
+    assert_eq!(unwrap_json_reply(normal), normal);
+}
+
+#[test]
+fn detect_recommend_intent_and_link_encoding() {
+    assert_eq!(
+        detect_recommend_intent("今天有啥值得看的文章"),
+        Some("article")
+    );
+    assert_eq!(
+        detect_recommend_intent("最近有啥好听的播客或视频吗"),
+        Some("media")
+    );
+    assert_eq!(detect_recommend_intent("推荐几本电子书"), Some("book"));
+    assert_eq!(detect_recommend_intent("帮我解释下这个概念"), None);
+    assert_eq!(
+        sip_open_link("episode", "ep 1/2#a?b(c)"),
+        "sip://open/media/ep%201%2F2%23a%3Fb%28c%29"
+    );
+}
+
+#[test]
+fn persona_override_and_config_persist() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let _ = update_config(
+        &state,
+        &json!({
+            "onboarded": true,
+            "activePersonaId": "capybara-zen",
+            "personaOverride": { "id": "capybara-zen", "name": "卡皮巴拉" }
+        }),
+    )?;
+    let st = get_state(&state)?;
+    assert_eq!(st["config"]["onboarded"], true);
+    assert_eq!(st["activePersona"]["id"], "capybara-zen");
+    assert_eq!(st["activePersona"]["name"], "卡皮巴拉");
+    assert!(assistant_md_path(&state.data_dir).exists());
+    assert!(heartbeat_md_path(&state.data_dir).exists());
+    Ok(())
+}
+
+#[test]
+fn daily_log_writes_and_reads_back() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let text = write_daily_log(&state, "2026-12-22")?;
+    assert!(text.contains("# 2026-12-22 阅读与学习日志"));
+    let logs = read_recent_daily_logs(&state.data_dir, 5);
+    assert!(!logs.is_empty());
+    assert_eq!(logs[0].0, "2026-12-22");
+    Ok(())
+}
+
+#[test]
+fn preference_labels_use_a_whole_topic_visible_on_the_card() {
+    use super::profile::matching_topic;
+    let topics = "- AI\n- 河流\n- 河流生态修复";
+    assert_eq!(matching_topic(topics, "Brain health", None, ""), None);
+    assert_eq!(matching_topic(topics, "Practical AI", None, ""), Some("AI"));
+    assert_eq!(
+        matching_topic(topics, "River notes", Some("河流生态修复实践"), ""),
+        Some("河流生态修复")
+    );
+    assert_eq!(
+        matching_topic(topics, "工程案例", None, "恢复河流湿地"),
+        Some("河流")
+    );
+}
+
+#[test]
+fn five_minutes_offers_a_real_passage_without_a_chat_provider() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    let sentence = "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。";
+    let now = chrono::Utc::now().timestamp_millis();
+    state
+        .rss_db
+        .lock()
+        .upsert_articles(&[crate::rss_db::RssArticle {
+            id: "marsh".into(),
+            source_id: "field-notes".into(),
+            source_name: "自然观察".into(),
+            origin: "personal".into(),
+            title: "河流生态与水鸟".into(),
+            published_ts: now,
+            link: "https://example.org/birds".into(),
+            summary: "观察河流生态".into(),
+            content_html: Some(format!(
+                "<p>清晨，雾气渐渐地散开了。岸边的小径上还没有其他人。</p><p>{sentence}</p>\
+                 <p>第一次来这里时，我只记下了几种常见的鸟。后来我把观测地点、当天的水位和天气也写在同一张表里，这样每次回来就有了可以比较的记录。</p>\
+                 <p>沿着堤岸向南走，几只白鹭正在浅水里觅食。远一些的沙洲上有成群的野鸭，芦苇丛里则时不时传来短促的鸣叫。等了半个小时，才看见藏在草叶间的小鸟。</p>\
+                 <p>傍晚整理笔记时，我把听到却没有看到的种类单独列出。下次还要在同一个时间沿原路走一遍，记录哪些位置的水位变了，哪些地方又长出了新的植物。</p>"
+            )),
+            ..Default::default()
+        }])?;
+    let input = json!({"question":"我只有五分钟","quickRead":true,"providerId":"unconfigured","language":"zh-CN"});
+    let reply = state.rt.block_on(ask_assistant(&state, &input))?;
+    let picks = reply["message"]["picks"].as_array().expect("选读卡");
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0]["id"], "marsh");
+    assert_eq!(picks[0]["startQuote"], sentence);
+    assert!(
+        picks[0]["estimatedMinutes"]
+            .as_i64()
+            .is_some_and(|v| (1..=5).contains(&v))
+    );
+    assert_eq!(picks[0]["sampleOnly"], false);
+    assert!(reply["message"]["model"].is_null());
+    assert_eq!(load_messages(&state.data_dir).len(), 2);
+    let second = state.rt.block_on(ask_assistant(&state, &input))?;
+    assert_ne!(second["message"]["picks"][0]["id"], "marsh");
+    assert_eq!(load_messages(&state.data_dir).len(), 4);
+    Ok(())
+}

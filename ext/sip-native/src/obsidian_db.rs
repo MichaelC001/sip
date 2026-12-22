@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on rusqlite, serde, serde_json, chrono, rss_db::{RssDb, HighlightItem}
- * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。
+ * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。复扫批注保留浏览器锚点。
  * [POS]: 显示名只在 Sip 内更新。目录、文件与来源 ID 保持不变。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -387,6 +387,36 @@ impl RssDb {
     }
 
     pub fn upsert_external_highlight(&self, h: &HighlightItem) -> Result<()> {
+        // Markdown 只记录引文、颜色和批注。回读时保留浏览器的定位、翻译和创建顺序。
+        if h.external_id.starts_with("obs_managed:")
+            && let Some(previous) = self.get_highlight(&h.id)?
+            && previous.external_id.starts_with("ext-hl:")
+        {
+            if previous.source_id != h.source_id {
+                return Ok(());
+            }
+            let (color, note) = crate::rss_db::clean_highlight_color_and_note(&h.color, &h.note);
+            // 管理区块折叠换行。解析器还会剥去引号。相同显示值沿用原始文本。
+            let rendered = previous.quote_orig.replace('\n', " ");
+            let quote = if rendered.trim_matches(['「', '」', '"']).trim() == h.quote_orig {
+                &previous.quote_orig
+            } else {
+                &h.quote_orig
+            };
+            let note = if previous.note.replace('\n', " ") == note {
+                &previous.note
+            } else {
+                &note
+            };
+            if previous.color == color && *quote == previous.quote_orig && *note == previous.note {
+                return Ok(());
+            }
+            self.conn().execute(
+                "UPDATE highlights SET color=?1, note=?2, quote_orig=?3 WHERE id=?4",
+                params![color, note, quote, h.id],
+            )?;
+            return Ok(());
+        }
         if h.external_id.is_empty() {
             return self.insert_highlight(h);
         }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 内嵌压缩 SQLite 英文词典 (en.sqlite.gz)。depends on subcast_core::{vocab, settings, ops, llm, ctx::NoopSink}, state::SipState, rss_db::HighlightItem, flate2, rusqlite
- * [OUTPUT]: exports unified Highlights CRUD, and SubCast Vocab lookup/SRS review/Anki export handlers
+ * [OUTPUT]: 按扩展划线标识复用保存回执。exports unified Highlights CRUD, and SubCast Vocab lookup/SRS review/Anki export handlers
  * [POS]: Knowledge studio backend unifying RSS article highlights, SubCast media quotes, and spaced-repetition vocabulary
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -53,7 +53,7 @@ pub fn add_highlight(state: &SipState, payload: &Value) -> Result<Value> {
     let id = format!(
         "hl:{}:{}",
         now,
-        crate::rss_api::sha256_short(&format!("{quote_orig}|{quote_zh}|{now}"))
+        crate::rss_api::sha256_short(&format!("{quote_orig}|{quote_zh}|{now}|{}", payload.get("externalId").and_then(Value::as_str).unwrap_or("")))
     );
     let raw_color = payload
         .get("color")
@@ -90,7 +90,7 @@ pub fn add_highlight(state: &SipState, payload: &Value) -> Result<Value> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let item = HighlightItem {
+    let mut item = HighlightItem {
         id,
         source_kind: payload
             .get("sourceKind")
@@ -133,7 +133,13 @@ pub fn add_highlight(state: &SipState, payload: &Value) -> Result<Value> {
         position_order,
         external_id,
     };
-    state.rss_db.lock().insert_highlight(&item)?;
+    {
+        let db = state.rss_db.lock();
+        if let Some(saved) = crate::browser_reading::link_and_find_duplicate(&db, &mut item)? {
+            return Ok(json!({ "highlight": saved, "deduplicated": true }));
+        }
+        db.insert_highlight(&item)?;
+    }
     if item.source_kind == "book" {
         let db = state.book_db.lock();
         let _ = db.clear_tombstone("highlight", &item.id);
@@ -173,6 +179,49 @@ pub fn update_highlight_note(state: &SipState, id: &str, note: &str) -> Result<V
         let _ = crate::obsidian_source::writeback_article_to_obsidian(state, &source_id);
     }
     Ok(json!({ "ok": true }))
+}
+
+pub fn list_highlights_by_url(state: &SipState, raw_url: &str) -> Result<Vec<HighlightItem>> {
+    let target = normalize_match_url(raw_url);
+    if target.is_empty() {
+        return Ok(Vec::new());
+    }
+    let items = state.rss_read().list_highlights(None, None)?;
+    let mut matched: Vec<HighlightItem> = items
+        .into_iter()
+        .filter(|h| !h.source_url.trim().is_empty() && normalize_match_url(&h.source_url) == target)
+        .collect();
+    matched.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    matched.truncate(80);
+    Ok(matched)
+}
+
+pub(crate) fn normalize_match_url(raw: &str) -> String {
+    let without_hash = raw.trim().split('#').next().unwrap_or("").trim();
+    if without_hash.is_empty() {
+        return String::new();
+    }
+    let lower = if let Some(rest_idx) = without_hash.find("://") {
+        let scheme = without_hash[..rest_idx].to_ascii_lowercase();
+        let after = &without_hash[rest_idx + 3..];
+        let (host, path_q) = match after.find(['/', '?']) {
+            Some(i) => (&after[..i], &after[i..]),
+            None => (after, ""),
+        };
+        format!("{scheme}://{}{path_q}", host.to_ascii_lowercase())
+    } else {
+        without_hash.to_string()
+    };
+    let (base, query) = match lower.find('?') {
+        Some(i) => (&lower[..i], &lower[i..]),
+        None => (lower.as_str(), ""),
+    };
+    let trimmed_base = if base.ends_with('/') && base.matches('/').count() > 2 {
+        base.trim_end_matches('/')
+    } else {
+        base
+    };
+    format!("{trimmed_base}{query}")
 }
 
 pub fn delete_highlight(state: &SipState, id: &str) -> Result<Value> {
@@ -460,90 +509,199 @@ pub async fn lookup_vocab_word(
 }
 
 pub fn add_vocab_word(state: &SipState, payload: &Value) -> Result<Value> {
-    let word_str = payload
+    let raw_word = payload
         .get("word")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim()
         .to_string();
-    if word_str.is_empty() {
+    if raw_word.is_empty() {
         return Err(anyhow!("单词不能为空"));
     }
+    let preserve_surface = payload
+        .get("preserveSurface")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let surface_param = payload
+        .get("surface")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let dict_hit = if !preserve_surface && !raw_word.contains(char::is_whitespace) {
+        lookup_local_dict(state, &raw_word)
+    } else {
+        None
+    };
+    let canonical_word = dict_hit
+        .as_ref()
+        .map(|d| d.lemma.clone())
+        .filter(|l| !l.trim().is_empty())
+        .unwrap_or_else(|| raw_word.clone());
+
+    let ipa = payload
+        .get("ipa")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| dict_hit.as_ref().map(|d| d.ipa.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_default();
+    let meaning = payload
+        .get("meaning")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| dict_hit.as_ref().map(|d| d.meaning.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_default();
+    let tag = payload
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| dict_hit.as_ref().map(|d| d.tag_label.clone()).filter(|s| !s.is_empty()))
+        .unwrap_or_default();
+
+    let sentence = payload
+        .get("sentence")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let sentence_zh = payload
+        .get("sentenceZh")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let episode_id = payload
+        .get("episodeId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let episode_title = payload
+        .get("episodeTitle")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let show_title = payload
+        .get("showTitle")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let source_url = payload
+        .get("sourceUrl")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let start = payload.get("start").and_then(Value::as_f64).unwrap_or(0.0);
+    let end = payload.get("end").and_then(Value::as_f64).unwrap_or(0.0);
+    let explicit_familiarity = payload
+        .get("familiarity")
+        .and_then(Value::as_u64)
+        .map(|n| n.clamp(1, 5) as u8);
+    let source_kind = payload
+        .get("sourceKind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            vocab::infer_source_kind(&episode_id, show_title.as_deref(), source_url.as_deref())
+        });
+
+    let thumbnail = payload
+        .get("thumbnail")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with("data:image/") && s.len() <= 65_536)
+        .map(String::from);
+
     let now = chrono::Utc::now().timestamp_millis();
     let id = format!(
         "w:{}",
-        crate::rss_api::sha256_short(&format!("{}|{now}", word_str.to_lowercase()))
+        crate::rss_api::sha256_short(&format!("{}|{now}", canonical_word.to_lowercase()))
     );
-    let new_word = vocab::Word {
+    let ctx_entry = (!sentence.is_empty()).then(|| vocab::WordContext {
+        sentence: sentence.clone(),
+        sentence_zh: sentence_zh.clone(),
+        source_kind: source_kind.clone(),
+        episode_id: episode_id.clone(),
+        episode_title: episode_title.clone(),
+        show_title: show_title.clone(),
+        source_url: source_url.clone(),
+        start,
+        end,
+        added: now,
+        thumbnail,
+    });
+
+    let mut new_word = vocab::Word {
         id: id.clone(),
-        word: word_str,
-        ipa: payload
-            .get("ipa")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        meaning: payload
-            .get("meaning")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        word: canonical_word.clone(),
+        ipa: ipa.clone(),
+        meaning: meaning.clone(),
         ctx: payload
             .get("ctx")
             .and_then(Value::as_str)
             .map(String::from),
-        tag: payload
-            .get("tag")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        sentence: payload
-            .get("sentence")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        sentence_zh: payload
-            .get("sentenceZh")
-            .and_then(Value::as_str)
-            .map(String::from),
-        episode_id: payload
-            .get("episodeId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        episode_title: payload
-            .get("episodeTitle")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        show_title: payload
-            .get("showTitle")
-            .and_then(Value::as_str)
-            .map(String::from),
-        start: payload.get("start").and_then(Value::as_f64).unwrap_or(0.0),
-        end: payload.get("end").and_then(Value::as_f64).unwrap_or(0.0),
+        tag: tag.clone(),
+        sentence: sentence.clone(),
+        sentence_zh: sentence_zh.clone(),
+        episode_id: episode_id.clone(),
+        episode_title: episode_title.clone(),
+        show_title: show_title.clone(),
+        start,
+        end,
         added: now,
         card: vocab::create_empty_card(now),
+        contexts: ctx_entry.clone().into_iter().collect(),
+        source_url: source_url.clone(),
+        forms: Vec::new(),
+        familiarity: explicit_familiarity.unwrap_or(0),
     };
+    vocab::record_form(&mut new_word, &raw_word);
+    if let Some(ref s) = surface_param {
+        vocab::record_form(&mut new_word, s);
+    }
 
-    let saved_id = new_word.id.clone();
-    let saved_word_lower = new_word.word.trim().to_ascii_lowercase();
+    let mut saved_id = new_word.id.clone();
+    let canonical_lower = canonical_word.trim().to_ascii_lowercase();
+    let raw_lower = raw_word.trim().to_ascii_lowercase();
     vocab::mutate_book(&state.subcast, |book| {
-        if let Some((_, existing)) = book
-            .words
-            .iter_mut()
-            .find(|(_, w)| w.word.eq_ignore_ascii_case(&new_word.word))
-        {
-            if !new_word.meaning.is_empty() {
-                existing.meaning = new_word.meaning.clone();
+        if let Some((_, existing)) = book.words.iter_mut().find(|(_, w)| {
+            w.word.eq_ignore_ascii_case(&canonical_word)
+                || w.word.eq_ignore_ascii_case(&raw_word)
+                || w.forms.iter().any(|f| f.eq_ignore_ascii_case(&canonical_word) || f.eq_ignore_ascii_case(&raw_word))
+        }) {
+            saved_id = existing.id.clone();
+            if existing.ipa.trim().is_empty() && !ipa.is_empty() {
+                existing.ipa = ipa.clone();
             }
-            if !new_word.sentence.is_empty() {
-                existing.sentence = new_word.sentence.clone();
-                existing.sentence_zh = new_word.sentence_zh.clone();
-                existing.episode_id = new_word.episode_id.clone();
-                existing.episode_title = new_word.episode_title.clone();
-                existing.show_title = new_word.show_title.clone();
-                existing.start = new_word.start;
-                existing.end = new_word.end;
+            if !meaning.is_empty() && (existing.meaning.trim().is_empty() || existing.meaning == "待补充释义") {
+                existing.meaning = meaning.clone();
+            } else if !meaning.is_empty() && payload.get("overwriteMeaning").and_then(Value::as_bool) == Some(true) {
+                existing.meaning = meaning.clone();
+            }
+            if existing.tag.trim().is_empty() && !tag.is_empty() {
+                existing.tag = tag.clone();
+            }
+            if let Some(c) = ctx_entry.clone() {
+                vocab::append_context(existing, c);
+            } else if existing.source_url.is_none() && source_url.is_some() {
+                existing.source_url = source_url.clone();
+            }
+            vocab::record_form(existing, &raw_word);
+            if let Some(ref s) = surface_param {
+                vocab::record_form(existing, s);
+            }
+            if let Some(level) = explicit_familiarity {
+                existing.familiarity = level;
             }
         } else {
             book.words.insert(new_word.id.clone(), new_word.clone());
@@ -553,10 +711,98 @@ pub fn add_vocab_word(state: &SipState, payload: &Value) -> Result<Value> {
     {
         let rss = state.rss_db.lock();
         let _ = rss.clear_sync_tombstone("vocab", &saved_id);
-        let _ = rss.clear_sync_tombstone("vocab", &saved_word_lower);
+        let _ = rss.clear_sync_tombstone("vocab", &canonical_lower);
+        let _ = rss.clear_sync_tombstone("vocab", &raw_lower);
     }
 
     get_vocab_book(state)
+}
+
+pub fn update_vocab_familiarity(state: &SipState, id: &str, level: u8) -> Result<Value> {
+    let clamped = level.clamp(1, 5);
+    let needle = id.trim();
+    if needle.is_empty() {
+        return Err(anyhow!("缺少单词 id"));
+    }
+    let updated = vocab::mutate_book(&state.subcast, |book| {
+        let w = book
+            .words
+            .values_mut()
+            .find(|w| w.id == needle || w.word.eq_ignore_ascii_case(needle))
+            .ok_or_else(|| anyhow!("生词本里没有：{needle}"))?;
+        w.familiarity = clamped;
+        Ok(w.clone())
+    })?;
+    let book = get_vocab_book(state)?;
+    Ok(json!({
+        "updated": updated,
+        "book": book,
+    }))
+}
+
+pub fn get_vocab_highlight_index(state: &SipState, include_mastered: bool) -> Result<Value> {
+    let book = vocab::load_book(&state.subcast)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let known_words = state.rss_read().list_known_words().unwrap_or_default();
+    let mut all_words: Vec<vocab::Word> = book.words.values().cloned().collect();
+    all_words.sort_by(|a, b| a.word.to_ascii_lowercase().cmp(&b.word.to_ascii_lowercase()));
+
+    let mastered_count = all_words.iter().filter(|w| vocab::is_mastered(w)).count();
+    let due_count = vocab::review_queue(&book, 20, now).len();
+    let today = vocab::today_str();
+    let today_reviewed = book.log.get(&today).map(|l| l.r).unwrap_or(0);
+
+    let mut items = Vec::new();
+    let mut sig_buf = String::new();
+    for w in &all_words {
+        let mastered = vocab::is_mastered(w);
+        if mastered && !include_mastered {
+            continue;
+        }
+        let mastery = vocab::mastery_level(w);
+        let due = vocab::is_due(w, now);
+        let contexts_count = if w.contexts.is_empty() {
+            usize::from(!w.sentence.trim().is_empty())
+        } else {
+            w.contexts.len()
+        };
+        sig_buf.push_str(&format!(
+            "{}|{}|{}|{}|{}\n",
+            w.id,
+            w.word,
+            mastery,
+            contexts_count,
+            w.forms.join(",")
+        ));
+        items.push(json!({
+            "id": w.id,
+            "word": w.word,
+            "forms": w.forms,
+            "ipa": w.ipa,
+            "meaning": w.meaning,
+            "tag": w.tag,
+            "mastery": mastery,
+            "familiarity": w.familiarity,
+            "mastered": mastered,
+            "due": due,
+            "contextsCount": contexts_count,
+            "sentence": w.sentence,
+            "sourceUrl": w.source_url,
+        }));
+    }
+    let version = crate::rss_api::sha256_short(&format!("{sig_buf}|{}", known_words.len()));
+    Ok(json!({
+        "ok": true,
+        "version": version,
+        "items": items,
+        "knownCount": known_words.len(),
+        "stats": {
+            "total": all_words.len(),
+            "dueCount": due_count,
+            "masteredCount": mastered_count,
+            "todayReviewed": today_reviewed,
+        }
+    }))
 }
 
 pub fn rate_vocab_word(state: &SipState, id: &str, grade: u8) -> Result<Value> {

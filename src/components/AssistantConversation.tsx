@@ -1,0 +1,398 @@
+/**
+ * [INPUT]: 助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 展示对话、限时选读原句、观点对照和生成状态。将来源点击交给页面。
+ * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { computed, Image, openUrl, signal, Text, View } from "nsh";
+import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantStatusText, assistantStreamText } from "../store/assistant";
+import { notify, sipSettings } from "../store/appStore";
+import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
+import type { AssistantMessage, AssistantPickCard } from "../types";
+import { isRawFeedUrl } from "../utils/assistantLinks";
+import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
+import { resolveFontFamily } from "../utils/fonts";
+import { formatDuration } from "../utils/format";
+import { t } from "../utils/i18n";
+import { SIP_ACCENT } from "../utils/tokens";
+import { AiArtifactMessage } from "./AiArtifactCard";
+import { AiStreamCaret } from "./AiChatEmptyIntro";
+import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
+import { AiUserMessageBubble } from "./AiUserMessageBubble";
+import { BookOpen, Check, EyeOff, Heart, Ico, Rss, Tv } from "./Icons";
+
+export function AssistantConversation(props: {
+  chatScroll: ChatAutoScrollController;
+  onLink: (url: string) => unknown;
+  onOpenPick: (card: AssistantPickCard) => unknown;
+  onMessageLayout: (id: string, y: number) => void;
+}) {
+  const chatScroll = props.chatScroll;
+  const likedKeys = signal<Record<string, boolean>>({});
+  const hiddenPickKeys = signal<Record<string, boolean>>({});
+  const latestUserIdx = computed(() => {
+    const list = assistantMessages();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i]?.role === "user") return i;
+    }
+    return -1;
+  });
+
+  function asRec(card: AssistantPickCard) {
+    return {
+      id: card.id,
+      kind: (card.kind === "book" || card.kind === "media" ? card.kind : "article") as "article" | "media" | "book",
+      sourceId: card.sourceId,
+      title: card.titleZh || card.title,
+      summary: card.summary,
+    };
+  }
+
+  function unwrapStreamingReply(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("{")) return raw;
+    if (trimmed.endsWith("}")) {
+      try {
+        const obj = JSON.parse(trimmed) as Record<string, unknown>;
+        for (const k of ["reply", "answer", "response", "content", "message", "text"]) {
+          if (typeof obj[k] === "string" && obj[k]) return obj[k] as string;
+        }
+      } catch {
+        // Partial stream — fall through to prefix extractor
+      }
+    }
+    const m = trimmed.match(/^\{\s*"(?:reply|answer|response|content|message|text)"\s*:\s*"([\s\S]*)$/);
+    if (!m) return raw;
+    return m[1]!
+      .replace(/"\s*\}$/, "")
+      .replace(/\\n/g, "\n")
+      .replace(/\\t/g, "\t")
+      .replace(/\\"/g, "\"")
+      .replace(/\\\\/g, "\\");
+  }
+
+  async function feedbackPick(card: AssistantPickCard, eventType: "more_like" | "not_interested") {
+    const rec = asRec(card);
+    const key = recommendationKey(rec);
+    const res = await savePreference(rec, eventType);
+    if (res === "saved") {
+      if (eventType === "more_like") {
+        likedKeys.update((p) => ({ ...p, [key]: true }));
+        notify(t("assistant.pickMany"));
+      } else {
+        hiddenPickKeys.update((p) => ({ ...p, [key]: true }));
+        notify(t("assistant.pickFew"));
+      }
+    }
+  }
+
+  function renderPickCard(card: AssistantPickCard) {
+    if (card.actionKind === "compare_source") {
+      return (
+        <View testID={`assistant-compare-open-${card.id}`} role="button"
+          onPress={() => void props.onOpenPick(card)}
+          style={{ cursor: "pointer" }} class="rounded-xl border border-border bg-card p-3 gap-1.5 active:opacity-80">
+          <Text class="text-[12px] leading-[18px] font-medium text-muted-foreground line-clamp-2">{card.titleZh || card.title}</Text>
+          <Text class="text-[14px] leading-[22px] text-foreground">{card.startQuote}</Text>
+          <View class="flex-row flex-wrap gap-2 items-center justify-between">
+            <Text class="text-[11px] leading-[16px] text-muted-foreground line-clamp-1">{card.sourceName}</Text>
+            <Text class="text-[12px] leading-[17px] font-medium text-sip-accent">{t("assistant.compareOpen")}</Text>
+          </View>
+        </View>
+      );
+    }
+    const rec = asRec(card);
+    const key = recommendationKey(rec);
+    const badge =
+      card.kind === "book"
+        ? { label: "电子书", icon: BookOpen }
+        : card.kind === "media"
+          ? { label: "播客/视频", icon: Tv }
+          : { label: "文章", icon: Rss };
+
+    return (
+      <If when={!hiddenPickKeys()[key]}>
+        <View class="rounded-xl border border-border bg-card p-3.5 gap-2">
+          <View
+            onPress={() => void props.onOpenPick(card)}
+            role="button"
+            style={{ cursor: "pointer" }}
+            class="gap-1.5 active:opacity-80"
+          >
+            <View class="flex-row items-center flex-wrap gap-2">
+              <View class="flex-row items-center gap-1 rounded-md bg-muted px-2 py-0.5">
+                <Ico icon={badge.icon} size={11} class="text-muted-foreground" />
+                <Text class="text-[10.5px] font-medium text-muted-foreground">
+                  {badge.label}
+                </Text>
+              </View>
+              <View class="rounded-md bg-sip-dot/10 px-2 py-0.5">
+                <Text class="text-[10.5px] font-medium text-sip-accent">
+                  {card.isExternal ? t("assistant.pickOther") : card.reasonTag}
+                </Text>
+              </View>
+              <If when={Boolean(card.sampleOnly || card.estimatedMinutes)}>
+                <Text class="text-[11px] text-muted-foreground">
+                  {card.sampleOnly ? t("assistant.pickSample")
+                    : card.kind === "media" && card.progress > 0
+                      ? t("assistant.pickLeft", { minutes: card.estimatedMinutes || 1 })
+                      : t("assistant.pickMinutes", { minutes: card.estimatedMinutes || 1 })}
+                </Text>
+              </If>
+              <Text class="text-[11px] text-muted-foreground line-clamp-1">
+                {card.sourceName}
+                {card.durationSec ? ` · ${formatDuration(card.durationSec)}` : ""}
+              </Text>
+            </View>
+            <Text class="text-[14px] font-semibold leading-[21px] text-foreground line-clamp-2">
+              {card.titleZh || card.title}
+            </Text>
+            <If when={Boolean(card.startQuote || (card.summary && card.summary !== card.reasonDetail))}>
+              <Text class="text-[13px] leading-[20px] text-foreground/85 line-clamp-3">{card.startQuote || card.summary}</Text>
+            </If>
+            <If when={Boolean(card.reasonDetail)}>
+              <Text class="text-[12px] leading-[18px] text-muted-foreground line-clamp-2">{card.reasonDetail}</Text>
+            </If>
+          </View>
+
+          <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/70">
+            <View class="flex-row items-center gap-1">
+              <View
+                testID={`assistant-pick-open-${card.id}`}
+                onPress={() => void props.onOpenPick(card)}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="flex-row items-center gap-1 rounded-md bg-secondary hover:bg-accent px-2.5 py-1 active:opacity-75"
+              >
+                <Text class="text-[11px] font-medium text-foreground">
+                  {card.isExternal ? t("assistant.pickPreview") : card.startQuote ? t("assistant.pickStart") : t("assistant.nextStepOpenRead")}
+                </Text>
+              </View>
+              <If
+                when={Boolean(
+                  (card.url || card.actionUrl)?.startsWith("http") &&
+                    !card.isExternal &&
+                    !isRawFeedUrl(card.url || card.actionUrl || "")
+                )}
+              >
+                <View
+                  onPress={() => void openUrl((card.url || card.actionUrl)!)}
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  class="flex-row items-center gap-1 rounded-md hover:bg-accent px-2 py-1 active:opacity-75"
+                >
+                  <Text class="text-[11px] text-muted-foreground">{t("assistant.pickLink")}</Text>
+                </View>
+              </If>
+            </View>
+            <View class="flex-row items-center gap-1">
+            <View
+              onPress={() => void feedbackPick(card, "more_like")}
+              role="button"
+              accessibilityState={{ disabled: savingPreference(rec) || Boolean(likedKeys()[key]) }}
+              style={{ cursor: "pointer" }}
+              class={
+                likedKeys()[key]
+                  ? "flex-row items-center gap-1 rounded-md bg-sip-dot/10 px-2 py-1"
+                  : "flex-row items-center gap-1 rounded-md hover:bg-accent px-2 py-1 active:opacity-75"
+              }
+            >
+              <Ico
+                icon={Heart}
+                size={11}
+                class={likedKeys()[key] ? SIP_ACCENT.text : "text-muted-foreground"}
+              />
+              <Text
+                class={
+                  likedKeys()[key]
+                    ? "text-[11px] font-medium text-sip-accent"
+                    : "text-[11px] text-muted-foreground"
+                }
+              >
+                {likedKeys()[key] ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike")}
+              </Text>
+            </View>
+            <View
+              onPress={() => void feedbackPick(card, "not_interested")}
+              role="button"
+              accessibilityState={{ disabled: savingPreference(rec) }}
+              style={{ cursor: "pointer" }}
+              class="flex-row items-center gap-1 rounded-md hover:bg-accent px-2 py-1 active:opacity-75"
+            >
+              <Ico icon={EyeOff} size={11} class="text-muted-foreground" />
+              <Text class="text-[11px] text-muted-foreground">{t("assistant.nextStepLessLike")}</Text>
+            </View>
+            </View>
+          </View>
+        </View>
+      </If>
+    );
+  }
+
+  function renderMessage(msg: AssistantMessage) {
+    if (msg.role === "user") {
+      return <AiUserMessageBubble content={() => msg.content} />;
+    }
+    const avatarSrc = resolveAssistantAvatarSource(
+      msg.personaAvatar || activeAssistantPersona().avatar
+    );
+    const speakerName = msg.personaName || activeAssistantPersona().name;
+    const isHeartbeat =
+      msg.kind === "heartbeat_pick" ||
+      msg.kind === "heartbeat_summary" ||
+      msg.kind === "heartbeat_nudge";
+
+    return (
+      <View class="self-stretch gap-2 py-1">
+        <View class="flex-row items-center gap-2">
+          <View
+            style={{ width: 24, height: 24, flexShrink: 0 }}
+            class="rounded-full overflow-hidden border border-border/70 bg-muted"
+          >
+            <Image src={avatarSrc} style={{ width: 24, height: 24 }} class="object-cover" />
+          </View>
+          <Text class="text-[12.5px] font-semibold text-foreground">{speakerName}</Text>
+          <If when={isHeartbeat}>
+            <View class="rounded-md bg-secondary border border-border px-1.5 py-0.5">
+              <Text class="text-[10.5px] text-muted-foreground">
+                {msg.kind === "heartbeat_summary" ? "主动复盘" : "主动推荐"}
+              </Text>
+            </View>
+          </If>
+          <If when={Boolean(msg.memoryDiff)}>
+            <View class="rounded-md bg-sip-dot/10 px-1.5 py-0.5">
+              <Text class="text-[10.5px] font-medium text-sip-accent">
+                {msg.memoryDiff}
+              </Text>
+            </View>
+          </If>
+        </View>
+
+        <View class="pl-8 gap-2.5">
+          <If when={Boolean(msg.toolCalls && msg.toolCalls.length > 0)}>
+            <View class="flex-row flex-wrap gap-1.5">
+              {(msg.toolCalls ?? []).map((tc) => (
+                <View class="flex-row items-center gap-1 rounded-md border border-border bg-secondary/60 px-2 py-0.5">
+                  <Ico
+                    icon={Check}
+                    size={10.5}
+                    class={tc.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"}
+                  />
+                  <Text class="text-[11px] text-muted-foreground">
+                    {tc.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </If>
+
+          <AiArtifactMessage
+            markdown={() => msg.content}
+            selectable
+            onLinkPress={({ url }) => void props.onLink(url)}
+            styles={{
+              root: {
+                fontSize: 14.5,
+                lineHeight: 24,
+                fontFamily: resolveFontFamily(sipSettings().fontFamily),
+              },
+              paragraph: { marginBottom: 10 },
+            }}
+            class="text-foreground"
+          />
+
+          <If when={Boolean(msg.picks && msg.picks.length > 0)}>
+            <View class="gap-2 pt-0.5">
+              {(msg.picks ?? []).map((card) => renderPickCard(card))}
+            </View>
+          </If>
+
+          <AiAnswerActionBar
+            modelLabel={msg.model ? () => msg.model! : undefined}
+            content={() => msg.content}
+            readAloudOwnerId={() => `assistant:${msg.id}`}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <>
+    {/* Conversation Messages */}
+    <Each of={assistantMessages()}>
+      {(msg, idx) => (
+        <View
+          testID={`assistant-turn-${msg().id}`}
+          class="w-full"
+          style={{ maxWidth: 800 }}
+          ref={(r) => {
+            if (idx() === latestUserIdx()) chatScroll.anchorRef(r);
+          }}
+          onLayout={(e) => {
+            chatScroll.onTurnLayout(idx(), e);
+            props.onMessageLayout(msg().id, e.bounds.origin.y);
+            if (idx() === latestUserIdx()) chatScroll.onAnchorLayout(e);
+          }}
+        >
+          {renderMessage(msg())}
+        </View>
+      )}
+    </Each>
+
+    {/* Streaming Response */}
+    <If when={assistantBusy()}>
+      <View class="w-full" style={{ maxWidth: 800 }}>
+        <If
+          when={assistantStreamText().length > 0}
+          else={
+            <AiThinkingPill
+              label={() => assistantStatusText() || t("assistant.thinking", { name: activeAssistantPersona().name })}
+              steps={() => [t("assistant.readingProgress"), t("assistant.lookingForLinks")]}
+            />
+          }
+        >
+          <View class="self-stretch gap-2 py-1">
+            <View class="flex-row items-center gap-2">
+              <View
+                style={{ width: 24, height: 24 }}
+                class="rounded-full overflow-hidden border border-border/70"
+              >
+                <Image
+                  src={resolveAssistantAvatarSource(activeAssistantPersona().avatar)}
+                  style={{ width: 24, height: 24 }}
+                  class="object-cover"
+                />
+              </View>
+              <Text class="text-[12.5px] font-semibold text-foreground">
+                {activeAssistantPersona().name}
+              </Text>
+            </View>
+            <View class="pl-8">
+              <AiArtifactMessage
+                markdown={() => unwrapStreamingReply(assistantStreamText())}
+                streaming={() => true}
+                streamingCaret={<AiStreamCaret />}
+                selectable
+                onLinkPress={({ url }) => void props.onLink(url)}
+                class="text-foreground"
+              />
+            </View>
+          </View>
+        </If>
+      </View>
+    </If>
+
+    {/* Inline Heartbeat Picking Status */}
+    <If when={assistantHeartbeatBusy() && !assistantBusy()}>
+      <View class="w-full" style={{ maxWidth: 800 }}>
+        <AiThinkingPill
+          label={() => t("assistant.lookingForPicks", { name: activeAssistantPersona().name })}
+          steps={() => [t("assistant.readingProgress"), t("assistant.screening")]}
+        />
+      </View>
+    </If>
+
+    </>
+  );
+}

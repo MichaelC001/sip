@@ -845,6 +845,10 @@ fn full_app_two_devices_sync_all_domains_merge_and_tombstones() {
                 end: 0.0,
                 added: now - 30_000,
                 card,
+                contexts: Vec::new(),
+                source_url: None,
+                forms: Vec::new(),
+                familiarity: 0,
             },
         );
         Ok(())
@@ -1204,6 +1208,10 @@ fn all_domains_resubscribe_and_recreate_clear_tombstones() {
                 end: 0.0,
                 added: now - 10_000,
                 card,
+                contexts: Vec::new(),
+                source_url: None,
+                forms: Vec::new(),
+                familiarity: 0,
             },
         );
         Ok(())
@@ -1310,6 +1318,10 @@ fn all_domains_resubscribe_and_recreate_clear_tombstones() {
                 end: 0.0,
                 added: newer,
                 card,
+                contexts: Vec::new(),
+                source_url: None,
+                forms: Vec::new(),
+                familiarity: 0,
             },
         );
         Ok(())
@@ -1364,4 +1376,62 @@ fn all_domains_resubscribe_and_recreate_clear_tombstones() {
         assert!(rss.list_sync_tombstones("known_word").is_empty());
     }
     assert_eq!(vocab::load_book(&state_b.subcast).unwrap().words.len(), 1);
+}
+
+#[test]
+fn two_level_folder_parents_sync_and_unnest_across_devices() {
+    let _serial = TEST_SYNC_LOCK.lock();
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let sync_root = tempfile::tempdir().unwrap();
+    let state_a = make_test_state(dir_a.path());
+    let state_b = make_test_state(dir_b.path());
+    for st in [&state_a, &state_b] {
+        webdav_save_config(
+            st,
+            &json!({
+                "enabled": true,
+                "mode": "folder",
+                "localFolder": sync_root.path().to_string_lossy(),
+                "localFolderLabel": "iCloud 云盘",
+                "autoSync": true,
+                "onDemandDownload": true
+            }),
+        )
+        .unwrap();
+    }
+
+    // Device A creates AI -> 播客 and syncs
+    {
+        let rss = state_a.rss_db.lock();
+        rss.create_feed_folder("AI").unwrap();
+        rss.create_feed_folder_with_parent("播客", Some("AI")).unwrap();
+    }
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+
+    // Device B syncs and receives the 2-level hierarchy
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    {
+        let rss = state_b.rss_db.lock();
+        assert_eq!(rss.get_feed_folder_parents().get("播客").map(String::as_str), Some("AI"));
+    }
+
+    // Device B unnests 播客 with newer org_updated_at and creates a new child 论文 under AI
+    {
+        let rss = state_b.rss_db.lock();
+        rss.set_feed_folder_parent("播客", None).unwrap();
+        rss.create_feed_folder_with_parent("论文", Some("AI")).unwrap();
+        let newer = chrono::Utc::now().timestamp_millis() + 5_000;
+        let _ = rss.set_kv("subscriptions_org_updated_at", &newer.to_string());
+    }
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+
+    // Device A syncs -> 播客 is unnested (not resurrected) and 论文 is nested under AI
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    {
+        let rss = state_a.rss_db.lock();
+        let parents = rss.get_feed_folder_parents();
+        assert!(!parents.contains_key("播客"), "unnested folder must not resurrect");
+        assert_eq!(parents.get("论文").map(String::as_str), Some("AI"));
+    }
 }
