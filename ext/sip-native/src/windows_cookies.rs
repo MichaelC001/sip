@@ -8,6 +8,7 @@
 use once_cell::sync::{Lazy, OnceCell};
 use serde_json::json;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex};
@@ -97,8 +98,9 @@ struct WinState {
     cookie_manager: Option<ICoreWebView2CookieManager>,
     active_proxy_arg: Option<String>,
     initializing: bool,
+    clearing: bool,
     initial_url: String,
-    pending: Vec<PendingOp>,
+    pending: VecDeque<PendingOp>,
 }
 
 thread_local! {
@@ -280,8 +282,9 @@ fn ensure_worker() -> Option<&'static WinWorkerHandle> {
                             cookie_manager: None,
                             active_proxy_arg: None,
                             initializing: false,
+                            clearing: false,
                             initial_url: String::new(),
-                            pending: Vec::new(),
+                            pending: VecDeque::new(),
                         });
                     });
 
@@ -356,6 +359,7 @@ fn fail_pending_ops(err_msg: String) {
             return Vec::new();
         };
         st.initializing = false;
+        st.clearing = false;
         std::mem::take(&mut st.pending)
     });
     set_last_error(Some(err_msg));
@@ -375,14 +379,20 @@ fn fail_pending_ops(err_msg: String) {
 }
 
 fn flush_pending_ops() {
-    let ops = STATE.with(|cell| {
-        let mut opt = cell.borrow_mut();
-        let Some(st) = opt.as_mut() else {
-            return Vec::new();
+    loop {
+        let next_op = STATE.with(|cell| {
+            let mut opt = cell.borrow_mut();
+            let Some(st) = opt.as_mut() else {
+                return None;
+            };
+            if st.initializing || st.clearing || st.controller.is_none() {
+                return None;
+            }
+            st.pending.pop_front()
+        });
+        let Some(op) = next_op else {
+            break;
         };
-        std::mem::take(&mut st.pending)
-    });
-    for op in ops {
         execute_op(op);
     }
 }
@@ -397,16 +407,20 @@ fn resize_controller_to_client(hwnd: HWND, controller: &ICoreWebView2Controller)
 }
 
 fn ensure_controller_for_op(proxy_arg: Option<String>, op: PendingOp) {
-    let (hwnd, needs_init, old_controller, is_initializing) = STATE.with(|cell| {
+    let (hwnd, needs_init, old_controller, wait_in_queue) = STATE.with(|cell| {
         let mut opt = cell.borrow_mut();
         let Some(st) = opt.as_mut() else {
             return (HWND::default(), false, None, false);
         };
-        st.pending.push(op);
-        if st.controller.is_some() && st.active_proxy_arg == proxy_arg && !st.initializing {
+        st.pending.push_back(op);
+        if st.controller.is_some()
+            && st.active_proxy_arg == proxy_arg
+            && !st.initializing
+            && !st.clearing
+        {
             return (st.hwnd, false, None, false);
         }
-        if st.initializing {
+        if st.initializing || st.clearing {
             return (st.hwnd, false, None, true);
         }
         let old = st.controller.take();
@@ -423,7 +437,7 @@ fn ensure_controller_for_op(proxy_arg: Option<String>, op: PendingOp) {
         }
     }
 
-    if is_initializing {
+    if wait_in_queue {
         return;
     }
     if !needs_init {
@@ -729,6 +743,12 @@ fn execute_op(op: PendingOp) {
                 .filter(|s| !s.is_empty())
                 .collect();
             let reply_cell = std::sync::Arc::new(Mutex::new(Some(reply)));
+            let reply_cell_err = std::sync::Arc::clone(&reply_cell);
+            STATE.with(|cell| {
+                if let Some(st) = cell.borrow_mut().as_mut() {
+                    st.clearing = true;
+                }
+            });
             let handler = GetCookiesCompletedHandler::create(Box::new(move |err, list_opt| {
                 let mut deleted = 0i32;
                 let cm_del_opt = STATE.with(|cell| {
@@ -765,10 +785,25 @@ fn execute_op(op: PendingOp) {
                         let _ = tx.send(deleted);
                     }
                 }
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        st.clearing = false;
+                    }
+                });
+                flush_pending_ops();
                 Ok(())
             }));
-            unsafe {
-                let _ = cm.GetCookies(w!(""), &handler);
+            if unsafe { cm.GetCookies(w!(""), &handler) }.is_err() {
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        st.clearing = false;
+                    }
+                });
+                if let Ok(mut guard) = reply_cell_err.lock() {
+                    if let Some(tx) = guard.take() {
+                        let _ = tx.send(0);
+                    }
+                }
             }
         }
     }
@@ -816,9 +851,9 @@ fn handle_command(cmd: WinCmd) {
         }
         WinCmd::ReadCookies { proxy_arg, reply } => {
             let has_ctrl = STATE.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .is_some_and(|st| st.controller.is_some() && !st.initializing)
+                cell.borrow().as_ref().is_some_and(|st| {
+                    st.controller.is_some() && !st.initializing && !st.clearing
+                })
             });
             if has_ctrl {
                 execute_op(PendingOp::ReadCookies { reply });
@@ -832,9 +867,9 @@ fn handle_command(cmd: WinCmd) {
             reply,
         } => {
             let has_ctrl = STATE.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .is_some_and(|st| st.controller.is_some() && !st.initializing)
+                cell.borrow().as_ref().is_some_and(|st| {
+                    st.controller.is_some() && !st.initializing && !st.clearing
+                })
             });
             if has_ctrl {
                 execute_op(PendingOp::ClearDomains { domains_csv, reply });
@@ -887,7 +922,7 @@ pub fn read_cookies_json() -> String {
         return "[]".to_string();
     }
     reply_rx
-        .recv_timeout(Duration::from_secs(4))
+        .recv_timeout(Duration::from_secs(6))
         .unwrap_or_else(|_| "[]".to_string())
 }
 
@@ -907,7 +942,7 @@ pub fn clear_domains(domains_csv: &str) -> i32 {
         return 0;
     }
     reply_rx
-        .recv_timeout(Duration::from_secs(4))
+        .recv_timeout(Duration::from_secs(12))
         .unwrap_or(0)
 }
 

@@ -2529,36 +2529,32 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                           kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "inbox"}
                           title={
                             activeChannel().mode === "x_bookmarks"
-                              ? "尚未同步 X 书签"
+                              ? t("stream.emptyXBookmarksTitle")
                               : activeChannel().mode === "social"
-                                ? "还没有动态"
+                                ? t("stream.emptySocialTitle")
                                 : activeChannel().mode === "bookmarks"
                                   ? t("stream.emptySavedTitle")
-                                  : "暂无内容"
+                                  : t("stream.emptyDefaultTitle")
                           }
                           hint={
                             activeChannel().mode === "x_bookmarks"
-                              ? "连接乔木剪藏扩展、本机 CLI 或 X API v2 自动导入"
+                              ? t("stream.emptyXBookmarksHint")
                               : activeChannel().mode === "social"
                                 ? "feedId" in activeChannel() && (activeChannel() as { feedId?: string }).feedId
-                                  ? "该博主暂时还没有可显示的动态"
-                                  : "前往「探索发现」订阅 X / 微博 / Bluesky / 即刻"
+                                  ? t("stream.emptySocialCreatorHint")
+                                  : t("stream.emptySocialHint")
                                 : activeChannel().mode === "bookmarks"
                                   ? t("stream.emptySavedHint")
-                                  : "换个筛选或去「探索发现」订阅"
+                                  : t("stream.emptyDefaultHint")
                           }
                         >
                           <If when={activeChannel().mode === "x_bookmarks"}>
-                            <View
+                            <SipButton
+                              label={t("stream.configureXBookmarks")}
+                              size="sm"
+                              variant="primary"
                               onPress={() => openSettingsPage("x_bookmarks")}
-                              role="button"
-                              style={{ cursor: "pointer" }}
-                              class="rounded-lg bg-primary hover:opacity-90 active:opacity-75 px-3.5 py-1.5"
-                            >
-                              <Text class="text-[12px] font-medium text-primary-foreground">
-                                配置 X 书签同步
-                              </Text>
-                            </View>
+                            />
                           </If>
                         </SipEmptyState>
                       }
@@ -2566,11 +2562,11 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       <SipEmptyState
                         compact
                         kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "inbox"}
-                        title="没有匹配的内容"
-                        hint="当前筛选或搜索条件下暂无结果"
+                        title={t("stream.emptyFilterTitle")}
+                        hint={t("stream.emptyFilterHint")}
                       >
                         <SipButton
-                          label="重置筛选"
+                          label={t("stream.resetFilters")}
                           size="sm"
                           variant="secondary"
                           onPress={() => {
@@ -2650,60 +2646,85 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                         compact
                         kind={activeChannel().mode === "bookmarks" ? "bookmarks" : "media"}
                         title={
-                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMedia") :
-                          mediaCollection() === "local"
-                            ? "还没有本地音视频"
-                            : mediaCollection() === "link"
-                              ? "还没有导入的音视频链接"
-                              : mediaCollection() === "imported"
-                                ? "还没有导入的音视频"
-                                : "暂无节目单集"
+                          activeChannel().mode === "bookmarks"
+                            ? t("stream.emptySavedMedia")
+                            : mediaCollection() === "local"
+                              ? t("stream.emptyLocalMediaTitle")
+                              : mediaCollection() === "link"
+                                ? t("stream.emptyUrlMediaTitle")
+                                : mediaCollection() === "imported"
+                                  ? t("stream.emptyImportedMediaTitle")
+                                  : t("stream.emptyMediaTitle")
                         }
                         hint={
-                          activeChannel().mode === "bookmarks" ? t("stream.emptySavedMediaHint") :
-                          mediaCollection() === "local"
-                            ? "导入 MP3 / M4A / WAV / MP4 / MOV，支持离线播放与字幕转写"
-                            : mediaCollection() === "link"
-                              ? "粘贴 YouTube、B站、小宇宙、TED、Vimeo、X 等单集链接即可导入"
-                              : mediaCollection() === "imported"
-                                ? "支持粘贴 YouTube、B站、小宇宙等链接，或直接导入本地 MP3 / MP4 文件"
-                                : "去「探索发现」订阅 YouTube 或播客"
+                          activeChannel().mode === "bookmarks"
+                            ? t("stream.emptySavedMediaHint")
+                            : mediaCollection() === "local"
+                              ? t("stream.emptyLocalMediaHint")
+                              : mediaCollection() === "link"
+                                ? t("stream.emptyUrlMediaHint")
+                                : mediaCollection() === "imported"
+                                  ? t("stream.emptyImportedMediaHint")
+                                  : t("stream.emptyMediaHint")
                         }
                       >
-                        <View
-                          onPress={() => {
-                            if (mediaCollection() === "local") {
-                              void importLocalMediaViaPicker("managed");
-                            } else if (mediaCollection() === "link" || mediaCollection() === "imported") {
-                              linkImportErr.set(null);
-                              linkImportOpen.set(true);
-                            } else {
-                              openDiscoverPage();
+                        <If when={activeChannel().mode !== "bookmarks"}>
+                          <If
+                            when={mediaCollection() === "imported"}
+                            else={
+                              <SipButton
+                                label={
+                                  mediaCollection() === "local"
+                                    ? t("stream.actionLocalFile")
+                                    : mediaCollection() === "link"
+                                      ? t("stream.actionPasteLink")
+                                      : t("nav.discover")
+                                }
+                                size="sm"
+                                variant="primary"
+                                onPress={() => {
+                                  if (mediaCollection() === "local") {
+                                    void importLocalMediaViaPicker("managed");
+                                  } else if (mediaCollection() === "link") {
+                                    linkImportErr.set(null);
+                                    linkImportOpen.set(true);
+                                  } else {
+                                    openDiscoverPage();
+                                  }
+                                }}
+                              />
                             }
-                          }}
-                          role="button"
-                          style={{ cursor: "pointer" }}
-                          class="rounded-lg bg-primary hover:opacity-90 active:opacity-75 px-3.5 py-1.5"
-                        >
-                          <Text class="text-[12px] font-medium text-primary-foreground">
-                            {mediaCollection() === "local"
-                              ? "选择本地音视频…"
-                              : mediaCollection() === "link" || mediaCollection() === "imported"
-                                ? "粘贴音视频链接…"
-                                : "探索发现"}
-                          </Text>
-                        </View>
+                          >
+                            <SipButton
+                              label={t("stream.actionPasteLink")}
+                              size="sm"
+                              variant="primary"
+                              icon={Link2}
+                              onPress={() => {
+                                linkImportErr.set(null);
+                                linkImportOpen.set(true);
+                              }}
+                            />
+                            <SipButton
+                              label={t("stream.actionLocalFile")}
+                              size="sm"
+                              variant="secondary"
+                              icon={FileAudio}
+                              onPress={() => void importLocalMediaViaPicker("managed")}
+                            />
+                          </If>
+                        </If>
                       </SipEmptyState>
                     }
                   >
                     <SipEmptyState
                       compact
                       kind="media"
-                      title="没有匹配的节目"
-                      hint="当前筛选或搜索条件下暂无单集"
+                      title={t("stream.emptyFilterMediaTitle")}
+                      hint={t("stream.emptyFilterHint")}
                     >
                       <SipButton
-                        label="重置筛选"
+                        label={t("stream.resetFilters")}
                         size="sm"
                         variant="secondary"
                         onPress={() => {
@@ -2930,46 +2951,47 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                       <SipEmptyState
                         compact
                         kind="inbox"
-                        title="还没有剪藏或导入内容"
-                        hint="按快捷键剪藏网页文章，或点击右上角「+ 导入」添加音视频链接、本地文件或 Markdown 文件夹"
+                        title={t("stream.emptyClipsTitle")}
+                        hint={t("stream.emptyClipsHint")}
                       >
-                        <View class="flex-row flex-wrap items-center justify-center gap-2">
-                          <SipButton
-                            label="粘贴音视频链接…"
-                            size="sm"
-                            variant="primary"
-                            icon={Link2}
-                            onPress={() => {
-                              linkImportErr.set(null);
-                              linkImportOpen.set(true);
-                            }}
-                          />
-                          <SipButton
-                            label="导入本地音视频…"
-                            size="sm"
-                            variant="secondary"
-                            icon={FileAudio}
-                            onPress={() => void importLocalMediaViaPicker("managed")}
-                          />
-                          <SipButton
-                            label="添加文件夹…"
-                            size="sm"
-                            variant="secondary"
-                            icon={Folder}
-                            onPress={() => showFolderDialog()}
-                          />
-                        </View>
+                        <SipButton
+                          testID="clips-empty-paste-link"
+                          label={t("stream.actionPasteLink")}
+                          size="sm"
+                          variant="primary"
+                          icon={Link2}
+                          onPress={() => {
+                            linkImportErr.set(null);
+                            linkImportOpen.set(true);
+                          }}
+                        />
+                        <SipButton
+                          testID="clips-empty-local-media"
+                          label={t("stream.actionLocalMedia")}
+                          size="sm"
+                          variant="secondary"
+                          icon={FileAudio}
+                          onPress={() => void importLocalMediaViaPicker("managed")}
+                        />
+                        <SipButton
+                          testID="clips-empty-add-folder"
+                          label={t("stream.actionAddFolder")}
+                          size="sm"
+                          variant="secondary"
+                          icon={Folder}
+                          onPress={() => showFolderDialog()}
+                        />
                       </SipEmptyState>
                     }
                   >
                     <SipEmptyState
                       compact
                       kind="inbox"
-                      title="没有匹配的剪藏或导入"
-                      hint="当前筛选或搜索条件下暂无内容"
+                      title={t("stream.emptyFilterTitle")}
+                      hint={t("stream.emptyFilterHint")}
                     >
                       <SipButton
-                        label="重置筛选"
+                        label={t("stream.resetFilters")}
                         size="sm"
                         variant="secondary"
                         onPress={() => {

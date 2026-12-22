@@ -113,7 +113,7 @@ test("简报 · 首次加载失败提供重试，不误报今天没有内容",as
   await app.waitFor("id:sidebar-for-you-btn");
   await app.press("id:sidebar-for-you-btn");
   await app.waitFor("id:briefing-retry");
-  expect(app.shows("text:今天还没有可编排的新内容")).toBe(false);
+  expect(app.shows("text:今日暂无新内容")).toBe(false);
 });
 
 test("简报 · 冷启动先等后台结果，未使用模型的本地版本也能显示",async()=>{

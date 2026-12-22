@@ -31,7 +31,7 @@ briefingVideo.ts: 今日细品视频早报与实时画报状态及三级预热�
 briefingSession.ts: 精编断开时仍请求补译。换篇后续译。仅合并同一期同文章的译文，保留阅读顺序与已读状态。目录和逐篇阅读沿用进入前的分组及筛选顺序。原位阅读器与简报共用期次和进度。写入失败只还原本次的文章。
 briefingAudio.ts: 按原文切分早报口播。切换页面时保留播放进度。
 epubBasket.ts: 收集文章与转写章节。向制书对话框提供章节顺序。
-globalHud.ts: 按主窗口焦点和应用状态选择提示。按键时确定目标屏幕。回到前台时用结果替换桌面进度。
+globalHud.ts: 按主窗口焦点和应用状态选择提示（透传可选 `action`）。按键时确定目标屏幕。回到前台时用结果替换桌面进度。支持悬停暂停/恢复倒计时（`pauseGlobalHudTimer` / `resumeGlobalHudTimer`），带操作按钮时默认延长停留至 5.5s。
 firstTouch.ts: 保存初次体验进度。把示范节目送到指定伴读页。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

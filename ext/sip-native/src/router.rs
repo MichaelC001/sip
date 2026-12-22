@@ -2155,6 +2155,11 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             .rt
             .block_on(crate::ai_memory::generate_ai_memory(&state, &payload))?,
 
+        // ── AI Companion Multi-Select Note Refiner ───────────────────────────
+        "/ai/refine-note" => state
+            .rt
+            .block_on(crate::ai_notes::refine_chat_note(&state, &payload))?,
+
         // ── Conversational Image Generation (Seedream / Jimeng / Codex / Gemini / OpenAI)
         "/ai/image-gen" => state
             .rt
@@ -2890,7 +2895,11 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("x");
             let token = payload.get("token").and_then(Value::as_str);
-            social::capture_webview_cookie(&state, platform, token)?
+            let manual = payload
+                .get("manual")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            social::capture_webview_cookie(&state, platform, token, manual)?
         }
         "/social/logout-cookie" => {
             let platform = payload

@@ -1099,6 +1099,14 @@ export const sipApi = {
       };
     }>("/ai/memory-generate", payload),
 
+  refineChatNote: (payload: {
+    sourceTitle: string;
+    kindLabel: string;
+    messages: { role: "user" | "assistant"; content: string; sourceQuote?: string }[];
+    providerId?: string;
+    model?: string;
+  }) => rpc<{ title: string; markdown: string; model: string }>("/ai/refine-note", payload),
+
   fetchImageModels: (payload: {
     providerId: string;
     baseUrl?: string;
@@ -2095,6 +2103,7 @@ export const sipApi = {
   captureSocialCookie: (
     platform: "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit",
     token?: string,
+    manual?: boolean,
   ) =>
     rpc<{
       captured: boolean;
@@ -2105,6 +2114,7 @@ export const sipApi = {
     }>("/social/capture-cookie", {
       platform,
       token,
+      manual,
     }),
 
   logoutSocialCookie: (platform: "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit") =>

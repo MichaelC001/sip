@@ -15,6 +15,7 @@ mod knowledge_search_tests;
 mod rss_scale_tests;
 mod activity_history;
 mod ai_memory;
+mod ai_notes;
 pub mod ambient_brain;
 mod app_sync;
 pub mod bilibili;

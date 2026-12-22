@@ -1022,17 +1022,37 @@ pub fn capture_webview_cookie(
     state: &SipState,
     platform: &str,
     extra_token: Option<&str>,
+    manual: bool,
 ) -> Result<Value> {
-    let cookies = crate::wk_cookies::read_all_wk_cookies();
-    let Some(extracted) = crate::wk_cookies::extract_platform_cookie(platform, &cookies) else {
-        return Ok(json!({
+    let not_captured = || {
+        Ok(json!({
             "captured": false,
             "supported": crate::wk_cookies::supports_native_cookie_capture(),
             "nativeWindowOpen": crate::wk_cookies::is_native_login_window_open(),
             "nativeError": crate::wk_cookies::native_login_last_error(),
             "config": get_social_config(state),
-        }));
+        }))
     };
+    if platform == "reddit" && !manual && crate::wk_cookies::is_native_login_window_open() {
+        if crate::wk_cookies::native_login_current_url()
+            .as_deref()
+            .is_some_and(crate::wk_cookies::is_reddit_login_or_auth_url)
+        {
+            return not_captured();
+        }
+    }
+    let cookies = crate::wk_cookies::read_all_wk_cookies();
+    let Some(extracted) = crate::wk_cookies::extract_platform_cookie(platform, &cookies) else {
+        return not_captured();
+    };
+    if platform == "reddit" && !manual {
+        let has_authed_token_v2 = extract_reddit_cookie_value(&extracted, "token_v2")
+            .as_deref()
+            .is_some_and(crate::wk_cookies::reddit_token_v2_is_authenticated);
+        if !has_authed_token_v2 {
+            return not_captured();
+        }
+    }
     match platform {
         "x" => {
             state.set_local_api_key(KEY_X_COOKIE, &extracted)?;
@@ -5060,23 +5080,29 @@ fn parse_reddit_listing_json(
     out
 }
 
-async fn fetch_reddit_listing_via_wkwebview(json_url: &str) -> Option<Value> {
+async fn fetch_reddit_json_via_wkwebview(
+    json_url: &str,
+    require_children: bool,
+) -> Option<Value> {
     let target = json_url.to_string();
-    let js_expr = r#"(function(){
-        try {
+    let check_children = if require_children { "true" } else { "false" };
+    let js_expr = format!(
+        r#"(function(){{
+        try {{
             var raw = (document.body && (document.body.innerText || document.body.textContent) || '').trim();
-            if (raw.startsWith('{') && raw.indexOf('"children"') !== -1) {
-                return JSON.stringify({ ready: true, data: JSON.parse(raw) });
-            }
-            if (raw.indexOf('blocked by network security') !== -1 || raw.indexOf('whoa there') !== -1) {
-                return JSON.stringify({ blocked: true, reason: 'blocked' });
-            }
-            return JSON.stringify({ ready: false });
-        } catch (e) {
-            return JSON.stringify({ ready: false, err: String(e) });
-        }
-    })()"#
-        .to_string();
+            var low = raw.toLowerCase();
+            if (raw.startsWith('{{') && (!{check_children} || raw.indexOf('"children"') !== -1)) {{
+                return JSON.stringify({{ ready: true, data: JSON.parse(raw) }});
+            }}
+            if (low.indexOf('blocked by network security') !== -1 || low.indexOf('whoa there') !== -1 || low.indexOf('prove your humanity') !== -1) {{
+                return JSON.stringify({{ blocked: true, reason: 'blocked' }});
+            }}
+            return JSON.stringify({{ ready: false }});
+        }} catch (e) {{
+            return JSON.stringify({{ ready: false, err: String(e) }});
+        }}
+    }})()"#
+    );
     let val = tokio::task::spawn_blocking(move || {
         crate::wk_cookies::fetch_page_via_wkwebview(&target, &js_expr, 12000)
     })
@@ -5090,7 +5116,16 @@ async fn fetch_reddit_listing_via_wkwebview(json_url: &str) -> Option<Value> {
     }
 }
 
+async fn fetch_reddit_listing_via_wkwebview(json_url: &str) -> Option<Value> {
+    fetch_reddit_json_via_wkwebview(json_url, true).await
+}
+
+#[cfg(target_os = "macos")]
 const REDDIT_OAUTH_UA: &str = "macos:ai.qiaomu.sip:v1.0 (by /u/sip_reader)";
+#[cfg(target_os = "windows")]
+const REDDIT_OAUTH_UA: &str = "windows:ai.qiaomu.sip:v1.0 (by /u/sip_reader)";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const REDDIT_OAUTH_UA: &str = "linux:ai.qiaomu.sip:v1.0 (by /u/sip_reader)";
 
 #[derive(Clone, Debug)]
 struct RedditFollowingCacheEntry {
@@ -5316,22 +5351,52 @@ async fn reddit_oauth_get_json(state: &SipState, url: &str) -> Result<Value, (u1
     Err((401, "Reddit 登录态已过期".to_string()))
 }
 
-async fn fetch_reddit_current_user(state: &SipState) -> Result<(String, Option<String>), (u16, String)> {
-    let v = reddit_oauth_get_json(state, "https://oauth.reddit.com/api/v1/me").await?;
-    let name = v
+fn parse_reddit_user_profile(
+    proxy_fn: impl Fn(&str) -> String,
+    v: &Value,
+) -> Option<(String, Option<String>)> {
+    let obj = v.get("data").filter(|d| d.is_object()).unwrap_or(v);
+    let name = obj
         .get("name")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| (401, "Reddit 登录态已失效".to_string()))?;
-    let avatar = v
+        .filter(|s| !s.is_empty())?;
+    let avatar = obj
         .get("snoovatar_img")
-        .or_else(|| v.get("icon_img"))
+        .or_else(|| obj.get("icon_img"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| s.starts_with("http"))
-        .map(|u| proxy_if_needed(state, &u.replace("&amp;", "&")));
-    Ok((format!("u/{name}"), avatar))
+        .map(|u| proxy_fn(&u.replace("&amp;", "&")));
+    Some((format!("u/{name}"), avatar))
+}
+
+async fn fetch_reddit_current_user(state: &SipState) -> Result<(String, Option<String>), (u16, String)> {
+    match reddit_oauth_get_json(state, "https://oauth.reddit.com/api/v1/me").await {
+        Ok(v) => parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v)
+            .ok_or_else(|| (401, "Reddit 登录态已失效".to_string())),
+        Err(oauth_err) => {
+            if let Some(v) =
+                fetch_reddit_json_via_wkwebview("https://www.reddit.com/api/me.json", false).await
+            {
+                if let Some(profile) =
+                    parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v)
+                {
+                    if let Some(fresh) = crate::wk_cookies::extract_platform_cookie(
+                        "reddit",
+                        &crate::wk_cookies::read_all_wk_cookies(),
+                    ) {
+                        let _ = state.set_local_api_key(KEY_REDDIT_COOKIE, &fresh);
+                    }
+                    return Ok(profile);
+                }
+                if v.is_object() {
+                    return Err((401, "Reddit 登录态已失效".to_string()));
+                }
+            }
+            Err(oauth_err)
+        }
+    }
 }
 
 fn parse_reddit_subscribed_listing(
@@ -5531,7 +5596,20 @@ pub async fn list_reddit_following(
                 url.push_str("&after=");
                 url.push_str(&urlencoding::encode(token));
             }
-            match reddit_oauth_get_json(state, &url).await {
+            let listing_res = match reddit_oauth_get_json(state, &url).await {
+                Ok(v) => Ok(v),
+                Err((401, msg)) => Err((401, msg)),
+                Err(oauth_err) => {
+                    let www_url =
+                        url.replacen("https://oauth.reddit.com/", "https://www.reddit.com/", 1);
+                    if let Some(v) = fetch_reddit_listing_via_wkwebview(&www_url).await {
+                        Ok(v)
+                    } else {
+                        Err(oauth_err)
+                    }
+                }
+            };
+            match listing_res {
                 Ok(v) => {
                     let (u_chunk, t_chunk, next_after) =
                         parse_reddit_subscribed_listing(|u| proxy_if_needed(state, u), &v);
@@ -9409,5 +9487,41 @@ mod tests {
         assert_eq!(users[0].id, "reddit:user:karpathy");
         assert_eq!(users[0].handle, "u/karpathy");
         assert_eq!(users[0].input_url, "https://www.reddit.com/user/karpathy");
+    }
+
+    #[test]
+    fn parses_reddit_user_profile_from_oauth_and_www_me_json() {
+        let oauth_me = json!({
+            "name": "spez",
+            "snoovatar_img": "https://styles.redditmedia.com/av.png?a=1&amp;b=2"
+        });
+        assert_eq!(
+            parse_reddit_user_profile(|u| u.to_string(), &oauth_me),
+            Some((
+                "u/spez".to_string(),
+                Some("https://styles.redditmedia.com/av.png?a=1&b=2".to_string())
+            ))
+        );
+
+        let www_me = json!({
+            "kind": "t2",
+            "data": {
+                "name": "sip_reader",
+                "icon_img": "https://styles.redditmedia.com/icon.png"
+            }
+        });
+        assert_eq!(
+            parse_reddit_user_profile(|u| u.to_string(), &www_me),
+            Some((
+                "u/sip_reader".to_string(),
+                Some("https://styles.redditmedia.com/icon.png".to_string())
+            ))
+        );
+
+        assert_eq!(parse_reddit_user_profile(|u| u.to_string(), &json!({})), None);
+        assert_eq!(
+            parse_reddit_user_profile(|u| u.to_string(), &json!({ "data": {} })),
+            None
+        );
     }
 }

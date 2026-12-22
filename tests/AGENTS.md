@@ -57,6 +57,8 @@ Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控�
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。
 ArticleFulltext.test.ts: 验证纯图 RSS 载荷的可见文本长度判定、跨 `personal`/`newsletter_pool`/`qiaomu` 来源的自动全文补抓策略、截断摘要识别以及防正文降级保护。
 Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官方 `auth.ted.com/session/new` 登录入口契约。
+EmptyState.tsx: 在 320px/250px/280px 窄列 `Scroll` 内挂载三按钮 `SipEmptyState` 的几何布局夹具。
+EmptyState.test.tsx: 验证窄列下 `SipEmptyState` 按钮自动换行且零裁切、零横向溢出。
 
 VideoSetupDialog.tsx: 预载首访与日报模块，独立挂载讲解视频配置弹窗。隔离模型和真实制片任务。
 VideoSetupDialog.test.tsx: 六种新拍法同时可见。逐一选择不提交，确认后保存完整提示。校验展开、改选、收起与重开时的选中项。小窗口滚动至末项再确认。验证风格全文写入和单次授权。
@@ -87,8 +89,8 @@ ReaderScale.test.tsx: 验证文章标签四种组合、关闭回退与临时笔�
 
 mediaContextMenu.test.ts: 验证统一下载入口、直存音频和进度兼容。
 globalShortcuts.test.ts: 验证系统快捷键。
-GlobalHud.tsx: 模拟网页剪藏。测试剪贴板与用户数据隔离。
-GlobalHud.test.tsx: 验证多屏定位、后台提示、前台接管与定时消失。
+GlobalHud.tsx: 模拟网页剪藏。测试剪贴板与用户数据隔离。提供可点击「查看」测试入口与 Toast 动作回显。
+GlobalHud.test.tsx: 验证多屏定位、后台提示、前台接管、定时消失以及前后台「查看」直达与卡片主体仅关闭。
 AiErrorGuidance.test.tsx: 验证错误卡片、对话与任务中的恢复引导。
 ActivityCenter.test.ts: 校验导出字体传递与任务隔离。验证 PDF 导出切换状态、失败和定位文件。验证产出与后台任务的分栏。
 AiArtifacts.test.tsx: 验证导图、SVG 与 HTML 画布。
@@ -104,5 +106,8 @@ I18n.test.ts: 验证界面语言切换和翻译。
 articleContextMenu.test.ts: 验证文章右键菜单。
 vaultAssetVideo.test.ts: 重开应用后刷新本地剪藏资源地址。验证视频封面、路径加号和 Markdown 缩略图。
 UiTypography.test.ts: 验证界面字体中英混排栈顺序、不抢占中文、macOS/Windows 默认值、预设识别与字号缩放钳制。
+NoteMarkdown.test.ts: 验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
+BookNoteMarkdown.tsx: 隔离挂载 `BookReaderInspector` 本书笔记栏，记录保存的批注内容。
+BookNoteMarkdown.test.tsx: 验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

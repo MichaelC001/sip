@@ -426,7 +426,7 @@ export function SocialLoginDialog(props: {
           return;
         }
       }
-      const res = await sipApi.captureSocialCookie(p, extraToken);
+      const res = await sipApi.captureSocialCookie(p, extraToken, manual);
       if (res.captured) {
         capturedOnce = true;
         if (nativeWindowActive()) {
@@ -463,7 +463,11 @@ export function SocialLoginDialog(props: {
         }
       }
       if (manual) {
-        statusText.set("尚未检测到登录状态，请先在上方完成登录后重试");
+        statusText.set(
+          p === "reddit"
+            ? "尚未检测到 Reddit 登录完成，请先在登录窗口完成登录并进入 Reddit 首页后再点此读取"
+            : "尚未检测到登录状态，请先在上方完成登录后重试"
+        );
       }
     } catch (e) {
       if (manual) {

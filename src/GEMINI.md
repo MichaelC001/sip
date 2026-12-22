@@ -12,7 +12,7 @@ utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题�
 utils/articleImages.ts: 准备图片时同步校验原文字色。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
 utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文与首屏译文。切篇时取消调度。预取不改已读状态。
 utils/hudPlacement.ts: 按 NSH 坐标选屏。根据屏幕可用区域定位桌面提示。
-utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD 反馈）。
+utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD + 系统通知点击直达的「查看」反馈）。
 utils/globalShortcuts.ts: 统一系统级全局快捷键注册中心（5 项核心全局动作，默认仅绑定 `⌥⌘O` 静默剪藏以规避冲突、其余留空按需录制；规范化与平台键帽格式化、GPUI macOS Option 键逆映射录制器、冲突检测与互换补丁、录制期间自动挂起 OS 热键）。
 utils/articleContextMenu.ts: 统一文章右键菜单构建器（阅读状态 / 原文与文件 / 工具与偏好 / 底部独立危险删除 4 组最佳实践结构，含原生 SF Symbols 与场景感知推荐噪声过滤）。
 utils/bilingual.ts: 支持 `html` 与 `markdown` 两种源格式切分与 `stripMarkdownToPlain`。translateArticleBatches 每次最多请求 48 段。切文后丢弃迟到结果并停止后续批次。导出 `bilingualToggleTick` 快捷键信号、`isPredominantlyForeignArticle` 全篇语种判定与标签感知的逐行/逐段非中文自然语言切分（严禁切破跨行 HTML 标签或混入 CSS/属性碎片），并提供降级双语 HTML 合成，供 `BilingualArticleBody`、`ArticleReader` 与 `SipShell` 共用。
@@ -34,7 +34,7 @@ utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统�
 utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
 utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
-utils/scrollFollowIntent.ts: 程序滚动保护窗与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
+utils/scrollFollowIntent.ts: 程序滚动保护窗、NSH/DOM 滚轮归一化（`extractWheelDelta`）、顶部锚定留白（`computeAnchorSpacerHeight`）、悬浮回底胶囊迟滞阈值（`shouldShowJumpToBottomPill`）与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
 utils/auxiliaryModelHealth.ts: 后台轻量 AI 任务健康监控与熔断冷却器（区分配置错误立即熔断与运行时滑窗 3 次提醒/5 次 60s 冷却/单次成功清零，并提供 `resolveLightestEffort` 轻量思考档降级）。
 utils/aiErrorAction.ts: 统一分类 AI 登录过期（`relogin`）与配置/密钥/额度异常（`configure`），过滤社交/视频平台登录错误与普通问答正文，输出可直达对应服务商设置的引导动作。
 utils/videoSource.ts: 提取文章正文、节目字幕、书籍选文和当前章。超长文跨段采样。剔除来源链接的查询令牌。
@@ -78,7 +78,8 @@ utils/highlightAnchor.ts: 同版正文按需构建折叠和宽松索引。生成
 utils/ttsController.ts: 用本机路径往返封装音频地址。协调文章、精读和书籍的语音播放。
 utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
-utils/quickPrompts.ts: 按伴读场景读取常用提示词。
+utils/aiChatNotes.ts: AI 伴读微信式多选状态与笔记排版工具（过滤 `<think>`、压缩内置提示词、抓取 `[mm:ss]` 时间戳、单轮/合并/逐条保存格式）。
+utils/quickPrompts.ts: 按伴读场景读取常用提示词，含 `/笔记` 多选对话斜杠操作。
 utils/ttsCatalog.ts: 统一系统音色查询和旧引擎映射。按朗读配置提供模型和声音选项。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

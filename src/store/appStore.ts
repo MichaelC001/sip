@@ -4946,7 +4946,7 @@ export async function saveHighlight(payload: Parameters<typeof sipApi.addHighlig
         a.id === payload.sourceId ? { ...a, highlightCount: (a.highlightCount ?? 0) + 1 } : a
       )
     );
-    notify(message);
+    if (message) notify(message);
     return highlight;
   } catch (e) {
     notify(`摘录失败：${String(e)}`, "error");
@@ -5320,14 +5320,19 @@ export async function openEpisode(id: string, loaded?: EpisodeDetail): Promise<s
   }
 }
 
+export type SubscribeSmartResult =
+  | { kind: "social" | "rss"; feedId: string; title: string }
+  | { kind: "media"; showId?: string; episodeId?: string; title: string };
+
 export async function subscribeSmart(
   input: string,
   preferredKind?: "rss" | "media" | "social",
   group?: string,
-  navigateAfter = true
-) {
+  navigateAfter = true,
+  silentNotify = false
+): Promise<SubscribeSmartResult | undefined> {
   const trimmed = input.trim();
-  if (!trimmed) return;
+  if (!trimmed) return undefined;
   if (!looksLikeLink(trimmed)) {
     throw new Error(`「${trimmed}」是搜索词而非链接，请直接在发现页搜索并预览节目`);
   }
@@ -5344,12 +5349,18 @@ export async function subscribeSmart(
         label: res.feed.title,
       });
     }
-    notify(
-      isActualSocial
-        ? `已订阅动态：${res.feed.title}（拉取 ${res.count} 条）`
-        : `已订阅：${res.feed.title}（拉取 ${res.count} 篇）`,
-    );
-    return;
+    if (!silentNotify) {
+      notify(
+        isActualSocial
+          ? `已订阅动态：${res.feed.title}（拉取 ${res.count} 条）`
+          : `已订阅：${res.feed.title}（拉取 ${res.count} 篇）`,
+      );
+    }
+    return {
+      kind: isActualSocial ? "social" : "rss",
+      feedId: res.feed.id,
+      title: res.feed.title,
+    };
   }
   const asMedia = preferredKind === "media" || (!preferredKind && isLikelyMediaUrl(trimmed));
   if (asMedia) {
@@ -5362,18 +5373,27 @@ export async function subscribeSmart(
       if (navigateAfter) {
         await selectChannel({ mode: "media", showId: show.id, label: show.title });
       }
-      notify(`已订阅视频/播客：${show.title}`);
-    } else if (ep) {
-      if (activeChannel().mode === "clips") {
-        await loadCurrentStream(false, ep.id);
-      } else {
-        await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
-        linkPlatformFilter.set("all");
-        await reloadFilteredStream();
+      if (!silentNotify) {
+        notify(`已订阅视频/播客：${show.title}`);
       }
-      await openEpisode(ep.id);
-      notify(`已导入单集：${ep.title}`);
+      return { kind: "media", showId: show.id, title: show.title };
+    } else if (ep) {
+      if (navigateAfter) {
+        if (activeChannel().mode === "clips") {
+          await loadCurrentStream(false, ep.id);
+        } else {
+          await selectChannel({ mode: "media", collection: "imported", label: "音视频" });
+          linkPlatformFilter.set("all");
+          await reloadFilteredStream();
+        }
+        await openEpisode(ep.id);
+      }
+      if (!silentNotify) {
+        notify(`已导入单集：${ep.title}`);
+      }
+      return { kind: "media", episodeId: ep.id, title: ep.title };
     }
+    return undefined;
   } else {
     try {
       const res = await sipApi.subscribeRss(trimmed, undefined, group);
@@ -5386,15 +5406,23 @@ export async function subscribeSmart(
           label: res.feed.title,
         });
       }
-      notify(`已订阅：${res.feed.title}（拉取 ${res.count} 篇）`);
+      if (!silentNotify) {
+        notify(`已订阅：${res.feed.title}（拉取 ${res.count} 篇）`);
+      }
+      return {
+        kind: isActualSocial ? "social" : "rss",
+        feedId: res.feed.id,
+        title: res.feed.title,
+      };
     } catch (e) {
       const prompted = await tryPromptSocialLogin(e, {
         url: trimmed,
         onRetry: async () => {
-          await subscribeSmart(trimmed, preferredKind, group, navigateAfter);
+          await subscribeSmart(trimmed, preferredKind, group, navigateAfter, silentNotify);
         },
       });
       if (!prompted) throw e;
+      return undefined;
     }
   }
 }

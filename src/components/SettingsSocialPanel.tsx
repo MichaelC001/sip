@@ -167,6 +167,11 @@ export function SettingsSocialPanel() {
     try {
       const res = await sipApi.logoutSocialCookie(platform);
       cfg.set(res.config);
+      testResults.update((m) => {
+        const next = { ...m };
+        delete next[platform];
+        return next;
+      });
       const labelMap: Record<LoginPlatformId, string> = {
         x: "已退出 X 登录态",
         weibo: "已退出微博登录态",
@@ -406,6 +411,13 @@ export function SettingsSocialPanel() {
         onSuccess={(nextCfg) => {
           const p = loginPlatform();
           cfg.set(nextCfg);
+          if (p) {
+            testResults.update((m) => {
+              const next = { ...m };
+              delete next[p];
+              return next;
+            });
+          }
           if (p === "x") {
             void refreshXStatus(false);
           }

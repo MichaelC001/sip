@@ -625,8 +625,8 @@ export function ForYouView() {
             <If when={!loading() && visibleItems().length === 0}>
               <SipEmptyState
                 kind="compass"
-                title={feedFailed()?"推荐内容暂时无法打开":"暂无推荐内容"}
-                hint={feedFailed()?"暂时未能读取推荐列表，请重试。":"浏览文章、音视频或电子书后，这里会出现更多推荐。"}
+                title={feedFailed() ? "推荐暂时无法加载" : t("foryou.emptyTitle")}
+                hint={feedFailed() ? "请检查网络后重试" : t("foryou.emptyHint")}
                 primaryAction={{testID:"feed-retry",label:t("briefing.retry"),onPress:()=>void loadFeed(false)}}
                 secondaryAction={{testID:"feed-discover",label:t("nav.discover"),onPress:()=>openDiscoverPage()}}
               />
