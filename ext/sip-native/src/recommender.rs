@@ -1,6 +1,6 @@
 /**
  * [INPUT]: reading_profile 合并本机阅读偏好。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
- * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、摘要与发布时间。record_event 写入成功后刷新画像。
+ * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、导语原文和发布时间。短摘要要求主标题和导语均匹配。record_event 写入成功后刷新画像。
  * [POS]: 为你推荐与 MCP 共用的本机排序。保留订阅与书架入口。发现内容补足空位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -61,6 +61,7 @@ struct Candidate {
 
 struct ArticleText {
     published_ts: i64,
+    headline: String,
     title: HashMap<String, f64>,
     installment: Option<String>,
     lead: String,
@@ -82,11 +83,13 @@ impl ArticleText {
         let installment = ISSUE
             .captures(title)
             .and_then(|m| m.get(1).or_else(|| m.get(2)).map(|n| n.as_str().to_owned()));
+        let headline = report_headline(title);
         Some(Self {
             published_ts,
-            title: tokenize(report_headline(title)),
+            headline: headline.to_owned(),
+            title: tokenize(headline),
             installment,
-            lead: summary.chars().take(320).collect(),
+            lead: summary.trim().chars().take(320).collect(),
             summary_terms: OnceCell::new(),
         })
     }
@@ -95,8 +98,18 @@ impl ArticleText {
         const THREE_DAYS_MS: u64 = 3 * 86_400_000;
         if self.published_ts.abs_diff(other.published_ts) > THREE_DAYS_MS
             || matches!((&self.installment, &other.installment), (Some(a), Some(b)) if a != b)
-            || cosine_sim(&self.title, &other.title) < 0.34
         {
+            return false;
+        }
+        // 一句导语常不足 14 个有效词。此时只接受完整主标题和导语的双重匹配。
+        if self.headline == other.headline
+            && self.lead == other.lead
+            && title_key(&self.headline).is_some()
+            && self.lead.chars().take(24).count() == 24
+        {
+            return true;
+        }
+        if cosine_sim(&self.title, &other.title) < 0.34 {
             return false;
         }
         let a = self.summary_terms.get_or_init(|| tokenize(&self.lead));
