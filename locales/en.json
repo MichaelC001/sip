@@ -767,6 +767,25 @@
     "addVocab": "Add to Vocab",
     "pickWordSave": "Save Word"
   },
+  "bookSelection": {
+    "close": "Close book selection card",
+    "lookupLoading": "Looking up the offline dictionary…",
+    "lookupMissing": "No definition found offline. Switch to Translate or open the full word card.",
+    "deepCard": "Word card · Pronunciation/Anki",
+    "wordExists": "In vocabulary",
+    "wordSaving": "Adding…",
+    "quick": "Quick",
+    "context": "Contextual AI",
+    "translationMissing": "No translation available. Retry or switch engines.",
+    "translationCopied": "Translation copied",
+    "highlightSaving": "Saving…",
+    "saveHighlight": "Save as bilingual highlight",
+    "missingDefinition": "Definition pending",
+    "wordSaved": "Added “%{word}” to vocabulary",
+    "wordSaveError": "Could not save the word: %{error}",
+    "highlightSaved": "Saved as a bilingual highlight",
+    "preferenceError": "Could not save book selection preferences"
+  },
   "readingProgress": {
     "title": "Reading progress",
     "search": "Show in the footer, show on scroll, or hide",

@@ -767,6 +767,25 @@
     "addVocab": "加入生词本",
     "pickWordSave": "选词收藏"
   },
+  "bookSelection": {
+    "close": "关闭选文浮卡",
+    "lookupLoading": "正在查询离线词典…",
+    "lookupMissing": "离线词典未查到释义。可切换到「翻译」或打开深度词卡。",
+    "deepCard": "深度词卡 · 发音/Anki",
+    "wordExists": "已在生词本",
+    "wordSaving": "收录中…",
+    "quick": "极速",
+    "context": "AI 语境",
+    "translationMissing": "暂无译文，请重试或切换引擎。",
+    "translationCopied": "已复制译文",
+    "highlightSaving": "保存中…",
+    "saveHighlight": "存为双语划线",
+    "missingDefinition": "待补充释义",
+    "wordSaved": "已收藏单词「%{word}」到生词本",
+    "wordSaveError": "收藏失败：%{error}",
+    "highlightSaved": "已存为双语划线",
+    "preferenceError": "未能保存书内选文偏好"
+  },
   "readingProgress": {
     "title": "阅读进度显示",
     "search": "书页式页脚、滚动时显示或隐藏",
