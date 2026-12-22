@@ -134,7 +134,7 @@ src/book_db.rs: 恢复缺失文件时保留书籍 ID、进度和批注。自定�
 src/webdav_client.rs: 统一同步传输层（SyncTransport），封装纯 Rust RFC 4918 WebDAV 客户端（含并发限流与坚果云 429 退避）、零配置本机云盘文件夹驱动（LocalSyncClient 原子写入）与 macOS / Windows 跨平台云盘目录自动探测（iCloud/坚果云本地盘/OneDrive/Dropbox/Google Drive）。
 src/app_sync.rs: 同步音频随听字幕开关。同步退订以本机源 ID 记录远端删除时间。全站多端数据同步引擎（`_sip/sync/*.json`），基于 `SyncTransport` 实现订阅源与分组、播客/视频节目（`subcast-core`）、文章已读/收藏/元数据、跨模态金句划线、生词本 FSRS + 已认识词、AI 阅读记忆（`MEMORY.md`）与白名单安全设置（`settings.json`）的语义级无冲突合并、墓碑防复活与每域 ETag 快路径。
 src/book_webdav.rs: 全站与书籍云同步统一编排引擎（同时支持本机云盘文件夹与 WebDAV 且数据格式 100% 互通），按 `AppSyncScopes` 调度书籍原件/进度/书签/划线/伴读与 `app_sync` 六大域同步，并以 `index.json` 的 `app_revision` 保持闲置态 1 次 `HEAD` 请求零传输快路径；状态查询默认关闭本机云盘目录探测（仅在用户打开云同步设置页时按需探测），避免启动阶段触发 macOS TCC 权限弹窗。
-src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、连载期号、同轮转载去重与本地选文比例。
+src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、连载期号、短摘要转载和本地选文比例。
 src/test_state.rs: 隔离标题快照。在独立目录初始化运行时、书籍库、订阅库和媒体库。仅供测试。
 src/media_request_tests.rs: 本机模型记录播客请求。核对模型覆盖、个人偏好和长文片段还原。
 src/webdav_tests.rs: 本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
@@ -155,7 +155,7 @@ src/book_tools.rs: 将本地书籍导入交给 book_import。按固件标记识�
 src/reading_profile.rs: 仅打开不表示喜欢。合并阅读记忆、当前收藏、划线和近期操作。匹配主题时保留可核对的推荐理由。
 src/recommend_terms.rs: 共享主标题提取、中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
 src/reading_preferences.rs: 忽略多行注释。子级标题继承所属偏好。按内容种类与编号保留最后一次明确偏好。来源降权单独计时。按记忆段落分离关注与回避。统一发布时间单位。
-src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。按主标题、摘要与时间合并同轮转载。保留同一连载的不同期号。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
+src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。短导语和主标题都相同时识别转载。长导语另按词频与时间判断。保留同一连载的不同期号。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
 src/stream_ranker.rs: 使用本机阅读画像。综合 BM25、余弦相似度、来源分散和曝光衰减。翻页沿用会话快照。
 src/stream_ranker_tests.rs: 隔离验证订阅排序中的曝光、来源、多语主题与共识。
 

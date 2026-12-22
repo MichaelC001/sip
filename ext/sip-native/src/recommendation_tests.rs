@@ -1,5 +1,5 @@
 //! [INPUT]: test_state 的三个临时库和合成文章，固定排序种子。
-//! [OUTPUT]: 核对订阅推荐和跨媒体推荐的反馈。保留独立连载。验证换一批不重现同一报道。
+//! [OUTPUT]: 核对订阅推荐和跨媒体推荐的反馈。保留独立连载。核对短摘要转载和换批去重。
 //! [POS]: 从真实 SQLite 反馈写入走到推荐结果。测试完全离线。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -162,6 +162,58 @@ fn local_reading_survives_discovery_with_only_one_active_subscription() {
     assert!(items.iter().filter(|r| r["isExternal"] == false).count() >= 6);
     assert!(items.iter().filter(|r| r["title"] == titles[0]).count() <= 1);
     assert_eq!(items[0]["isExternal"], false);
+}
+
+#[test]
+fn short_identical_leads_match_only_the_same_headline_and_not_a_new_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_test_state(dir.path());
+    let ts = chrono::Utc::now().timestamp_millis();
+    let intro = "A coastal field journal with notes from the restoration team.";
+    let title = "Restoring the old tidal clock at the bay";
+    let rows = [
+        ("first", title, intro),
+        (
+            "copy",
+            "Wire | Restoring the old tidal clock at the bay",
+            intro,
+        ),
+        (
+            "other",
+            "Wire | A first look at the eastern floodgates",
+            intro,
+        ),
+        (
+            "next",
+            "Wire | Restoring the old tidal clock at the bay, Part 2",
+            intro,
+        ),
+        (
+            "different",
+            "Journal | Restoring the old tidal clock at the bay",
+            "An interview with a local historian about the original design.",
+        ),
+    ]
+    .map(|(id, headline, summary)| RssArticle {
+        summary: summary.into(),
+        ..story(id, id, headline, ts)
+    });
+    state.rss_db.lock().upsert_articles(&rows).unwrap();
+    let items = feed(&state);
+    let ids: HashSet<_> = items
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains("other") && ids.contains("next") && ids.contains("different"));
+    assert_ne!(ids.contains("first"), ids.contains("copy"));
+
+    let seen = HashSet::from(["first".to_owned()]);
+    let next = recommender::recommend_for_you(&state, 12, Some("article"), &seen, 1).unwrap();
+    assert!(!next["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["id"] == "copy"));
 }
 
 #[test]
