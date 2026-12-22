@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
- * [OUTPUT]: exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
+ * [OUTPUT]: 社交登录和通用重置保持公众号冷却。exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
  * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1014,7 +1014,6 @@ pub fn get_social_config(state: &SipState) -> Value {
 pub fn reset_x_circuit(state: &SipState) -> Value {
     crate::x_client::reset_circuit_breaker();
     crate::xiaohongshu::reset_xhs_circuit();
-    crate::wechat_mp::reset_wechat_circuit();
     get_social_config(state)
 }
 
@@ -1098,7 +1097,6 @@ pub fn capture_webview_cookie(
             }
             state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_COOKIE, &extracted)?;
             state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_TOKEN, &tok_owned)?;
-            crate::wechat_mp::reset_wechat_circuit();
         }
         _ => return Err(anyhow!("不支持一键登录捕获的平台：{platform}")),
     }
@@ -1137,7 +1135,6 @@ pub fn logout_platform_cookie(state: &SipState, platform: &str) -> Result<Value>
         "wechat" => {
             state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_COOKIE, "")?;
             state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_TOKEN, "")?;
-            crate::wechat_mp::reset_wechat_circuit();
         }
         _ => return Err(anyhow!("未知平台：{platform}")),
     }
@@ -1235,7 +1232,6 @@ pub fn save_social_config(state: &SipState, payload: &Value) -> Result<Value> {
                     crate::wk_cookies::clear_platform_wk_cookies("reddit");
                 }
             } else if slot == crate::wechat_mp::KEY_WECHAT_MP_COOKIE {
-                crate::wechat_mp::reset_wechat_circuit();
                 if clean.is_empty() {
                     crate::wk_cookies::clear_platform_wk_cookies("wechat");
                 }
