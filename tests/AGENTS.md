@@ -19,8 +19,8 @@ BookSelection.tsx: 模拟书页事件、受控翻译和生词写入。
 BookSelection.test.tsx: 验证标签与引擎回读、快捷键、故障和迟到请求。
 Selection.test.tsx: 验证工具位置、笔记、选色、生词、金句去重、原书定位和返回节目。
 
-Edition.test.tsx: 验证窄窗速览偏好、重试、切期与换批。换篇自动续译。精编断开后独立补译。补译保留已读与原文，登录与重试可见。验证冷启动、窄窗、翻期、反馈恢复、迟到精编、分组顺序和返回原行。
-Edition.tsx: 记录行为载荷和次数。模拟首次反馈失败。模拟换篇期间补译、精编断开与登录失效。本地两期简报、长文与聚合消息。测试延迟和失败写入。
+Edition.test.tsx: 分步检查乐观写入、迟到精编与回滚。验证窄窗速览偏好、重试、切期与换批。换篇自动续译。精编断开后独立补译。补译保留已读与原文，登录与重试可见。验证冷启动、窄窗、翻期、反馈恢复、迟到精编、分组顺序和返回原行。
+Edition.tsx: 按宿主事件回复失败和精编请求。记录行为载荷和次数。模拟首次反馈失败。模拟换篇期间补译、精编断开与登录失效。本地两期简报、长文与聚合消息。测试延迟和失败写入。
 Walk.tsx: 按单集和起止时间模拟原声。 无浏览器时注入原生图片渲染器。以四类合成内容挂载 SipShell。模拟字幕与词典。
 Walk.test.tsx: 验证词卡暂停、原声和续播。 验证点按词卡外部关闭。 验证英文界面字标独立于译文、工具隐藏与恢复、译文选词、生词出处、字幕翻译、换书、译文补全、对照、海报复制、双向历史回看、左右箭头与 J/K/空格键盘切换、弹层拦截和返回。
 
@@ -43,7 +43,7 @@ SettingsRedesign.tsx: 记录模拟本机工具的检查和执行次数。内存�
 SettingsRedesign.test.tsx: 核对 Windows 启动、手动更新和行内反馈。验证方向键、Esc、按卡片定位与临时侧栏编辑的两种退出路径。验证大量 Agent 模型默认折叠与关键词搜索选型、按模型条件显露原始原生推理档（无推理档模型自动隐藏）、8 大场景路由（含知识卡片与双语对照及条件推理档选择）下拉搜索分配及设置左栏全局搜索直达。
 SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文件夹导入与书房三项聚合导航提供离线隔离窗口。
 SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
-SidebarVisibility.test.tsx: 验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
+SidebarVisibility.test.tsx: 固定简体中文核对剪藏标签。验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
 MotionPolish.tsx: 隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
 MotionPolish.test.tsx: 验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。

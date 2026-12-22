@@ -1,5 +1,5 @@
 /**
- * [INPUT]: Edition 挂载含两期数据的 SipShell。使用 NSH 窗口坐标和无障碍状态。
+ * [INPUT]: 宿主事件控制乱序回包。Edition 挂载含两期数据的 SipShell。使用 NSH 窗口坐标和无障碍状态。
  * [OUTPUT]: 核对推荐反馈、速览跨期、窄窗操作和打开失败。验证换篇续译、精编失败仍补译、保留已读、翻期防串与登录引导。复现窄窗首屏、迟到精编、换篇切期、写入失败与目录返回位置。
  * [POS]: 验证 UI 与简报会话的组合。SQLite 回归由 rss_briefing 覆盖。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -55,15 +55,23 @@ test("简报 · 切到往期后，较早的换篇响应不得覆盖当前期",as
 });
 
 test("简报 · 精读单篇和速览整批失败后恢复原状态，后台精编不打断已经开始的阅读",async()=>{
-  using app=await launch({"issue.reject":"yes","issue.late":"yes"});
+  using app=await open("./Edition.tsx", {
+    platform:"macos", locale:"zh-CN", width:1320, height:840, host:{},
+    storage:{"issue.reject":"yes","issue.late":"yes"},
+  });
   await visit(app);
   await app.press(read);
-  await app.wait(205);
-  expect(app.accessibility(read)?.selected).toBe(false);
+  await app.waitUntil(() => app.accessibility(read)?.selected === true);
+  await app.host.send("edition.rejectOne");
+  await app.waitUntil(() => app.accessibility(read)?.selected === false);
   await app.press("id:brief-unread");
   await app.press(all);
   await app.waitFor("id:brief-show-all");
-  await app.wait(710);
+  await app.host.send("edition.late");
+  await app.waitUntil(() => app.storage()["issue.lateDone"] === "yes");
+  expect(app.shows("id:brief-show-all")).toBe(true);
+  await app.host.send("edition.rejectAll");
+  await app.waitFor("id:brief-open-2026-12-20-b0");
   expect(app.shows("id:brief-show-all")).toBe(false);
   expect(app.shows("text:过期精编")).toBe(false);
   expect(app.shows("id:brief-open-2026-12-20-b0")).toBe(true);
