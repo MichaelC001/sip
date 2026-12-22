@@ -7,6 +7,7 @@ api/client.ts: 简报可只读本机译文。previewCatalogFont 下载指定开�
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
 utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
+utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: 刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
 utils/articleImages.ts: 准备图片时同步校验原文字色。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
@@ -44,7 +45,7 @@ utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列�
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用自然语言识别出的比例/风格、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 收录 0.4.7 的启动、书架拖入与文本解析、深色原文、CLI 手动更新、Windows 修复、目录扩充、MCP 服务、视频拍法和双语下载、0.4.6 的媒体与转写升级、0.4.5（sip CLI / 40+ MCP / 全局快捷键与 HUD / 文章右键菜单与安全移废纸篓 / 记忆闪现返回 / 设置去除数字角标）、0.4.4 的 YouTube 历史/HN 双核精读/侧栏自定义/本机 Agent 更新/AI 登录过期引导与 0.4.3/0.4.2 更新日志。保留 0.4.1 的扩展版本要求。内置更新日志（`CHANGELOG_ITEMS`）与更新完成后右下角浮窗决策纯函数（首次安装静默基线、`version#build` 双轨判定、OTA Release Notes 缓存优先与内置日志兜底、无说明降级 Toast）。
+utils/whatsNew.ts: 按版本和构建号决策更新提示。0.5.0 内置四语说明。手动查看只显示本版说明。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。

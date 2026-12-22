@@ -3,6 +3,30 @@
     "name": "細品",
     "windowTitle": "Sip · 細品"
   },
+  "whatsNew": {
+    "heading": "Sip 已更新",
+    "patch": "增量套件",
+    "dismiss": "關閉更新說明",
+    "escape": "關閉 (Esc)",
+    "open": "完整更新紀錄",
+    "confirm": "知道了",
+    "unavailable": "這個版本沒有內建說明。請開啟完整更新紀錄查看。"
+  },
+  "release050": {
+    "brief": "在「今日細品」的速覽裡點選「多看這類內容」或「減少推薦」，讓選文更合口味。批次標為已讀不會被當成喜歡。",
+    "imports": "在「剪藏與匯入」窄欄裡看全標題和三個匯入按鈕，修正 Windows 上按鈕兩側遭裁切的問題。",
+    "books": "從電子書頁尾開啟目錄，跳轉後可回到原頁。修正 PDF 選詞偏移，並記住查詞和翻譯方式。",
+    "notes": "勾選多則伴讀回覆，逐一儲存或整理成一篇筆記。切換文章或書籍時，筆記仍會連回原文。",
+    "linux": "在 Linux 上直接執行 AppImage，也可繼續下載壓縮檔。"
+  },
+  "manualSignIn": {
+    "exportBlocked": "請只填寫目前網站的憑證。請勿貼上 cookies.txt、匯出的 JSON 或多行內容。",
+    "invalidPairs": "請輸入目前網站單行的 Cookie 值，格式為 名稱=值，多項用分號分隔。",
+    "numberRequired": "請在第二欄填寫數字 token。",
+    "guide": "只支援目前網站的單行 Cookie 值，多項用分號分隔。請勿貼上瀏覽器匯出檔或將憑證傳給他人。",
+    "placeholder": "僅限目前網站的 Cookie 值",
+    "saveFailed": "無法儲存登入資訊，請檢查格式後重試。"
+  },
   "common": {
     "default": "預設",
     "defaultParen": "（預設）",

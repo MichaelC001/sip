@@ -3,6 +3,30 @@
     "name": "Sip",
     "windowTitle": "Sip"
   },
+  "whatsNew": {
+    "heading": "Sip updated",
+    "patch": "Update",
+    "dismiss": "Close release notes",
+    "escape": "Close (Esc)",
+    "open": "Full release notes",
+    "confirm": "Got it",
+    "unavailable": "View the full release notes for details about this version."
+  },
+  "release050": {
+    "brief": "Choose “More like this” or “Show less” in your daily brief to tune your picks. Marking items as read in bulk no longer counts as a like.",
+    "imports": "See the full title and all three import buttons in narrow panes, including on Windows.",
+    "books": "Open the table of contents from the book footer and jump back to your page. PDF selections now line up with the text, and Sip remembers your dictionary and translation choices.",
+    "notes": "Select several reading assistant replies and save them separately or as one summary. Your notes stay linked to the original source when you switch articles or books.",
+    "linux": "Run Sip on Linux with the new AppImage or download the tarball as before."
+  },
+  "manualSignIn": {
+    "exportBlocked": "Enter credentials only for this site. Do not paste cookies.txt, exported JSON, or multiple lines.",
+    "invalidPairs": "Enter a single line of name=value pairs for this site, separated by semicolons.",
+    "numberRequired": "Enter a numeric token in the second field.",
+    "guide": "Only a single line of cookie values for this site is supported. Separate entries with semicolons. Never paste a browser export or share credentials.",
+    "placeholder": "Cookie value for this site only",
+    "saveFailed": "Could not save sign-in details. Check the format and try again."
+  },
   "common": {
     "default": "Default",
     "defaultParen": " (Default)",

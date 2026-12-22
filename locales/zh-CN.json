@@ -3,6 +3,30 @@
     "name": "细品",
     "windowTitle": "Sip · 细品"
   },
+  "whatsNew": {
+    "heading": "Sip 已更新",
+    "patch": "增量包",
+    "dismiss": "关闭更新说明",
+    "escape": "关闭 (Esc)",
+    "open": "完整更新日志",
+    "confirm": "知道了",
+    "unavailable": "此版本没有内置说明。请打开完整更新日志查看。"
+  },
+  "release050": {
+    "brief": "在「今日细品」的速览里点「多看这类内容」或「减少推荐」，让选文更合口味。批量标记已读不会被算作喜欢。",
+    "imports": "在「剪藏与导入」窄栏里看全标题和三个导入按钮，修复 Windows 上按钮两侧被裁切的问题。",
+    "books": "从电子书页脚打开目录，跳转后可回到原页。修正 PDF 选词偏移，并记住查词和翻译方式。",
+    "notes": "多选伴读回复，逐条保存或提炼成一篇笔记。切换文章或书籍时，笔记仍会关联原文。",
+    "linux": "在 Linux 上直接运行 AppImage，也可继续下载压缩包。"
+  },
+  "manualSignIn": {
+    "exportBlocked": "请只填写当前站点的凭证。不要粘贴 cookies.txt、导出的 JSON 或多行内容。",
+    "invalidPairs": "请输入当前站点单行的 Cookie 值，格式为 名称=值，多项用分号分隔。",
+    "numberRequired": "请在第二栏填写数字 token。",
+    "guide": "只支持当前站点的单行 Cookie 值，多项用分号分隔。请勿粘贴浏览器导出文件，或把凭证发给他人。",
+    "placeholder": "仅限当前站点的 Cookie 值",
+    "saveFailed": "无法保存登录信息，请检查格式后重试。"
+  },
   "common": {
     "default": "默认",
     "defaultParen": "（默认）",

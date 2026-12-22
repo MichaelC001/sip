@@ -44,12 +44,12 @@ Windows 通过「设置 → 关于与更新 → 检查更新」读取最新正�
 
 ---
 
-## 三、双语 Release Notes 撰写规范
+## 三、多语言 Release Notes 撰写规范
 
 Release Notes 会直接展示在更新卡片和升级后的右下角「Sip 已更新」浮窗中，面向用户而非开发者：
 
 - 控制在 **3～5 条短句**，使用动词开头、面向用户价值（避免内部函数名、文件名、重构术语）。
-- 默认正文为简体中文，**强烈建议同时传入 `--notes-en`**（英文界面用户会自动只拉取 `notes.en.md` 显示英文日志；可选 `--notes-zh-tw`）。
+- 默认正文为简体中文，**强烈建议同时传入 `--notes-en`**（英文界面用户会自动只拉取 `notes.en.md` 显示英文日志；繁体中文传 `--notes-zh-tw`，日文传 `--notes-ja`）。
 
 示例：
 ```sh
@@ -106,6 +106,7 @@ SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test tests/Updat
 
 ### 2. 提前准备全平台安装包
 
+发布完整应用前核对 `src/utils/whatsNew.ts` 的本版条目。离线说明使用相同版本和文案。
 在与远端 main 完全一致的干净提交上运行。示例版本号按实际情况替换。
 `--prepare` 触发两端候选构建、Mac 双架构打包和 Apple 公证。
 它不改源码版本，不推送 Git，不创建标签，也不上传 Release。
