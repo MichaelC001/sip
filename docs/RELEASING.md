@@ -128,7 +128,8 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
   两个产物必须属于同一源码、候选版本和构建号。脚本核对压缩包与 AppImage 的启动步骤均已通过。
 - AppImage 按 GitHub 产物编号下载。先复核产物 ZIP 的摘要，再复核 `Sip-<ver>-linux-x86_64.AppImage`
   类型和 `.sha256`。任一文件缺失或不符时停止。成功后将两件写入 `.nsh/release-out/`。
-  发布前复验两个产物的摘要、任务编号及运行次数。
+  本机按产物编号保留已验收的原始 ZIP。复用前核对 GitHub 字节数和摘要，在空目录解包并重新验收。
+  缓存缺失或损坏时重新下载。云端始终从对应任务取件。发布前复验两个产物的摘要、任务编号及运行次数。
 
 ### 3. 一键执行发布
 
