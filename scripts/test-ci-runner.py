@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 合成 GitHub 工作流、压缩回执、临时状态文件和替代的子进程。
-[OUTPUT]: 验证短暂故障重读、主干身份、过时任务、互斥、发布隔离与中断恢复。
+[OUTPUT]: 验证登录服务切换、短暂故障重读、主干身份、过时任务、互斥、发布隔离与中断恢复。
 [POS]: 离线测试 ci_runner。禁止派发、登录服务、访问签名密钥或公开版本。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -9,6 +9,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import plistlib
 from pathlib import Path
 import subprocess
 import tempfile
@@ -60,6 +61,50 @@ class WorkerTests(unittest.TestCase):
         row, zip_data = artifact(data)
         runner.api.side_effect = [{"artifacts": [row]}, zip_data]
         return row
+
+    def test_waits_for_previous_service_before_removing_its_plist(self):
+        path = self.base / "worker.plist"
+        config = {"Label": runner.LABEL, "ProgramArguments": [str(runner.installed()), "watch"]}
+        path.write_bytes(plistlib.dumps(config))
+        with patch.object(runner, "PLIST", path), patch.object(runner, "command") as cmd, \
+                patch.object(runner, "loaded", side_effect=[True, True, False]), \
+                patch.object(runner.time, "sleep") as pause:
+            runner.remove_service()
+        cmd.assert_called_once_with("launchctl", "bootout", f"{runner.DOMAIN}/{runner.LABEL}")
+        pause.assert_called_once_with(runner.SERVICE_DELAYS[0])
+        self.assertFalse(path.exists())
+
+    def test_unload_timeout_keeps_original_plist(self):
+        path = self.base / "worker.plist"
+        old = plistlib.dumps({"Label": runner.LABEL, "ProgramArguments": [str(runner.installed()), "watch"]})
+        path.write_bytes(old)
+        with patch.object(runner, "PLIST", path), patch.object(runner, "command"), \
+                patch.object(runner, "loaded", return_value=True), patch.object(runner.time, "sleep"), \
+                self.assertRaisesRegex(ValueError, "旧服务"):
+            runner.remove_service()
+        self.assertEqual(path.read_bytes(), old)
+
+    def test_bootstrap_retries_temporary_failure_then_confirms_registration(self):
+        with patch.object(subprocess, "run", side_effect=[Mock(returncode=5), Mock(returncode=0)]) as invoke, \
+                patch.object(runner, "loaded", side_effect=[False, True]) as check, \
+                patch.object(runner.time, "sleep") as pause:
+            runner.start_service()
+        self.assertEqual(invoke.call_count, 2)
+        self.assertEqual(invoke.call_args_list[0], invoke.call_args_list[1])
+        self.assertEqual(invoke.call_args.args[0], ["launchctl", "bootstrap", runner.DOMAIN, runner.PLIST])
+        self.assertEqual(check.call_count, 2)
+        pause.assert_called_once_with(runner.SERVICE_DELAYS[0])
+
+    def test_bootstrap_does_not_retry_foreign_services_or_hide_errors(self):
+        for code, registered, attempts in [(5, True, 1), (1, False, 1), (5, False, len(runner.SERVICE_DELAYS))]:
+            with self.subTest(code=code, registered=registered), patch.object(runner.time, "sleep"), \
+                    patch.object(subprocess, "run", return_value=Mock(returncode=code, stdout="failed")) as invoke, \
+                    patch.object(runner, "loaded", return_value=registered), self.assertRaisesRegex(RuntimeError, "failed"):
+                runner.start_service()
+            self.assertEqual(invoke.call_count, attempts)
+        with patch.object(subprocess, "run", return_value=Mock(returncode=0)), \
+                patch.object(runner, "loaded", return_value=False), self.assertRaisesRegex(ValueError, "未找到"):
+            runner.start_service()
 
     def test_only_an_owner_push_on_the_exact_repo_and_branch(self):
         for key, value in {"event": "pull_request", "actor": {"id": 1}, "triggering_actor": {"id": 2},
