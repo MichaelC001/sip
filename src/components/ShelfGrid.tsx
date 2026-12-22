@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shelfSession 定位首行与键盘光标。ShelfJacket 提供缺图版画。NSH List、本地封面服务、微信读书封面和两种书籍记录。
- * [OUTPUT]: ShelfGrid 按可用宽度复用书格。ShelfCover 统一封面与缺图版式。
+ * [OUTPUT]: ShelfGrid 从已保存的书籍行开始挂载，按可用宽度重排列。ShelfCover 统一封面与缺图版式。
  * [POS]: 两个书架共用的显示层。调用方负责筛选、打开书籍和书摘。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,8 @@ import { ShelfJacket } from "./ShelfJacket";
 import { t } from "../utils/i18n";
 import { shelves, shelfViewport, type ShelfSource } from "./shelfSession";
 import { shelfLayout } from "./shelfLayout";
+
+const GRID_TOP_PADDING = 4;
 
 export type ShelfBook = BookItem | WeReadBook;
 export const shelfId = (b: ShelfBook) => ("bookId" in b ? `weread:${b.bookId}` : b.id);
@@ -75,7 +77,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
   const width = signal(0);
   const layout = computed(() => shelfLayout(width(), p.books.length));
   const shelf = shelves[p.source];
-  const viewport = shelfViewport(shelf, () => p.books, shelfId, layout);
+  const viewport = shelfViewport(shelf, () => p.books, shelfId, layout, GRID_TOP_PADDING);
   return (
     <View
       class="flex-1 min-w-0"
@@ -92,10 +94,11 @@ export function ShelfGrid<T extends ShelfBook>(p: {
           onLayout={e => viewport.resized(e.bounds.size.height)}
           onScroll={e => viewport.scrolled(e.offset.y)}
           each={p.books}
+          initialScrollIndex={viewport.initialIndex()}
           keyExtractor={shelfId}
           numColumns={layout().columns}
           estimatedItemSize={layout().height}
-          contentStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 20 }}
+          contentStyle={{ paddingHorizontal: 16, paddingTop: GRID_TOP_PADDING, paddingBottom: 20 }}
         >
           {(book, index) => {
             const count = () => {

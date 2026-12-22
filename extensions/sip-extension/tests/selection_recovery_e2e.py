@@ -25,7 +25,7 @@ NEVER_FOUND = "zzzzvfrg"
 
 @contextmanager
 def fixture_server():
-    bridge = {"mode": "success", "lookups": [], "writes": [], "saved": {}, "pair_attempts": 0}
+    bridge = {"mode": "success", "lookups": [], "batches": [], "writes": [], "saved": {}, "pair_attempts": 0}
     body = ARTICLE_HTML + f'<p>Local dictionary: <span id="missing-word">{NEVER_FOUND}</span></p>'
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,6 +63,9 @@ def fixture_server():
             payload = json.loads(raw) if raw else {}
             if url.path == "/api/ext/lookup":
                 self.lookup(payload)
+            elif url.path == "/api/ext/translate":
+                bridge["batches"].append(payload)
+                self.send(200, {"ok": True, "translations": [PRIMARY for _ in payload["texts"]]})
             elif url.path == "/api/ext/handshake":
                 self.send(200, {"ok": True, "app": "回环夹具", "protocolVersion": 4})
             elif url.path == "/api/ext/highlights/by-url":

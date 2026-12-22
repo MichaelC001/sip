@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shelfSession 保存首行和检索。ShelfGrid 响应按键选择。本地书籍、查询词、状态和格式筛选，以及父组件的发现、导入与右键菜单。
- * [OUTPUT]: LocalShelfPanel 渲染续读、虚拟网格或列表和本地书摘。
+ * [OUTPUT]: LocalShelfPanel 渲染续读、虚拟网格或列表和本地书摘。网格与清单切换时从同一本书开始挂载。
  * [POS]: BookshelfView 的本地分页。切到云端后由父组件保留筛选和选书状态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -289,6 +289,7 @@ export function LocalShelfPanel(p: {
             onLayout={e => viewport.resized(e.bounds.size.height)}
             onScroll={e => viewport.scrolled(e.offset.y)}
             each={filteredBooks()}
+            initialScrollIndex={viewport.initialIndex()}
             keyExtractor={(b) => b.id}
             estimatedItemSize={80}
             contentStyle={{ paddingHorizontal: 24 }}

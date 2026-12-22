@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [OUTPUT]: 会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -199,7 +199,9 @@ export interface BookReaderInspectorProps {
 
 export function BookReaderInspector(props: BookReaderInspectorProps) {
   // ── AI Companion State ─────────────────────────────────────────────────────
-  const activeSessionId = signal<string>("");
+  // 初次打开跟随载入的首个会话。点「新对话」后保持空白。
+  const selectedSessionId = signal<string | null>(null);
+  const activeSessionId = computed(() => selectedSessionId() ?? props.chats()[0]?.id ?? "");
   const draft = signal("");
   const sending = signal(false);
   const streamText = signal("");
@@ -255,7 +257,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           props.onChatsChanged(res.sessions);
         }
         if (res?.session?.id && !activeSessionId()) {
-          activeSessionId.set(res.session.id);
+          selectedSessionId.set(res.session.id);
         }
       })
       .catch(() => {
@@ -524,8 +526,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     if (b.id !== lastBookId) {
       lastBookId = b.id;
       draft.set(props.initialDraft() || "");
-      const firstChat = props.chats()[0];
-      activeSessionId.set(firstChat?.id ?? "");
+      selectedSessionId.set(null);
       cardsSlides.set([]);
       cardIndex.set(0);
       bookCountOverride.set(undefined);
@@ -551,7 +552,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const activeSession = computed<BookChatSession | null>(() => {
     const id = activeSessionId();
     const list = props.chats();
-    return list.find((s) => s.id === id) ?? list[0] ?? null;
+    return list.find((s) => s.id === id) ?? null;
   });
 
   const bookLocalTurns = computed(() =>
@@ -650,7 +651,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   effect(() => {
     const isAi = props.tab() === "ai";
     const bid = props.book().id;
-    const sid = activeSession()?.id ?? "";
+    const sid = activeSessionId();
     if (!isAi || !bid) return;
     if (lastBookIdForReset && lastBookIdForReset !== bid) {
       pendingUserQuestion.set(null);
@@ -860,6 +861,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       return;
     }
     const reqBookId = props.book().id;
+    // 首问沿用 book_ai::ask_book 的编号格式。首答落库时保持同一滚动范围。
+    const reqSessionId = activeSessionId() || `bchat:${reqBookId}:${Date.now()}`;
+    selectedSessionId.set(reqSessionId);
     if (!explicitPrompt) {
       draft.set("");
       bookAttachedQuote.set(null);
@@ -882,7 +886,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     );
 
     const streamKey = `book:${reqBookId}:${Date.now()}`;
-    const inflightScope = `book:${reqBookId}:${activeSessionId() || ""}`;
+    // 退出恢复只能依赖已入库的会话。未保存的首问仍归入新对话。
+    const inflightScope = `book:${reqBookId}:${activeSession()?.id ?? ""}`;
     activeBookStreamKey = streamKey;
     markChatInFlight(inflightScope, q);
     activeStopPoll?.();
@@ -901,7 +906,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       const ctx = props.aiContext();
       const res = await sipApi.askBook({
         bookId: reqBookId,
-        sessionId: activeSessionId() || undefined,
+        sessionId: reqSessionId,
         question: q,
         contextText: ctx?.text ?? "",
         sourceQuote: ctx?.kind === "selection" ? ctx.text : undefined,
@@ -915,7 +920,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       if (cancelledBookStreamKeys.has(streamKey)) return;
       if (props.book().id === reqBookId) {
         props.onChatsChanged(res.sessions);
-        activeSessionId.set(res.session.id);
       }
       if (intent.mode === "with_answer" && props.book().id === reqBookId) {
         const last = [...(res.session.turns ?? [])]
@@ -990,7 +994,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const pq = pendingUserQuestion();
     const bid = props.book().id;
     const sid = activeSessionId() || undefined;
-    clearChatInFlight(`book:${bid}:${sid ?? ""}`);
+    clearChatInFlight(`book:${bid}:${activeSession()?.id ?? ""}`);
     activeStopPoll?.();
     activeStopPoll = null;
     sending.set(false);
@@ -1426,10 +1430,10 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           }}
         >
           {/* Session Bar */}
-          <View class="px-3 pt-2.5 pb-1 flex-row items-center justify-between gap-2">
+          <View class="px-3 pt-2.5 pb-1 flex-row items-center justify-between gap-1.5" style={{ minHeight: 40 }}>
             <Scroll horizontal class="flex-1" contentStyle={{ gap: 6, flexDirection: "row", alignItems: "center" }}>
               <View
-                onPress={() => activeSessionId.set("")}
+                onPress={() => selectedSessionId.set("")}
                 role="button"
                 style={{ cursor: "pointer" }}
                 class={
@@ -1451,7 +1455,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               <Each of={props.chats()}>
                 {(s) => (
                   <View
-                    onPress={() => activeSessionId.set(s().id)}
+                    onPress={() => selectedSessionId.set(s().id)}
                     role="button"
                     style={{ cursor: "pointer" }}
                     class={
@@ -1478,11 +1482,28 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                 )}
               </Each>
             </Scroll>
+            <AiPrevQuestionChip inline
+              target={() =>
+                bookFindOpen() ? null : chatScroll.prevQuestionAbove(activeSession()?.turns ?? [])
+              }
+              onJump={(turnIdx) => {
+                chatScroll.dismissPrevQuestionForTurn(turnIdx);
+                flashBookTurn(turnIdx);
+              }}
+            />
+            <AiScrollToBottomPill inline
+              testID="book-chat-jump-bottom"
+              visible={chatScroll.showJumpPill}
+              streaming={() => sending()}
+              unreadCount={() => chatScroll.unreadCount(activeSession()?.turns?.length ?? 0)}
+              onPress={() => chatScroll.jumpToBottom(true)}
+            />
           </View>
 
           {/* Chat Feed */}
           <View class="flex-1 relative overflow-hidden">
           <Scroll
+            testID="book-chat-scroll"
             ref={chatScroll.scrollRef}
             class="flex-1"
             smoothWheel
@@ -1769,7 +1790,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   />
                 }
               >
-                <View class="self-stretch px-1 py-1.5 gap-1.5">
+                <View testID="book-chat-stream" class="self-stretch px-1 py-1.5 gap-1.5">
                   <AiReasoningTrace
                     thinking={() => splitThinkingAndBody(streamText()).thinking}
                     active={() => splitThinkingAndBody(streamText()).thinkingActive}
@@ -1835,6 +1856,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               />
             </If>
             <View
+              testID="book-chat-bottom"
               ref={chatScroll.bottomRef}
               onLayout={chatScroll.onBottomLayout}
               style={{ height: 1 }}
@@ -1845,15 +1867,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             items={() => bookNavItems()}
             activeTurnIndex={chatScroll.activeTurnIndex}
             onJump={(turnIdx) => flashBookTurn(turnIdx)}
-          />
-          <AiPrevQuestionChip
-            target={() =>
-              bookFindOpen() ? null : chatScroll.prevQuestionAbove(activeSession()?.turns ?? [])
-            }
-            onJump={(turnIdx) => {
-              chatScroll.dismissPrevQuestionForTurn(turnIdx);
-              flashBookTurn(turnIdx);
-            }}
           />
           <AiChatFindBar
             open={() => bookFindOpen()}
@@ -1868,13 +1881,6 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               bookFindQuery.set("");
               bookComposerInputRef?.focus();
             }}
-          />
-          <AiScrollToBottomPill
-            testID="book-chat-jump-bottom"
-            visible={chatScroll.showJumpPill}
-            streaming={() => sending()}
-            unreadCount={() => chatScroll.unreadCount(activeSession()?.turns?.length ?? 0)}
-            onPress={() => chatScroll.jumpToBottom(true)}
           />
           <AiAnswerSelectionPill
             selection={() => bookAnswerSelection()}
@@ -2934,7 +2940,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   await sipApi.deleteBookChat(id);
                   const remaining = props.chats().filter((c) => c.id !== id);
                   props.onChatsChanged(remaining);
-                  if (activeSessionId() === id) activeSessionId.set(remaining[0]?.id ?? "");
+                  if (activeSessionId() === id) selectedSessionId.set(remaining[0]?.id ?? "");
                 }}
               />
             </View>

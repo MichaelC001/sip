@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
+ * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -487,6 +487,8 @@ export function LearningAssistantView() {
           if (!await openRecommendationDetail(id, "article", { ...keep, sourceKind })) return;
           if (step.signalKind === "highlight_review") {
             await focusArticlePassage(id, step.targetId, step.recallAnswer ?? "", known?.anchorJson);
+          } else if (step.startQuote) {
+            await focusArticlePassage(id, "", step.startQuote);
           }
         }
       }
@@ -692,14 +694,6 @@ export function LearningAssistantView() {
           />
           <View style={{ height: chatScroll.spacerHeight() }} />
         </Scroll>
-
-        <AiScrollToBottomPill
-          testID="assistant-scroll-bottom-pill"
-          visible={() => chatScroll.showJumpPill()}
-          streaming={() => assistantBusy() || assistantHeartbeatBusy()}
-          unreadCount={() => chatScroll.unreadCount(assistantMessages().length)}
-          onPress={() => { studyOrigin = null; chatScroll.jumpToBottom(true); }}
-        />
       </View>
 
       {/* Bottom Centered Composer (Reusing AiUnifiedComposer) */}
@@ -709,16 +703,27 @@ export function LearningAssistantView() {
             <If when={Boolean(practiceNotice())}>
               <Text testID="assistant-practice-notice" class="text-[12px] leading-[17px] text-muted-foreground">{practiceNotice()}</Text>
             </If>
-            <View testID="assistant-quick-exercises" class="flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
-              {quickPrompts().map((qp) => (
-                <SipButton testID={`assistant-quick-${qp.id}`} size="xs" variant="ghost"
-                  label={qp.label}
-                  loading={() => qp.id === "practice" && practiceLoading()} loadingLabel={t("assistant.practiceLoading")}
-                  disabled={() => assistantBusy() || practiceLoading() || assistantNextStepBusy() || Boolean(openingStep())}
-                  tooltip={qp.prompt} tooltipPlacement="top"
-                  onPress={() => qp.id === "practice" ? practiceHighlight()
-                    : submitPrompt(qp.label, qp.id === "five" ? "five" : "compare")} />
-              ))}
+            <View class="flex-row items-center gap-1">
+              <View testID="assistant-quick-exercises" class="flex-1 min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
+                {quickPrompts().map((qp) => (
+                  <SipButton testID={`assistant-quick-${qp.id}`} size="xs" variant="ghost"
+                    label={qp.label}
+                    loading={() => qp.id === "practice" && practiceLoading()} loadingLabel={t("assistant.practiceLoading")}
+                    disabled={() => assistantBusy() || practiceLoading() || assistantNextStepBusy() || Boolean(openingStep())}
+                    tooltip={qp.prompt} tooltipPlacement="top"
+                    onPress={() => qp.id === "practice" ? practiceHighlight()
+                      : submitPrompt(qp.label, qp.id === "five" ? "five" : "compare")} />
+                ))}
+              </View>
+              <View style={{ width: 26, height: 26 }}>
+                <AiScrollToBottomPill inline
+                  testID="assistant-scroll-bottom-pill"
+                  visible={() => chatScroll.showJumpPill()}
+                  streaming={() => assistantBusy() || assistantHeartbeatBusy()}
+                  unreadCount={() => chatScroll.unreadCount(assistantMessages().length)}
+                  onPress={() => { studyOrigin = null; chatScroll.jumpToBottom(true); }}
+                />
+              </View>
             </View>
           </If>
           <AiUnifiedComposer

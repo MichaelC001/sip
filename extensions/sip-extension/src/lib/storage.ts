@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 浏览器扩展运行时、local 存储和默认设置。
- * [OUTPUT]: 读写扩展设置并向后台发送消息。
+ * [OUTPUT]: 串行合并设置补丁，读取划词和全局翻译偏好。
  * [POS]: 统一处理 Chrome 与 Safari 的存储和消息接口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { DEFAULT_EXT_SETTINGS, type ExtSettings } from "./types.ts";
+import { DEFAULT_EXT_SETTINGS, normalizeSelectionTranslateEngine, type ExtSettings } from "./types.ts";
 
 const STORAGE_KEY = "sip_ext_settings_v1";
 
@@ -31,6 +31,7 @@ export async function loadSettings(): Promise<ExtSettings> {
     return {
       ...DEFAULT_EXT_SETTINGS,
       ...saved,
+      selectionTranslateEngine: normalizeSelectionTranslateEngine(saved.selectionTranslateEngine),
       autoBilingualDomains: Array.isArray(saved.autoBilingualDomains)
         ? saved.autoBilingualDomains
         : [],
@@ -43,14 +44,20 @@ export async function loadSettings(): Promise<ExtSettings> {
   }
 }
 
-export async function saveSettings(patch: Partial<ExtSettings>): Promise<ExtSettings> {
-  const current = await loadSettings();
-  const next: ExtSettings = { ...current, ...patch };
-  const area = getStorageArea();
-  if (area) {
+let settingsWrite = Promise.resolve();
+
+export function saveSettings(patch: Partial<ExtSettings>): Promise<ExtSettings> {
+  const write = settingsWrite.then(async () => {
+    const current = await loadSettings();
+    const next: ExtSettings = { ...current, ...patch };
+    next.selectionTranslateEngine = normalizeSelectionTranslateEngine(next.selectionTranslateEngine);
+    const area = getStorageArea();
+    if (!area) throw new Error("浏览器设置存储不可用");
     await area.set({ [STORAGE_KEY]: next });
-  }
-  return next;
+    return next;
+  });
+  settingsWrite = write.then(() => {}, () => {});
+  return write;
 }
 
 export function getBrowserRuntime() {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 页面提供临时练习轮次。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 每轮单独保存作答和核对状态。同一道题再次练习时重新遮住原句。
+ * [OUTPUT]: 阅读建议展示可定位原句。每轮独立作答。译文提示按需展开。核对时才展示完整原句。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,8 @@ import { notify } from "../store/appStore";
 import type { AssistantNextStep } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
-  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallCue, type NextStepTranslate,
+  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallCue, recallTranslationHint,
+  type NextStepTranslate,
 } from "../utils/assistantNextStep";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
@@ -33,6 +34,7 @@ export function AssistantStudyCard(props: {
   onDiscuss: (prompt: string) => unknown;
 }) {
   const revealedAttempt = signal("");
+  const translationHintAttempt = signal("");
   const likedKey = signal("");
   const attempt = signal({ id: "", text: "" });
   const step = props.getStep;
@@ -48,14 +50,17 @@ export function AssistantStudyCard(props: {
   const liked = () => likedKey() === step().key;
   const busy = () => assistantNextStepBusy() || props.opening() || props.practiceLoading();
   const hint = computed(() => recallCue(step()));
+  const translationHint = computed(() => recallTranslationHint(step()));
+  const translationHintOpen = () => translationHintAttempt() === attemptId();
   const primaryLabel = () => formatNextStepPrimaryAction(step(), revealed(), tr);
   const title = () => formatNextStepTitle(step(), tr);
   const source = () => formatNextStepSource(step(), tr);
-  const excerpt = () => !isReview() ? step().sourceExcerpt?.trim() : "";
+  const excerpt = () => !isReview() ? (step().startQuote || step().sourceExcerpt)?.trim() : "";
   const likeLabel = () => liked() ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike");
 
   function endPractice() {
     revealedAttempt.set("");
+    translationHintAttempt.set("");
     attempt.set({ id: "", text: "" });
     props.endPractice();
   }
@@ -67,6 +72,7 @@ export function AssistantStudyCard(props: {
     if (action === "more_like") likedKey.set(target.key);
     else {
       revealedAttempt.set("");
+      translationHintAttempt.set("");
       attempt.set({ id: "", text: "" });
     }
     if (practicing() && action !== "more_like") {
@@ -122,7 +128,8 @@ export function AssistantStudyCard(props: {
           <View testID="assistant-next-step-cue" class="rounded-xl bg-secondary/45 px-3 py-2.5 gap-1">
             <If when={Boolean(excerpt()) || hint()?.kind === "note"}>
               <Text class="text-[11px] text-muted-foreground">
-                {excerpt() ? t("assistant.nextStepExcerpt") : t("assistant.nextStepNoteLabel")}
+                {!excerpt() ? t("assistant.nextStepNoteLabel")
+                  : step().startQuote ? t("assistant.nextStepExcerpt") : t("assistant.nextStepPreview")}
               </Text>
             </If>
             <Text class="text-[13.5px] leading-[21px] text-foreground">{excerpt() || hint()?.text || ""}</Text>
@@ -161,6 +168,20 @@ export function AssistantStudyCard(props: {
                 onSubmit={() => { if (id() === attemptId()) compare(); }} />
             )}
           </Each>
+          <If when={Boolean(translationHint())}>
+            <View class="gap-1 items-start">
+              <SipButton testID="assistant-next-step-translation-toggle"
+                label={() => tr(translationHintOpen() ? "assistant.nextStepHideTranslationHint" : "assistant.nextStepShowTranslationHint")}
+                size="xs" variant="ghost" disabled={busy}
+                onPress={() => translationHintAttempt.set(translationHintOpen() ? "" : attemptId())} />
+              <If when={translationHintOpen()}>
+                <Text testID="assistant-next-step-translation-hint"
+                  class="self-stretch rounded-lg bg-secondary/45 px-3 py-2 text-[13px] leading-[20px] text-muted-foreground">
+                  {translationHint()}
+                </Text>
+              </If>
+            </View>
+          </If>
         </If>
         <View class="flex-row flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
           <View class="flex-row flex-wrap items-center gap-1">

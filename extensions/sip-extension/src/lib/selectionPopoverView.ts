@@ -1,12 +1,13 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 显示查询、对比与保存结果，重绘时恢复焦点和滚动。
+ * [OUTPUT]: 显示本次引擎、划词默认与实际结果。重绘时恢复焦点和滚动。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { TranslatedSelection } from "./selectionAnchor.ts";
+import { SELECTION_ENGINE_LABELS, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import { isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
-import type { LookupResponse, TranslateEngine } from "./types.ts";
+import type { LookupResponse } from "./types.ts";
 
 export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
   const root = card.getRootNode();
@@ -114,18 +115,14 @@ export function lookupCardView(
   opts: PopoverOpenOptions,
   data: LookupResponse | null,
   state: CardUiState,
-  engine: TranslateEngine,
+  engineChoice: SelectionEngineChoice,
 ) {
   const atlas = state.atlas;
   const isTerm = isShortEnglishTerm(opts.text);
   const title = data?.dict?.lemma || data?.lemma || atlas?.word || (isTerm ? opts.text : "语境释义");
   const ipa = data?.dict?.ipa || data?.phonetic || atlas?.us || atlas?.uk || "";
-  const engines: Array<[TranslateEngine, string]> = [
-    ["auto", "智能"],
-    ["ai", "AI"],
-    ["google", "G"],
-    ["microsoft", "微"],
-  ];
+  const engines = Object.entries(SELECTION_ENGINE_LABELS);
+  const { current: engine, defaultEngine, saving, message } = engineChoice;
   const mainTranslation = lookupTextResult(data);
   const compareTranslation = lookupTextResult(state.compareResult);
   const missingWord = data?.errorCode === "dictionary_miss"
@@ -164,7 +161,8 @@ export function lookupCardView(
               : ""
           }
         </div>
-        <div class="seg" role="group" aria-label="翻译偏好">
+        <div class="seg" role="group" aria-label="本次翻译引擎">
+          <span class="engine-current" aria-hidden="true">本次</span>
           ${engines
             .map(
               ([id, lbl]) =>
@@ -172,6 +170,16 @@ export function lookupCardView(
             )
             .join("")}
           <button type="button" data-act="compare" aria-expanded="${Boolean(state.compareOpen)}" class="${state.compareOpen ? "active" : ""}">对比</button>
+        </div>
+      </div>
+      <div class="engine-default" role="group" aria-label="后续划词">
+        <span role="status">
+          划词默认 · ${defaultEngine ? SELECTION_ENGINE_LABELS[defaultEngine] : "跟随网页"}
+          ${saving ? " · 保存中…" : message ? ` · ${escapeHtml(message)}` : ""}
+        </span>
+        <div>
+          <button type="button" data-act="save-default-engine" aria-disabled="${saving || engine === defaultEngine}">设为默认</button>
+          <button type="button" data-act="follow-page-engine" aria-disabled="${saving || defaultEngine === null}">跟随网页</button>
         </div>
       </div>
     </div>
@@ -494,12 +502,18 @@ export const SELECTION_POPOVER_CSS = `
       }
       .icon-btn:hover { opacity: 1; background: rgba(36, 31, 26, 0.07); }
       .icon-btn:active { opacity: 0.72; }
-      .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(36, 31, 26, 0.06); flex-shrink: 0; }
+      .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(36, 31, 26, 0.06); }
       .seg button {
         border: none; background: transparent; color: #6e665d; font-size: 10.5px; font-weight: 500;
         padding: 2px 6px; border-radius: 6px; cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease;
       }
       .seg button.active { background: #fff; color: #241f1a; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+      .engine-current { align-self: center; padding: 2px 5px; font-size: 10.5px; opacity: 0.72; }
+      .engine-default { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 8px; font-size: 11px; }
+      .engine-default > div { display: flex; gap: 5px; }
+      .engine-default button { border: 0; padding: 2px 4px; border-radius: 5px; background: transparent; color: inherit; font-size: inherit; text-decoration: underline; cursor: pointer; }
+      .engine-default button:hover { background: rgba(128, 128, 128, 0.14); }
+      .engine-default button[aria-disabled="true"] { opacity: 0.65; text-decoration: none; cursor: default; }
       .head, .foot { flex-shrink: 0; }
       .body { min-height: 0; padding: 11px 13px; overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 9px; font-size: 13px; line-height: 1.55; }
       .body:focus-visible { outline: 2px solid #e96f1a; outline-offset: -2px; }

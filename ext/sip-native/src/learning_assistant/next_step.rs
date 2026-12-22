@@ -1,5 +1,5 @@
 //! [INPUT]: 本机书库、划线、生词、阅读画像与明确偏好。
-//! [OUTPUT]: 生成有出处的下一步建议。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。
+//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。
 //! [POS]: 学习助理的本地选编。通常保留已展示建议。关注或降权主题改变时重新选编。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{assistant_dir, atomic_write, load_messages, picks::collect_recently_pushed_ids};
@@ -40,6 +40,8 @@ pub struct AssistantNextStep {
     pub revisit_timestamp_sec: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_quote: Option<String>,
     pub source_id: String,
     pub source_name: String,
     pub title: String,
@@ -469,24 +471,46 @@ fn select_next_step(
         }
     }
     let mut step = rank.choose()?;
-    if step.target_kind == "article" && step.source_excerpt.is_none() {
-        step.source_excerpt = state
-            .rss_read()
-            .get_article(&step.target_id)
-            .ok()
-            .flatten()
-            .and_then(|article| article.content_html)
-            .and_then(|body| non_empty(&strip_markup_and_urls(&body, 180)));
-    }
-    if step.reason_code == "recent_learning_topic"
-        && let Some(topic) = super::profile::matching_topic(
-            &super::profile::preferred_topics(state),
-            &step.title,
-            step.title_zh.as_deref(),
-            step.source_excerpt.as_deref().unwrap_or(""),
-        )
-    {
-        step.reason_detail = Some(topic.to_string());
+    if step.target_kind == "article" {
+        let topics = super::profile::preferred_topics(state);
+        if step.reason_code == "recent_learning_topic"
+            && let Some(topic) = super::profile::matching_topic(
+                &topics,
+                &step.title,
+                step.title_zh.as_deref(),
+                step.source_excerpt.as_deref().unwrap_or(""),
+            )
+        {
+            step.reason_detail = Some(topic.to_string());
+        }
+        // 只解析排在第一的未读文章。推荐摘要不一定逐字出现在正文中。
+        let article = state.rss_read().get_article(&step.target_id).ok().flatten();
+        if let Some(article) = article {
+            step.start_quote = super::passages::starting_quote(&article, &topics);
+            if step.start_quote.is_some() {
+                step.source_excerpt = None;
+            } else if step.source_excerpt.is_none() {
+                step.source_excerpt = article
+                    .content_html
+                    .as_deref()
+                    .and_then(|body| non_empty(&strip_markup_and_urls(body, 180)));
+            }
+        }
+        if let Some(text) = step.source_excerpt.as_mut()
+            && text.chars().count() == 180
+            && !text.ends_with(['。', '！', '？', '!', '?', '.', '…'])
+        {
+            if let Some((end, mark)) = text
+                .char_indices()
+                .rev()
+                .find(|(_, c)| matches!(c, '。' | '！' | '？' | '!' | '?'))
+                && text[..end].chars().count() >= 30
+            {
+                text.truncate(end + mark.len_utf8());
+            } else {
+                text.push('…');
+            }
+        }
     }
     Some(step)
 }

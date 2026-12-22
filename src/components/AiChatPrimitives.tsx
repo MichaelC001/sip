@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, sipTts, ttsText, streamingReveal, appStore.notify
- * [OUTPUT]: 公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（就地朗读/停止）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [INPUT]: i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, sipTts, ttsText, streamingReveal, appStore.notify
+ * [OUTPUT]: 支持将回底和问题跳转嵌入工具栏。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（就地朗读/停止）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -64,6 +64,7 @@ import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
 import { SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
+import { t } from "../utils/i18n";
 import {
   computeActiveTurnIndex,
   computeAnchorSpacerHeight,
@@ -733,6 +734,10 @@ export function createChatAutoScroll(options?: {
   }
 
   function updateJumpPill(scrollContentHeight?: number) {
+    if (followBottom && isStreamingNow()) {
+      setShowJumpPill(false);
+      return;
+    }
     const realEnd = effectiveRealEndY(scrollContentHeight);
     const dist = viewportH > 0 ? Math.max(0, realEnd - (scrollY + viewportH)) : 0;
     const next = shouldShowJumpToBottomPill({
@@ -1074,6 +1079,7 @@ export function createChatAutoScroll(options?: {
       scrollY = e.offset.y;
       lastScrollContentH = e.contentSize.height;
       if (e.size.height > 0) viewportH = e.size.height;
+      // 原生回底动画的中间帧仍离底部很远。只在反向滚动或明确的手势下解除跟随。
       if (!programmaticGuard.isProgrammatic() && e.offset.y < prevY - 2) {
         detachForUserIntent();
         bumpPrevQuestionChip();
@@ -1085,11 +1091,6 @@ export function createChatAutoScroll(options?: {
       const distCheck = viewportH > 0 ? Math.max(0, realEndCheck - (scrollY + viewportH)) : 0;
       if (unreadStartVal !== null && distCheck <= 28) {
         setUnreadStart(null);
-      }
-      if (!programmaticGuard.isProgrammatic() && followBottom) {
-        if (distCheck > 28) {
-          followBottom = false;
-        }
       }
     },
     onScrollDragStart() {
@@ -1161,8 +1162,35 @@ export function createChatAutoScroll(options?: {
   };
 }
 
-/** Floating bottom-center pill shown when streaming overflows the viewport or user scrolls far above bottom. */
+function ChatNavButton(props: {
+  testID?: string;
+  label: () => string;
+  up?: boolean;
+  marked?: () => boolean;
+  onPress: () => void;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label()}
+      tooltip={<SipTooltip label={props.label} />}
+      onPress={props.onPress}
+      activeStyle={sipPressStyle(false, 0.96)}
+      style={{ width: 26, height: 26, cursor: "pointer", ...sipButtonTransition() }}
+      class="shrink-0 relative items-center justify-center rounded-full border border-border bg-card hover:bg-accent"
+    >
+      <Ico icon={props.up ? ChevronUp : ChevronDown} size={15} class="text-foreground" />
+      <If when={props.marked?.()}>
+        <View class="absolute rounded-full" style={{ top: 0, right: 0, width: 6, height: 6, backgroundColor: SIP_ACCENT.mark }} />
+      </If>
+    </View>
+  );
+}
+
+/** 文字胶囊用于悬浮展示。已有工具栏的视图使用紧凑箭头，给正文让出整行。 */
 export function AiScrollToBottomPill(props: {
+  inline?: boolean;
   visible: () => boolean;
   streaming: () => boolean;
   unreadCount?: () => number;
@@ -1172,9 +1200,17 @@ export function AiScrollToBottomPill(props: {
   const unread = () => props.unreadCount?.() ?? 0;
   const label = () => {
     const n = unread();
-    if (n > 0) return `有 ${n} 条新回复`;
-    return props.streaming() ? "正在生成 · 回底" : "回到底部";
+    if (n > 0) return t("assistant.jumpUnread", { count: n });
+    return props.streaming() ? t("assistant.jumpStreaming") : t("assistant.jumpLatest");
   };
+  if (props.inline) {
+    return (
+      <If when={props.visible() || unread() > 0}>
+        <ChatNavButton testID={props.testID} label={label} marked={() => props.streaming() || unread() > 0}
+          onPress={props.onPress} />
+      </If>
+    );
+  }
   return (
     <If when={props.visible() || unread() > 0}>
       <View
@@ -1221,9 +1257,21 @@ export function AiScrollToBottomPill(props: {
  * while scrolling up inside a long AI reply.
  */
 export function AiPrevQuestionChip(props: {
+  inline?: boolean;
   target: () => { turnIndex: number; preview: string } | null;
   onJump: (turnIndex: number) => void;
 }) {
+  const label = () => {
+    const preview = props.target()?.preview;
+    return preview ? t("assistant.jumpQuestionPreview", { text: preview }) : t("assistant.jumpQuestion");
+  };
+  if (props.inline) {
+    return (
+      <If when={props.target()}>
+        {(tgt) => <ChatNavButton testID="ai-prev-question-chip" up label={label} onPress={() => props.onJump(tgt().turnIndex)} />}
+      </If>
+    );
+  }
   return (
     <If when={props.target()}>
       {(tgt) => (
@@ -1248,7 +1296,7 @@ export function AiPrevQuestionChip(props: {
           >
             <Ico icon={ChevronUp} size={11} class={`${SIP_ACCENT.icon} shrink-0`} />
             <Text class="text-[11px] font-medium text-foreground line-clamp-1">
-              {`回到问题：${tgt().preview}`}
+              {label()}
             </Text>
           </View>
         </View>

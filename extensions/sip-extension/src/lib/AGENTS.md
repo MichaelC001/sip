@@ -2,7 +2,7 @@
 > L2 | Parent: ../../AGENTS.md
 
 types.ts: 声明默认设置、正文上下文和桥接响应结构。
-storage.ts: 读写浏览器本地设置。统一运行时消息发送。
+storage.ts: 串行合并浏览器本地设置。统一运行时消息发送。
 sipBridge.ts: 配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
 domainRules.ts: 规范域名并匹配站点开关。
 bilingualPage.ts: 找出可译原文，优先翻译视口内段落。校验导航和原文变化后再写回译文。
@@ -13,9 +13,10 @@ standaloneTranslate.ts: 独立 Google 翻译客户端和响应解析。扩展运
 inputTranslator.ts: 在可编辑字段识别三次空格。按输入语言请求翻译后替换文本。
 imageOverlay.ts: 在图片旁显示后台解读结果，提供复制和保存笔记。
 selectionAnchor.ts: 用原文选区钩住重复引文。把同段译文选区还原为整段原文锚点。
-selectionPopover.ts: 管理选区卡焦点、异步查询和同源保存。翻译不可用时仍可保存原文。
+selectionEngineChoice.ts: 分开处理本次引擎和后续划词默认。恢复跟随网页时读取当前网页引擎。
+selectionPopover.ts: 管理选区卡焦点、引擎切换、异步查询和同源保存。翻译不可用时仍可保存原文。
 selectionPopoverModel.ts: 定义选区卡状态与有效译文。计算卡片位置和稳定划线编号。
-selectionPopoverView.ts: 分别显示翻译偏好、实际译文来源和对比结果。重绘时保留焦点与滚动。
+selectionPopoverView.ts: 分别显示本次引擎、划词默认、实际译文来源和对比结果。重绘时保留焦点与滚动。
 webHighlighter.ts: 按网页恢复并定位原文划线。重排、滚动和换页时重算可见位置。
 vocabHighlighter.ts: 在原文中匹配已存词形和短语，精确读取命中位置的语境。
 difficultAnnotator.ts: 按难度扫描原文并展示词汇提示。

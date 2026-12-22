@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", effect/signal/cleanup from "nsh", scrollFollowIntent, chatInteractions, streamingMarkdown, streamingReveal, and createChatAutoScroll
- * [OUTPUT]: Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
+ * [OUTPUT]: 验证原生滚动中间帧不重显回底按钮。Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
  * [POS]: Regression suite for Orca/Cindy-inspired AI chat UX upgrades across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -426,5 +426,30 @@ test("createChatAutoScroll jumpToBottom 包含底部内边距（contentSize.heig
   ctrl.jumpToBottom(true);
   expect(calls.at(-1)?.y).toBe(1064);
   expect(calls.at(-1)?.animated).toBe(true);
+  ctrl.dispose();
+});
+
+test("回底途中保持流式跟随，手动上翻后不再追赶新段落", () => {
+  const positions: number[] = [];
+  const ctrl = createChatAutoScroll({ isStreaming: () => true });
+  ctrl.scrollRef({ scrollTo({ y }: { y: number }) { positions.push(y); } } as any);
+  ctrl.onViewportLayout(makeBounds(0, 433));
+  ctrl.onBottomLayout(makeBounds(823, 1));
+  const scroll = (y: number) => ctrl.onScroll({
+    offset: { x: 0, y }, contentSize: { width: 340, height: 848 }, size: { width: 340, height: 433 },
+  } as any);
+  ctrl.jumpToBottom(true);
+  for (const y of [0, 59, 242, 300, 390]) {
+    scroll(y);
+    expect(ctrl.showJumpPill()).toBe(false);
+  }
+  ctrl.onBottomLayout(makeBounds(1563, 1));
+  expect(positions.at(-1)).toBe(1130);
+  ctrl.onWheel({ delta: { y: -120, x: 0 } } as any);
+  scroll(600);
+  expect(ctrl.showJumpPill()).toBe(true);
+  const before = positions.length;
+  ctrl.onBottomLayout(makeBounds(2303, 1));
+  expect(positions.length).toBe(before);
   ctrl.dispose();
 });

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SettingsReadingPanel 注册文章侧栏和音视频伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
- * [OUTPUT]: 可按翻译、剪藏或浏览器名称定位扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [OUTPUT]: 搜索双击查词直达电子书偏好。可按翻译、剪藏或浏览器名称定位扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
  * [POS]: 设置占据主内容区。搜索阅读进度直达排版下的试读区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -145,6 +145,14 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     title: "外文阅读与划词翻译",
     desc: "默认双语模式、译文样式、顺序、难词标注与划词翻译引擎",
     keywords: "bilingual translate lookup google ai 双语 翻译 译文 划词 英文 难词 顺序 精翻",
+  },
+  {
+    section: "reading",
+    subTab: "bilingual",
+    target: "book-lookup",
+    get title() { return t("bookSelection.defaultTitle"); },
+    get desc() { return t("bookSelection.defaultHint"); },
+    keywords: "book epub pdf dictionary double click offline quick translation ai context 电子书 书内选文 划词浮卡 离线查词 极速翻译 AI 语境 生词",
   },
   {
     section: "reading",

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 将剪藏命令投递到来源标签页。后台分开执行保存和打开。
+ * [OUTPUT]: 将剪藏命令投递到来源页。将划词引擎补丁单独广播。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -206,8 +206,12 @@ async function handleMessage(
     case "SIP_GET_SETTINGS":
       return await loadSettings();
     case "SIP_SAVE_SETTINGS": {
-      const next = await saveSettings((msg.patch ?? {}) as Record<string, unknown>);
-      void broadcastToTabs({ type: "SIP_SETTINGS_UPDATED", settings: next });
+      const patch = (msg.patch ?? {}) as Record<string, unknown>;
+      const next = await saveSettings(patch);
+      const selectionEngineOnly = Object.keys(patch).length === 1 && "selectionTranslateEngine" in patch;
+      void broadcastToTabs(selectionEngineOnly
+        ? { type: "SIP_SETTINGS_UPDATED", selectionTranslateEngine: next.selectionTranslateEngine }
+        : { type: "SIP_SETTINGS_UPDATED", settings: next });
       return { ok: true, settings: next };
     }
     case "SIP_TRANSLATE_BATCH":

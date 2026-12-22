@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 记录重复抽题、原文对照与限时选读。可生成唯一一道练习或相距多条消息的搜索命中。
+ * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、限时选读与原文对照。可生成唯一一道练习或相距多条消息的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -120,9 +120,20 @@ sipApi.getArticle = async (id) => {
 
 async function start() {
   const scenario = await Storage.getItem("assistant.scenario");
-  if (scenario === "timed") {
-    source.contentHtml = Array.from({ length: 96 }, (_, n) => n === 69 ? source.contentHtml :
-      "<p>第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。</p>").join("");
+  if (scenario === "daily" || scenario === "timed") {
+    const today = scenario === "daily";
+    const text = today
+      ? "老师收好所有答卷，按上课时约定的标准评分。四周后，在同一道问题上能举出例子的学生占 **62%**。"
+      : "这是建议链接打开的合成原文。**合上书以后**，先写下[一个你仍然回答不了的问题](https://demo.invalid/why)。";
+    if (today) {
+      assistantNextStep.set({ ...article, sourceExcerpt: null,
+        title: "怎么判断一篇阅读笔记有没有用？",
+        startQuote: "四周后，在同一道问题上能举出例子的学生占 62%。",
+        reasonCode: "recent_learning_topic", reasonDetail: "阅读笔记" });
+      source.title = assistantNextStep()!.title;
+    }
+    source.contentHtml = Array.from({ length: 96 }, (_, n) => n === 69 ? text
+      : "第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。").join("\n\n");
   }
   if (scenario === "review") assistantNextStep.set(highlight);
   if (scenario === "history" || scenario === "search") {

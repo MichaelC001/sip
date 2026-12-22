@@ -43,9 +43,12 @@
 
 - **读懂这一段**。鼠标指向正文，轻按 `Shift`。选中原文可以批注，选中译文可以把整段双语一起存好。用键盘选字后按 `Alt/Option + Enter` 打开选区卡。
 - **回到这一句**。按 `Alt/Option + S` 保存网页，在回执上点「在 Sip 中读」。有划线的网页会定位到保存的原句。重复剪藏会保留已写的笔记。
-- **抽一道题**。打开「学习助理」，点「拿划线考考我」。先写下自己的理解，再核对原文、译文和批注。可以安排明天再练，也可以带着作答追问。
+- **抽一道题**。打开「学习助理」，点「拿划线考考我」。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。可以安排明天再练，也可以带着作答追问。
+- **带着问题读**。助理从文章、剪藏和 Markdown 笔记中挑一句原文。遇到百分比、因果或比较，会给一个具体问题。点「从这段读起」直达高亮处，点「顺着聊聊」带上原句和问题。只有摘要时可以打开全文。
 - **有五分钟就读一段**。点「我只有五分钟」，从书库选一条内容。长文可先试读。有原句时点「从这段读起」。限时选读和划线抽题都不要求配置模型。
 - **对照两段原文**。点「找个不同观点」，从划线和读过的文章中挑两段讨论同一问题的原文。点任意一段回到出处，比较研究对象、条件和结果。材料不足时，助理会告诉你。
+- **记住查词方式**。在设置里搜「双击查词」，选离线查词、极速翻译或 AI 语境。下次双击电子书里的单词就用这个选项。浮卡里的切换也会同步到设置。
+- **慢慢读长回答**。电子书伴读里上翻可暂停跟随。点会话栏右边的向上箭头看问题，向下箭头回到最新回答。
 - **让建议跟着兴趣变**。在「偏好与提醒」写下想多看和少看的主题，设置安静时段。切换助理会保留阅读记忆。
 
 ### 用乔木剪藏保存网页和 X 书签
@@ -333,7 +336,13 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Read and practise with Sip.** Pair the [Sip extension for Chrome or Safari](extensions/sip-extension/) with a desktop build supporting protocol 4. The published 0.5.1 desktop app predates this integration. Hover over a paragraph and tap Shift to translate. Select text to annotate it or save the bilingual paragraph. Press Alt/Option + S to clip the original, then follow the receipt back to your highlight in Sip.
 
-**Try a short study session.** In Learning Assistant, practise with a saved highlight, get one reading suggestion for the next five minutes, or compare two passages from different sources. Tap a passage to see it in context. All three actions work without a chat model. Reveal the original after answering, choose when to revisit it, or ask for feedback on your answer. Adjust topics and quiet hours in Preferences & reminders.
+**Set your lookup preference.** In Settings, search for “Double-click a word in a book” to pick the offline dictionary, quick translation or AI context. The word card remembers changes in both EPUB and PDF.
+
+**Read long answers at your pace.** Scroll back in a book conversation to pause automatic scrolling. Use the up arrow to revisit the question and the down arrow to follow new text again.
+
+**Start with a question.** A suggested article, web clip or Markdown note can open at the highlighted sentence. The assistant prompts you to check a percentage, explanation or comparison. Continue the conversation with the passage and question together.
+
+**Try a short study session.** In Learning Assistant, practise with a saved highlight, get one reading suggestion for the next five minutes, or compare two passages from different sources. Tap a passage to see it in context. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original after answering, choose when to revisit it, or ask for feedback on your answer. Adjust topics and quiet hours in Preferences & reminders.
 
 **[Jump to the visual tour](#tour)**
 

@@ -1,14 +1,14 @@
 /**
- * [INPUT]: BookSelection 的真实阅读器与模拟书页画布消息。
- * [OUTPUT]: 验证页脚目录、搜索切换、跨书重置和跳回命令。验证本地默认、持久化、快捷键、引擎去重、过期结果和保存保护。
+ * [INPUT]: SettingsRedesign 窄窗搜索和持久化。BookSelection 的真实阅读器与模拟书页画布消息。
+ * [OUTPUT]: 验证设置与浮卡的双向记忆。验证页脚目录、搜索切换、跨书重置和跳回命令。验证本地默认、持久化、快捷键、引擎去重、过期结果和保存保护。
  * [POS]: 在隔离数据目录验证书内选文。不访问外部服务。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 
 const preferenceKey = "reading.bookSelectionPopover";
-const launch = (storage: Record<string, string> = {}) =>
-  open("./BookSelection.tsx", { platform: "macos", locale: "zh-CN", storage, width: 1080, height: 720 });
+const launch = (storage: Record<string, string> = {}, platform: "macos" | "windows" = "macos") =>
+  open("./BookSelection.tsx", { platform, locale: "zh-CN", storage, width: 1080, height: 720 });
 type ReaderTest = Awaited<ReturnType<typeof launch>>;
 
 async function canvasMessage(app: ReaderTest, type: string, message: object) {
@@ -20,6 +20,41 @@ async function select(app: ReaderTest, text: string, trigger = "dblclick", cfi =
     text, trigger, cfi, sentence: "书中语境：" + text, page: 2, rect: { x: 500, y: 280, width: 80, height: 20 },
   });
 }
+
+test("Windows 设置直达电子书双击偏好，下一次查词沿用，浮卡切换也能写回", async () => {
+  const settings = async (storage: Record<string, string>) => {
+    const app = await open("./SettingsRedesign.tsx", { platform: "windows", locale: "zh-CN", storage, width: 980, height: 640 });
+    await app.setViewport(980, 640);
+    await app.keyboard.press("mod+,");
+    const search = "id:settings-search-input";
+    await app.waitFor(search);
+    await app.type(search, "双击查词");
+    await app.submit(search);
+    await app.waitFor("id:book-lookup-default-ai");
+    await app.waitUntil(() => !app.layout("id:book-lookup-default-ai")?.clipped);
+    return app;
+  };
+  let saved: Record<string, string>;
+  {
+    using app = await settings({});
+    expect(app.accessibility("id:book-lookup-default-offline")?.selected).toBe(true);
+    await app.press("id:book-lookup-default-fast");
+    await app.waitUntil(() => app.storage()[preferenceKey] === '{"mode":"translate","engine":"auto"}');
+    await app.press("id:book-lookup-default-ai");
+    await app.waitUntil(() => app.storage()[preferenceKey] === '{"mode":"translate","engine":"ai"}');
+    saved = app.storage();
+  }
+  {
+    using app = await launch(saved, "windows");
+    await select(app, "river");
+    await app.waitFor("text:译文 ai river");
+    await app.press("id:book-popover-lookup");
+    await app.waitUntil(() => app.storage()[preferenceKey] === '{"mode":"lookup","engine":"ai"}');
+    saved = app.storage();
+  }
+  using app = await settings(saved);
+  expect(app.accessibility("id:book-lookup-default-offline")?.selected).toBe(true);
+});
 
 test("书内浮卡默认离线，保存显式标签与引擎并在 PDF 和生词入口恢复", async () => {
   let storage: Record<string, string> = {};

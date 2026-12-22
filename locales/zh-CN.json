@@ -16,8 +16,8 @@
     "unread": "「全部订阅」会记住你是否开启了「仅未读」。",
     "switch": "在深色主题下，开关的滑块和底色更容易分辨。",
     "video": "讲解视频中的标题会避开图名，并随原图一起淡出。",
-    "study": "学习助理按你的阅读和划线推荐下一篇，还能出题、核对原句，按你的反馈安排回顾。",
-    "browser": "连接单独安装的 Sip 浏览器扩展，可保存双语摘录和批注，从剪藏回到划线处。"
+    "study": "学习助理按兴趣挑出原句，点「从这段读起」就能跳到正文。用划线考考自己，想不起来的明天再练。",
+    "browser": "另装 Sip 浏览器扩展，读外文时轻按 Shift 翻译一段。保存双语摘录和批注，剪藏后在 Sip 直接读到划线处。"
   },
   "release051": {
     "brief": "「今日细品」的速览会区分同一栏目里的不同报道，减少因相同页脚而漏掉的文章。",
@@ -835,7 +835,20 @@
     "wordSaved": "已收藏单词「%{word}」到生词本",
     "wordSaveError": "收藏失败：%{error}",
     "highlightSaved": "已存为双语划线",
-    "preferenceError": "未能保存书内选文偏好"
+    "preferenceError": "未能保存书内选文偏好",
+    "defaultTitle": "电子书双击查词",
+    "defaultHint": "双击单词或点生词时使用。浮卡里切换的选项也会记住。",
+    "offlineChoice": "离线查词",
+    "fastChoice": "极速翻译",
+    "toolbarEngine": "选文工具栏的翻译引擎",
+    "freeEngineHint": "选择免费引擎也会更新免费翻译的默认引擎。",
+    "target": "划词目标语言",
+    "engineAuto": "智能切换",
+    "engineBilibili": "B 站翻译",
+    "engineMicrosoft": "微软翻译",
+    "engineGoogle": "Google 翻译",
+    "engineDeepl": "DeepL 免费",
+    "engineAi": "AI 语境翻译"
   },
   "readingProgress": {
     "title": "阅读进度显示",
@@ -1147,6 +1160,9 @@
     "quickCompare": "找个不同观点",
     "promptCompare": "对照两段原文",
     "nextStepAnswerHint": "写下你的答案，或直接核对",
+    "nextStepTryRecall": "用自己的话复述这段划线的要点。",
+    "nextStepShowTranslationHint": "看译文提示",
+    "nextStepHideTranslationHint": "收起译文",
     "nextStepAnswerMatch": "和原文一致",
     "nextStepAnswerCompare": "我的回答「%{text}」",
     "nextStepAnswerCoach": "帮我看看",
@@ -1174,7 +1190,18 @@
     "localSelection": "本地选读",
     "localReview": "阅读记录",
     "summaryBadge": "主动复盘",
-    "pickBadge": "主动推荐"
+    "pickBadge": "主动推荐",
+    "nextStepPreview": "内容预览",
+    "nextStepReadPercent": "这个百分比以什么为基数？换个基数，结论还成立吗？",
+    "nextStepReadCause": "文中有什么证据支持这个解释？还有别的原因吗？",
+    "nextStepReadContrast": "作者在比较什么？两边用的标准一样吗？",
+    "nextStepReadSaved": "和你收藏的那篇对照着看，这里多了什么线索？",
+    "nextStepDiscussPassage": "%{question}\n先从这段话找依据，再告诉我接下来还要核对什么。",
+    "jumpLatest": "回到底部",
+    "jumpStreaming": "正在生成 · 回底",
+    "jumpUnread": "有 %{count} 条新回复",
+    "jumpQuestion": "回到问题",
+    "jumpQuestionPreview": "回到问题「%{text}」"
   },
   "assistantPreferences": {
     "title": "偏好与提醒",

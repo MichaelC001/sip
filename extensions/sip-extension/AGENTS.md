@@ -22,6 +22,8 @@ tests/companion.node.ts: 驱动侧栏和伴读按钮。验证跨页草稿、迟�
 tests/clipReceipt.node.ts: 验证并发剪藏、原页重试和按已有编号打开。
 tests/selection_keyboard_e2e.py: 用窄窗核验选文键盘焦点、批注草稿与滚动。
 tests/selection_recovery_e2e.py: 用实际 MV3 和回环夹具验证翻译断网、重连、原文保存和对比来源。
+tests/selectionEngine.node.ts: 验证划词默认、异步写入与全局设置恢复。
+tests/selection_engine_e2e.py: 用实际 MV3 验证划词默认跨刷新、跟随网页、对比与写入失败。
 tests/desktop_e2e.py: 让真实 MV3 经临时 Rust 服务写入，交由桌面测试核对书库、原文与阅读位置。
 tests/reading_e2e.py: 用隔离 Chromium 和回环测试服务运行真实 MV3 并保存截图。
 
