@@ -110,7 +110,7 @@ def check(sha, env):
         run("nsh", "check")
         run(sys.executable, "-B", "scripts/test-agent-shutdown.py")
         offset = output.tell()
-        # 默认按整机核数同时开引擎，后台运行时会挤占大书架测试的 30 秒预算。
+        # 限制并行引擎数，给后台逐帧滚动和同时进行的打包留出资源。
         run("nsh", "test", "--jobs", "4")
     clean(TEST, sha)
     result = test_summary(target.read_bytes()[offset:].decode(errors="replace"))
