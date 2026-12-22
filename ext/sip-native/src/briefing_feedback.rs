@@ -1,6 +1,6 @@
 /**
  * [INPUT]: briefing_translation 提供标题与摘要。rss_briefing 读取当前收藏和近期行为。reading_preferences 分离明确选择和来源降权。
- * [OUTPUT]: 标题和摘要分别归一化。简报与换篇共用短期、长期和回避主题。逐篇生成有本机依据的推荐理由。
+ * [OUTPUT]: 主标题和摘要分别归一化。简报与换篇共用短期、长期和回避主题。逐篇生成有本机依据的推荐理由。
  * [POS]: daily_briefing 的本地选文层。已读标记只控制曝光。模型只接收排序后的候选内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ use super::{best_snippet, cosine, display_title, tokenize};
 use crate::reading_preferences::{
     effective_events, is_source_mute, memory_sections, normalize_ts_ms, SOURCE_MUTE_MS,
 };
+use crate::recommend_terms::report_headline;
 use crate::rss_db::{BehaviorEvent, RssArticle};
 use crate::state::SipState;
 use anyhow::Result;
@@ -55,10 +56,12 @@ pub(super) fn article_copy_key(article: &RssArticle) -> Option<(&str, &str)> {
 
 pub(super) fn article_topics(article: &RssArticle) -> Topics {
     let display = display_title(article);
-    let title = if article.title.trim() == display {
-        tokenize(&display)
+    let original = report_headline(&article.title);
+    let headline = report_headline(&display);
+    let title = if original == headline {
+        tokenize(headline)
     } else {
-        tokenize(&format!("{} {display}", article.title))
+        tokenize(&format!("{original} {headline}"))
     };
     let snippet = tokenize(&best_snippet(article, 200));
     if title.is_empty() {
@@ -304,11 +307,13 @@ mod tests {
     fn shared_footers_do_not_hide_unrelated_stories_or_split_syndicated_reports() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let state = crate::test_state::make_test_state(dir.path());
-        let footer = "本文为栏目原创稿件，未经许可请勿转载。点击阅读全文可查看完整图表和往期内容，欢迎订阅我们的免费电子通讯。";
+        let footer = "本文为《每周观察》原创稿件，未经许可请勿转载。点击阅读全文可查看完整图表和往期内容，欢迎订阅我们的免费电子通讯。";
         let articles = [
             ("birds", "河口候鸟为什么换了越冬地", "沿岸观察站用盐度和滩涂面积解释黑脸琵鹭的路线变化。"),
             ("bach", "巴赫乐谱里的两行手写批注", "早期抄本的连线改变了大提琴家对换弓位置的判断。"),
             ("train", "周末火车何时增开自行车车厢", "通勤者希望把自行车推上列车。"),
+            ("router", "为什么家庭路由器在夜间耗电", "实验室根据待机设备数量比较两种无线芯片的负载策略。"),
+            ("art", "铜版画颜色为什么会慢慢褪去", "美术馆将五组颜料置于不同光照中，控制库房湿度有助于保存纸张。"),
             ("photo", "深空望远镜的第一张星云照片", "天文学家从红外信号里找到恒星诞生的尘埃区域。"),
             ("copy", "深空望远镜发布首张星云照片", "天文学家从红外信号里找到恒星诞生的尘埃区域。"),
         ].map(|(id, title, snippet)| article(id, &format!("每周观察｜{title}"), &format!("{snippet}{footer}")));
@@ -320,7 +325,7 @@ mod tests {
             b.article_ids.join(",")
         }).collect();
         groups.sort();
-        assert_eq!(groups, ["bach", "birds", "copy,photo", "train"]);
+        assert_eq!(groups, ["art", "bach", "birds", "copy,photo", "router", "train"]);
         Ok(())
     }
 

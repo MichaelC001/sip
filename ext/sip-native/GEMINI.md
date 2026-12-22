@@ -123,7 +123,7 @@ src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
 src/briefing_catalog.rs: 为 48 个公开 HTTPS 来源标注中英主题。每日轮换三席。跳过已降权来源。
 src/briefing_pool.rs: 复用 RSS 容量上限。每个来源按日期取近两周内的四篇。缓存保留往期原文入口。手动联网测试核验目录。
-src/briefing_feedback.rs: 分别计算标题和摘要的权重。避免固定页脚把不同事件合并。区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
+src/briefing_feedback.rs: 分开计算主标题和摘要权重。过滤共用栏目名和页脚的干扰。区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
 src/daily_briefing.rs: 往期按当前已读记录统计略过来源。每期每个来源至多计一次。在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
@@ -134,7 +134,7 @@ src/book_db.rs: 恢复缺失文件时保留书籍 ID、进度和批注。自定�
 src/webdav_client.rs: 统一同步传输层（SyncTransport），封装纯 Rust RFC 4918 WebDAV 客户端（含并发限流与坚果云 429 退避）、零配置本机云盘文件夹驱动（LocalSyncClient 原子写入）与 macOS / Windows 跨平台云盘目录自动探测（iCloud/坚果云本地盘/OneDrive/Dropbox/Google Drive）。
 src/app_sync.rs: 同步音频随听字幕开关。同步退订以本机源 ID 记录远端删除时间。全站多端数据同步引擎（`_sip/sync/*.json`），基于 `SyncTransport` 实现订阅源与分组、播客/视频节目（`subcast-core`）、文章已读/收藏/元数据、跨模态金句划线、生词本 FSRS + 已认识词、AI 阅读记忆（`MEMORY.md`）与白名单安全设置（`settings.json`）的语义级无冲突合并、墓碑防复活与每域 ETag 快路径。
 src/book_webdav.rs: 全站与书籍云同步统一编排引擎（同时支持本机云盘文件夹与 WebDAV 且数据格式 100% 互通），按 `AppSyncScopes` 调度书籍原件/进度/书签/划线/伴读与 `app_sync` 六大域同步，并以 `index.json` 的 `app_revision` 保持闲置态 1 次 `HEAD` 请求零传输快路径；状态查询默认关闭本机云盘目录探测（仅在用户打开云同步设置页时按需探测），避免启动阶段触发 macOS TCC 权限弹窗。
-src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、同轮报道去重与本地选文比例。
+src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、连载期号、同轮转载去重与本地选文比例。
 src/test_state.rs: 隔离标题快照。在独立目录初始化运行时、书籍库、订阅库和媒体库。仅供测试。
 src/media_request_tests.rs: 本机模型记录播客请求。核对模型覆盖、个人偏好和长文片段还原。
 src/webdav_tests.rs: 本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
@@ -153,9 +153,9 @@ src/book_import_tests.rs: 比对离线脚本、压缩副本与样式摘要。Web
 src/book_discovery.rs: 通过 book_import 保存下载。Three-source book discovery client for personal Hacker Books lists, Project Gutenberg OPDS search & EPUB import, and Qiaomu Ebook Library (`ebook-mcp.qiaomu.ai`) with 0600 refresh token & SHA-256 verification.
 src/book_tools.rs: 将本地书籍导入交给 book_import。按固件标记识别 Kindle。朗读使用当前系统音色，兼容旧 macos 引擎名。Local book/cover importers, native read-only `rusqlite` Calibre `metadata.db` searcher/importer, wireless Kindle delivery (KOReader & Native with USB pairing & offline EPUB→AZW3 conversion), and macOS native `say` + unified TTS synthesis.
 src/reading_profile.rs: 仅打开不表示喜欢。合并阅读记忆、当前收藏、划线和近期操作。匹配主题时保留可核对的推荐理由。
-src/recommend_terms.rs: 共享中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
+src/recommend_terms.rs: 共享主标题提取、中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
 src/reading_preferences.rs: 忽略多行注释。子级标题继承所属偏好。按内容种类与编号保留最后一次明确偏好。来源降权单独计时。按记忆段落分离关注与回避。统一发布时间单位。
-src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。按标题、摘要与发布时间合并同轮重复报道。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
+src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。按主标题、摘要与时间合并同轮转载。保留同一连载的不同期号。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
 src/stream_ranker.rs: 使用本机阅读画像。综合 BM25、余弦相似度、来源分散和曝光衰减。翻页沿用会话快照。
 src/stream_ranker_tests.rs: 隔离验证订阅排序中的曝光、来源、多语主题与共识。
 

@@ -1,14 +1,14 @@
-use crate::episode_query;
-use crate::reading_preferences::normalize_ts_ms;
-use crate::reading_profile::ReadingProfile;
 /**
  * [INPUT]: reading_profile 合并本机阅读偏好。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
- * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对标题、摘要与发布时间。record_event 写入成功后刷新画像。
+ * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、摘要与发布时间。record_event 写入成功后刷新画像。
  * [POS]: 为你推荐与 MCP 共用的本机排序。保留订阅与书架入口。发现内容补足空位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+use crate::episode_query;
+use crate::reading_preferences::normalize_ts_ms;
+use crate::reading_profile::ReadingProfile;
 use crate::recommend_pool::{collect_external_candidates, stable_hash};
-use crate::recommend_terms::{cosine_sim, tokenize, tokenize_with_concepts};
+use crate::recommend_terms::{cosine_sim, report_headline, tokenize, tokenize_with_concepts};
 use crate::state::SipState;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,7 @@ struct Candidate {
 struct ArticleText {
     published_ts: i64,
     title: HashMap<String, f64>,
+    installment: Option<String>,
     lead: String,
     summary_terms: OnceCell<HashMap<String, f64>>,
 }
@@ -71,14 +72,20 @@ impl ArticleText {
         if published_ts <= 0 || summary.trim().is_empty() {
             return None;
         }
-        // 竖线前后可能带栏目或刊物名称。用较长一段比对报道标题。
-        let headline = title
-            .split(['|', '｜'])
-            .max_by_key(|part| part.trim().chars().count())
-            .unwrap_or(title);
+        // 分词会丢弃纯数字。连载共用导语时，另行保留期号。
+        static ISSUE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"(?i)第\s*([0-9零〇一二三四五六七八九十百千]+)\s*[期篇章节讲集回卷]|\b(?:part|chapter|episode|issue)\s*#?(\d+)\b",
+            )
+            .expect("连载期号表达式")
+        });
+        let installment = ISSUE
+            .captures(title)
+            .and_then(|m| m.get(1).or_else(|| m.get(2)).map(|n| n.as_str().to_owned()));
         Some(Self {
             published_ts,
-            title: tokenize(headline),
+            title: tokenize(report_headline(title)),
+            installment,
             lead: summary.chars().take(320).collect(),
             summary_terms: OnceCell::new(),
         })
@@ -87,6 +94,7 @@ impl ArticleText {
     fn same_report(&self, other: &Self) -> bool {
         const THREE_DAYS_MS: u64 = 3 * 86_400_000;
         if self.published_ts.abs_diff(other.published_ts) > THREE_DAYS_MS
+            || matches!((&self.installment, &other.installment), (Some(a), Some(b)) if a != b)
             || cosine_sim(&self.title, &other.title) < 0.34
         {
             return false;

@@ -1,5 +1,5 @@
 //! [INPUT]: test_state 的三个临时库和合成文章，固定排序种子。
-//! [OUTPUT]: 核对订阅推荐和跨媒体推荐的反馈。验证换一批不重现同一报道。
+//! [OUTPUT]: 核对订阅推荐和跨媒体推荐的反馈。保留独立连载。验证换一批不重现同一报道。
 //! [POS]: 从真实 SQLite 反馈写入走到推荐结果。测试完全离线。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -162,6 +162,32 @@ fn local_reading_survives_discovery_with_only_one_active_subscription() {
     assert!(items.iter().filter(|r| r["isExternal"] == false).count() >= 6);
     assert!(items.iter().filter(|r| r["title"] == titles[0]).count() <= 1);
     assert_eq!(items[0]["isExternal"], false);
+}
+
+#[test]
+fn numbered_installments_with_the_same_intro_survive_syndication_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_test_state(dir.path());
+    let ts = chrono::Utc::now().timestamp_millis();
+    let series = [
+        ("wet-one", "湿地保护与河口修复观察日记第1篇"),
+        ("wet-two", "湿地保护与河口修复观察日记第2篇"),
+        ("wet-copy", "读本｜湿地保护与河口修复观察日记第1篇"),
+        ("field-a", "Birdwatching field journal, Part 3"),
+        ("field-b", "Birdwatching field journal, Part 4"),
+    ];
+    let rows = series.map(|(id, title)| RssArticle {
+        summary: "一线记录与研究方法。湿地保护与河口修复，比较过去十年的变化及可能的影响。".into(),
+        ..story(id, "one", title, ts)
+    });
+    state.rss_db.lock().upsert_articles(&rows).unwrap();
+    let local = feed(&state);
+    let ids: HashSet<_> = local
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains("wet-two") && ids.contains("field-a") && ids.contains("field-b"));
+    assert_ne!(ids.contains("wet-one"), ids.contains("wet-copy"));
 }
 
 #[test]
