@@ -1,6 +1,6 @@
 /**
  * [INPUT]: windows (Win32 windowing/COM), webview2-com (WebView2 COM + CoreWebView2EnvironmentOptions + CookieManager), subcast_core::net::effective_proxy, wk_cookies::format_chromium_proxy_arg, serde_json
- * [OUTPUT]: windows_reader 复用 Sip 登录目录和代理参数。read_cookies_json, clear_domains, open_native_login_window, close_native_login_window, is_native_login_window_open, native_login_last_error, and native_login_current_url
+ * [OUTPUT]: 初始化失败时按入队顺序通知等待方。windows_reader 复用 Sip 登录目录和代理参数。read_cookies_json, clear_domains, open_native_login_window, close_native_login_window, is_native_login_window_open, native_login_last_error, and native_login_current_url
  * [POS]: Native Windows WebView2 bridge on a dedicated STA thread providing popup-capable Google/Apple OAuth login windows, automatic Sip proxy injection, and HttpOnly cookie capture/clearing matching macos_cookies.m
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -356,7 +356,7 @@ fn fail_pending_ops(err_msg: String) {
     let ops = STATE.with(|cell| {
         let mut opt = cell.borrow_mut();
         let Some(st) = opt.as_mut() else {
-            return Vec::new();
+            return VecDeque::new();
         };
         st.initializing = false;
         st.clearing = false;
