@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 导出沿用阅读或问答字体。MediaWorkspace 提供当前单集、可见标签和播放定位。appStore 提供流式任务与伴读偏好。
- * [OUTPUT]: 按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
+ * [OUTPUT]: 保存回执关联发起的单集与勾选消息。逐条保存保留失败项。按媒体类型切换字幕开关。MediaCompanionPanel 展示字幕、精读、问答、卡片或导读。移除顶部 Q1/Q2/Q3 导航条，问答采用独立 `<Scroll>` 与方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼存为音视频笔记并自动抓取 `[mm:ss]` 时间锚点。保留草稿、选文、朗读与导出。
  * [POS]: MediaReadingHeader 负责布局入口。MediaReadingScroll 恢复位置并显示精读和导读进度。伴读栏不持有播放器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -49,6 +49,7 @@ import {
   requestChatFocus,
   resetTypographyScope,
   saveHighlight,
+  saveIndividualChatNotes,
   sipSettings,
   translatedTitles,
   unifiedSettings,
@@ -255,8 +256,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     });
   }
   const aiDrawingTurnIdx = signal<number | null>(null);
-  const mediaNoteSelection = createChatNoteSelectionState();
-  const savedMediaNoteKeys = signal<Record<string, boolean>>({});
+  const mediaNoteSelection = createChatNoteSelectionState(mediaNoteScope, buildMediaSelectableTurns);
   const localImageTurns = signal<Array<{ episodeId: string; role: "user" | "assistant"; content: string; model?: string; createdAt?: number }>>([]);
   const combinedMediaChat = computed(() => {
     const epId = props.detail().episode.id;
@@ -274,22 +274,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     }));
   }
 
-  function mediaNoteKey(idx: number): string {
-    return `${props.detail().episode.id}:${idx}`;
+  function mediaNoteScope() {
+    return props.detail().episode.id;
   }
 
-  function markMediaNoteSaved(keys: string[]) {
-    savedMediaNoteKeys.update((prev) => {
-      const next = { ...prev };
-      for (const k of keys) next[k] = true;
-      return next;
-    });
-  }
-
-  function getSelectedMediaTurns(): AiSelectableTurn[] {
-    const picked = new Set(mediaNoteSelection.selectedIndices());
-    return buildMediaSelectableTurns().filter((t) => picked.has(t.index));
-  }
 
   function mediaSourceMeta() {
     const d = props.detail();
@@ -303,6 +291,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   }
 
   async function saveMediaSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = mediaNoteScope();
     const turns = buildMediaSelectableTurns();
     const cur = turns[idx];
     if (!cur) return;
@@ -320,7 +309,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
         },
         "已存为笔记"
       );
-      if (created) markMediaNoteSaved([mediaNoteKey(idx)]);
+      if (created) mediaNoteSelection.markSaved(scope, [cur]);
       return;
     }
     const prevUser = idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1] : null;
@@ -337,16 +326,17 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       },
       mode === "answer_only" ? "已存回答为笔记" : "已存本轮问答为笔记"
     );
-    if (created) markMediaNoteSaved([mediaNoteKey(idx)]);
+    if (created) mediaNoteSelection.markSaved(scope, [cur]);
   }
 
   async function saveMediaTurnsMerged() {
-    const selected = getSelectedMediaTurns();
-    if (selected.length === 0) return;
-    mediaNoteSelection.savingMode.set("merge");
-    try {
-      const meta = mediaSourceMeta();
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("merge", async (selected) => {
       const merged = formatMergedChatNote(selected, meta.sourceTitle);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
       const created = await saveHighlight(
         {
           ...meta,
@@ -359,63 +349,49 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
         },
         `已合并 ${selected.length} 条对话存为笔记`
       );
-      if (created) {
-        markMediaNoteSaved(selected.map((t) => mediaNoteKey(t.index)));
-        mediaNoteSelection.exit();
-      }
-    } finally {
-      mediaNoteSelection.savingMode.set(null);
-    }
+      return created ? selected : [];
+    });
   }
 
   async function saveMediaTurnsRefined() {
-    const selected = getSelectedMediaTurns();
-    if (selected.length === 0) return;
-    mediaNoteSelection.savingMode.set("refine");
-    try {
-      const meta = mediaSourceMeta();
-      const refined = await sipApi.refineChatNote({
-        sourceTitle: meta.sourceTitle,
-        kindLabel: "音视频",
-        messages: selected.map((t) => ({ role: t.role, content: t.content })),
-        providerId: activeChatProviderId() || undefined,
-        model: activeChatModel() || undefined,
-      });
-      const ts = extractFirstTimestampSec(refined.markdown);
-      const created = await saveHighlight(
-        {
-          ...meta,
-          quoteOrig: refined.title,
-          quoteZh: "",
-          note: refined.markdown,
-          color: "sky",
-          timestampSec: ts?.seconds,
-          timeLabel: ts ? `${ts.label} · ${AI_NOTE_TAG} · AI 提炼` : `${AI_NOTE_TAG} · AI 提炼`,
-        },
-        "已提炼并存为笔记"
-      );
-      if (created) {
-        markMediaNoteSaved(selected.map((t) => mediaNoteKey(t.index)));
-        mediaNoteSelection.exit();
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("refine", async (selected) => {
+      try {
+        const refined = await sipApi.refineChatNote({
+          sourceTitle: meta.sourceTitle,
+          kindLabel: "音视频",
+          messages: selected.map((t) => ({ role: t.role, content: t.content })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
+        const ts = extractFirstTimestampSec(refined.markdown);
+        const created = await saveHighlight(
+          {
+            ...meta,
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timestampSec: ts?.seconds,
+            timeLabel: ts ? `${ts.label} · ${AI_NOTE_TAG} · AI 提炼` : `${AI_NOTE_TAG} · AI 提炼`,
+          },
+          "已提炼并存为笔记"
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
       }
-    } catch (e) {
-      notify(`AI 提炼失败：${String(e)}`, "error");
-    } finally {
-      mediaNoteSelection.savingMode.set(null);
-    }
+    });
   }
 
   async function saveMediaTurnsEach() {
-    const selected = getSelectedMediaTurns();
-    if (selected.length === 0) return;
-    mediaNoteSelection.savingMode.set("each");
-    try {
-      const meta = mediaSourceMeta();
-      const payloads = formatIndividualNotePayloads(selected, meta.sourceTitle);
-      const savedIds: string[] = [];
-      for (const p of payloads) {
-        const created = await saveHighlight(
-          {
+    const meta = mediaSourceMeta();
+    await mediaNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, meta.sourceTitle).map((p) => {
+        return {
+          turn: p.turn,
+          highlight: {
             ...meta,
             quoteOrig: p.quoteOrig,
             quoteZh: "",
@@ -424,18 +400,10 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
             timestampSec: p.timestamp?.seconds,
             timeLabel: p.timestamp ? `${p.timestamp.label} · ${AI_NOTE_TAG}` : AI_NOTE_TAG,
           },
-          ""
-        );
-        if (created) savedIds.push(mediaNoteKey(p.turn.index));
-      }
-      if (savedIds.length > 0) {
-        markMediaNoteSaved(savedIds);
-        notify(`已逐条保存 ${savedIds.length} 条笔记`);
-        mediaNoteSelection.exit();
-      }
-    } finally {
-      mediaNoteSelection.savingMode.set(null);
-    }
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
   }
 
   let lastEscMediaMs = escapeDismissTick();
@@ -687,11 +655,13 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
     return `尚无逐字稿 · 生成时将自动用 ${rec.shortLabel} 转写`;
   });
 
+  const noteEpisodeId = computed(() => props.detail().episode.id);
   effect(() => {
-    void props.detail().episode.id;
+    noteEpisodeId();
     resetNextChat.set(false);
     mediaNoteSelection.exit();
   });
+  effect(mediaNoteSelection.validate);
 
   function AiStageProgressCard(pProps: {
     kind: "deep" | "guide";
@@ -1940,7 +1910,7 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                           videoGenerating={() => mediaVideoGen.busy()}
                           suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                           onGenerateVideo={() => mediaVideoGen.popoverOpen.set(true)}
-                          saved={() => Boolean(savedMediaNoteKeys()[mediaNoteKey(idx())])}
+                          saved={() => mediaNoteSelection.wasSaved({ ...turn(), index: idx() })}
                           onSaveNote={() => void saveMediaSingleTurn(idx(), "pair")}
                           onSaveAnswerOnly={() => void saveMediaSingleTurn(idx(), "answer_only")}
                           onEnterMultiSelect={() => mediaNoteSelection.enter([idx()])}

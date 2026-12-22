@@ -1,16 +1,17 @@
 /**
  * [INPUT]: depends on state::SipState, subcast_core::{llm, ops, settings}, anyhow, serde_json, chrono
- * [OUTPUT]: exports refine_chat_note for distilling selected AI companion Q&A messages into a clean structured Markdown reading note
+ * [OUTPUT]: refine_chat_note 提炼完整选区。超出输入上限时，在模型调用前提示缩小批次
  * [POS]: Backend handler for `/ai/refine-note` shared by Article, Book, and Media AI companion multi-select note bars
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use anyhow::{anyhow, Result};
-use serde_json::{json, Value};
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
 use subcast_core::{llm, ops, settings};
 
 use crate::state::SipState;
 
 const MAX_CONTEXT_CHARS: usize = 16_000;
+const MESSAGE_SEPARATOR: &str = "\n\n---\n\n";
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
@@ -101,7 +102,7 @@ fn build_messages_digest(payload: &Value) -> Result<(String, usize)> {
             .map(str::trim)
             .unwrap_or("");
         if content.is_empty() && source_quote.is_empty() {
-            continue;
+            return Err(anyhow!("所选消息包含没有正文的条目，请取消勾选该条后重试"));
         }
         let mut block = String::new();
         let role_label = if role == "user" {
@@ -112,28 +113,28 @@ fn build_messages_digest(payload: &Value) -> Result<(String, usize)> {
         block.push_str(role_label);
         if !source_quote.is_empty() {
             block.push_str("\n原文引用：");
-            block.push_str(&truncate_chars(source_quote, 800));
+            block.push_str(source_quote);
         }
         if !content.is_empty() {
             block.push('\n');
             block.push_str(&content);
         }
-        let block_len = block.chars().count();
-        if total_chars + block_len > MAX_CONTEXT_CHARS {
-            let remain = MAX_CONTEXT_CHARS.saturating_sub(total_chars);
-            if remain > 80 {
-                parts.push(truncate_chars(&block, remain));
-            }
-            break;
+        if !parts.is_empty() {
+            total_chars += MESSAGE_SEPARATOR.len();
         }
-        total_chars += block_len;
+        total_chars += block.chars().count();
+        if total_chars > MAX_CONTEXT_CHARS {
+            return Err(anyhow!(
+                "所选消息超过 AI 提炼输入上限（{MAX_CONTEXT_CHARS} 字符），请减少勾选的消息数量后重试"
+            ));
+        }
         parts.push(block);
     }
     if parts.is_empty() {
         return Err(anyhow!("所选消息内容为空，无法提炼笔记"));
     }
     let count = parts.len();
-    Ok((parts.join("\n\n---\n\n"), count))
+    Ok((parts.join(MESSAGE_SEPARATOR), count))
 }
 
 pub async fn refine_chat_note(state: &SipState, payload: &Value) -> Result<Value> {
@@ -238,6 +239,45 @@ mod tests {
     fn strip_outer_code_fence_unwraps_markdown_fence() {
         let fenced = "```markdown\n# 核心结论\n- 要点一\n```";
         assert_eq!(strip_outer_code_fence(fenced), "# 核心结论\n- 要点一");
+    }
+
+    #[test]
+    fn digest_rejects_selection_when_the_last_message_exceeds_the_limit() {
+        let prefix_chars = "【用户提问】\n".chars().count()
+            + MESSAGE_SEPARATOR.len()
+            + "【AI 回答】\n".chars().count();
+        let first = "甲".repeat(MAX_CONTEXT_CHARS - prefix_chars - 2);
+        let payload = |last: &str| {
+            json!({ "messages": [
+                { "role": "user", "content": first },
+                { "role": "assistant", "content": last },
+            ] })
+        };
+
+        let (digest, count) = build_messages_digest(&payload("乙丙")).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(digest.chars().count(), MAX_CONTEXT_CHARS);
+        assert!(digest.ends_with("乙丙"));
+        let error = build_messages_digest(&payload("乙丙丁")).unwrap_err();
+        assert!(error.to_string().contains("减少勾选的消息数量"));
+    }
+
+    #[test]
+    fn digest_preserves_long_quotes_and_rejects_empty_selected_messages() {
+        let quote = "正文".repeat(500);
+        let payload = json!({ "messages": [
+            { "role": "user", "content": "提问", "sourceQuote": quote },
+        ] });
+        let (digest, count) = build_messages_digest(&payload).unwrap();
+        assert_eq!(count, 1);
+        assert!(digest.contains(&quote));
+
+        let payload = json!({ "messages": [
+            { "role": "user", "content": "提问" },
+            { "role": "assistant", "content": "<think>只有分析</think>" },
+        ] });
+        let error = build_messages_digest(&payload).unwrap_err();
+        assert!(error.to_string().contains("没有正文"));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", aiChatNotes helpers from ../src/utils/aiChatNotes, and slash menu helpers from ../src/utils/quickPrompts
- * [OUTPUT]: verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift-range multi-select state, and /笔记 slash command gating
+ * [OUTPUT]: verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift 连选、历史裁剪、迟到回执、部分失败重试与 /笔记 入口
  * [POS]: Automated regression suite for WeChat-style multi-select & instant save-to-note across Article, Book, and Media AI companions
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
 import {
   AI_NOTE_TAG,
   cleanAiTurnContent,
@@ -122,7 +122,6 @@ test("formatIndividualNotePayloads and deriveNoteTitle return clean fallbacks", 
 });
 
 test("createChatNoteSelectionState handles toggle, shift range, selectAll, selectAnswersOnly, counts, and exit", () => {
-  const sel = createChatNoteSelectionState();
   const turns: AiSelectableTurn[] = [
     { index: 0, role: "user", content: "Q1" },
     { index: 1, role: "assistant", content: "A1" },
@@ -130,6 +129,7 @@ test("createChatNoteSelectionState handles toggle, shift range, selectAll, selec
     { index: 3, role: "assistant", content: "A2" },
   ];
 
+  const sel = createChatNoteSelectionState(() => "article:A", () => turns);
   sel.enter([1]);
   expect(sel.active()).toBe(true);
   expect(sel.selectedIndices()).toEqual([1]);
@@ -171,4 +171,117 @@ test("filterSlashMenuItems exposes /笔记 and /note only when conversation has 
     itemsOverride: DEFAULT_QUICK_PROMPTS,
   });
   expect(enItems[0]?.kind).toBe("action");
+});
+
+test("旧消息被裁掉后，同一下标的新消息不会被提炼", async () => {
+  const original: AiSelectableTurn = { index: 0, role: "user", content: "用户实际勾选" };
+  const other: AiSelectableTurn = { index: 0, role: "user", content: "另一条未勾选内容" };
+  let turns = [original];
+  const sel = createChatNoteSelectionState(() => "article:A", () => turns);
+  sel.enter([0]);
+
+  turns = [other];
+  const requests: AiSelectableTurn[] = [];
+  await sel.save("refine", async (selected) => {
+    requests.push(...selected);
+    return selected;
+  });
+
+  expect(requests).toEqual([]);
+  expect(sel.active()).toBe(false);
+});
+
+test("迟到回执属于原对话，既不改当前笔记标记也不退出当前多选", async () => {
+  const first: AiSelectableTurn = { index: 0, role: "assistant", content: "书 A 的回答" };
+  const second: AiSelectableTurn = { index: 0, role: "assistant", content: "书 B 的回答" };
+  let scope = "book:A:chat-1";
+  let turns = [first];
+  const sel = createChatNoteSelectionState(() => scope, () => turns);
+  let completeFirst!: () => void;
+  let completeSecond!: () => void;
+
+  sel.enter([0]);
+  const oldSave = sel.save("refine", async (selected) => {
+    await new Promise<void>((resolve) => { completeFirst = resolve; });
+    expect(selected).toEqual([first]);
+    return selected;
+  });
+
+  scope = "book:B:chat-2";
+  turns = [second];
+  sel.validate();
+  sel.enter([0]);
+  const newSave = sel.save("merge", async (selected) => {
+    await new Promise<void>((resolve) => { completeSecond = resolve; });
+    return selected;
+  });
+
+  completeFirst();
+  await oldSave;
+  expect(sel.active()).toBe(true);
+  expect(sel.selectedIndices()).toEqual([0]);
+  expect(sel.savingMode()).toBe("merge");
+  expect(sel.wasSaved(second)).toBe(false);
+
+  completeSecond();
+  await newSave;
+  expect(sel.wasSaved(second)).toBe(true);
+  scope = "book:A:chat-1";
+  expect(sel.wasSaved(first)).toBe(true);
+  expect(sel.wasSaved(second)).toBe(false);
+});
+
+test("逐条保存部分失败后，重试只发送失败的消息", async () => {
+  const turns: AiSelectableTurn[] = [
+    { index: 0, role: "user", content: "问题" },
+    { index: 1, role: "assistant", content: "回答" },
+    { index: 2, role: "user", content: "追问" },
+  ];
+  const sel = createChatNoteSelectionState(() => "media:A", () => turns);
+  const writes: number[][] = [];
+  sel.enter([0, 1, 2]);
+  await sel.save("each", async (selected) => {
+    writes.push(selected.map((turn) => turn.index));
+    return selected.filter((turn) => turn.index !== 1);
+  });
+
+  expect(sel.active()).toBe(true);
+  expect(sel.selectedIndices()).toEqual([1]);
+  expect(sel.wasSaved(turns[0]!)).toBe(true);
+  expect(sel.wasSaved(turns[1]!)).toBe(false);
+
+  await sel.save("each", async (selected) => {
+    writes.push(selected.map((turn) => turn.index));
+    return selected;
+  });
+  expect(writes).toEqual([[0, 1, 2], [1]]);
+  expect(sel.active()).toBe(false);
+  expect(sel.wasSaved(turns[1]!)).toBe(true);
+});
+
+test("非连续勾选不会把后面的回答写成前一个问题的答案", () => {
+  const merged = formatMergedChatNote([
+    { index: 0, role: "user", content: "第一问" },
+    { index: 3, role: "assistant", content: "另一问的答复" },
+  ], "来源");
+  expect(merged.noteMarkdown).toBe("### 第一问\n\n---\n\n另一问的答复");
+  expect(cleanAiTurnContent({ role: "assistant", content: "<think>未完成的分析" })).toBe("");
+});
+
+test("文章追加笔记期间切篇，迟到完成不改新文章的草稿", async () => {
+  using app = await open("./ArticleChatNotes.tsx", { platform: "macos", locale: "zh-CN" });
+  await app.waitFor("id:ai-save-note-more");
+  await app.press("id:ai-save-note-more");
+  await app.press("text:追加到本篇笔记");
+  await app.waitFor("text:追加中");
+
+  await app.press("id:switch-article");
+  await app.press("id:article-tab-notes");
+  await app.press("text:编辑");
+  await app.waitFor("id:doc-note-editor-input");
+  await app.press("id:release-append");
+  await app.waitFor("text:首篇已写入");
+
+  await app.press("id:doc-note-done-btn");
+  await app.waitFor("text:article-B|第二篇保留的笔记");
 });
