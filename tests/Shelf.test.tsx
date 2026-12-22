@@ -1,10 +1,10 @@
 /**
  * [INPUT]: BookReaderWorkspace 提供页脚排版。ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
- * [OUTPUT]: 分书源验证大书架滚动挂载范围。验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
+ * [OUTPUT]: 分书源验证大书架滚动挂载范围。换视图与换列时保留同一本书。验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { open, test, expect } from "nsh/test";
+import { open, test, expect, type LayoutTreeNode } from "nsh/test";
 import { notesWidth, shelfLayout } from "../src/components/shelfLayout";
 import { bookPositionLabel } from "../src/components/BookReaderWorkspace";
 
@@ -36,22 +36,30 @@ async function expectWindowedTitles(app: Awaited<ReturnType<typeof open>>) {
   expect(count > 0 && count < 150).toBe(true);
 }
 
-// -- NSH 每帧滚动 10 点。后台合并唤醒时，290 帧实测约 33 秒。仅放宽这两次长滚动。 --
-const shelfScrollTimeoutMs = 45_000;
+// 用一次鼠标滚轮跨多屏。原生测试宿主沿用滚动手势。
+async function scrollShelf(app: Awaited<ReturnType<typeof open>>, distance: number) {
+  try {
+    await app.wheel("id:shelf-grid", { y: distance });
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "ERR_NSH_TEST_UNSUPPORTED") throw error;
+    await app.scroll("id:shelf-grid", distance);
+  }
+}
+
 test("大书架虚拟滚动 · 两千本地书切换列表和云端只读视口附近的书名", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
   await app.setViewport(1150, 800);
   await app.waitFor("id:shelf-open-local0");
   await expectWindowedTitles(app);
-  await app.scroll("id:shelf-grid", 2600);
-  expect(app.shows("id:shelf-open-local0")).toBe(false);
+  await scrollShelf(app, 2600);
+  await app.waitUntil(() => !app.shows("id:shelf-open-local0"));
   await app.press("id:shelf-list-toggle");
   await app.waitFor("id:local-list");
   await expectWindowedTitles(app);
   await app.press("id:bookshelf-tab-weread");
   await app.waitFor("id:shelf-open-weread:wr0");
   await expectWindowedTitles(app);
-}, shelfScrollTimeoutMs);
+});
 
 test("大书架虚拟滚动 · 九百多本云端书滚动前后只读视口附近的书名", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
@@ -61,10 +69,10 @@ test("大书架虚拟滚动 · 九百多本云端书滚动前后只读视口附�
   await app.press("id:bookshelf-tab-weread");
   await app.waitFor("id:shelf-open-weread:wr0");
   await expectWindowedTitles(app);
-  await app.scroll("id:shelf-grid", 2900);
-  expect(app.shows("id:shelf-open-weread:wr0")).toBe(false);
+  await scrollShelf(app, 2900);
+  await app.waitUntil(() => !app.shows("id:shelf-open-weread:wr0"));
   await expectWindowedTitles(app);
-}, shelfScrollTimeoutMs);
+});
 
 test("分栏、原文、书籍详情、热门条数、按章切换、海报和排版", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
@@ -296,25 +304,70 @@ test("双书架独立查找，键盘选择后可清空并切换视图", async ()
   await app.waitFor("id:local-row-local0");
 });
 
+// NSH 按复用顺序返回子节点。首本以屏幕坐标为准。
+function firstVisibleBook(nodes: readonly LayoutTreeNode[]): string | undefined {
+  let first: LayoutTreeNode | undefined;
+  const stack = [...nodes];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.hidden) continue;
+    if (!node.clipped && node.frame.y > 0 && node.testID?.startsWith("shelf-open-local")) {
+      if (!first || node.frame.y < first.frame.y ||
+        (node.frame.y === first.frame.y && node.frame.x < first.frame.x)) first = node;
+    }
+    stack.push(...node.children);
+  }
+  return first?.testID?.slice("shelf-open-".length);
+}
+
+function visibleShelfBook(app: Awaited<ReturnType<typeof open>>) {
+  try {
+    return firstVisibleBook(app.layoutTree());
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "ERR_NSH_TEST_UNSUPPORTED") throw error;
+    for (const text of app.texts()) {
+      const number = text.match(/^本地藏书 (\d+)$/)?.[1];
+      if (!number) continue;
+      const id = "local" + number;
+      const pos = app.layout("id:shelf-open-" + id);
+      if (pos && !pos.hidden && !pos.clipped && pos.y > 0) return id;
+    }
+  }
+}
+
 test("网格切换为列表并返回时仍能看到原先的书", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos", locale: "zh-CN" });
   await app.setViewport(1150, 800);
   await app.waitFor("id:shelf-open-local0");
-  await app.wait(140);
-  await app.scroll("id:shelf-grid", 2780);
-  await app.wait(360);
-  const anchor = Array.from({ length: 160 }, (_, i) => "local" + i).find(id => {
-    const pos = app.layout("id:shelf-open-" + id);
-    return pos && !pos.clipped && pos.y > 0;
+  expect(app.shows("text:本地书架 (2000)")).toBe(true);
+  await scrollShelf(app, 2780);
+  await app.waitUntil(() => !app.shows("id:shelf-open-local0"));
+  let anchor: string | undefined;
+  await app.waitUntil(() => {
+    anchor = visibleShelfBook(app);
+    return Boolean(anchor && anchor !== "local0");
   });
-  expect(!!anchor && anchor !== "local0").toBe(true);
+
+  function showsBook(testId: string, viewportId: string) {
+    const book = app.layout(testId);
+    const viewport = app.layout(viewportId);
+    return Boolean(book && viewport && !book.hidden &&
+      book.y + book.height > viewport.y && book.y < viewport.y + viewport.height);
+  }
+
   await app.press("id:shelf-list-toggle");
-  await app.wait(300);
-  expect(app.shows("id:local-row-" + anchor)).toBe(true);
+  await app.waitUntil(() => showsBook(`id:local-row-${anchor}`, "id:local-list"));
   await app.press("id:shelf-list-toggle");
-  await app.wait(300);
-  expect(app.shows("id:shelf-open-" + anchor)).toBe(true);
+  const grid = "id:shelf-grid";
+  const gridBook = `id:shelf-open-${anchor}`;
+  await app.waitUntil(() => showsBook(gridBook, grid));
   expect(app.shows("id:shelf-open-local0")).toBe(false);
+
+  const wide = app.layout(grid)!.width;
+  await app.setViewport(840, 800);
+  await app.waitUntil(() => (app.layout(grid)?.width ?? wide) < wide && showsBook(gridBook, grid));
+  await app.setViewport(1150, 800);
+  await app.waitUntil(() => (app.layout(grid)?.width ?? 0) === wide && showsBook(gridBook, grid));
 });
 
 test("书架查找、搜索进入阅读器、原路返回和分层退出", async () => {

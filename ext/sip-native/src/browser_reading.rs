@@ -1,5 +1,5 @@
 //! [INPUT]: 扩展送来的网页地址、划线锚点和剪藏后的文章编号。
-//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。返回继续阅读的目标。测试可接入隔离 Chromium。
+//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。返回继续阅读的目标。测试从隔离 Chromium 保存划线。助理回查原句和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -381,7 +381,21 @@ mod integration {
         assert_eq!(arrival["openInSip"], true);
         assert_eq!(arrival["focusHighlightId"], saved.id);
         assert!(web_clipper::take_pending_clip_arrival().is_none());
-        eprintln!("PASS Chromium MV3 → Sip 回环 → SQLite、Markdown 与阅读队列，批注和定位一致");
+        drop(db);
+
+        // 用真正的网页划线出题。核对两种语言和第二次出现的位置。
+        let practice = crate::learning_assistant::highlight_practice(state, &json!({}))?;
+        let step = &practice["nextStep"];
+        assert_eq!(step["targetId"], saved.id);
+        assert_eq!(step["revisitId"], id);
+        assert_eq!(step["revisitKind"], "article");
+        assert_eq!(step["recallAnswer"], ui["quoteOrig"]);
+        assert_eq!(step["recallAnswerZh"], "清楚的记录让变化更易于理解。");
+        assert_eq!(step["recallNote"], ui["note"]);
+        let source = crate::learning_assistant::highlight_source(state, &json!({"id":saved.id}))?;
+        assert_eq!(source["source"]["revisitId"], id);
+        assert_eq!(source["anchorJson"], ui["anchorJson"]);
+        eprintln!("PASS Chromium MV3 → Sip → 学习助理。SQLite、Markdown、阅读队列、原句、译文、批注与定位一致");
         Ok(())
     }
 }

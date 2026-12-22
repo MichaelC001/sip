@@ -1,15 +1,15 @@
 # locales/
 > L2 | Parent: ../AGENTS.md
 
-release050 至 release052 按版本提供离线说明。release052 列出未读筛选、深色开关、视频标题、学习助理和网页双语。whatsNew 提供卡片操作。
+release050 至 release052 按版本提供离线说明。release052 列出未读筛选、深色开关、视频标题、从原句读起、划线复习与网页悬停翻译。whatsNew 提供卡片操作。
 browserExtension 区分 Sip 浏览器扩展、连接码与乔木剪藏。按系统显示剪藏快捷键。
-assistant 提供原句复习、建议依据、阅读入口与追问。
+assistant 提供回到底部和回到问题的提示。区分原句和内容预览。按比例、因果与比较提供导读问题。提供回忆动作、译文提示、推荐理由和追问。
 assistantPreferences 提供偏好、安静时段与手动编辑提示。
 manualSignIn 提供手动登录的格式和防误存提示。
 reader 提供文章侧栏标签和保留内容的说明。
 media 提供换位、独立伴读标签、专注播放条与画面开关文案。
 bookNav 提供目录、全书搜索、翻页和跳回文案。
-bookSelection 提供离线查词、语境翻译和操作结果文案。
+bookSelection 区分电子书双击动作与选文工具栏。提供引擎名称、离线查词和语境翻译文案。
 fonts 提供字体管理、目录预览、移除范围和失败提示。
 
 nav 提供收藏分类。stream 提供剪藏短标题和三种导入动作。stream 提供音视频收藏空状态。media 提供单集收藏和取消文案。reader 提供失败提示。stats 显示收藏总数。

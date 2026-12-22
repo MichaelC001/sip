@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 复制与朗读保留原句来源。生成回忆线索、核对后的练习、推荐理由及带引文的追问。
+ * [OUTPUT]: 根据原句提出导读问题。为回忆题生成挖空和安全译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -109,6 +109,14 @@ export function formatNextStepReason(
 
 export type RecallCue = { kind: "note" | "sentence" | "cloze"; text: string; missing?: string };
 
+const recallQuantity = /[\d０-９]+(?:[.,．，][\d０-９]+)?\s*(?:[%％]|倍|个月|分钟|小时|年|天|周|秒|亿|万)/g;
+
+function clozeDetail(answer: string): string | undefined {
+  return answer.match(/[“「『"]([^”」』"\n]{2,32})[”」』"]/)?.[1]
+    || answer.match(recallQuantity)?.[0]
+    || answer.match(/(?:因为|在于|意味着|取决于|关键是|也就是说|because |depends on |means |requires )([^，。？！,.!?]{3,58})[。.!！]?$/i)?.[1];
+}
+
 // 只挖掉一个能从上下文推断的细节。没有足够的提示时，改问读者当时的想法。
 export function recallCue(step: AssistantNextStep): RecallCue | null {
   if (step.mode !== "review") return null;
@@ -124,24 +132,43 @@ export function recallCue(step: AssistantNextStep): RecallCue | null {
     return { kind: "note", text: hint };
   }
   if (answer.length < 14 || answer.length > 320) return null;
-  const mark = answer.match(/[“「『"]([^”」』"\n]{2,32})[”」』"]/)?.[1]
-    || answer.match(/\d+(?:[.,]\d+)?(?:%|％|倍|个月|分钟|小时|年|天|周|秒|亿|万)/)?.[0]
-    || answer.match(/(?:因为|在于|意味着|取决于|关键是|也就是说|because |depends on |means |requires )([^，。？！,.!?]{3,58})[。.!！]?$/i)?.[1];
+  const mark = clozeDetail(answer);
   if (!mark || answer.length - mark.length < 10 || answer.indexOf(mark) !== answer.lastIndexOf(mark)) return null;
   if (formatNextStepTitle(step, () => "").toLowerCase().includes(mark.toLowerCase())) return null;
   return { kind: "cloze", text: answer.replace(mark, "____"), missing: mark };
 }
 
+export function recallTranslationHint(step: AssistantNextStep): string | null {
+  if (step.mode !== "review" || step.signalKind !== "highlight_review") return null;
+  const answer = step.recallAnswer?.trim();
+  const translation = step.recallAnswerZh?.trim();
+  if (!answer || !translation) return null;
+
+  // 只用保存的整段译文。遇到原句、挖空词或原文数字时，省略整条提示。
+  const fingerprint = (raw: string) => raw.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const hint = fingerprint(translation);
+  if (!hint || hint.includes(fingerprint(answer))) return null;
+  const detail = clozeDetail(answer);
+  if (detail && hint.includes(fingerprint(detail))) return null;
+  const latinWords = (raw: string) => raw.normalize("NFKC").toLowerCase().match(/[a-z]{2,}/g) ?? [];
+  const sourceWords = new Set(latinWords(answer));
+  if (latinWords(translation).some((word) => sourceWords.has(word))) return null;
+  const numbers = answer.normalize("NFKC").match(/\d+(?:[.,]\d+)?/g) ?? [];
+  return numbers.some((number) => hint.includes(fingerprint(number))) ? null : translation;
+}
+
 export function matchesRecall(step: AssistantNextStep, response: string): boolean {
-  const clean = (raw: string) => raw.trim().toLowerCase().replace(/\s+/g, " ");
-  const expected = recallCue(step)?.missing || step.recallAnswer;
-  return Boolean(expected && clean(response) && clean(expected) === clean(response));
+  const clean = (raw: string) => raw.normalize("NFKC").toLowerCase().trim()
+    .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    .replace(/\s+/g, " ").replace(/\s+%/g, "%");
+  const actual = clean(response);
+  return Boolean(actual && [recallCue(step)?.missing, step.recallAnswer].some((expected) => expected && clean(expected) === actual));
 }
 
 export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslate, response = ""): string {
   const title = formatNextStepTitle(step, tr);
   const source = formatNextStepSource(step, tr);
-  const body = (step.recallAnswer || step.sourceExcerpt || "").trim();
+  const body = (step.recallAnswer || step.startQuote || step.sourceExcerpt || "").trim();
   const note = (step.recallNote || step.recallPrompt || "").trim();
   const kind = step.signalKind;
   const attempt = response.trim().slice(0, 500);
@@ -149,6 +176,7 @@ export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslat
   const question = attempt ? tr("assistant.nextStepAskCoach")
     : kind === "due_vocab" ? tr("assistant.nextStepAskVocab", { word: title })
     : kind === "highlight_review" ? tr("assistant.nextStepAskQuote")
+    : step.startQuote ? tr("assistant.nextStepDiscussPassage", { question: formatNextStepQuestion(step, tr) })
     : body ? tr("assistant.nextStepAskRead") : tr("assistant.nextStepAskPreview");
   return [
     title === source ? title : tr("assistant.nextStepDiscussionSource", { title, source }),
@@ -160,11 +188,29 @@ export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslat
   ].filter(Boolean).join("\n");
 }
 
+// 只问原句能引出的具体问题。没有明显线索时沿用收藏和阅读经历。
+function passageQuestion(step: AssistantNextStep, tr: NextStepTranslate): string | null {
+  const quote = step.startQuote?.trim();
+  if (!quote || step.targetKind !== "article") return null;
+  if (/\d\s*[%％]|\b\d+(?:\.\d+)?\s+percent\b|百分之[一二三四五六七八九十百零\d]/i.test(quote)) {
+    return tr("assistant.nextStepReadPercent");
+  }
+  if (/因为|因為|导致|導致|之所以|原因是|原因在于|原因在於|原因で|によって生じ|\b(because|causes?|caused by|leads? to|results? in|due to)\b/i.test(quote)) {
+    return tr("assistant.nextStepReadCause");
+  }
+  if (/相比|相较|相較|对比|對比|と比べ|に比べ|\b(compared (to|with)|more than|less than|in contrast to|versus)\b/i.test(quote)) {
+    return tr("assistant.nextStepReadContrast");
+  }
+  return step.reasonCode === "related_saved" ? tr("assistant.nextStepReadSaved") : null;
+}
+
 export function formatNextStepQuestion(
   step: AssistantNextStep,
   tr: NextStepTranslate,
   revealed = false
 ): string {
+  const question = passageQuestion(step, tr);
+  if (question) return question;
   const title = formatNextStepTitle(step, tr);
   const detail = (step.reasonDetail || "").trim();
 
@@ -177,7 +223,7 @@ export function formatNextStepQuestion(
       switch (recallCue(step)?.kind) {
         case "cloze": return tr("assistant.nextStepComplete");
         case "note": return tr("assistant.nextStepQuestionHighlightWithNote");
-        default: return tr("assistant.nextStepQuestionHighlight");
+        default: return tr(recallTranslationHint(step) ? "assistant.nextStepTryRecall" : "assistant.nextStepQuestionHighlight");
       }
     case "unfinished_media":
       return tr("assistant.nextStepQuestionUnfinishedMedia");
@@ -186,7 +232,7 @@ export function formatNextStepQuestion(
         ? tr("assistant.nextStepQuestionUnfinishedBookChapter", { chapter: detail })
         : tr("assistant.nextStepQuestionUnfinishedBook");
     case "recent_clipping":
-      return tr(step.sourceExcerpt ? "assistant.nextStepQuestionExcerpt" : "assistant.nextStepQuestionClipping");
+      return tr(step.startQuote || step.sourceExcerpt ? "assistant.nextStepQuestionExcerpt" : "assistant.nextStepQuestionClipping");
     case "saved_unread":
       return tr("assistant.nextStepQuestionSavedUnread");
     case "recent_highlight_match":
@@ -219,6 +265,6 @@ export function formatNextStepPrimaryAction(
     case "unfinished_book":
       return tr("assistant.nextStepContinueBook");
     default:
-      return tr("assistant.nextStepOpenRead");
+      return tr(step.startQuote ? "assistant.pickStart" : "assistant.nextStepOpenRead");
   }
 }

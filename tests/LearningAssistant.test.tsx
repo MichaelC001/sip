@@ -1,14 +1,14 @@
 /**
- * [INPUT]: depends on nsh/test (open, test, expect) and Sip App.tsx / assistant store
- * [OUTPUT]: 验证复制与朗读中的原句和来源。验证不同书库、位置、语言和主动回忆。 verifies pure 今日细品 (no 更多推荐 tab), sidebar 学习助理 entry, 6 preset personas (including 卡皮巴拉), onboarding + rename, persona hot-swap modal, and layered memory/heartbeat modal
- * [POS]: Regression test suite for Sip Personal Learning Assistant Phase 1
+ * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证原句导读、跨来源定位、译文防泄题、作答核对和引文复制。
+ * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
-  assistantAnswerText, recallCue, nextStepDiscussion,
+  assistantAnswerText, matchesRecall, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
   formatNextStepPrimaryAction,
   formatNextStepQuestion,
@@ -215,6 +215,32 @@ test("assistantNextStep formatters produce concrete reason, source, and guiding 
   expect(formatNextStepPrimaryAction(bookStep, false, tr)).toBe("assistant.nextStepContinueBook");
 });
 
+test("主动导读随原句变化。追问保留原句与问题，摘要不触发定位", () => {
+  const tr = (key: string, args?: Record<string, string | number>) => key + (args?.question || "");
+  const step: AssistantNextStep = {
+    key: "article:p", mode: "read", signalKind: "recent_clipping", targetKind: "article", targetId: "p",
+    title: "观察笔记", sourceName: "阅读组", sourceId: "obs", reasonCode: "recent_clipping",
+    reasonCount: 0, reasonDaysAgo: 0, progress: 0, timestamp: 1, sourceExcerpt: "这篇的简介有 20% 的字是英文。",
+  };
+  expect(formatNextStepPrimaryAction(step, false, tr)).toBe("assistant.nextStepOpenRead");
+  expect(formatNextStepQuestion(step, tr)).toBe("assistant.nextStepQuestionExcerpt");
+  for (const [quote, lens] of [
+    ["当月到课人数占报名总人数的百分之三十。", "Percent"],
+    ["Just 25 percent of respondents returned.", "Percent"],
+    ["捨てられる食品のうち、家庭から出た割合は42％でした。", "Percent"],
+    ["The delay was due to strong winds.", "Cause"],
+    ["水位上升導致多條道路暫時封閉。", "Cause"],
+    ["与过去三周相比，他们看的书更多了。", "Contrast"],
+  ]) {
+    const daily = { ...step, startQuote: quote, sourceExcerpt: null };
+    expect(formatNextStepQuestion(daily, tr)).toBe("assistant.nextStepRead" + lens);
+    expect(formatNextStepPrimaryAction(daily, false, tr)).toBe("assistant.pickStart");
+    const prompt = nextStepDiscussion(daily, tr);
+    expect(prompt).toContain(quote);
+    expect(prompt).toContain("assistant.nextStepRead" + lens);
+  }
+});
+
 test("assistant scroll singleton restores exact conversation offset after unmount/remount", () => {
   resetAssistantChatScrollForTest();
   const calls: Array<{ y?: number; animated?: boolean }> = [];
@@ -286,4 +312,35 @@ test("回忆题只从引文取材，笔记不泄题，追问带上原句和批�
   expect(question).toContain("Retrieval");
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "过短" })).toBeNull();
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "最后锻炼的效果取决于反复练习。" })?.kind).toBe("cloze");
+});
+
+test("译文提示省略答案，核对兼容全半角、百分号空格与完整原句", () => {
+  const quote = "After one week recall had improved by 30% in the trial.";
+  const step: AssistantNextStep = {
+    key: "highlight:one", mode: "review", signalKind: "highlight_review",
+    targetKind: "highlight", targetId: "one", revisitKind: "web", revisitId: "https://demo.invalid",
+    sourceId: "", sourceName: "Lab", title: "Retrieval",
+    reasonCode: "highlight_review", reasonCount: 1, reasonDaysAgo: 4,
+    recallAnswer: quote, progress: 0, timestamp: 1,
+  };
+  expect(matchesRecall(step, "３０　％")).toBe(true);
+  expect(matchesRecall(step, quote.replace("30%", "３０ ％"))).toBe(true);
+  const quoted = { ...step, recallAnswer: "The class tried “active recall” in the trial." };
+  expect(matchesRecall(quoted, 'The class tried "active recall" in the trial.')).toBe(true);
+  expect(matchesRecall(step, "３１ ％")).toBe(false);
+  expect(matchesRecall(step, "")).toBe(false);
+  const translated = { ...step, recallAnswerZh: "经过一周，试验中的回忆表现有所改善。" };
+  expect(recallTranslationHint(translated)).toBe(translated.recallAnswerZh);
+  expect(recallTranslationHint(step)).toBeNull();
+  expect(recallTranslationHint({ ...translated, signalKind: "due_vocab" })).toBeNull();
+  expect(recallTranslationHint({ ...translated, mode: "read" })).toBeNull();
+  for (const recallAnswerZh of [quote.toUpperCase(), "一周之后，表现提高了３０　％。", "回忆表现（recall）有所改善。"]) {
+    expect(recallTranslationHint({ ...step, recallAnswerZh })).toBeNull();
+    expect(recallTranslationHint({ ...step, recallAnswerZh, recallNote: "复习记录" })).toBeNull();
+  }
+  // 使用无挖空、无笔记的划线，首次显示可直接执行的复述动作。
+  const plain = { ...step, recallAnswer: "A routine often becomes a habit.", recallAnswerZh: "日常规律往往会变成习惯。" };
+  expect(recallCue(plain)).toBeNull();
+  expect(formatNextStepQuestion(plain, (key) => key)).toBe("assistant.nextStepTryRecall");
+  expect(formatNextStepQuestion({ ...plain, recallAnswerZh: null }, (key) => key)).toBe("assistant.nextStepQuestionHighlight");
 });

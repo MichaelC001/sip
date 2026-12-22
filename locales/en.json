@@ -16,8 +16,8 @@
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes.",
     "video": "Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "The learning assistant suggests what to read next, quizzes you on your highlights, and adjusts review timing to your feedback.",
-    "browser": "Connect the separate Sip browser extension to save bilingual highlights and notes, then reopen a clip at the passage you marked."
+    "study": "Start at a passage the assistant picked for your interests. Quiz yourself on a highlight and revisit it tomorrow if you need more practice.",
+    "browser": "With the separate Sip extension, hover over a paragraph and tap Shift to translate it. Save bilingual highlights and notes, then open the clip at the marked passage."
   },
   "release051": {
     "brief": "Today’s Sip keeps distinct stories in the same column separate, even when they share a newsletter footer.",
@@ -835,7 +835,20 @@
     "wordSaved": "Added “%{word}” to vocabulary",
     "wordSaveError": "Could not save the word: %{error}",
     "highlightSaved": "Saved as a bilingual highlight",
-    "preferenceError": "Could not save book selection preferences"
+    "preferenceError": "Could not save book selection preferences",
+    "defaultTitle": "Double-click a word in a book",
+    "defaultHint": "Also applies to saved words. Changing the option on the word card updates this setting.",
+    "offlineChoice": "Dictionary",
+    "fastChoice": "Quick translation",
+    "toolbarEngine": "Selection toolbar translator",
+    "freeEngineHint": "Choosing a free engine also sets it as the default for free translation.",
+    "target": "Translate selections into",
+    "engineAuto": "Auto",
+    "engineBilibili": "Bilibili",
+    "engineMicrosoft": "Microsoft Translator",
+    "engineGoogle": "Google Translate",
+    "engineDeepl": "DeepL Free",
+    "engineAi": "Contextual AI"
   },
   "readingProgress": {
     "title": "Reading progress",
@@ -1147,6 +1160,9 @@
     "quickCompare": "Find a counterpoint",
     "promptCompare": "Compare two passages",
     "nextStepAnswerHint": "Type an answer or reveal the original",
+    "nextStepTryRecall": "Recall the main point of this highlight in your own words.",
+    "nextStepShowTranslationHint": "Show translation hint",
+    "nextStepHideTranslationHint": "Hide translation",
     "nextStepAnswerMatch": "Matches the original",
     "nextStepAnswerCompare": "My answer “%{text}”",
     "nextStepAnswerCoach": "Check my answer",
@@ -1174,7 +1190,18 @@
     "localSelection": "From your library",
     "localReview": "Reading history",
     "summaryBadge": "Review",
-    "pickBadge": "For you"
+    "pickBadge": "For you",
+    "nextStepPreview": "Preview",
+    "nextStepReadPercent": "What is this percentage based on? Would a different baseline change the conclusion?",
+    "nextStepReadCause": "What evidence supports this explanation? What else might explain it?",
+    "nextStepReadContrast": "What is the author comparing? Are both sides measured the same way?",
+    "nextStepReadSaved": "What does this passage add to the piece you saved?",
+    "nextStepDiscussPassage": "%{question}\nUse this passage as evidence and tell me what I still need to check.",
+    "jumpLatest": "Jump to latest",
+    "jumpStreaming": "Replying · Jump to latest",
+    "jumpUnread": "New replies (%{count})",
+    "jumpQuestion": "Back to question",
+    "jumpQuestionPreview": "Back to “%{text}”"
   },
   "assistantPreferences": {
     "title": "Preferences and reminders",

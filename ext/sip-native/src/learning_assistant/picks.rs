@@ -1,5 +1,5 @@
-//! [INPUT]: recommender 返回按阅读价值排序的候选。书库提供正文和播放进度。profile 提供可核对的关注主题。
-//! [OUTPUT]: 按可用时间选内容。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
+//! [INPUT]: recommender 返回按阅读价值排序的候选。书库提供正文和播放进度。profile 提供关注主题。passages 提供正文原句。
+//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
 //! [POS]: 保留首选，补足不同来源。时间有限时优先能读完的条目。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantMessage, AssistantPickCard, SipState, best_markdown_link};
@@ -191,51 +191,6 @@ pub(super) fn collect_recently_pushed_ids(messages: &[AssistantMessage]) -> Hash
         .collect()
 }
 
-// 限时阅读只精读入选的文章，按用户主题和标题挑一句可定位的原文。
-// 在全文重复、没有终止符或含链接的句子不适合直接跳转。
-pub(super) fn starting_quote(html: &str, title: &str, topics: &str) -> Option<String> {
-    use crate::recommend_terms::{cosine_sim, tokenize};
-    if html.len() > 800_000 {
-        return None;
-    }
-    static BLOCKS: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?is)<p(?:\s[^>]*)?>(.*?)</p>").unwrap());
-    let full = strip_markup_and_urls(html, html.len());
-    let title_terms = tokenize(title);
-    let mut best = None;
-    let mut best_score = -1.0;
-    for block in BLOCKS.captures_iter(html).take(120) {
-        let paragraph = &block[1];
-        if paragraph.contains("http")
-            || paragraph.contains("<script")
-            || paragraph.contains("<style")
-        {
-            continue;
-        }
-        let text = strip_markup_and_urls(paragraph, 1500);
-        for part in text.split_inclusive(['。', '！', '？', '!', '?']) {
-            for line in part.split_inclusive(". ") {
-                let quote = line.trim();
-                if !(18..=170).contains(&quote.chars().count())
-                    || !quote.ends_with(['。', '！', '？', '.', '?', '!'])
-                    || quote == title
-                {
-                    continue;
-                }
-                let matched = super::profile::matching_topic(topics, "", None, quote).is_some();
-                let similarity = cosine_sim(&title_terms, &tokenize(quote));
-                let score = similarity + if matched { 1.0 } else { 0.0 };
-                if score <= best_score || full.match_indices(quote).take(2).count() != 1 {
-                    continue;
-                }
-                best = Some(quote.to_string());
-                best_score = score;
-            }
-        }
-    }
-    best
-}
-
 pub(super) fn recommend(
     state: &SipState,
     messages: &[AssistantMessage],
@@ -264,16 +219,11 @@ pub(super) fn recommend(
     });
     let topics = std::cell::LazyCell::new(|| super::profile::preferred_topics(state));
     for card in &mut cards {
-        if budget.is_some() && !card.is_external && card.kind == "article" {
-            let html = state
-                .rss_read()
-                .get_article(&card.id)
-                .ok()
-                .flatten()
-                .and_then(|a| a.content_html);
-            card.start_quote = html
-                .as_deref()
-                .and_then(|html| starting_quote(html, &card.title, &topics));
+        if !card.is_external && card.kind == "article" {
+            let article = state.rss_read().get_article(&card.id).ok().flatten();
+            card.start_quote = article
+                .as_ref()
+                .and_then(|a| super::passages::starting_quote(a, &topics));
         }
         if card.reason_tag == "关注领域"
             && let Some(topic) = super::profile::matching_topic(
@@ -473,29 +423,5 @@ mod tests {
         let complete = pick(&format!("<p>{paragraph}</p>"));
         assert!(!complete.sample_only);
         assert_eq!(complete.estimated_minutes, Some(1));
-    }
-
-    #[test]
-    fn short_read_finds_a_unique_sentence_about_the_readers_interest() {
-        let target = "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。";
-        let repeat = "沿着小径走到底，能看见浅滩上还有许多水鸟。";
-        let html = format!(
-            "<p>{repeat}</p><p>{repeat}</p><p>清晨的雾气散开后，对岸的芦苇露出了轮廓。{target}</p>"
-        );
-        assert_eq!(
-            starting_quote(&html, "湿地笔记", "- 河流生态").as_deref(),
-            Some(target)
-        );
-        assert_eq!(
-            starting_quote(&format!("<p>{repeat}</p><p>{repeat}</p>"), "水鸟", ""),
-            None
-        );
-        let english = "Retrieval practice beats repeated reading.";
-        let html = format!("<p>We recorded three groups in May. <em>{english}</em></p>");
-        assert_eq!(
-            starting_quote(&html, "Learning", "- retrieval practice").as_deref(),
-            Some(english)
-        );
-        assert_eq!(starting_quote("<p>图 2</p>", "正文", ""), None);
     }
 }

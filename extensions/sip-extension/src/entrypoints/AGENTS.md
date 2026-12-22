@@ -1,8 +1,8 @@
 # extensions/sip-extension/src/entrypoints/
 > L2 | Parent: ../../AGENTS.md
 
-background.ts: 分派浏览器命令和扩展消息。调用 Sip 桌面桥接，分开处理剪藏写入和打开。
-content.ts: 提取网页原文和视频上下文。鼠标或 Alt+Enter 打开选区卡。划线、伴读和剪藏回执跟随来源页。
+background.ts: 分派浏览器命令和扩展消息。分开广播划词偏好，分开处理剪藏写入和打开。
+content.ts: 提取网页原文和视频上下文。为选区卡读取独立引擎。划线、伴读和剪藏回执跟随来源页。
 yt-bootstrap.content.ts: 在播放器启动前向页面上下文加载字幕脚本。
 popup/index.html: 工具栏挂载点。
 popup/style.css: 控制弹窗宽度和操作区。

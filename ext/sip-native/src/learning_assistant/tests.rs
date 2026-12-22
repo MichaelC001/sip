@@ -1,5 +1,5 @@
 //! [INPUT]: 各用例独立的临时书库、会话和提醒配置。
-//! [OUTPUT]: 复验五分钟选读、主动提醒、会话取消、偏好与工具写入。
+//! [OUTPUT]: 从文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::chat::detect_recommend_intent;
@@ -390,5 +390,45 @@ fn five_minutes_offers_a_real_passage_without_a_chat_provider() -> Result<()> {
     let second = state.rt.block_on(ask_assistant(&state, &input))?;
     assert_ne!(second["message"]["picks"][0]["id"], "marsh");
     assert_eq!(load_messages(&state.data_dir).len(), 4);
+    Ok(())
+}
+
+#[test]
+fn five_minutes_opens_the_rendered_sentence_from_an_imported_note() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    let vault = tempfile::tempdir()?;
+    let path = vault.path().to_string_lossy();
+    let note = "# 河流生态观察\n\n**河流生态**的变化，能从[沿岸水鸟](https://example.org/birds)的种类与数量中看出来。\n\n";
+    let detail = "观察员在同一地点留下日期、温度和当天的降水记录。另一组带着记录重新走了一次，查看哪些物种仍在浅滩停留。\n\n";
+    std::fs::write(
+        vault.path().join("河流.md"),
+        format!("{note}{}", detail.repeat(6)),
+    )?;
+    let source =
+        state
+            .rss_db
+            .lock()
+            .upsert_obsidian_source("野外笔记", &path, &path, true, "readonly")?;
+    crate::obsidian_source::scan_obsidian_source(&state, &source.id)?;
+    let mut settings = state.rss_read().get_sip_settings();
+    settings.ai_memory_markdown = "## 想多看\n- 河流生态\n".into();
+    state.rss_db.lock().save_sip_settings(&settings)?;
+    let daily = get_next_step(&state)?;
+    assert_eq!(daily["nextStep"]["title"], "河流生态观察");
+    assert_eq!(
+        daily["nextStep"]["startQuote"],
+        "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。"
+    );
+    assert!(daily["nextStep"]["sourceExcerpt"].is_null());
+    let input = json!({"question":"我只有五分钟","quickRead":true,"providerId":"unconfigured","language":"zh-CN"});
+    let reply = state.rt.block_on(ask_assistant(&state, &input))?;
+    let card = &reply["message"]["picks"][0];
+    assert_eq!(card["title"], "河流生态观察");
+    assert_eq!(
+        card["startQuote"],
+        "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。"
+    );
+    assert_eq!(card["sampleOnly"], false);
     Ok(())
 }

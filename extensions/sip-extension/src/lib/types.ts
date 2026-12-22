@@ -1,10 +1,15 @@
 /**
  * [INPUT]: 页面、后台和 Sip 桌面桥接的消息约定。
- * [OUTPUT]: 声明浏览器设置、默认值和主要响应类型。
+ * [OUTPUT]: 声明浏览器设置、独立划词引擎和桥接响应。
  * [POS]: 为扩展入口和业务模块提供共享类型。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-export type TranslateEngine = "auto" | "ai" | "google" | "microsoft" | "bilibili";
+const TRANSLATE_ENGINES = ["auto", "ai", "google", "microsoft", "bilibili"] as const;
+export type TranslateEngine = (typeof TRANSLATE_ENGINES)[number];
+
+export function normalizeSelectionTranslateEngine(value: unknown): TranslateEngine | null {
+  return TRANSLATE_ENGINES.find((engine) => engine === value) ?? null;
+}
 export type TranslatePersona = "standard" | "tech" | "academic" | "qiaomu";
 export type BilingualStyle = "subtle" | "tint" | "underline" | "blur";
 export type BilingualDisplayMode = "bilingual" | "translation-only";
@@ -33,6 +38,7 @@ export interface ExtSettings {
   bridgeUrl: string;
   token: string;
   translateEngine: TranslateEngine;
+  selectionTranslateEngine: TranslateEngine | null;
   translatePersona: TranslatePersona;
   glossary: GlossaryEntry[];
   targetLang: "zh-CN" | "en";
@@ -63,6 +69,7 @@ export const DEFAULT_EXT_SETTINGS: ExtSettings = {
   bridgeUrl: "http://127.0.0.1:41937",
   token: "",
   translateEngine: "auto",
+  selectionTranslateEngine: null,
   translatePersona: "standard",
   glossary: [],
   targetLang: "zh-CN",

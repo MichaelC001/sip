@@ -8,7 +8,6 @@ import type { TranslatedSelection } from "./selectionAnchor.ts";
 import type {
   LookupResponse,
   SentenceAnalysisResponse,
-  TranslateEngine,
   WebHighlightItem,
   WordAtlasData,
   WordMemoryTipsResponse,
@@ -30,7 +29,6 @@ export interface PopoverOpenOptions {
   sourceTitle?: string;
   timestampSec?: number;
   thumbnail?: string;
-  engine?: TranslateEngine;
   targetLang?: "zh-CN" | "en";
   onVocabChanged?: () => void;
   onHighlightAdded?: (item: WebHighlightItem) => void;

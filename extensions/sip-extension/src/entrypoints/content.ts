@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 从阅读位置发起翻译与划词。用鼠标或 Alt+Enter 打开选区卡。
+ * [OUTPUT]: 从网页打开翻译和选区卡。分开应用网页与划词引擎。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -20,8 +20,10 @@ import { InputTranslator } from "../lib/inputTranslator";
 import { KnowledgeSpotlight } from "../lib/knowledgeSpotlight";
 import { PdfBanner } from "../lib/pdfBanner";
 import { detectPdfOrArxivUrl } from "../lib/readability";
+import { SelectionEngineChoice } from "../lib/selectionEngineChoice";
 import { SelectionPopover } from "../lib/selectionPopover";
 import { getBrowserRuntime, loadSettings, sendBgMessage } from "../lib/storage";
+import { normalizeSelectionTranslateEngine } from "../lib/types";
 import type {
   BilingualDisplayMode,
   DifficultMode,
@@ -79,7 +81,15 @@ export default defineContentScript({
     const imageOverlay = new ImageOverlay();
     const spotlight = new KnowledgeSpotlight();
     const inputTranslator = new InputTranslator();
-    const popover = new SelectionPopover();
+    const popover = new SelectionPopover(new SelectionEngineChoice(() => settings, async (engine) => {
+      const result = await sendBgMessage<{ ok: boolean; settings?: ExtSettings }>({
+        type: "SIP_SAVE_SETTINGS", patch: { selectionTranslateEngine: engine },
+      });
+      if (!result?.ok || result.settings?.selectionTranslateEngine !== engine) {
+        throw new Error("划词默认未保存");
+      }
+      settings = { ...settings, selectionTranslateEngine: engine };
+    }));
     const pdfBanner = new PdfBanner();
 
     const extractPageContext = async (): Promise<PageContext> => {
@@ -109,7 +119,6 @@ export default defineContentScript({
         sourceKind: ytSubs.getPlatform() ?? "web",
         sourceUrl: location.href,
         sourceTitle: document.title,
-        engine: settings.translateEngine,
         targetLang: settings.targetLang,
         onVocabChanged: () => {
           difficult.removeLemma(hit.word);
@@ -130,7 +139,6 @@ export default defineContentScript({
           sourceTitle: hit.videoTitle,
           timestampSec: hit.timestampSec,
           thumbnail: hit.thumbnail,
-          engine: settings.translateEngine,
           targetLang: settings.targetLang,
           onVocabChanged: () => void refreshVocab(true),
         });
@@ -318,7 +326,6 @@ export default defineContentScript({
         sourceKind: (ytSubs.getPlatform() ?? "web") as "web" | "youtube" | "bilibili" | "netflix",
         sourceUrl: location.href,
         sourceTitle: document.title,
-        engine: settings.translateEngine,
         targetLang: settings.targetLang,
         onVocabChanged: () => {
           void refreshVocab(true);
@@ -456,7 +463,6 @@ export default defineContentScript({
           sourceKind: ytSubs.getPlatform() ?? "web",
           sourceUrl: location.href,
           sourceTitle: document.title,
-          engine: settings.translateEngine,
           targetLang: settings.targetLang,
           onVocabChanged: () => void refreshVocab(true),
         });
@@ -527,7 +533,6 @@ export default defineContentScript({
             sourceKind: ytSubs.getPlatform() ?? "web",
             sourceUrl: location.href,
             sourceTitle: document.title,
-            engine: settings.translateEngine,
             targetLang: settings.targetLang,
             onVocabChanged: () => void refreshVocab(true),
           });
@@ -544,7 +549,6 @@ export default defineContentScript({
             sourceKind: ytSubs.getPlatform() ?? "web",
             sourceUrl: location.href,
             sourceTitle: document.title,
-            engine: settings.translateEngine,
             targetLang: settings.targetLang,
             onVocabChanged: () => {
               difficult.removeLemma(diffHit.item.lemma);
@@ -649,7 +653,6 @@ export default defineContentScript({
               sourceKind: ytSubs.getPlatform() ?? "web",
               sourceUrl: location.href,
               sourceTitle: document.title,
-              engine: settings.translateEngine,
               targetLang: settings.targetLang,
               onVocabChanged: () => void refreshVocab(true),
             });
@@ -693,7 +696,14 @@ export default defineContentScript({
           void refreshVocab(true);
           return undefined;
         case "SIP_SETTINGS_UPDATED":
-          if (msg.settings) applySettings(msg.settings as ExtSettings);
+          if (msg.settings) {
+            applySettings(msg.settings as ExtSettings);
+          } else if ("selectionTranslateEngine" in msg) {
+            settings = {
+              ...settings, selectionTranslateEngine: normalizeSelectionTranslateEngine(msg.selectionTranslateEngine),
+            };
+            popover.refreshEnginePreference();
+          }
           return undefined;
         default:
           return undefined;

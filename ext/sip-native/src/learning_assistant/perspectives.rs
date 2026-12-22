@@ -1,8 +1,8 @@
-//! [INPUT]: 最近的划线、实际停留的已读文章、主题偏好和上次比较记录。
+//! [INPUT]: 最近的划线、实际停留的已读文章、主题偏好和上次比较记录。passages 提取已读文章的原句。
 //! [OUTPUT]: 返回同一话题的两段原文和核对问题。证据不足时不编造分歧。
 //! [POS]: 只为用户主动发起的对读选材。与限时选读共用原句定位和会话协议。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
-use super::{AssistantMessage, AssistantPickCard, SipState, picks, profile};
+use super::{AssistantMessage, AssistantPickCard, SipState, profile};
 use crate::{
     knowledge::normalize_match_url,
     reading_preferences::effective_events,
@@ -197,10 +197,7 @@ fn passages(state: &SipState) -> Result<Vec<Passage>> {
         if !article.is_read || reader.excludes("article", &article.id) {
             continue;
         }
-        let Some(html) = article.content_html.as_deref() else {
-            continue;
-        };
-        let Some(quote) = picks::starting_quote(html, &article.title, &topics) else {
+        let Some(quote) = super::passages::starting_quote(&article, &topics) else {
             continue;
         };
         let card = AssistantPickCard {
@@ -344,8 +341,10 @@ mod tests {
         assert!(cards.iter().any(|p| p["startQuote"] == A));
         assert!(cards.iter().any(|p| p["startQuote"] == B));
         assert!(
-            picks::collect_recently_pushed_ids(&super::super::load_messages(&state.data_dir))
-                .is_empty()
+            super::super::picks::collect_recently_pushed_ids(&super::super::load_messages(
+                &state.data_dir
+            ))
+            .is_empty()
         );
         Ok(())
     }

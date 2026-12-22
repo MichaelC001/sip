@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证五分钟选读、对照原文跳转、聊天命中跳转和重练同题隔离。覆盖复习反馈与带原句追问。保留原生截图。
+ * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证窄窗译文提示、同题重练和带原句追问。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -48,6 +48,7 @@ test("核对后明天练，下一项不泄露上一项的状态", async () => {
   await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/snooze/24");
   await app.waitFor("text:给你读过的文章留一道问题");
   expect(app.shows("id:assistant-next-step-answer")).toBe(false);
+  expect(app.shows("id:assistant-next-step-translation-toggle")).toBe(false);
   expect(app.texts().join(" ")).toContain("如何记下一本书");
   expect(app.texts().join(" ")).toContain("合上书以后");
   await shot(app, "reading");
@@ -82,7 +83,13 @@ for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
     using app = await open("./AssistantStudy.tsx", { platform: "windows", locale, width, height: 790, colorScheme: "dark", storage: { "assistant.scenario": "review" } });
     await app.setViewport(width, 790);
     await app.waitFor("id:assistant-next-step-reveal");
-    for (const name of ["header-persona-btn","memory-btn","pick-now-btn","next-step-reveal","next-step-defer","next-step-swap"]) fits(app, name, width);
+    for (const name of ["header-persona-btn","memory-btn","pick-now-btn","next-step-reveal","next-step-defer","next-step-swap","next-step-translation-toggle"]) fits(app, name, width);
+    await app.press("id:assistant-next-step-translation-toggle");
+    await app.waitFor("id:assistant-next-step-translation-hint");
+    fits(app, "next-step-translation-hint", width);
+    fits(app, "next-step-write", width);
+    fits(app, "next-step-reveal", width);
+    await shot(app, "hint-" + locale);
     await app.press("id:assistant-next-step-reveal");
     await app.waitFor("id:assistant-next-step-answer");
     await shot(app, "narrow-" + locale);
@@ -101,6 +108,10 @@ test("长聊天顶部能找到今日建议，原文返回同一条聊天", async
   await app.waitFor("id:assistant-jump-study");
   await app.press("id:assistant-jump-study");
   await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-card")));
+  await app.waitFor("id:assistant-scroll-bottom-pill");
+  const conversation = app.layout("id:assistant-conversation-scroll")!;
+  expect(app.layout("id:assistant-scroll-bottom-pill")!.y)
+    .toBeGreaterThanOrEqual(conversation.y + conversation.height - 1);
   await app.type("text:这周我读到了哪些相反的观点？", "未发送的自己的问题");
   await app.scroll("id:assistant-conversation-scroll", 1080);
   await app.waitUntil(() => !visible(app, "assistant-next-step-card"));
@@ -168,7 +179,30 @@ test("临时练习的明天再练写给网页划线，保留当天的阅读建�
   expect(app.storage()["assistant.question"]).toBeUndefined();
 });
 
-test("五分钟选读保留建议中的真实原句，打开长文后滚到该段", async () => {
+test("zh-CN 主动推荐用原句提问，打开的是刚才看到的那一段", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 500, height: 820,
+    storage: { "assistant.scenario": "daily" }, reducedMotion: true });
+  await app.setViewport(500, 820);
+  await app.waitFor("id:assistant-next-step-primary");
+  const texts = app.texts().join(" ");
+  expect(texts).toContain("学生占 62%");
+  expect(texts).toContain("基数");
+  expect(texts).toContain("阅读笔记");
+  expect(texts).toContain("从这段读起");
+  fits(app, "next-step-primary", 500);
+  await shot(app, "daily-zh-CN");
+  await app.press("id:assistant-next-step-primary");
+  await app.waitFor("id:article-document");
+  await app.wait(350);
+  const doc = app.layout("id:article-document")!;
+  const position = (app.layout("id:article-scroll")!.y - doc.y) / doc.height;
+  expect(position).toBeGreaterThan(0.54);
+  expect(position).toBeLessThan(0.77);
+  expect(app.storage()["assistant.lastAction"]).toBe("article:a1/open/0");
+  await shot(app, "daily-article-zh-CN");
+});
+
+test("zh-CN 五分钟选读识别跨粗体和链接的原句，打开 Markdown 长文后滚到该段", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 770, height: 770,
     storage: { "assistant.scenario": "timed" }, reducedMotion: true });
   await app.press("id:assistant-quick-five");
@@ -236,18 +270,33 @@ test("只有一道划线时可重抽，同题不沿用上次揭晓与草稿", as
   const button = "id:assistant-next-step-reveal";
   const revealed = "id:assistant-next-step-answer";
   const answer = "id:assistant-next-step-attempt";
+  const toggle = "id:assistant-next-step-translation-toggle";
+  const hint = "id:assistant-next-step-translation-hint";
   await app.waitFor(quick);
   await app.press(quick);
   await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "1");
   await app.waitFor("id:assistant-practice-close");
+  expect(app.shows(hint)).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("第一周，学生们在日记里写下了");
   await app.type(input, "上一轮没有提交的笔记");
+  await app.press(toggle);
+  await app.waitFor(hint);
+  expect(app.texts().join(" ")).toContain("第一周，学生们在日记里写下了");
+  expect(app.texts().join(" ")).not.toContain("active recall");
+  expect(app.shows(revealed)).toBe(false);
 
   await app.press(quick);
   await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "2");
   await app.waitFor(input);
   expect(app.storage()["assistant.excluded"]).toBe("highlight:h-demo");
+  expect(app.shows(hint)).toBe(false);
   expect(app.texts().join(" ")).not.toContain("active recall");
   await app.type(input, "Active recall");
+  await app.press(toggle);
+  await app.waitFor("text:收起译文");
+  await app.press(toggle);
+  await app.waitFor("text:看译文提示");
+  expect(app.shows(hint)).toBe(false);
   await app.press(button);
   await app.waitFor("text:和原文一致");
 

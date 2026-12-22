@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { TranslatedSelection } from "./selectionAnchor.ts";
+import type { SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import {
   computePopoverPosition,
   isShortEnglishTerm,
@@ -19,11 +20,11 @@ import type {
   BridgeStatus,
   LookupResponse,
   SentenceAnalysisResponse,
-  TranslateEngine,
   WebHighlightItem,
   WordAtlasData,
   WordMemoryTipsResponse,
 } from "./types.ts";
+import { normalizeSelectionTranslateEngine } from "./types.ts";
 import { extractPhraseCandidates } from "./vocabHighlighter.ts";
 
 export { computePopoverPosition, makeHighlightExternalId } from "./selectionPopoverModel.ts";
@@ -51,15 +52,16 @@ export class SelectionPopover {
   private cardEl: HTMLDivElement | null = null;
   private currentOpts: PopoverOpenOptions | null = null;
   private currentData: LookupResponse | null = null;
-  private currentEngine: TranslateEngine = "auto";
   private cardState: CardUiState = { loading: false };
   private activeAudio: HTMLAudioElement | null = null;
   private requestSeq = 0;
   private compareSeq = 0;
   private openedUrl = "";
   private previousFocus: HTMLElement | null = null;
+  private readonly engineChoice: SelectionEngineChoice;
 
-  constructor() {
+  constructor(engineChoice: SelectionEngineChoice) {
+    this.engineChoice = engineChoice;
     document.addEventListener(
       "mousedown",
       (ev) => {
@@ -206,7 +208,7 @@ export class SelectionPopover {
     this.requestSeq += 1;
     this.currentOpts = opts;
     this.openedUrl = location.href;
-    this.currentEngine = opts.engine ?? "auto";
+    this.engineChoice.begin();
     this.currentData = null;
     this.cardState = {
       loading: !opts.translatedSelection,
@@ -305,7 +307,7 @@ export class SelectionPopover {
         passage: opts.sentence ?? "",
         title: opts.sourceTitle ?? document.title,
         target: opts.targetLang ?? "zh-CN",
-        engine: this.currentEngine,
+        engine: this.engineChoice.current,
         translateOnly: !isTerm,
         phraseCandidates,
       });
@@ -543,7 +545,7 @@ export class SelectionPopover {
     }
     const data = this.currentData;
     const { html, atlas, isTerm, title, mainTranslation, vocab } =
-      lookupCardView(opts, data, this.cardState, this.currentEngine);
+      lookupCardView(opts, data, this.cardState, this.engineChoice);
     replacePopoverCardHtml(card, html);
 
     // Reposition immediately after render so edges never clip
@@ -554,12 +556,22 @@ export class SelectionPopover {
 
     card.querySelectorAll<HTMLButtonElement>("[data-engine]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const eng = btn.dataset.engine as TranslateEngine;
-        if (eng === this.currentEngine) return;
-        this.currentEngine = eng;
-        void this.retryLookup(card, opts);
+        const engine = normalizeSelectionTranslateEngine(btn.dataset.engine);
+        if (engine && this.engineChoice.select(engine)) void this.retryLookup(card, opts);
       });
     });
+    for (const action of ["save-default-engine", "follow-page-engine"]) {
+      card.querySelector(`[data-act='${action}']`)?.addEventListener("click", async () => {
+        const engine = action === "save-default-engine" ? this.engineChoice.current : null;
+        const pending = this.engineChoice.setDefault(engine);
+        this.renderCard(card);
+        if (await pending && this.currentOpts === opts && location.href === this.openedUrl) {
+          await this.retryLookup(card, opts);
+        } else {
+          this.refreshEnginePreference();
+        }
+      });
+    }
     card.querySelector("[data-act='retry-lookup']")?.addEventListener("click", () => {
       void this.retryLookup(card, opts);
     });
@@ -778,5 +790,9 @@ export class SelectionPopover {
     card.querySelector("[data-act='save-quote']")?.addEventListener("click", () => {
       void this.saveHighlightAction(card);
     });
+  }
+
+  refreshEnginePreference(): void {
+    if (this.cardEl) this.renderCard(this.cardEl);
   }
 }
