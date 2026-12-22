@@ -5,7 +5,7 @@ build-windows.yml: 独立布局任务在 Windows 原生窗口检查 250 点剪�
 build-linux.yml: 无发布候选同次打包生成 AppImage。无 FUSE 启动并比对实际程序与压缩包后独立上传。验证书架拖入与回读。在独立 XDG 目录回收、核对并还原文章。运行本机 AI 离线测试。为 nsh check 恢复依赖缓存。原生程序按源码单独校验。构建 GTK 包并启动验证。仅有正式标签时上传到 Release。
 
 prepare-main.yml: 所有者推送 main 后按 Git 树判断是否备包。并行派发两个候选并回执准确任务编号。过时的自动候选按提交取消。
-copy-release-assets.yml: 检查任务来源和文件摘要。audit 只读。copy 只向指定草稿写入八个副本。含同次 Linux 构建的 AppImage 与校验文件。
+copy-release-assets.yml: 检查任务来源和文件摘要。audit 只读。copy 只向指定草稿写入八个副本。预传锁定下个补丁和原主干。含同次 Linux 构建的 AppImage 与校验文件。
 
 两端只为 runner 分配 16 个代码生成单元。保留优化等级与符号剥离。
 恢复程序后核对摘要。NSH 校验编译输入后再决定是否复用。
