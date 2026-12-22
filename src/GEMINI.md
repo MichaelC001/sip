@@ -49,7 +49,7 @@ store/walk.ts: 随机漫步抽取四类内容。书摘先选书再选句。保�
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
 store/mediaReading.ts: 分开解析文章和音视频的可选标签。区分专注阅读与小画面。
-store/appStore.ts: 读取并保存伴读布局。默认显示随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
+store/appStore.ts: 推荐反馈只更新原列表。续页按快照消耗量前进。openRecommendationDetail 区分详情成功与缓存占位。读取并保存伴读布局。默认显示随听字幕。取消置顶失败时只回滚本次列表。forgetImportedFontSettings 清理正文、伴读和常用字体中的失效引用。收藏页按保存时间打开，文章可单独切到推荐。收藏写入同步当前项、列表、预览和预取副本。字幕和标签更新保留新标记。重扫和云同步后重查有效收藏。按原列表深度恢复阅读。单条退订返回成败。prepareToday 合并同时到达的启动预热与首页请求。记录切换前的阅读位置，复用原列表恢复设置前的状态。Reactive Solid-signal state store coordinating Readwise triage, filter-aware keyboard navigation with automatic next-page prefetch, paginated RSS/Social/Bookmarks streams (`loadOlderArticles`), live sidebar unread badge synchronization (`adjustSourceUnread`), universal channel/lifecycle reading heartbeats (`handleAppLifecycleChange`), batch subscription cleanup (`restorePersonalFeedsBatch`/`batchMuteSocialFeeds`/`batchMarkSourcesRead`), SubCast Media (deep-read/guide/chat), auto-draining bilingual title translation queue, `patchArticleContentHtml` cache sync, actionable AI setup & auth-expired re-login toasts (`notify`/`openAiProviderSettings`/`settingsAiFocusProvider`), Highlights (incl. `openHighlightFromCommand` deep-quote jump), Posters, Vocab, and Settings (with 4-pillar `resolveSettingsRoute` / `navigateSettings` deep-link & sub-tab routing).
 store/bookStore.ts: SHELF_NOTES_KEY 供书摘读写和字体移除共用。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。书架与侧栏透传拖放地址。无地址文件与选择器共用字节入口。增加 `trackBookProgressSave` 退出/切书进度落盘串行门禁、WebDAV 状态、手动/防抖自动同步、按需下载与释放缓存。importLocalBookFolder 供书架和设置批量导入本地文件并按书名匹配划线。Dedicated ebook domain store managing local Bookshelf items, 12 reading themes, BookReader state, Picker & Finder drag-and-drop (`importDroppedBooks`) & custom-font importers, `sip://book/` deep-link navigation, Calibre/Kindle modals, and 20 custom AI prompts.
 components/: 原生界面、空状态与动效。文件职责见 [组件地图](components/AGENTS.md)。
 
@@ -58,7 +58,8 @@ store/walkTranslation.ts: 提供查词原文。切换原文、译文或对照。
 
 store/firstTouch.ts: 初见细品零配置体验状态与动作（全新用户离线零网络内置张小珺《商业访谈录》完整精读/导读/章节时间锚点/示范问答，一键直达精读、Lex Fridman 双语字幕与 48 款金句海报工坊，并持久化体验进度与目标伴读 Tab 切换信号）。
 store/xBookmarks.ts: X 书签响应式状态、文件夹/忽略列表、双选删除目标与本机同步心跳监听。
-store/briefingSession.ts: 原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
+store/recommendation.ts: 校验反馈写入结果。按内容种类和编号防重。降权操作另按来源编号防重。
+store/briefingSession.ts: 速览偏好按期次保留。重排后丢弃旧回执。原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
 store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排与跨页续播状态（去机械报数、绑定每段原文 `articleId`、支持离页不中断播报与声文同步定位）。
 store/updater.ts: 全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
 
