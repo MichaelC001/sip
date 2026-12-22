@@ -1,5 +1,5 @@
 # [INPUT]: 固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
+# [OUTPUT]: 运行原文分句与定位回归。已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Linux Release
@@ -67,7 +67,7 @@ jobs:
         run: |
           command -v gio
           python3 scripts/pack-hackerbooks.py --sample
-          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- book_import:: desktop_files:: image_gen:: --include-ignored
+          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- learning_assistant::passages:: book_import:: desktop_files:: image_gen:: --include-ignored
           cargo test --locked --manifest-path ext/subcast-core/Cargo.toml --test agent_transport
 
   build:
