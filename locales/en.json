@@ -770,6 +770,17 @@
     "addVocab": "Add to Vocab",
     "pickWordSave": "Save Word"
   },
+  "bookNav": {
+    "contents": "Contents",
+    "openContents": "Open table of contents",
+    "search": "Search book",
+    "bookmarks": "Bookmarks (%{count})",
+    "empty": "This book has no table of contents.",
+    "returnTo": "Return to %{label}",
+    "page": "Page %{page}",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "bookSelection": {
     "close": "Close book selection card",
     "lookupLoading": "Looking up the offline dictionary…",

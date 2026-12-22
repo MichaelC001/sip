@@ -770,6 +770,17 @@
     "addVocab": "加入生字本",
     "pickWordSave": "選詞收藏"
   },
+  "bookNav": {
+    "contents": "目錄",
+    "openContents": "開啟目錄",
+    "search": "全書搜尋",
+    "bookmarks": "書籤 (%{count})",
+    "empty": "本書沒有目錄",
+    "returnTo": "返回原閱讀位置（%{label}）",
+    "page": "第 %{page} 頁",
+    "previous": "上一頁",
+    "next": "下一頁"
+  },
   "bookSelection": {
     "close": "關閉選文浮卡",
     "lookupLoading": "正在查詢離線詞典…",

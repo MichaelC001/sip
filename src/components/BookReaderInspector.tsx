@@ -1,9 +1,10 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [INPUT]: 工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [OUTPUT]: 目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { t } from "../utils/i18n";
 import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
@@ -994,19 +995,25 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
+  // PDF 没有大纲时，引擎使用页码作目录。自带章节名原样显示。
+  function tocLabel(item: BookTocItem) {
+    const page = /^pdf-page:(\d+)$/.exec(item.href)?.[1];
+    return page && item.label === `第 ${page} 页` ? t("bookNav.page", { page: Number(page) }) : item.label;
+  }
+
   function renderTocList(items: BookTocItem[], depth = 0) {
     return (
       <Each of={items}>
         {(item) => (
           <View>
             <View
-              onPress={() => props.onJumpTo({ href: item().href, saveReturnPoint: true })}
-              role="button"
-              style={{ paddingLeft: 10 + depth * 14, cursor: "pointer" }}
-              class="py-2 pr-2.5 rounded-lg hover:bg-accent active:opacity-75"
+              onPress={item().href ? () => props.onJumpTo({ href: item().href, saveReturnPoint: true }) : undefined}
+              role={item().href ? "button" : undefined}
+              style={{ paddingLeft: 10 + depth * 14, cursor: item().href ? "pointer" : "default" }}
+              class={`py-2 pr-2.5 rounded-lg ${item().href ? "hover:bg-accent active:opacity-75" : ""}`}
             >
               <Text class="line-clamp-1 text-[12.5px] text-foreground">
-                {item().label}
+                {tocLabel(item())}
               </Text>
             </View>
             <If when={item().subitems.length > 0}>{renderTocList(item().subitems, depth + 1)}</If>
@@ -1026,7 +1033,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         {(
           [
             ["ai", "AI 伴读"],
-            ["toc", "目录"],
+            ["toc", t("bookNav.contents")],
             ["notes", "笔记"],
             ["cards", "卡片"],
           ] as const
@@ -1666,9 +1673,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           <View class="p-2.5 border-b border-border flex-row gap-1 bg-white/70 dark:bg-[#161514]">
             {(
               [
-                ["toc", "目录"],
-                ["bookmarks", `书签 (${props.bookmarks().length})`],
-                ["search", "全书搜索"],
+                ["toc", t("bookNav.contents")],
+                ["bookmarks", t("bookNav.bookmarks", { count: props.bookmarks().length })],
+                ["search", t("bookNav.search")],
               ] as const
             ).map(([k, lbl]) => (
               <View
@@ -1697,7 +1704,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           <If when={navSubTab() === "toc"}>
             <Scroll smoothWheel class="flex-1" contentStyle={{ padding: 8, gap: 2 }}>
               <If when={props.toc().length === 0}>
-                <Text class="p-4 text-[12px] text-muted-foreground">本书暂无目录结构</Text>
+                <Text class="p-4 text-[12px] text-muted-foreground">{t("bookNav.empty")}</Text>
               </If>
               {renderTocList(props.toc())}
             </Scroll>

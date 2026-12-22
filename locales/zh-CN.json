@@ -770,6 +770,17 @@
     "addVocab": "加入生词本",
     "pickWordSave": "选词收藏"
   },
+  "bookNav": {
+    "contents": "目录",
+    "openContents": "打开目录",
+    "search": "全书搜索",
+    "bookmarks": "书签 (%{count})",
+    "empty": "本书暂无目录结构",
+    "returnTo": "返回原阅读点（%{label}）",
+    "page": "第 %{page} 页",
+    "previous": "上一页",
+    "next": "下一页"
+  },
   "bookSelection": {
     "close": "关闭选文浮卡",
     "lookupLoading": "正在查询离线词典…",

@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 真实电子书工作区、合成 EPUB 和 PDF 书籍、受控查词和翻译请求。
- * [OUTPUT]: 记录每次请求的选文、引擎和目标语言。按测试步骤完成或拒绝慢请求。
+ * [OUTPUT]: 记录画布跳转和 PDF 重排命令。记录每次请求的选文、引擎和目标语言。按测试步骤完成或拒绝慢请求。
  * [POS]: 隔离用户书库、生词和划线。测试从画布事件进入工作区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
-import { mount, nativeComponent, signal, Text, View, type WebViewProps } from "nsh";
+import { mount, nativeComponent, signal, Storage, Text, View, type WebViewProps, type WebViewRef } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
 import { BookReaderWorkspace } from "../src/components/BookReaderWorkspace";
@@ -32,6 +32,15 @@ const CanvasEvents = nativeComponent<{}, { message: { data: string }; release: {
   "sip.test.book-canvas", { props: [], events: ["message", "release"] },
 );
 function TestCanvas(props: WebViewProps) {
+  if (typeof props.ref === "function") {
+    props.ref({
+      postMessage(raw: string) {
+        const message = JSON.parse(raw);
+        if (message.type === "navigate") void Storage.setItem("fixture.jump", raw);
+        if (message.type === "setPdfViewMode") void Storage.setItem("fixture.pdfLayout", message.mode);
+      },
+    } as WebViewRef);
+  }
   return <CanvasEvents
     testID="book-reader-canvas" class="flex-1"
     onMessage={event => props.onMessage?.(event)}
