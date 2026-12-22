@@ -19,8 +19,8 @@ BookSelection.tsx: 模拟书页事件、受控翻译和生词写入。
 BookSelection.test.tsx: 验证标签与引擎回读、快捷键、故障和迟到请求。
 Selection.test.tsx: 验证工具位置、笔记、选色、生词、金句去重、原书定位和返回节目。
 
-Edition.test.tsx: 换篇自动续译。精编断开后独立补译。补译保留已读与原文，登录与重试可见。验证冷启动、窄窗、翻期、反馈恢复、迟到精编、分组顺序和返回原行。
-Edition.tsx: 模拟换篇期间补译、精编断开与登录失效。本地两期简报、长文与聚合消息。测试延迟和失败写入。
+Edition.test.tsx: 验证窄窗速览偏好、重试、切期与换批。换篇自动续译。精编断开后独立补译。补译保留已读与原文，登录与重试可见。验证冷启动、窄窗、翻期、反馈恢复、迟到精编、分组顺序和返回原行。
+Edition.tsx: 记录行为载荷和次数。模拟首次反馈失败。模拟换篇期间补译、精编断开与登录失效。本地两期简报、长文与聚合消息。测试延迟和失败写入。
 Walk.tsx: 按单集和起止时间模拟原声。 无浏览器时注入原生图片渲染器。以四类合成内容挂载 SipShell。模拟字幕与词典。
 Walk.test.tsx: 验证词卡暂停、原声和续播。 验证点按词卡外部关闭。 验证英文界面字标独立于译文、工具隐藏与恢复、译文选词、生词出处、字幕翻译、换书、译文补全、对照、海报复制、双向历史回看、左右箭头与 J/K/空格键盘切换、弹层拦截和返回。
 
@@ -49,6 +49,7 @@ MotionPolish.tsx: 隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton�
 MotionPolish.test.tsx: 验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。
 SubcastAbsorption.test.tsx: 校验 A4 内嵌字体许可。验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
+Recommendation.test.tsx: 模拟延迟和乱序写入。验证同源防重、分页、预取与跨栏目详情载入。
 StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作，区分首次同步与空搜索。
 CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证阅读器退出进度刷盘串行门禁、跨全频道与前后台切换阅读心跳必刷与防后台虚增、短摘要个人 RSS 非阻塞单次全文补抓、列表突破 120/200 上限的 offset 分页与 J 键按可见筛选列表预取导航、单源刷新零冗余 bootstrap、500 段长文划线 AST 纯函数注入性能、个人/动态源未读角标实时同步、中文周刊跨行 HTML 标签防双语误判、CLI Agent 路由自愈及双语对照统一单 TextView 跨段选中与译文划线。
 CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自愈、滚动跟随意图与程序滚动保护窗、对话工作节奏条分类、SipButton 4s/45s 慢网与超时解锁状态机、以及后台辅助模型健康监控与轻量思考档降级。

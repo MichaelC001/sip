@@ -54,9 +54,9 @@ BookReadAlongBar.tsx: Modular Read-Along synchronization bar supporting native E
 BookMetaScraperModal.tsx: 使用统一 SipDialog。Multi-source metadata enrichment modal querying Douban, Google Books, and Open Library concurrently to apply high-res covers, author, publisher, ISBN, description, and tags.
 BookReaderInspector.tsx: 逐条保存冻结原书和回跳位置。会话切换后保留当前选择。伴读栏统一对齐 `bg-background` 底色、纯文字轻胶囊标签与无多余横线会话栏。区分尚未搜索与搜索无结果。视频优先使用选文、已附 PDF 或当前章。Resizable 4-tab book reading companion (AI 伴读 with full Markdown TextView rendering + live streaming caret + 20 custom quick prompts + `/` slash menu + per-book chats/drafts & save-as-note | 目录·书签·全书搜索 | 本书笔记 with multiline Markdown editor + adaptive height + `MarkdownNoteView` + Obsidian MD 导出 | 读书知识卡片).
 WalkView.tsx: 页签保留固定点击区域与字重。收藏词、例句以及文章/播客的英文标题与摘要均支持英文单词直点查词与加生词本，全部中英文段落支持划词弹出 SelectionBar（翻译/查词/析句/收金句/复制）。查词保留自测状态。单条漫步、分类、双向历史游标与原文查词；底栏区分「下一条」与「换一条」并提示 `← → / J K / 空格 切换`。WalkTab 统一选项尺寸。WalkReturn 内嵌阅读器顶栏。英文标题和摘要支持原文、中文和对照。
-ForYouView.tsx: 今日细品与更多推荐。原位阅读打开后才计入进度。保持简报位置和模式。
+ForYouView.tsx: 详情载入后记录打开事件。保存偏好后只更新原批次。今日细品与更多推荐。原位阅读打开后才计入进度。保持简报位置和模式。
 BriefingSpread.tsx: 精读按可用宽度选择单列或双列。先显示标题，封面加载时保留导读。
-DailyBriefingPanel.tsx: 在刊头提供模型设置与缺译补全入口。期次切换、分组计数、音视频早报和热点。精读与速览共用简报会话。
+DailyBriefingPanel.tsx: 将速览偏好交给简报会话。在刊头提供模型设置与缺译补全入口。期次切换、分组计数、音视频早报和热点。精读与速览共用简报会话。
 BriefingVideoDefaults.tsx: 保存日报默认风格和自动预制设置。音色与片尾的输入草稿交给制片页。
 BriefingVideoSetupDialog.tsx: 新建整期与单篇。切换文章或关闭时清除本次风格。设置区滚动，保留确认按钮。高级设置修改日报默认。显示首镜与进度。
 BriefingVideoStyles.tsx: BRIEFING_CHOICES 供新建与重绘共用。briefingPreset 区分日报预设与自由定制。放映室可编辑提示，确认后才提交。
@@ -64,7 +64,7 @@ BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按�
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
 BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
 AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
-BriefingQuickSection.tsx: 按来源组合速览卡片与目录。只看未读时提供返回全部。
+BriefingQuickSection.tsx: 卡片和目录共用多看、减少推荐操作。写入期间锁定同一条反馈。按来源组合速览卡片与目录。只看未读时提供返回全部。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
 DiscoverBooksPanel.tsx: 切词使旧请求失效。清单为空时可返回榜单。本地封面由 bookServer 提供。书目下展开详情，支持 `pendingDiscoverBookQuery` 外部带词直达 Hacker Books 检索。 Three-source book discovery panel shared by BookshelfView and DiscoverView uniting Hacker Books (rankings, local recommendations, want/read lists, HN reviews), Project Gutenberg OPDS search/download + external catalogs, and opt-in Qiaomu Ebook Library (ebook-mcp.qiaomu.ai).
