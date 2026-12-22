@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (cleanup, effect, openUrl, signal, Text, View, WebView, WebViewRef), nsh/base (Input), SipDialog, SipButton, SipSpinner, sipApi, appStore (notify), socialMeta (MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError), Icons
- * [OUTPUT]: exports SocialLoginDialog cross-platform login modal (macOS popup-capable WKWebView OAuth for X/Reddit + Windows popup-capable WebView2 login window with automatic Sip proxy injection & HttpOnly cookie capture for X/Weibo/Zhihu/Xiaohongshu/WeChat/Reddit + guided browser credential paste fallback)
+ * [OUTPUT]: 弹窗关闭或切换后丢弃上次登录回执。清理完成才能打开原生窗。exports SocialLoginDialog cross-platform login modal (macOS popup-capable WKWebView OAuth for X/Reddit + Windows popup-capable WebView2 login window with automatic Sip proxy injection & HttpOnly cookie capture for X/Weibo/Zhihu/Xiaohongshu/WeChat/Reddit + guided browser credential paste fallback)
  * [POS]: Shared one-click social login modal invoked by SettingsSocialPanel, PreviewDrawer, and SipShell
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -162,6 +162,9 @@ function nativeWindowTitle(p: LoginPlatform): string {
   }
 }
 
+// 独立登录窗在应用内共用。先完成上次关闭或清理，再开始下一次打开。
+let nativeLoginQueue = Promise.resolve();
+
 export function SocialLoginDialog(props: {
   platform: () => LoginPlatform | null;
   reason?: () => string | null;
@@ -185,42 +188,79 @@ export function SocialLoginDialog(props: {
   const loadError = signal<string | null>(null);
   let webViewRef: WebViewRef | null = null;
   let capturedOnce = false;
+  let attempt = 0;
+  let nativeSession: number | undefined;
+  let nativeOpened = false;
 
-  async function launchNativeLogin(p: LoginPlatform) {
+  const isCurrent = (p: LoginPlatform, expected: number) =>
+    attempt === expected && props.platform() === p;
+
+  function retireWindow() {
+    attempt += 1;
+    checking.set(false);
+    manualSaving.set(false);
+    webviewReady.set(false);
+    nativeWindowActive.set(false);
+    if (nativeOpened) {
+      const session = nativeSession;
+      nativeOpened = false;
+      nativeSession = undefined;
+      nativeLoginQueue = nativeLoginQueue.then(async () => {
+        await sipApi.closeNativeSocialLogin(session);
+      }).catch(() => {});
+    }
+  }
+
+  function launchWindowMode(p: LoginPlatform, clear: boolean) {
+    retireWindow();
+    const expected = attempt;
     loadError.set(null);
     nativeWindowClosed.set(false);
-    try {
-      const res = await sipApi.openNativeSocialLogin(LOGIN_URL[p], nativeWindowTitle(p));
-      if (res.ok) {
-        nativeWindowActive.set(true);
-        statusText.set("已在独立窗口打开登录页，完成登录后将自动捕获并关闭");
-        return true;
+    nativeLoginQueue = nativeLoginQueue.then(async () => {
+      if (!isCurrent(p, expected) || manualMode()) return;
+      if (clear) {
+        const cleaned = await sipApi.clearSocialWebview(p);
+        if (!isCurrent(p, expected) || manualMode()) return;
+        if (!cleaned.ok) {
+          loadError.set("未能清理上次登录状态，请重新打开登录窗口后重试。");
+          return;
+        }
       }
-    } catch {
-      // Fall back below if native login window is unavailable.
-    }
-    nativeWindowActive.set(false);
-    if (isWindows && p !== "jike") {
-      manualMode.set(true);
-      manualError.set("未检测到可用的 Edge WebView2 运行时，已切换为浏览器凭证模式。");
-    }
-    return false;
+      if (usesPopupNativeWindow(p, isMac, isWindows)) {
+        const res = await sipApi.openNativeSocialLogin(LOGIN_URL[p], nativeWindowTitle(p)).catch(() => null);
+        if (!isCurrent(p, expected) || manualMode()) {
+          if (res?.ok) await sipApi.closeNativeSocialLogin(res.nativeSession);
+          return;
+        }
+        if (res?.ok) {
+          nativeOpened = true;
+          nativeSession = res.nativeSession;
+          nativeWindowActive.set(true);
+          statusText.set("已在独立窗口打开登录页，完成登录后将自动捕获并关闭");
+        } else if (isWindows || p === "reddit") {
+          manualMode.set(true);
+          manualError.set(isWindows
+            ? "未检测到可用的 Edge WebView2 运行时，已切换为浏览器凭证模式。"
+            : "独立登录窗口不可用，已切换为浏览器凭证模式。");
+          return;
+        }
+      }
+      webviewReady.set(true);
+    }).catch(() => {
+      if (isCurrent(p, expected)) {
+        loadError.set("无法打开登录窗口，请重试。");
+      }
+    });
   }
 
   function closeDialogAndNative() {
-    if (nativeWindowActive()) {
-      nativeWindowActive.set(false);
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-    }
+    retireWindow();
     props.onClose();
   }
 
   function switchToManualMode() {
-    if (nativeWindowActive()) {
-      nativeWindowActive.set(false);
-      nativeWindowClosed.set(false);
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-    }
+    retireWindow();
+    nativeWindowClosed.set(false);
     loadError.set(null);
     manualError.set(null);
     manualMode.set(true);
@@ -229,20 +269,13 @@ export function SocialLoginDialog(props: {
   function switchToWindowMode(p: LoginPlatform) {
     manualMode.set(false);
     manualError.set(null);
-    loadError.set(null);
-    nativeWindowClosed.set(false);
-    if (usesPopupNativeWindow(p, isMac, isWindows)) {
-      void launchNativeLogin(p).finally(() => {
-        if (props.platform() === p) webviewReady.set(true);
-      });
-    } else {
-      webviewReady.set(true);
-    }
+    launchWindowMode(p, true);
   }
 
   async function saveManualCredential() {
     const p = props.platform();
     if (!p || manualSaving()) return;
+    const expected = attempt;
     const spec = MANUAL_SPEC[p];
     const cookieVal = manualCookie().trim();
     const extraVal = manualExtra().trim();
@@ -259,26 +292,29 @@ export function SocialLoginDialog(props: {
     try {
       const patch = buildManualPatch(p, cookieVal, extraVal);
       const config = await sipApi.saveSocialConfig(patch);
+      if (!isCurrent(p, expected)) return;
       capturedOnce = true;
       manualCookie.set("");
       manualExtra.set("");
       props.onSuccess(config);
-      props.onClose();
+      closeDialogAndNative();
       notify(spec.successMsg);
       return;
     } catch (e) {
-      manualError.set(String(e));
+      if (isCurrent(p, expected)) manualError.set(String(e));
     } finally {
-      manualSaving.set(false);
+      if (isCurrent(p, expected)) manualSaving.set(false);
     }
   }
 
   async function tryCapture(manual: boolean) {
     const p = props.platform();
     if (!p || manualMode() || !webviewReady() || capturedOnce || checking()) return;
-    if (!manual && nativeWindowClosed()) return;
+    if (nativeWindowClosed()) return;
+    const expected = attempt;
+    const session = nativeSession;
     checking.set(true);
-    if (manual) {
+    if (manual && isCurrent(p, expected)) {
       statusText.set("正在读取登录凭证…");
     }
     try {
@@ -308,10 +344,12 @@ export function SocialLoginDialog(props: {
               const parts = [`x-jike-access-token=${accessToken}`];
               if (refreshToken) parts.push(`x-jike-refresh-token=${refreshToken}`);
               if (deviceId) parts.push(`x-jike-device-id=${deviceId}`);
+              if (!isCurrent(p, expected)) return;
               const config = await sipApi.saveSocialConfig({ jikeCookie: parts.join("; ") });
+              if (!isCurrent(p, expected)) return;
               capturedOnce = true;
               props.onSuccess(config);
-              props.onClose();
+              closeDialogAndNative();
               notify("已登录即刻，动态直连已就绪");
               return;
             }
@@ -343,13 +381,13 @@ export function SocialLoginDialog(props: {
           const loggedIn =
             Boolean(v && typeof v === "object" && !Array.isArray(v) && (v as Record<string, unknown>).loggedIn);
           if (!loggedIn) {
-            if (manual) {
+            if (manual && isCurrent(p, expected)) {
               statusText.set("当前仍为小红书访客态，请先使用小红书 App 扫码完成登录");
             }
             return;
           }
         } catch {
-          if (manual) {
+          if (manual && isCurrent(p, expected)) {
             statusText.set("正在等待小红书页面加载完成，请稍后重试");
           }
           return;
@@ -413,28 +451,26 @@ export function SocialLoginDialog(props: {
               : "";
           const m = href.match(/[?&]token=(\d{5,20})/);
           if (!m) {
-            if (manual) {
+            if (manual && isCurrent(p, expected)) {
               statusText.set("尚未进入微信公众平台后台，请先用微信扫码确认登录");
             }
             return;
           }
           extraToken = m[1];
         } catch {
-          if (manual) {
+          if (manual && isCurrent(p, expected)) {
             statusText.set("正在等待微信公众平台跳转完成，请稍后重试");
           }
           return;
         }
       }
-      const res = await sipApi.captureSocialCookie(p, extraToken, manual);
+      if (!isCurrent(p, expected)) return;
+      const res = await sipApi.captureSocialCookie(p, extraToken, manual, session);
+      if (!isCurrent(p, expected)) return;
       if (res.captured) {
         capturedOnce = true;
-        if (nativeWindowActive()) {
-          nativeWindowActive.set(false);
-          void sipApi.closeNativeSocialLogin().catch(() => {});
-        }
         props.onSuccess(res.config);
-        props.onClose();
+        closeDialogAndNative();
         notify(
           p === "x"
             ? "已登录 X 小号，实时时间线已就绪"
@@ -462,7 +498,7 @@ export function SocialLoginDialog(props: {
           return;
         }
       }
-      if (manual) {
+      if (manual && isCurrent(p, expected)) {
         statusText.set(
           p === "reddit"
             ? "尚未检测到 Reddit 登录完成，请先在登录窗口完成登录并进入 Reddit 首页后再点此读取"
@@ -470,11 +506,11 @@ export function SocialLoginDialog(props: {
         );
       }
     } catch (e) {
-      if (manual) {
+      if (manual && isCurrent(p, expected)) {
         statusText.set(`读取失败：${String(e)}`);
       }
     } finally {
-      checking.set(false);
+      if (isCurrent(p, expected)) checking.set(false);
     }
   }
 
@@ -496,34 +532,14 @@ export function SocialLoginDialog(props: {
         ? "登录完成后自动读取并关闭。"
         : "等待登录完成，成功后将自动读取并关闭"
     );
-    if (!p) {
-      void sipApi.closeNativeSocialLogin().catch(() => {});
-      return;
-    }
-    if (openManual) {
-      return;
-    }
-    void sipApi
-      .clearSocialWebview(p)
-      .catch(() => {})
-      .finally(async () => {
-        if (props.platform() !== p || manualMode()) return;
-        if (usesPopupNativeWindow(p, isMac, isWindows)) {
-          await launchNativeLogin(p);
-        }
-        if (props.platform() === p) {
-          webviewReady.set(true);
-        }
-      });
+    if (!p) return;
+    if (!openManual) launchWindowMode(p, true);
     const timer = setInterval(() => {
       void tryCapture(false);
     }, 1800);
     cleanup(() => {
       clearInterval(timer);
-      if (nativeWindowActive()) {
-        nativeWindowActive.set(false);
-        void sipApi.closeNativeSocialLogin().catch(() => {});
-      }
+      retireWindow();
     });
   });
 
@@ -591,8 +607,8 @@ export function SocialLoginDialog(props: {
                     onPress={() => {
                       loadError.set(null);
                       nativeWindowClosed.set(false);
-                      if (nativeWindowActive()) {
-                        void launchNativeLogin(plat());
+                      if (nativeWindowActive() || !webviewReady()) {
+                        launchWindowMode(plat(), !webviewReady());
                       } else {
                         webViewRef?.reload();
                       }
@@ -712,7 +728,7 @@ export function SocialLoginDialog(props: {
                               size="sm"
                               variant="secondary"
                               label="重新唤起登录窗口"
-                              onPress={() => void launchNativeLogin(plat())}
+                              onPress={() => launchWindowMode(plat(), false)}
                             />
                             <SipButton
                               testID="social-login-native-manual-btn"

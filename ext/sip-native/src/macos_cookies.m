@@ -1,6 +1,6 @@
 /**
  * [INPUT]: macOS WebKit (WKWebsiteDataStore / WKHTTPCookieStore / WKWebsiteDataRecord / WKUIDelegate), AppKit (NSWindow), and Foundation (NSHTTPCookie / NSJSONSerialization)
- * [OUTPUT]: C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, sip_native_login_current_url, and sip_free_cstr for ext/sip-native
+ * [OUTPUT]: 清理等待超时返回失败。C ABI helpers sip_read_wk_cookies_json, sip_clear_wk_cookies, sip_wk_fetch_page_json, sip_wk_fetch_page_with_script, sip_open_native_login_window, sip_close_native_login_window, sip_native_login_window_is_open, sip_native_login_last_error, sip_native_login_current_url, and sip_free_cstr for ext/sip-native
  * [POS]: Native macOS Objective-C bridge reading HttpOnly cookies, clearing storage, and hosting popup-capable OAuth WKWebView login windows (Google/Apple Sign-In) sharing WKWebsiteDataStore.defaultDataStore
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,7 +30,7 @@ char *sip_read_wk_cookies_json(void) {
         return strdup("[]");
     }
 
-    __block char *result = NULL;
+    __block NSString *result = nil;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -57,10 +57,7 @@ char *sip_read_wk_cookies_json(void) {
                     NSError *err = nil;
                     NSData *data = [NSJSONSerialization dataWithJSONObject:arr options:0 error:&err];
                     if (data && !err) {
-                        NSString *str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-                        if (str) {
-                            result = strdup([str UTF8String]);
-                        }
+                        result = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
                     }
                     dispatch_semaphore_signal(sem);
                 }
@@ -69,8 +66,10 @@ char *sip_read_wk_cookies_json(void) {
     });
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC));
-    dispatch_semaphore_wait(sem, timeout);
-    return result ? result : strdup("[]");
+    if (dispatch_semaphore_wait(sem, timeout) != 0) {
+        return strdup("[]");
+    }
+    return result ? strdup([result UTF8String]) : strdup("[]");
 }
 
 int sip_clear_wk_cookies(const char *domains_csv) {
@@ -144,7 +143,9 @@ int sip_clear_wk_cookies(const char *domains_csv) {
     });
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC));
-    dispatch_semaphore_wait(sem, timeout);
+    if (dispatch_semaphore_wait(sem, timeout) != 0) {
+        return -1;
+    }
     return cookieDeleted + storageDeleted;
 }
 
@@ -624,7 +625,6 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
     }
 
     sip_set_native_login_last_error(nil);
-    sip_set_native_login_current_url(urlStr);
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
             if (g_sipLoginController) {
@@ -659,6 +659,7 @@ int sip_open_native_login_window(const char *url_cstr, const char *title_cstr) {
 
             ctrl.mainWindow = win;
             ctrl.mainWebView = wv;
+            sip_set_native_login_current_url(urlStr);
             atomic_store(&g_sipLoginWindowOpen, 1);
 
             [wv loadRequest:[NSURLRequest requestWithURL:targetUrl]];

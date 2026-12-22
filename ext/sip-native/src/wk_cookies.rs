@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Windows 通过 windows_reader 读取动态页面。depends on src/macos_cookies.m C ABI on macOS, src/windows_cookies.rs (WebView2) on Windows, and serde/serde_json
- * [OUTPUT]: 无原生登录窗时返回空地址。回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, is_reddit_login_or_auth_url, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
+ * [OUTPUT]: 独立登录窗的操作由会话编号绑定。无原生登录窗时返回空地址。回收接口仅供 macOS 的 NSFileManager 桥使用。exports read_all_wk_cookies, clear_platform_wk_cookies, fetch_page_via_wkwebview, open/close/is_open/last_error/current_url native login window helpers, is_reddit_login_or_auth_url, supports_native_cookie_capture, format_chromium_proxy_arg, extract_wechat_token_from_url, extract_platform_cookie (X/Weibo/Jike/Zhihu/Xiaohongshu/Bilibili/Wechat/Reddit), cookie_header_for_host & TED session helpers (extract_ted_cookie_header, ted_cookie_fingerprint), Bilibili session helpers, and YouTube WebKit session bridge
  * [POS]: Native cross-platform WebView cookie bridge in ext/sip-native (WKWebView on macOS, WebView2 on Windows) powering one-click in-app X/Weibo/Jike/Zhihu/Xiaohongshu/Wechat/Reddit/YouTube/Bilibili/TED login without DevTools or Keychain prompts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -300,12 +300,50 @@ pub fn extract_wechat_token_from_url(url: &str) -> Option<String> {
     None
 }
 
-pub fn open_native_login_window(url: &str, title: &str) -> bool {
-    ffi::open_native_login_window(url, title)
+#[derive(Default)]
+struct NativeLoginSession {
+    last_id: u64,
+    current: Option<u64>,
 }
 
-pub fn close_native_login_window() {
-    ffi::close_native_login_window();
+impl NativeLoginSession {
+    fn open(&mut self) -> u64 {
+        self.last_id += 1;
+        self.current = Some(self.last_id);
+        self.last_id
+    }
+
+    fn close(&mut self, expected: Option<u64>) -> bool {
+        if expected.is_some() && self.current != expected {
+            return false;
+        }
+        self.current = None;
+        true
+    }
+}
+
+static NATIVE_LOGIN: parking_lot::Mutex<NativeLoginSession> =
+    parking_lot::const_mutex(NativeLoginSession { last_id: 0, current: None });
+
+pub fn open_native_login_window(url: &str, title: &str) -> Option<u64> {
+    let mut session = NATIVE_LOGIN.lock();
+    session.close(None);
+    ffi::open_native_login_window(url, title).then(|| session.open())
+}
+
+pub fn close_native_login_window(expected: Option<u64>) {
+    let mut session = NATIVE_LOGIN.lock();
+    if session.close(expected) {
+        ffi::close_native_login_window();
+    }
+}
+
+pub(crate) fn with_native_login_session<T>(expected: u64, action: impl FnOnce() -> T) -> Option<T> {
+    let session = NATIVE_LOGIN.lock();
+    if session.current != Some(expected) || !ffi::is_native_login_window_open() {
+        return None;
+    }
+    Some(action())
 }
 
 pub fn is_native_login_window_open() -> bool {
@@ -952,6 +990,17 @@ mod tests {
             http_only,
             secure: true,
         }
+    }
+
+    #[test]
+    fn stale_native_login_close_cannot_cancel_new_session() {
+        let mut session = NativeLoginSession::default();
+        let cancelled = session.open();
+        let active = session.open();
+        assert!(!session.close(Some(cancelled)));
+        assert_eq!(session.current, Some(active));
+        assert!(session.close(Some(active)));
+        assert_eq!(session.current, None);
     }
 
     #[test]
