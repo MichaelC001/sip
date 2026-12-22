@@ -1,6 +1,6 @@
 /**
- * [INPUT]: ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
- * [OUTPUT]: bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
+ * [INPUT]: 选文存储提供书内浮卡偏好。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
+ * [OUTPUT]: 双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,12 +8,13 @@ import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressSty
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
-import { BookSelectionPopover, type BookPopoverMode } from "./BookSelectionPopover";
+import { BookSelectionPopover } from "./BookSelectionPopover";
 import { TtsTransportBar } from "./TtsTransportBar";
 import { createReadingPulse, ReadingProgressText } from "./ReadingProgress";
-import { bookPassage, wordSource } from "../store/selection";
+import { bookPassage, bookPopoverPreference, wordSource, type BookPopoverMode } from "../store/selection";
 import { englishTerm } from "./WordCard";
 import { sipTts } from "../utils/ttsController";
+import { t } from "../utils/i18n";
 import {
   Clipboard,
   cleanup,
@@ -27,7 +28,7 @@ import {
   Text,
   View,
   WebView,
-  type WebViewRef,type ViewRef,type Bounds,Overlay,
+  type WebViewProps,type WebViewRef,type ViewRef,type Bounds,Overlay,
 } from "nsh";
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
 import { Input } from "nsh/base";
@@ -72,7 +73,6 @@ import type {
   BookAudioState,
   BookBookmark,
   BookChatSession,
-  BookLookupResponse,
   BookTocItem,
   MacOsVoiceItem,
 } from "../types";
@@ -168,7 +168,8 @@ function formatTimer(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-export function BookReaderWorkspace() {
+export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewProps) => ReturnType<typeof WebView> }) {
+  const BookCanvas = props.canvasComponent ?? WebView;
   let webViewRef: WebViewRef | null = null;
   let webViewReady = false;
   let openedBookId = "";
@@ -304,8 +305,19 @@ export function BookReaderWorkspace() {
   const selection = signal<SelectionPayload | null>(null);
   const held=signal(false);
   const selectionBounds=signal<Bounds|null>(null);
-  const inlinePopoverMode = signal<BookPopoverMode | null>(null);
+  const inlinePopoverMode = signal<BookPopoverMode | "preferred" | null>(null);
+  const resolvedPopoverMode = computed(() => {
+    if (!bookPopoverPreference.ready()) return null;
+    const mode = inlinePopoverMode();
+    return mode === "preferred" ? bookPopoverPreference.get().mode : mode;
+  });
   const selectionNoteOpen = signal(false);
+  let savingSelectionWord: SelectionPayload | null = null;
+  function openSelectionPopover(mode: BookPopoverMode | "preferred") {
+    selectionNoteOpen.set(false);
+    inlinePopoverMode.set(mode);
+    held.set(true);
+  }
   const bilingualOn = signal(false);
   const bilingualBusy = signal(false);
   const bilingualCache = new Map<string, Array<{ idx: number; zh: string }>>();
@@ -892,7 +904,7 @@ export function BookReaderWorkspace() {
       const isDblClick = msg.trigger === "dblclick";
       selection.set(sel);
       selectionNoteOpen.set(false);
-      inlinePopoverMode.set(isDblClick ? "lookup" : null);
+      inlinePopoverMode.set(isDblClick ? "preferred" : null);
       held.set(isDblClick);
       selectionBounds.set(null);
       void canvas?.measure().then(bounds=>{
@@ -925,8 +937,7 @@ export function BookReaderWorkspace() {
         rect: (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 80, height: 22 },
       };
       selection.set(sel);
-      inlinePopoverMode.set("lookup");
-      held.set(true);
+      openSelectionPopover("preferred");
       selectionBounds.set(null);
       void canvas?.measure().then((bounds) => {
         if (selection() !== sel || !bounds) return;
@@ -940,25 +951,25 @@ export function BookReaderWorkspace() {
     }
     if (type === "selectionShortcut") {
       const key = String(msg.key || "").toLowerCase();
-      if (!selection() || !book()) return;
+      const sel = selection();
+      if (!sel || !book()) return;
       if (key === "t") {
-        inlinePopoverMode.set("translate");
-        held.set(true);
+        openSelectionPopover("translate");
       } else if (key === "d") {
-        inlinePopoverMode.set("lookup");
-        held.set(true);
+        openSelectionPopover("lookup");
       } else if (key === "s") {
         const p = selectedPassage();
         const w = englishTerm(p.quote.quoteOrig) || p.quote.quoteOrig.trim().slice(0, 32);
-        if (w) {
+        if (w && savingSelectionWord !== sel) {
+          savingSelectionWord = sel;
           const src = wordSource(p);
           void sipApi
-            .bookLookup({ text: w, sentence: p.sentence, bookTitle: p.quote.sourceTitle, target: "zh-CN", engine: "auto" })
+            .bookLookup({ text: w, offlineOnly: true })
             .then((res) =>
               sipApi.addVocabWord({
                 word: (res.term || res.lemma || w).trim(),
                 ipa: res.phonetic || undefined,
-                meaning: (res.meaning || res.translation || "待补充释义").trim(),
+                meaning: res.meaning?.trim() || t("bookSelection.missingDefinition"),
                 tag: res.senses?.[0]?.pos || undefined,
                 sentence: p.sentence,
                 episodeId: src.episodeId,
@@ -969,9 +980,12 @@ export function BookReaderWorkspace() {
             .then((nb) => {
               vocabBook.set(nb);
               notify(`已快速收藏单词「${w}」`);
-              clearSelection();
+              if (selection() === sel) clearSelection();
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+              if (savingSelectionWord === sel) savingSelectionWord = null;
+            });
         }
       } else if (key === "h") {
         const p = selectedPassage();
@@ -1630,7 +1644,7 @@ export function BookReaderWorkspace() {
               </View>
             }
           >
-            <WebView
+            <BookCanvas
               ref={(r) => {
                 webViewRef = r;
               }}
@@ -1658,24 +1672,20 @@ export function BookReaderWorkspace() {
                       selection.set(null);
                       held.set(false);
                     }}
-                    onLookup={() => {
-                      inlinePopoverMode.set("lookup");
-                      held.set(true);
-                    }}
-                    onTranslate={() => {
-                      inlinePopoverMode.set("translate");
-                      held.set(true);
-                    }}
+                    onLookup={() => openSelectionPopover("lookup")}
+                    onTranslate={() => openSelectionPopover("translate")}
                     canLookup={/[a-zA-Z]/.test(selection()?.text ?? "")}
                   />
                 }
               >
-                <BookSelectionPopover
-                  mode={() => inlinePopoverMode() || "lookup"}
-                  passage={selectedPassage}
-                  onModeChange={(next) => inlinePopoverMode.set(next)}
-                  onClose={clearSelection}
-                />
+                <If when={resolvedPopoverMode()}>
+                  <BookSelectionPopover
+                    mode={() => resolvedPopoverMode() || "lookup"}
+                    passage={selectedPassage}
+                    onModeChange={openSelectionPopover}
+                    onClose={clearSelection}
+                  />
+                </If>
               </If>
             </Overlay>
           </If>

@@ -770,6 +770,25 @@
     "addVocab": "単語帳に追加",
     "pickWordSave": "単語を保存"
   },
+  "bookSelection": {
+    "close": "選択テキストのカードを閉じる",
+    "lookupLoading": "オフライン辞書を検索中…",
+    "lookupMissing": "オフライン辞書に見つかりませんでした。「翻訳」に切り替えるか、詳細単語カードを開いてください。",
+    "deepCard": "詳細単語カード · 発音/Anki",
+    "wordExists": "単語帳に登録済み",
+    "wordSaving": "登録中…",
+    "quick": "高速",
+    "context": "AI 文脈翻訳",
+    "translationMissing": "訳文がありません。再試行するか、エンジンを切り替えてください。",
+    "translationCopied": "訳文をコピーしました",
+    "highlightSaving": "保存中…",
+    "saveHighlight": "対訳ハイライトとして保存",
+    "missingDefinition": "語義未登録",
+    "wordSaved": "「%{word}」を単語帳に追加しました",
+    "wordSaveError": "単語を保存できませんでした：%{error}",
+    "highlightSaved": "対訳ハイライトとして保存しました",
+    "preferenceError": "選択テキストの設定を保存できませんでした"
+  },
   "readingProgress": {
     "title": "読書の進捗表示",
     "search": "ページ下部に常時表示、スクロール時のみ表示、非表示",
