@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选文存储提供书内浮卡偏好。测试可替换书页画布并发送相同的消息。ReadingProgress 根据阅读偏好控制页脚文字。画布上报位置与翻页原因。backTarget 为书架时，返回原筛选与位置。首次打开从书籍详情读取金句位置。Popup 承载阅读和朗读菜单。FontPicker 提供内置、已导入与本机字体选择并通过 resolveBookWebFont 注入 WKWebView。SelectionBar 复用金句、查词与翻译。传入书页位置和朗读动作。SIP_ACCENT 提供品牌橙。depends on nsh primitives (AudioPlayer, Clipboard, WebView, WebViewRef, cleanup, computed, effect, lifecycle, signal, Text, View), Input from "nsh/base", sipApi, appStore, bookStore, BookReaderInspector, Splitter, SipButton, SipArt, textHighlights, Icons
- * [OUTPUT]: 双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
+ * [OUTPUT]: 页脚目录与顶栏搜索共用伴读栏。切书清空目录并丢弃旧书加载消息。窄窗工具栏换行。阅读区变宽或变窄时重排分页 PDF。双击和生词点击沿用已保存标签。选区快捷键指定本次动作。bookPositionLabel 为流式书保留百分比和能放下的章名。固定版式只显示页码。隐藏页脚文字时保留翻页、跳回和续读。视频单独按书籍 ID、请求 ID 读取 EPUB 当前章，不覆盖问答与选文。仅在前台激活态累计阅读秒数，顶栏阅读计时器默认隐藏（可通过 `bookAppearance.showReadingTimer` 在更多菜单或阅读设置中开关，关闭后后台仍静默累计），并在切书、窗口失活与退出阅读器时强制刷盘未落库的翻页位置与末尾阅读时长后再触发 WebDAV 同步。exports BookReaderWorkspace immersive native-shell ebook reader with embedded WKWebView book canvas (Foliate/PDF.js/TextBook), Quiet HUD, 12 themes + typography popover, anchored SelectionBar, viewport-decoupled Read-Aloud TTS pill with sentence-level CFI/PDF highlight sync, and 4-tab AI/TOC/Notes/Cards Inspector
  * [POS]: Dedicated reading workspace mounted inside SipShell when activeChannel().mode === "book-reader"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -110,6 +110,7 @@ import {
   Ico,
   ImageIcon,
   Languages,
+  LayoutList,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -200,6 +201,22 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     postToCanvas({ type: "setPdfViewMode", mode });
   }
 
+  // 目录收放改变画布宽度。分页 PDF 重新计算单页或双页，保留当前页与缩放。
+  let canvasWidth = 0;
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  function resizeCanvas(width: number) {
+    if (canvasWidth === width) return;
+    canvasWidth = width;
+    clearTimeout(resizeTimer);
+    if (!isPdf() || bookAppearance().readMode === "scroll") return;
+    const id = loadedBookId();
+    resizeTimer = setTimeout(() => {
+      if (!id || loadedBookId() !== id || bookAppearance().readMode === "scroll") return;
+      const mode = pdfViewMode();
+      if (mode === "original" || mode === "split") postToCanvas({ type: "setPdfViewMode", mode });
+    }, 120);
+  }
+
   async function ensurePdfLayoutModel() {
     if (layoutModelBusy()) return;
     layoutModelBusy.set(true);
@@ -277,7 +294,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const currentFraction = signal(0);
   const currentChapter = signal("");
   const returnPoint = signal<{ cfi?: string; page?: number; label: string } | null>(null);
-  const returnLabel = () => `返回原阅读点（${returnPoint()?.label ?? ""}）`;
+  const returnLabel = () => t("bookNav.returnTo", { label: returnPoint()?.label ?? "" });
   const sessionSeconds = signal(0);
   const timerPopoverOpenAnchor = popupAnchor();
   const timerPopoverOpen = signal(false);
@@ -475,6 +492,9 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     }
     readingPulse.reset();
     loadedBookId.set("");
+    toc.set([]);
+    isPdf.set(false);
+    pdfViewMode.set("original");
     openedBookId = d.book.id;
     activeSessionMeta = {
       id: d.book.id,
@@ -660,6 +680,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
   cleanup(() => {
     if (sessionTickTimer) clearInterval(sessionTickTimer);
+    clearTimeout(resizeTimer);
     const flushJob = flushBookReadingSession(true);
     stopTtsPlayback();
     if (flushJob) {
@@ -699,6 +720,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       return;
     }
     if (type === "bookLoaded") {
+      if (msg.bookId && msg.bookId !== book()?.id) return;
       bookAudioState.set(activeBookDetail()?.audioState ?? null);
       isPdf.set(Boolean(msg.isPdf));
       toc.set(Array.isArray(msg.toc) ? (msg.toc as BookTocItem[]) : []);
@@ -1141,12 +1163,18 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   }
 
   // ── Navigation Helpers ─────────────────────────────────────────────────────
+  function openNavigation(tab: "toc" | "search") {
+    inspectorTab.set("toc");
+    requestedNavSubTab.update(prev => ({ tab, n: (prev?.n ?? 0) + 1 }));
+    inspectorVisible.set(true);
+  }
+
   function jumpTo(opts: { cfi?: string; href?: string; page?: number; quote?: string; saveReturnPoint?: boolean }) {
     if (opts.saveReturnPoint && !returnPoint()) {
       returnPoint.set({
         cfi: currentCfi() || undefined,
         page: currentPage(),
-        label: currentChapter() || `第 ${currentPage()} 页`,
+        label: !isPdf() && currentChapter() ? currentChapter() : t("bookNav.page", { page: currentPage() }),
       });
     }
     if (isPdf() && opts.page && opts.quote) {
@@ -1229,16 +1257,17 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         <If when={hudVisible()}>
           <View
             desktop={{ windowDrag: true }}
-            class="flex-row items-center justify-between px-4 border-b"
+            class="flex-row flex-wrap items-center justify-between gap-1 px-4 py-2 border-b"
             style={{
-              height: 48,
-              paddingLeft: sidebarVisible() ? 14 : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
+              minHeight: 48,
+              paddingLeft: 14,
               backgroundColor: activeTheme().dark ? "rgba(24,26,27,0.96)" : "rgba(255,255,255,0.94)",
               borderColor: activeTheme().border,
             }}
           >
             {/* Left: Back + Sidebar + Short Title */}
-            <View class="flex-row items-center gap-2 min-w-0">
+            <View class="flex-row items-center gap-2 min-w-0"
+              style={{ maxWidth: "100%", paddingLeft: sidebarVisible() ? 0 : Math.max(0, SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT - 14) }}>
               <View
                 testID="book-return-shelf"
                 onPress={() => {
@@ -1285,8 +1314,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                 />
               </View>
               <Text
-                class="text-[13.5px] font-semibold"
-                style={{ color: activeTheme().text }}
+                class="text-[13.5px] font-semibold line-clamp-1 min-w-0"
+                style={{ color: activeTheme().text, flexShrink: 1 }}
               >
                 {truncateTitle(book()?.title ?? "正在加载…", 18)}
               </Text>
@@ -1300,7 +1329,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
             </View>
 
             {/* Right: PDF Zoom, Timer, Search, TTS, Aa, Inspector, Overflow */}
-            <View class="flex-row items-center gap-1.5">
+            <View class="flex-row flex-wrap items-center gap-1.5" style={{ maxWidth: "100%" }}>
               {/* PDF 4-View Mode Switcher (Original / Split / Reflow / Translation) */}
               <If when={isPdf()}>
                 <View class="flex-row items-center rounded-lg border p-0.5 h-7" style={{ borderColor: activeTheme().border, backgroundColor: hudPillBg() }}>
@@ -1416,14 +1445,11 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
               {/* Book Search */}
               <View
-                onPress={() => {
-                  inspectorTab.set("toc");
-                  requestedNavSubTab.update((prev) => ({ tab: "search", n: (prev?.n ?? 0) + 1 }));
-                  inspectorVisible.set(true);
-                }}
+                testID="book-open-search"
+                onPress={() => openNavigation("search")}
                 role="button"
-                accessibilityLabel="全书搜索"
-                tooltip={<SipTooltip label="全书搜索" />}
+                accessibilityLabel={t("bookNav.search")}
+                tooltip={<SipTooltip label={() => t("bookNav.search")} />}
                 activeStyle={sipIconPressStyle(false)}
                 style={{ cursor: "pointer", ...sipButtonTransition() }}
                 class={`h-7 w-7 rounded-lg items-center justify-center ${hudHoverClass()}`}
@@ -1572,6 +1598,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
               {/* Toggle Right 4-Tab Inspector */}
               <View
+                testID="book-toggle-inspector"
                 onPress={() => inspectorVisible.update((v) => !v)}
                 role="button"
                 style={{ cursor: "pointer" }}
@@ -1634,7 +1661,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         </If>
 
         {/* Native WKWebView Book Rendering Canvas */}
-        <View class="flex-1 relative overflow-hidden" ref={r=>{canvas=r;}}>
+        <View class="flex-1 relative overflow-hidden" ref={r=>{canvas=r;}}
+          onLayout={e => resizeCanvas(Math.round(e.bounds.size.width))}>
           <If
             when={Boolean(detail()?.engineUrl) && !activeBookLoading()}
             else={
@@ -2064,7 +2092,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         {/* Bottom Quiet Navigation Bar */}
         <If when={hudVisible()}>
           <View
-            onLayout={e => compactFooter.set(e.bounds.size.width < 390)}
+            onLayout={e => compactFooter.set(e.bounds.size.width < 500)}
             class={`flex-row items-center justify-between border-t ${compactFooter() ? "px-2" : "px-5"}`}
             style={{
               height: 44,
@@ -2076,19 +2104,35 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               testID="book-previous-page"
               onPress={() => postToCanvas({ type: "navigate", action: "prev" })}
               role="button"
-              accessibilityLabel="上一页"
-              tooltip={<SipTooltip label="上一页" shortcut="← / ↑ / K / ⇧Space" placement="top" />}
+              accessibilityLabel={t("bookNav.previous")}
+              tooltip={<SipTooltip label={() => t("bookNav.previous")} shortcut="← / ↑ / K / ⇧Space" placement="top" />}
               activeStyle={sipPressStyle(false, 0.95)}
               style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
               <Ico icon={ChevronLeft} size={14} class={hudMutedClass()} />
-              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>上一页</Text></If>
+              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>{t("bookNav.previous")}</Text></If>
             </View>
 
             <View class="flex-1 min-w-0 flex-row items-center justify-center gap-3 overflow-hidden">
+              <If when={toc().length > 0}>
+                <View
+                  testID="book-open-toc"
+                  onPress={() => openNavigation("toc")}
+                  role="button"
+                  accessibilityLabel={t("bookNav.openContents")}
+                  tooltip={<SipTooltip label={() => t("bookNav.openContents")} placement="top" />}
+                  activeStyle={sipPressStyle(false, 0.95)}
+                  style={{ cursor: "pointer", ...sipButtonTransition() }}
+                  class={`flex-row items-center gap-1 rounded-lg px-2 py-1 ${hudHoverClass()}`}
+                >
+                  <Ico icon={LayoutList} size={14} class={hudMutedClass()} />
+                  <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>{t("bookNav.contents")}</Text></If>
+                </View>
+              </If>
               <If when={Boolean(returnPoint())}>
                 <View
+                  testID="book-return-to-origin"
                   onPress={returnToOrigin}
                   role="button"
                   accessibilityLabel={returnLabel()}
@@ -2112,13 +2156,13 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               testID="book-next-page"
               onPress={() => postToCanvas({ type: "navigate", action: "next" })}
               role="button"
-              accessibilityLabel="下一页"
-              tooltip={<SipTooltip label="下一页" shortcut="→ / ↓ / J / Space" placement="top" />}
+              accessibilityLabel={t("bookNav.next")}
+              tooltip={<SipTooltip label={() => t("bookNav.next")} shortcut="→ / ↓ / J / Space" placement="top" />}
               activeStyle={sipPressStyle(false, 0.95)}
               style={{ cursor: "pointer", ...sipButtonTransition() }}
               class={`flex-row items-center gap-1 rounded-lg px-2.5 py-1 ${hudHoverClass()}`}
             >
-              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>下一页</Text></If>
+              <If when={!compactFooter()}><Text class="text-[12px]" style={{ color: hudMuted() }}>{t("bookNav.next")}</Text></If>
               <Ico icon={ChevronRight} size={14} class={hudMutedClass()} />
             </View>
           </View>

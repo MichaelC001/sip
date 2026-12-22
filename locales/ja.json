@@ -770,6 +770,17 @@
     "addVocab": "単語帳に追加",
     "pickWordSave": "単語を保存"
   },
+  "bookNav": {
+    "contents": "目次",
+    "openContents": "目次を開く",
+    "search": "本全体を検索",
+    "bookmarks": "しおり (%{count})",
+    "empty": "この本には目次がありません",
+    "returnTo": "元の位置に戻る（%{label}）",
+    "page": "%{page} ページ",
+    "previous": "前のページ",
+    "next": "次のページ"
+  },
   "bookSelection": {
     "close": "選択テキストのカードを閉じる",
     "lookupLoading": "オフライン辞書を検索中…",
