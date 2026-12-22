@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SettingsRedesign 窄窗搜索和持久化。BookSelection 的真实阅读器与模拟书页画布消息。
- * [OUTPUT]: 验证设置与浮卡的双向记忆。验证页脚目录、搜索切换、跨书重置和跳回命令。验证本地默认、持久化、快捷键、引擎去重、过期结果和保存保护。
+ * [OUTPUT]: 验证设置与浮卡的双向记忆。用手动时钟核对翻页提示淡出前后的目录入口。验证搜索切换、跨书重置和跳回命令。验证本地默认、持久化、快捷键、引擎去重、过期结果和保存保护。
  * [POS]: 在隔离数据目录验证书内选文。不访问外部服务。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -198,7 +198,10 @@ test("目录入口和 PDF 自动页码跟随四种语言，原书自带的章节
 });
 
 test("翻页提示淡出后仍可打开目录，无目录的书只保留翻页", async () => {
-  using app = await launch({ "sip.reading.progress": "scroll" });
+  using app = await open("./BookSelection.tsx", {
+    platform: "macos", locale: "zh-CN", width: 1080, height: 720,
+    storage: { "sip.reading.progress": "scroll" }, clock: {},
+  });
   await canvasMessage(app, "ready", {});
   await canvasMessage(app, "bookLoaded", { bookId: "epub", toc: [] });
   expect(app.shows("id:book-open-toc")).toBe(false);
@@ -208,7 +211,12 @@ test("翻页提示淡出后仍可打开目录，无目录的书只保留翻页",
   });
   await canvasMessage(app, "relocate", { page: 2, fraction: 0.1, reason: "next" });
   expect(app.shows("id:book-reading-progress")).toBe(true);
-  await app.wait(1800);
+  expect(app.shows("id:book-open-toc")).toBe(true);
+  // 分两段推进，分别核对 1.5 秒停留期和 160 毫秒淡出后的状态。
+  const clock = app.clock!;
+  await clock.runFor(1400);
+  expect(app.shows("id:book-reading-progress")).toBe(true);
+  await clock.runFor(400);
   expect(app.shows("id:book-reading-progress")).toBe(false);
   await app.press("id:book-open-toc");
   await app.waitFor("text:测试章节");
