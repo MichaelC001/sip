@@ -1,4 +1,4 @@
-//! [INPUT]: 读取用户指定的程序路径、系统代理、语言和并发设置。
+//! [INPUT]: 调试版设置 SUBCAST_TEST_AGENT_DIR 时只认测试目录内的程序。其余读取用户路径、系统代理、语言和并发设置。
 //! [OUTPUT]: installed 只查安装路径，detect 另查版本与登录状态。提供本机工具目录、登录状态、模型查询、流式问答、独立生图和退出清理。
 //! [POS]: 桌面端与命令行共用此入口。OAR 负责进程池和协议。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -161,12 +161,7 @@ pub fn pool_status() -> Vec<PoolStatus> {
     Kind::ALL
         .into_iter()
         .filter_map(|kind| {
-            let local::Status {
-                active,
-                queued,
-                idle,
-                max_parallel,
-            } = POOL.status(kind.into());
+            let local::Status { active, queued, idle, max_parallel } = POOL.status(kind.into());
             if active + queued + idle == 0 && locate(&paths, kind).is_none() {
                 return None;
             }
@@ -228,6 +223,11 @@ pub fn child_path() -> std::ffi::OsString {
 }
 
 fn locate(paths: &SearchPath, kind: Kind) -> Option<(PathBuf, bool)> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("SUBCAST_TEST_AGENT_DIR") {
+        let path = PathBuf::from(dir).join(kind.exe());
+        return (path.is_absolute() && path.is_file() && !path.is_symlink()).then_some((path, false));
+    }
     if let Some(path) = PATH_OVERRIDES.read().get(&kind).cloned()
         && let Ok(path) = std::path::absolute(path)
         && path.is_file()

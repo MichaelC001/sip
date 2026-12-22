@@ -1,7 +1,7 @@
 """
-[INPUT]: NSH headless runner, real Sip entry point and local ACP fixture.
-[OUTPUT]: Check host cleanup with an in-flight model request and no vendor login.
-[POS]: Run independently because quit listeners run when NSH disposes the app.
+[INPUT]: 真实 Sip 入口、NSH 无界面引擎和独立目录的模拟 ACP 程序。
+[OUTPUT]: 验证测试目录隔离。模型请求进行中退出时，宿主清理子进程和临时目录。
+[POS]: NSH 释放应用时触发退出回调。此测试与常规用例分开运行。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import json
@@ -15,8 +15,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Observe the actual cleanup RPC. Do not intercept quitRequest or call quit()
-# in the app. The headless engine runs quit listeners as the test ends.
+# -- 测试目录以外的程序不应出现在本机助手列表。 --
+DISCOVERY = """
+import { mount, signal, Text } from "nsh";
+import { Window } from "nsh/desktop";
+import { sipApi } from "../../src/api/client";
+
+const status = signal("pending");
+mount(() => <Window id="main" title="CI"><Text>{status()}</Text></Window>);
+void sipApi.detectAgents(true).then(({ agents }) => status.set(agents.length ? "unexpected" : "isolated"));
+"""
+
+# -- 观察退出调用。由 NSH 释放应用，保持原始退出路径。 --
 ENTRY = """
 import "../../App";
 import { sipApi } from "../../src/api/client";
@@ -32,6 +42,28 @@ void sipApi.fetchAgentModels("cli-qoder-cn").catch(() => {});
 
 
 class AgentShutdown(unittest.TestCase):
+    def test_no_discovery_outside_fixture_directory(self):
+        (ROOT / "target").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
+            base = Path(tmp)
+            entry = base / "discover.tsx"
+            entry.write_text(DISCOVERY, encoding="utf8")
+            isolated = base / "empty"
+            isolated.mkdir()
+            # PATH 中明确放置一个能运行的工具。即使构建机没有安装助手，也能验证隔离。
+            decoy = base / "qoderclicn"
+            decoy.write_text('#!/bin/sh\ntouch "$0.invoked"\n', encoding="utf8")
+            decoy.chmod(0o700)
+            env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+                       SUBCAST_TEST_AGENT_DIR=str(isolated), SIP_DATA_DIR=str(base / "sip"),
+                       SUBCAST_DATA_DIR=str(base / "subcast"), SIP_USE_KEYCHAIN="false")
+            result = subprocess.run(
+                ["nsh", "test", str(entry)], cwd=ROOT, env=env, text=True,
+                input='await app.waitFor("text:isolated")\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout[-1600:])
+            self.assertFalse((base / "qoderclicn.invoked").exists())
+
     def test_quit_during_model_discovery(self):
         (ROOT / "target").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "target") as tmp:
@@ -46,7 +78,7 @@ class AgentShutdown(unittest.TestCase):
             scratch.mkdir()
             env = dict(
                 os.environ,
-                PATH=str(base) + os.pathsep + os.environ["PATH"],
+                SUBCAST_TEST_AGENT_DIR=str(base),
                 TMPDIR=str(scratch),
                 SIP_DATA_DIR=str(base / "sip"),
                 SUBCAST_DATA_DIR=str(base / "subcast"),

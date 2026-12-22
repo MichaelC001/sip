@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: ci_runner.py 核验的主干回执、四语词典、两份相同提交的干净副本。
-[OUTPUT]: 并行进行三端备包与本机回归。限制 NSH 测试引擎并发，保留单项超时。只在全部通过后记录可复验的清单。
+[OUTPUT]: 并行进行三端备包与本机回归。限制 NSH 并发。测试仅发现隔离目录的工具。只在全部通过后记录可复验的清单。
 [POS]: 预备和发布均调用 release.sh。verify 只读复核，不能自行写入版本或公开。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -95,8 +95,11 @@ def check(sha, env):
     target = BASE / "logs" / f"{sha}-test.log"
     log("开始本机测试", target)
     with tempfile.TemporaryDirectory(prefix="sip-ci-test-") as tmp, target.open("wb") as output:
+        # 仅测试进程限制本机助手发现。打包和签名保留正常环境。
+        agents = Path(tmp) / "agents"
+        agents.mkdir()
         current = dict(env, SIP_DATA_DIR=tmp + "/sip", SUBCAST_DATA_DIR=tmp + "/subcast",
-                       CARGO_BUILD_JOBS="4", RUST_TEST_THREADS="1")
+                       SUBCAST_TEST_AGENT_DIR=str(agents), CARGO_BUILD_JOBS="4", RUST_TEST_THREADS="1")
         def run(*args):
             print("+", *args, file=sys.stdout, flush=True)
             subprocess.run(args, cwd=TEST, stdout=output, stderr=subprocess.STDOUT, env=current, check=True)
