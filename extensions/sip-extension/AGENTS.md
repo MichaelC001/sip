@@ -20,6 +20,8 @@ tests/core.node.ts: 覆盖连接码、翻译、字幕、划词和域名规则。
 tests/passage.node.ts: 验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion.node.ts: 驱动侧栏和伴读按钮。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/clipReceipt.node.ts: 验证并发剪藏、原页重试和按已有编号打开。
+tests/companionShortcut.node.ts: 验证侧栏在命令回调内接收标签。覆盖 Safari 抽屉和失效标签。
+tests/command_shortcuts_macos.py: 只向临时 Chromium 发送原生按键。核对伴读侧栏、原页回退与剪藏回执。
 tests/selection_keyboard_e2e.py: 用窄窗核验选文键盘焦点、批注草稿与滚动。
 tests/selection_recovery_e2e.py: 用实际 MV3 和回环夹具验证翻译断网、重连、原文保存和对比来源。
 tests/selectionEngine.node.ts: 验证划词默认、异步写入与全局设置恢复。

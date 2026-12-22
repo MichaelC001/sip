@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 扩展连接状态、浏览器当前标签与本地偏好。
  * [OUTPUT]: 展示页面工具、实际连接状态、配对和剪藏重试。
- * [POS]: 按打开弹窗时的标签编号发起剪藏。成功回执由来源页呈现。
+ * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { ClipResult } from "../../lib/clipReceipt";
@@ -391,8 +391,11 @@ function render(): void {
   });
 
   document.getElementById("btn-companion")?.addEventListener("click", async () => {
-    await sendBgMessage({ type: "SIP_OPEN_COMPANION", windowId: activeWindowId });
-    window.close();
+    const result = await sendBgMessage<{ ok: boolean; error?: string }>({
+      type: "SIP_OPEN_COMPANION", tabId: sourceTabId, windowId: activeWindowId,
+    }).catch(() => ({ ok: false, error: "无法连接扩展后台，请重试" }));
+    if (result.ok) window.close();
+    else showMsg(result.error || "无法打开此页的 Sip 伴读", true);
   });
 
   document.getElementById("btn-spotlight")?.addEventListener("click", async () => {
