@@ -1,8 +1,9 @@
-# [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [INPUT]: 自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
 # [OUTPUT]: 独立构建原生测试窗口，分别留存剪藏窄栏和深色开关截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
+run-name: ${{ inputs.source && format('Sip main candidate {0}', inputs.source) || '' }}
 
 on:
   release:
@@ -11,6 +12,11 @@ on:
     inputs:
       candidate:
         description: "Version and build for release.sh, for example 0.4.3+23. Never publishes."
+        required: false
+        default: ""
+        type: string
+      source:
+        description: "Automatic candidate only. Expected full main commit SHA."
         required: false
         default: ""
         type: string
@@ -30,12 +36,19 @@ env:
   SIP_CANDIDATE: ${{ inputs.candidate }}
 
 concurrency:
-  group: build-windows-${{ github.ref }}-${{ inputs.candidate || inputs.release_tag || 'regular' }}
-  cancel-in-progress: false
+  group: >-
+    ${{ inputs.source && format('sip-auto-windows-{0}', inputs.source) ||
+        format('build-windows-{0}-{1}', github.ref, inputs.candidate || inputs.release_tag || 'regular') }}
+  cancel-in-progress: ${{ inputs.source != '' }}
 
 jobs:
   build-windows:
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.release.body, '<!-- sip:desktop-bundled -->')
+    if: >-
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      (github.event_name == 'workflow_dispatch' || !contains(github.event.release.body, '<!-- sip:desktop-bundled -->'))
     name: Windows x86_64 (${{ matrix.task }})
     strategy:
       fail-fast: false
@@ -389,7 +402,7 @@ jobs:
 
   publish:
     needs: build-windows
-    if: github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == '')
+    if: inputs.source == '' && (github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

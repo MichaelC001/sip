@@ -1,13 +1,19 @@
-# [INPUT]: 正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [INPUT]: 自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
 # [OUTPUT]: 已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Linux Release
+run-name: ${{ inputs.source && format('Sip main candidate {0}', inputs.source) || '' }}
 on:
   workflow_dispatch:
     inputs:
       candidate:
         description: "Version and build for release.sh, for example 0.4.3+23. Never publishes."
+        required: false
+        default: ""
+        type: string
+      source:
+        description: "Automatic candidate only. Expected full main commit SHA."
         required: false
         default: ""
         type: string
@@ -27,9 +33,18 @@ env:
   CARGO_INCREMENTAL: "0"
   SIP_CANDIDATE: ${{ inputs.candidate }}
   SIP_BUILD_APPIMAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && '1' || '0' }}
+concurrency:
+  group: ${{ inputs.source && format('sip-auto-linux-{0}', inputs.source) || format('build-linux-{0}', github.run_id) }}
+  cancel-in-progress: ${{ inputs.source != '' }}
+
 jobs:
   desktop-tests:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
+    if: >-
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      github.event_name == 'workflow_dispatch' && inputs.release_tag == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -57,9 +72,13 @@ jobs:
 
   build:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-')
-      && !contains(github.event.release.body, '<!-- sip:desktop-bundled -->'))
+      (inputs.source == '' ||
+       (github.repository == 'joeseesun/sip' && github.ref == 'refs/heads/main' &&
+        (github.actor == 'github-actions[bot]' || github.actor == 'github-actions') &&
+        github.sha == inputs.source && inputs.candidate != '' && inputs.release_tag == '')) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-')
+        && !contains(github.event.release.body, '<!-- sip:desktop-bundled -->')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -198,7 +217,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == '')
+    if: inputs.source == '' && (github.event_name == 'release' || (inputs.release_tag != '' && inputs.candidate == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
