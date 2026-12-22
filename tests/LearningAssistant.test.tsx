@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。覆盖偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -127,6 +127,25 @@ test("推荐理由保留主题和书名，旧会话、未知类型和原文不�
     if (reasonCode.startsWith("resume_")) expect(card.reasonDetail).toContain("31");
   }
   expect(pick.reasonTag).toBe("旧标签");
+});
+
+test("示例书试读提一个开篇问题，导入书与续读保留原进度", () => {
+  const base = {
+    id: "book:starter:52323", title: "唐诗三百首", sourceId: "shelf", sourceName: "书架", kind: "book",
+    summary: "EPUB", publishedTs: 1, progress: 0, reasonCode: "shelf",
+    reasonTag: "", reasonDetail: "", isExternal: false, sampleOnly: true,
+  };
+  const prompts = new Set<string>();
+  for (const key of ["7337", "52323", "24047", "2680", "43", "11"]) {
+    const book = localizedPick({ ...base, id: "book:starter:" + key });
+    expect(/[?？]/.test(book.summary)).toBe(true);
+    expect(assistantAnswerText({ content: "", picks: [book] })).toContain(book.summary);
+    prompts.add(book.summary);
+  }
+  expect(prompts.size).toBe(6);
+  for (const patch of [{ id: "book:imported" }, { progress: 0.4 }, { isExternal: true }, { sampleOnly: false }]) {
+    expect(localizedPick({ ...base, ...patch }).summary).toBe(base.summary);
+  }
 });
 
 test("assistant link classifier routes feeds, media, social, books, and articles to in-app preview", () => {

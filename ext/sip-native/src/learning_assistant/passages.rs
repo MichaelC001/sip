@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
+//! [OUTPUT]: 与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -10,6 +10,7 @@ use markdown::mdast::Node;
 use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) const MAX_QUOTE_CHARS: usize = 170;
+pub(super) const MAX_ARTICLE_BYTES: usize = 800_000;
 
 // 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
 fn invitation(quote: &str) -> bool {
@@ -245,7 +246,7 @@ impl Paragraphs {
 
 pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<String> {
     let body = article.content_html.as_deref()?;
-    if body.is_empty() || body.len() > 800_000 {
+    if body.is_empty() || body.len() > MAX_ARTICLE_BYTES {
         return None;
     }
     let mut paragraphs = Paragraphs::default();

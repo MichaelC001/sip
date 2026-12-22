@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习会带上本次作答。回忆题支持挖空、译文提示和核对。复制和朗读保留出处。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习会带上本次作答。回忆题支持挖空、译文提示和核对。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,7 +21,8 @@ export function assistantAnswerText(message: Pick<AssistantMessage, "content" | 
       if (!message.content.includes(quote)) parts.push([source, quote].filter(Boolean).join("\n"));
       else if (title && !message.content.includes(title)) parts.push(source);
     } else if (title && !message.content.includes(title)) {
-      parts.push([source, card.reasonDetail?.trim() || card.summary?.trim()].filter(Boolean).join("\n"));
+      const sample = card.kind === "book" && card.sampleOnly && !card.progress;
+      parts.push([source, (sample && card.summary?.trim()) || card.reasonDetail?.trim() || card.summary?.trim()].filter(Boolean).join("\n"));
     }
   }
   if (question && !message.content.includes(question)) parts.push(question);
