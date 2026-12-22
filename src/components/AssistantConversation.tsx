@@ -1,12 +1,13 @@
 /**
- * [INPUT]: AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 问题上方保留完整引文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段。朗读和复制带上出处。
+ * [INPUT]: aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 问题上方保留完整引文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Image, openUrl, signal, Text, View } from "nsh";
 import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
-import { notify, sipSettings } from "../store/appStore";
+import { notify, openAiProviderSettings, sipSettings } from "../store/appStore";
+import { classifyAiError } from "../utils/aiErrorAction";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
 import type { AssistantPickCard, AssistantStudy } from "../types";
 import { assistantAnswerText, passageStudy, singlePickQuestionKey } from "../utils/assistantNextStep";
@@ -22,13 +23,15 @@ import { AiArtifactMessage } from "./AiArtifactCard";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
-import { BookOpen, Check, EyeOff, Heart, Ico, Rss, Tv } from "./Icons";
+import { BookOpen, Check, EyeOff, Heart, Ico, RotateCcw, Rss, Tv } from "./Icons";
 
 export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
   onLink: (url: string) => unknown;
   onOpenPick: (card: AssistantPickCard) => unknown;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
+  hasDraft: () => boolean;
+  onRecover: (row: AssistantChatRow) => unknown;
   onMessageLayout: (id: string, y: number) => void;
 }) {
   const chatScroll = props.chatScroll;
@@ -53,29 +56,6 @@ export function AssistantConversation(props: {
     };
   }
 
-  function unwrapStreamingReply(raw: string): string {
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith("{")) return raw;
-    if (trimmed.endsWith("}")) {
-      try {
-        const obj = JSON.parse(trimmed) as Record<string, unknown>;
-        for (const k of ["reply", "answer", "response", "content", "message", "text"]) {
-          if (typeof obj[k] === "string" && obj[k]) return obj[k] as string;
-        }
-      } catch {
-        // Partial stream — fall through to prefix extractor
-      }
-    }
-    const m = trimmed.match(/^\{\s*"(?:reply|answer|response|content|message|text)"\s*:\s*"([\s\S]*)$/);
-    if (!m) return raw;
-    return m[1]!
-      .replace(/"\s*\}$/, "")
-      .replace(/\\n/g, "\n")
-      .replace(/\\t/g, "\t")
-      .replace(/\\"/g, "\"")
-      .replace(/\\\\/g, "\\");
-  }
-
   async function feedbackPick(card: AssistantPickCard, eventType: "more_like" | "not_interested") {
     const rec = asRec(card);
     const key = recommendationKey(rec);
@@ -98,7 +78,7 @@ export function AssistantConversation(props: {
   function renderPickCard(card: AssistantPickCard, question: string) {
     if (card.actionKind === "study_source") {
       const title = card.titleZh?.trim() || card.title.trim();
-      const label = t("assistant.compareOpen");
+      const label = card.kind === "vocab" ? t("assistant.nextStepSourceVocab") : t("assistant.compareOpen");
       return (
         <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, title].filter(Boolean).join(" · ")}
           onPress={() => void props.onOpenPick(card)} style={{ cursor: "pointer" }}
@@ -265,6 +245,44 @@ export function AssistantConversation(props: {
     );
   }
 
+  function interruptionControls(msg: AssistantChatRow) {
+    const pending = msg.interruption;
+    if (!pending) return null;
+    const details = signal(false);
+    const guidance = classifyAiError(pending.detail);
+    const action = () => {
+      if (pending.intent) return t("assistant.retryAnswer");
+      return props.hasDraft() ? t("assistant.copyQuestion") : t("assistant.editQuestion");
+    };
+    const status = () => {
+      if (pending.reason === "stopped") return t("assistant.replyStopped");
+      return msg.content ? t("assistant.replyInterrupted") : t("assistant.replyMissing");
+    };
+    return (
+      <View class="gap-1">
+        <View class="flex-row items-center flex-wrap gap-2">
+          <Text class="text-[12px] text-muted-foreground">{status()}</Text>
+          <SipButton testID={"assistant-recover-" + msg.id} size="xs" variant="secondary"
+            label={action} icon={pending.intent ? RotateCcw : undefined} disabled={assistantBusy}
+            onPress={() => props.onRecover(msg)} />
+          <If when={!!guidance}>
+            <SipButton size="xs" variant="ghost"
+              label={() => guidance?.kind === "relogin" ? t("assistant.reconnect") : t("assistant.configureModel")}
+              onPress={() => guidance && openAiProviderSettings(guidance.providerId, guidance.subTab)} />
+          </If>
+          <If when={!!pending.detail}>
+            <SipButton testID={"assistant-info-" + msg.id} size="xs" variant="ghost"
+              label={() => details() ? t("assistant.hideReason") : t("assistant.showReason")}
+              onPress={() => details.set(!details())} />
+          </If>
+        </View>
+        <If when={details()}>
+          <Text class="text-[12px] leading-[18px] text-muted-foreground">{pending.detail || ""}</Text>
+        </If>
+      </View>
+    );
+  }
+
   function renderMessage(msg: AssistantChatRow) {
     if (msg.role === "user") {
       return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote />;
@@ -325,32 +343,35 @@ export function AssistantConversation(props: {
             </View>
           </If>
 
-          <AiArtifactMessage
-            markdown={() => msg.content}
-            selectable
-            onLinkPress={({ url }) => void props.onLink(url)}
-            styles={{
-              root: {
-                fontSize: 14.5,
-                lineHeight: 24,
-                fontFamily: resolveFontFamily(sipSettings().fontFamily),
-              },
-              paragraph: { marginBottom: 10 },
-            }}
-            class="text-foreground"
-          />
-
+          <If when={Boolean(msg.content)}>
+            <AiArtifactMessage
+              markdown={() => msg.content}
+              selectable
+              onLinkPress={({ url }) => void props.onLink(url)}
+              styles={{
+                root: {
+                  fontSize: 14.5,
+                  lineHeight: 24,
+                  fontFamily: resolveFontFamily(sipSettings().fontFamily),
+                },
+                paragraph: { marginBottom: 10 },
+              }}
+              class="text-foreground"
+            />
+          </If>
           <If when={Boolean(picks?.length)}>
             <View class="gap-2 pt-0.5">
               {(picks ?? []).map((card) => renderPickCard(card, question))}
             </View>
           </If>
 
-          <AiAnswerActionBar
-            modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
-            content={() => assistantAnswerText({ content: msg.content, picks }, question)}
-            readAloudOwnerId={() => `assistant:${msg.id}`}
-          />
+          <If when={!msg.interruption} else={interruptionControls(msg)}>
+            <AiAnswerActionBar
+              modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
+              content={() => assistantAnswerText({ content: msg.content, picks }, question)}
+              readAloudOwnerId={() => `assistant:${msg.id}`}
+            />
+          </If>
         </View>
       </View>
     );
@@ -409,7 +430,7 @@ export function AssistantConversation(props: {
             </View>
             <View class="pl-8">
               <AiArtifactMessage
-                markdown={() => unwrapStreamingReply(assistantStreamText())}
+                markdown={assistantStreamText}
                 streaming={() => true}
                 streamingCaret={<AiStreamCaret />}
                 selectable

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -392,10 +392,23 @@ test("回忆题只从引文取材，笔记不泄题，追问带上原句和批�
   const annotated = { ...step, recallPrompt: "给我的写作练习", recallNote: "给我的写作练习" };
   expect(recallCue(annotated)?.kind).toBe("note");
   const [question, study] = nextStepDiscussion(annotated, tr);
-  expect(study).toEqual({ kind: "practice" });
-  expect(question).toContain(quote);
-  expect(question).toContain("给我的写作练习");
-  expect(question).toContain("Retrieval");
+  expect(study).toEqual({ kind: "practice", material: {
+    kind: "highlight", id: "one", title: "Retrieval", sourceName: "Lab", sourceId: "a", quote, note: "给我的写作练习",
+  } });
+  expect(question).toBe("assistant.nextStepAskQuote{}");
+  const [text, feedback] = nextStepDiscussion(step, tr, "  31%  ");
+  expect(text).toContain("31%");
+  expect(text).not.toContain("30%");
+  expect(feedback?.kind === "practice" && feedback.material?.cue).toContain("____");
+  expect(feedback?.kind === "practice" && feedback.material?.attempt).toBe("31%");
+  const word = { ...step, signalKind: "due_vocab", targetKind: "vocab", title: "lab",
+    recallAnswer: "实验室", recallPrompt: "The lab opens at eight.", recallAnswerZh: "实验室八点开门。" };
+  const [wordPrompt, practice] = nextStepDiscussion(word, tr);
+  expect(wordPrompt).toContain("lab");
+  expect(wordPrompt).not.toContain("实验室");
+  expect(practice).toEqual({ kind: "practice", material: { kind: "vocab", id: "one", title: "lab",
+    sourceId: "a", sourceName: "Lab", quote: word.recallPrompt, note: "实验室", translation: word.recallAnswerZh,
+  } });
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "过短" })).toBeNull();
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "最后锻炼的效果取决于反复练习。" })?.kind).toBe("cloze");
 });
