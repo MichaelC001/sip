@@ -77,6 +77,8 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
   <img src="docs/images/daily-briefing.webp" width="100%" alt="今日细品每日 3+10 杂志简报界面：含往期翻期、听早报胶囊、精读进度与 1+2 非对称头版卡片">
 </p>
 
+**多选保存伴读笔记**　阅读文章、电子书或收听节目时，点伴读回答下方「存笔记」旁的箭头，选「多选存为笔记…」。勾选问答后，可合并存为一篇、逐条保存，或用 AI 提炼成篇。
+
 ### 播客与视频精听 · 像读书一样读音视频
 
 选中任意一句双语字幕即可回听原声，遇到生词原地查词并连同原句与时间戳一起收藏。
@@ -85,7 +87,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 - **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon 按需启用 Cohere 离线转写（可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
 - **画面内字幕与跟读教练**：视频画面内叠加可点词双语字幕（3 套场景预设、中/英 6 色独立配色），点词查词自动冻结当前句并暂停播放；内置行内跟读教练条（Shadowing），结合本地或云端 ASR 实时声纹与逐词评分。
 - **听播客时跟读**　左右分栏时，有时间轴的音频会在播放器下方显示当前句。点当前句重听，点「下一句」跳转。空间不足时优先保留当前句。用倍速旁的字幕按钮可单独开关。
-- **伴读标签**　字幕和问答固定。精读、卡片和导读最多再选两项。按 `T` 切换时间戳，也可以进入专注模式或按句朗读。
+- **伴读标签**　字幕和问答固定。点标签旁的箭头，自选精读、卡片和导读。按 `T` 切换时间戳，也可以进入专注模式或按句朗读。
 
 <p align="center">
   <img src="docs/images/media-studio.webp" width="100%" alt="Lex Fridman Podcast 视频精听工作台：画面内叠加双语字幕，右侧同步高亮带时间戳的双语逐字稿">
@@ -331,6 +333,8 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 Under **Settings → Reading, Bilingual & Export → Reading progress**, choose **Page footer**, **On scroll**, or **Hidden**. Select **Preview scroll** to try it. In articles, deep reads, and guides, click the percentage to jump to the top and click again to return.
 
 **Article sidebar.** In **Settings → Reading, Bilingual & Export → Article sidebar tabs**, toggle Cards and Notes independently. Press `H` to see hidden notes temporarily.
+
+**Save several replies as notes.** In an article, book or episode, open the arrow beside the save button below a reading assistant reply. Choose the multi-select option, then select questions and answers. Save them as one note, save each separately or ask AI to turn them into a summary.
 
 **Daily Briefing.** Use the quick reads to ask for more or fewer stories on a topic. Sip uses your latest choice. Bulk read marks and brief visits do not count as interest. Removing a bookmark removes its boost. Sip ranks candidates locally. Public picks require a publication date within the last two weeks. Optional AI editing receives candidate titles, excerpts and source details without a separate list of your recent reads.
 
