@@ -47,6 +47,7 @@ sip-ci status
 ```
 
 服务名为 `ai.qiaomu.sip.ci`。启动配置位于 `~/Library/LaunchAgents`。
+更新时等待旧服务退出。仅当启动返回 5 且服务未注册时短暂重试。
 程序、双副本、官网副本、回执和日志在 `~/.local/share/sip-ci`。
 `sip-ci uninstall` 卸载登录服务，保留候选和日志。运行客户端不自动替换自身。
 本机休眠、离线或注销时云端仍可打包。恢复登录和网络后只处理最新主干。

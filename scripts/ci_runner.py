@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: GitHub 主干推送工作流的回执、仓库所有者身份、登录用户的独立编译目录。
-[OUTPUT]: 安装、停用和查询本机 CI。仅显式 publish 命令可以进入正式发布流程。
+[OUTPUT]: 安装、停用和查询本机 CI。更新时等待旧服务退出并复查新服务。仅显式 publish 命令可以进入正式发布流程。
 [POS]: 安装时复制到源码目录外。短暂网络故障只重试读取。核实主干推送与产物后才允许检出主干。没有入站端口。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -33,6 +33,7 @@ PLIST = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 DOMAIN = f"gui/{os.getuid()}"
 CATALOG = Path("ext/sip-native/assets/hackerbooks.bin")
 INTERVAL = 45
+SERVICE_DELAYS = (0.25, 0.5, 1, 2, 4, None)
 RUNS = f"actions/workflows/{FLOW}/runs?branch=main&event=push&per_page=5"
 FINAL = {"ready", "notes_required", "skipped", "failed", "published", "blocked"}
 PUBLISH_LOCK = {"publishing", "publish_interrupted"}
@@ -357,9 +358,28 @@ def remove_service():
                 "已有同名的其他服务，拒绝替换")
         if loaded():
             command("launchctl", "bootout", f"{DOMAIN}/{LABEL}")
+            # bootout 返回后，旧服务有时仍在退出。保留原配置直到系统释放服务名。
+            for delay in SERVICE_DELAYS:
+                if not loaded():
+                    break
+                require(delay is not None, "旧服务仍在退出，已保留启动配置")
+                time.sleep(delay)
         PLIST.unlink()
     else:
         require(not loaded(), "同名服务的配置不在本目录")
+
+
+def start_service():
+    # 实测同名服务更新后首次 bootstrap 返回 5。只对未注册的同一份配置短暂重试。
+    for delay in SERVICE_DELAYS:
+        result = subprocess.run(["launchctl", "bootstrap", DOMAIN, PLIST], timeout=30,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode == 0:
+            require(loaded(), "启动后未找到本机 CI 服务")
+            return
+        if result.returncode != 5 or delay is None or loaded():
+            raise RuntimeError(f"本机 CI 启动失败 ({result.returncode}) {result.stdout.strip()}")
+        time.sleep(delay)
 
 
 def install():
@@ -403,7 +423,7 @@ def install():
             link.symlink_to(installed())
         PLIST.parent.mkdir(exist_ok=True, parents=True)
         write(PLIST, plistlib.dumps(config))
-    command("launchctl", "bootstrap", DOMAIN, PLIST)
+        start_service()
     print("已接入主干 CI。使用 sip-ci status 查看进度")
 
 
