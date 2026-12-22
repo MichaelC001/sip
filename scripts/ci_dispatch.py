@@ -2,7 +2,7 @@
 """
 [INPUT]: 所有者推送前后的 Git 提交、nsh.json 和仅能操作 Actions 的 GITHUB_TOKEN。
 [OUTPUT]: 按固定版本派发 Windows 与 Linux 候选任务，写入包含准确任务编号的 receipt.json。
-[POS]: 只在主干候选工作流调用写接口。按 Git 树判断是否需要候选包，不操作 Release。
+[POS]: 只在主干候选工作流调用写接口。按 Git 树决定备包。核验时只重读同一编号，不操作 Release。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 from __future__ import annotations
@@ -120,32 +120,45 @@ def dispatch(workflow: str, source: str, version: str) -> int:
     return run_id
 
 
+def mismatches(row: dict, workflow: str, source: str) -> list[str]:
+    checks = {
+        "head_sha": row.get("head_sha") == source,
+        "head_branch": row.get("head_branch") == "main",
+        "event": row.get("event") == "workflow_dispatch",
+        "head_repository": (row.get("head_repository") or {}).get("full_name") == REPO,
+        "path": (row.get("path") or "").split("@", 1)[0] == ".github/workflows/" + workflow,
+        "display_title": row.get("display_title") == RUN_TITLE + source,
+        "actor": (row.get("actor") or {}).get("login") in ACTORS,
+    }
+    return [name for name, valid in checks.items() if not valid]
+
+
 def automatic_run(row: dict, workflow: str, source: str) -> bool:
-    return (
-        row.get("head_sha") == source
-        and row.get("head_branch") == "main"
-        and row.get("event") == "workflow_dispatch"
-        and (row.get("head_repository") or {}).get("full_name") == REPO
-        and row.get("path", "").split("@", 1)[0] == ".github/workflows/" + workflow
-        and row.get("display_title") == RUN_TITLE + source
-        and (row.get("actor") or {}).get("login") in ACTORS
-    )
+    return not mismatches(row, workflow, source)
 
 
 def check_run(workflow: str, source: str, run_id: int):
-    for delay in (0, 1, 2, 4):
+    # 任务刚创建时，按编号已能读到记录，动态标题等字段仍未就绪。只重读同一编号。
+    delays = (0, 1, 2, 4, 8, 12)
+    for delay in delays:
         if delay:
             time.sleep(delay)
         try:
             row = api(f"actions/runs/{run_id}")
-            break
         except subprocess.CalledProcessError as error:
-            if delay == 4 or b"HTTP 404" not in (error.stderr or b""):
+            if delay == delays[-1] or b"HTTP 404" not in (error.stderr or b""):
                 raise
-    require(row.get("id") == run_id and automatic_run(row, workflow, source),
-            f"{workflow} 任务 {run_id} 的提交或来源与派发不符")
-    require(row.get("status") != "completed" or row.get("conclusion") == "success",
-            f"{workflow} 已结束，任务 {run_id} 未通过")
+            continue
+        require(row.get("id") == run_id, "派发与查询的编号不同")
+        require(row.get("status") != "completed" or row.get("conclusion") == "success",
+                f"{workflow} 已结束，任务 {run_id} 未通过")
+        missing = mismatches(row, workflow, source)
+        if not missing:
+            print(f"{workflow} 主干任务 {run_id} 已核验")
+            return
+        detail = f"{workflow} 任务 {run_id} 不匹配字段 {', '.join(missing)}"
+        require(delay != delays[-1] and row.get("status") != "completed", detail)
+        print(detail + "，等待同一编号的完整记录", flush=True)
 
 
 def cancel_run(run_id: int):
