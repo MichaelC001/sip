@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文与用户关注的主题。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑选一句可在正文中唯一定位的原文。
+//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -8,6 +8,24 @@ use crate::{
 };
 use markdown::mdast::Node;
 use unicode_segmentation::UnicodeSegmentation;
+
+// 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
+fn invitation(quote: &str) -> bool {
+    let lower = quote.to_ascii_lowercase();
+    [
+        "subscribe to our ",
+        "sign up for our ",
+        "keep reading for ",
+        "click here to ",
+        "点击阅读原文",
+        "點擊閱讀原文",
+        "扫码关注",
+        "掃碼關注",
+        "続きを読むには",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
 
 #[derive(Default)]
 struct Paragraphs {
@@ -97,7 +115,7 @@ impl Paragraphs {
         let title_terms = tokenize(title);
         let mut best = None;
         let mut best_score = -1.0;
-        for range in &self.ranges {
+        for (index, range) in self.ranges.iter().enumerate() {
             let paragraph = &self.text[range.clone()];
             let limit = paragraph
                 .char_indices()
@@ -122,12 +140,22 @@ impl Paragraphs {
                     || !inner.ends_with(['。', '！', '？', '.', '?', '!'])
                     || quote == title
                     || quote.contains("://")
+                    || invitation(quote)
                 {
                     continue;
                 }
                 let matched = super::profile::matching_topic(topics, "", None, quote).is_some();
-                let similarity = cosine_sim(&title_terms, &tokenize(quote));
-                let score = similarity + if matched { 1.0 } else { 0.0 };
+                let terms = tokenize(quote);
+                let similarity = cosine_sim(&title_terms, &terms);
+                // 目录标签常与标题高度相似。按新词占比给相似度加权，兼顾简短的结论。
+                let added = terms
+                    .keys()
+                    .filter(|key| !title_terms.contains_key(*key))
+                    .count();
+                let context = added as f64 / terms.len().max(1) as f64;
+                // 内容接近时从靠前的解释读起，少把文末的延伸阅读当作结论。
+                let lead = 0.1 / (1.0 + index as f64 / 10.0);
+                let score = (similarity + 0.25) * context + lead + if matched { 1.0 } else { 0.0 };
                 if score <= best_score || self.text.match_indices(quote).take(2).count() != 1 {
                     continue;
                 }
@@ -164,6 +192,66 @@ mod tests {
             ..Default::default()
         };
         starting_quote(&article, topic)
+    }
+
+    #[test]
+    fn prefer_a_concrete_claim_over_a_label_or_invitation() {
+        for (title, topic, label, invite, claim) in [
+            (
+                "River Monitoring API",
+                "- River Monitoring",
+                "The main interface for the River Monitoring API.",
+                "Subscribe to our River Monitoring API newsletter for the latest updates and sample projects.",
+                "The River Monitoring API cannot distinguish a broken sensor from a river that has stopped flowing.",
+            ),
+            (
+                "长江湿地的生态监测与保护",
+                "- 长江湿地",
+                "长江湿地的生态监测与保护，系列文章目录。",
+                "点击阅读原文，了解长江湿地保护研究的新进展。",
+                "过去五年，长江湿地的水鸟数量增加了三成，但越冬的种类几乎没有变化。",
+            ),
+        ] {
+            for markdown in [true, false] {
+                let mut p = Paragraphs::default();
+                if markdown {
+                    p.collect_markdown(&format!("**{label}**\n\n{invite}\n\n{claim}"))
+                        .unwrap();
+                } else {
+                    p.collect_html(&format!("<p>{invite}</p><p>{label}</p><p>{claim}</p>"));
+                }
+                assert_eq!(p.choose(title, topic).as_deref(), Some(claim));
+                assert_eq!(p.choose(title, "").as_deref(), Some(claim));
+            }
+        }
+    }
+
+    #[test]
+    fn prefer_the_explanation_to_a_trailing_reference_without_burying_late_topics() {
+        let first =
+            "A river gauge cannot determine whether the sensor is blocked by a fallen tree.";
+        let reference = "Another example is available in the river gauge installation manual.";
+        let topic = "Flood alarms help park staff decide when to close a crossing.";
+        let mut p = Paragraphs::default();
+        p.add(first, true);
+        for _ in 0..65 {
+            p.add("We returned to the river on foot.", true);
+        }
+        p.add(reference, true);
+        p.add(topic, true);
+        assert_eq!(p.choose("River gauge", "").as_deref(), Some(first));
+        assert_eq!(
+            p.choose("River gauge", "- Flood alarms").as_deref(),
+            Some(topic)
+        );
+    }
+
+    #[test]
+    fn skip_empty_promotions_but_keep_reading_about_subscriptions() {
+        let p = "Subscribe to our free bulletin for daily field notes.";
+        assert_eq!(select(p, true, "- field notes"), None);
+        let quote = "Researchers subscribe to field notes to compare findings across sites.";
+        assert_eq!(select(quote, true, "").as_deref(), Some(quote));
     }
 
     #[test]

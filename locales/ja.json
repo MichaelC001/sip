@@ -1194,6 +1194,7 @@
     "nextStepPreview": "内容のプレビュー",
     "nextStepReadPercent": "この割合の基準は何ですか？基準を変えても同じ結論になりますか？",
     "nextStepReadCause": "この説明を裏付ける根拠は何ですか？他にどんな原因が考えられますか？",
+    "nextStepReadLimit": "どんな制約があり、どんな場面で困りますか？",
     "nextStepReadContrast": "何と何を比べていますか？どちらにも同じ基準を使っていますか？",
     "nextStepReadSaved": "保存した記事と比べて、ここにはどんな新しい手がかりがありますか？",
     "nextStepDiscussPassage": "%{question}\nこの文章を根拠に答えて、次に確認すべき点を教えてください。",

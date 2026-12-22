@@ -1,6 +1,6 @@
 /**
- * [INPUT]: assistantNextStep 合成复制与朗读文本。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 展示对话、限时选读原句、观点对照和生成状态。将来源点击交给页面。朗读与复制带上原句。
+ * [INPUT]: assistantNextStep 选择原句追问，合成复制与朗读文本。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 展示对话、限时选读完整原句、观点对照和生成状态。将原文导航和追问交给页面。朗读与复制带上原句与提问。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,13 +9,14 @@ import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistan
 import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
 import type { AssistantMessage, AssistantPickCard } from "../types";
-import { assistantAnswerText } from "../utils/assistantNextStep";
+import { assistantAnswerText, singlePickQuestionKey } from "../utils/assistantNextStep";
 import { isRawFeedUrl } from "../utils/assistantLinks";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { resolveFontFamily } from "../utils/fonts";
 import { formatDuration } from "../utils/format";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
+import { SipButton } from "./SipButton";
 import { AiArtifactMessage } from "./AiArtifactCard";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
@@ -26,6 +27,7 @@ export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
   onLink: (url: string) => unknown;
   onOpenPick: (card: AssistantPickCard) => unknown;
+  onDiscuss: (prompt: string) => unknown;
   onMessageLayout: (id: string, y: number) => void;
 }) {
   const chatScroll = props.chatScroll;
@@ -87,7 +89,7 @@ export function AssistantConversation(props: {
     }
   }
 
-  function renderPickCard(card: AssistantPickCard) {
+  function renderPickCard(card: AssistantPickCard, question: string) {
     if (card.actionKind === "compare_source") {
       return (
         <View testID={`assistant-compare-open-${card.id}`} role="button"
@@ -106,10 +108,10 @@ export function AssistantConversation(props: {
     const key = recommendationKey(rec);
     const badge =
       card.kind === "book"
-        ? { label: "电子书", icon: BookOpen }
+        ? { label: t("foryou.filterBook"), icon: BookOpen }
         : card.kind === "media"
-          ? { label: "播客/视频", icon: Tv }
-          : { label: "文章", icon: Rss };
+          ? { label: t("foryou.filterMedia"), icon: Tv }
+          : { label: t("foryou.filterArticle"), icon: Rss };
 
     return (
       <If when={!hiddenPickKeys()[key]}>
@@ -149,13 +151,26 @@ export function AssistantConversation(props: {
               {card.titleZh || card.title}
             </Text>
             <If when={Boolean(card.startQuote || (card.summary && card.summary !== card.reasonDetail))}>
-              <Text class="text-[13px] leading-[20px] text-foreground/85 line-clamp-3">{card.startQuote || card.summary}</Text>
+              <Text testID={"assistant-pick-text-" + card.id}
+                class={"text-[13px] leading-[20px] text-foreground/85" + (question ? "" : " line-clamp-3")}>
+                {card.startQuote || card.summary}
+              </Text>
             </If>
             <If when={Boolean(card.reasonDetail)}>
               <Text class="text-[12px] leading-[18px] text-muted-foreground line-clamp-2">{card.reasonDetail}</Text>
             </If>
           </View>
 
+          <If when={Boolean(question)}>
+            <View class="flex-row items-center gap-2">
+              <Text class="flex-1 text-[12.5px] leading-[19px] text-foreground">{question}</Text>
+              <SipButton testID={"assistant-pick-discuss-" + card.id}
+                size="xs" variant="ghost" label={() => t("assistant.nextStepDiscuss")}
+                disabled={assistantBusy}
+                onPress={() => props.onDiscuss(assistantAnswerText({ content: "", picks: [card] },
+                  t("assistant.nextStepDiscussPassage", { question })))} />
+            </View>
+          </If>
           <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/70">
             <View class="flex-row items-center gap-1">
               <View
@@ -234,6 +249,8 @@ export function AssistantConversation(props: {
     if (msg.role === "user") {
       return <AiUserMessageBubble content={() => msg.content} />;
     }
+    const key = singlePickQuestionKey(msg.picks);
+    const question = key ? t(key) : "";
     const avatarSrc = resolveAssistantAvatarSource(
       msg.personaAvatar || activeAssistantPersona().avatar
     );
@@ -304,13 +321,13 @@ export function AssistantConversation(props: {
 
           <If when={Boolean(msg.picks && msg.picks.length > 0)}>
             <View class="gap-2 pt-0.5">
-              {(msg.picks ?? []).map((card) => renderPickCard(card))}
+              {(msg.picks ?? []).map((card) => renderPickCard(card, question))}
             </View>
           </If>
 
           <AiAnswerActionBar
             modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
-            content={() => assistantAnswerText(msg)}
+            content={() => assistantAnswerText(msg, question)}
             readAloudOwnerId={() => `assistant:${msg.id}`}
           />
         </View>

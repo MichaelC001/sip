@@ -1,7 +1,7 @@
 # .github/
 > L2 | Parent: ../AGENTS.md
 
-workflows/: Windows 布局任务验证剪藏、划线定位和练习按钮。所有者推送 main 时派发 Windows 和 Linux 候选构建。回执供本机按提交核对。仅所有者的本机发布脚本从 main 派发草稿复制。
+workflows/: Windows 布局任务验证剪藏、划线定位、选读长句和练习按钮。所有者推送 main 时派发 Windows 和 Linux 候选构建。回执供本机按提交核对。仅所有者的本机发布脚本从 main 派发草稿复制。
 ISSUE_TEMPLATE/bug.yml: 收集系统信息、复现步骤与差异。
 ISSUE_TEMPLATE/feature.yml: 收集使用场景和预期结果。
 PULL_REQUEST_TEMPLATE.md: 提醒说明改动、验证与素材许可。

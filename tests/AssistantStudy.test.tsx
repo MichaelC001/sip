@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证窄窗译文提示、同题重练和带原句追问。保留原生截图。
+ * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -201,6 +201,52 @@ test("zh-CN 主动推荐用原句提问，打开的是刚才看到的那一段",
   expect(app.storage()["assistant.lastAction"]).toBe("article:a1/open/0");
   await shot(app, "daily-article-zh-CN");
 });
+
+test("zh-CN 五分钟单篇选读在窄窗展示三行以后的关键条件", async () => {
+  const width = 440;
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 820,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.setViewport(width, 820);
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-open-a1");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-pick-text-a1")));
+  fits(app, "pick-text-a1", width);
+  fits(app, "pick-open-a1", width);
+  expect(app.layout("id:assistant-pick-text-a1")!.height).toBeGreaterThan(65);
+  expect(app.texts().join(" ")).toContain("留给下次练习。");
+  fits(app, "pick-discuss-a1", width);
+  expect(app.texts().join(" ")).toContain("作者给了什么证据");
+  await shot(app, "five-narrow");
+  await app.type("text:这周我读到了哪些相反的观点？", "我的问题先留在这里");
+  await app.press("id:assistant-pick-discuss-a1");
+  await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
+  const prompt = app.storage()["assistant.question"]!;
+  expect(prompt).toContain("给你读过的文章留一道问题 · Learning Notes");
+  expect(prompt).toContain("留给下次练习。");
+  expect(prompt).toContain("作者给了什么证据");
+  expect(prompt).not.toContain("这是整篇摘要");
+  await app.waitFor("id:assistant-turn-a-1");
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.question"] === "我的问题先留在这里");
+});
+
+for (const locale of ["zh-TW", "en", "ja"]) {
+  test("五分钟选读的原句和追问可操作 · " + locale, async () => {
+    const width = 440;
+    using app = await open("./AssistantStudy.tsx", { platform: "windows", locale, width, height: 820,
+      storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+    await app.setViewport(width, 820);
+    await app.press("id:assistant-quick-five");
+    await app.waitFor("id:assistant-pick-discuss-a1");
+    await app.waitUntil(() => Boolean(visible(app, "assistant-pick-open-a1")));
+    for (const name of ["pick-text-a1", "pick-discuss-a1", "pick-open-a1"]) fits(app, name, width);
+    await shot(app, "five-narrow-" + locale);
+    await app.press("id:assistant-pick-discuss-a1");
+    await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
+    expect(app.storage()["assistant.question"]).toContain("留给下次练习。");
+    expect(app.storage()["assistant.question"]).not.toContain("作者给了什么证据");
+  });
+}
 
 test("zh-CN 五分钟选读识别跨粗体和链接的原句，打开 Markdown 长文后滚到该段", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 770, height: 770,

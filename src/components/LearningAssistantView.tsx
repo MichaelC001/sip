@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
+ * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。单篇追问和学习建议共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -685,7 +685,7 @@ export function LearningAssistantView() {
           </If>
 
           <AssistantConversation chatScroll={chatScroll} onLink={handleAssistantLinkPress}
-            onOpenPick={openPickCard} onMessageLayout={rememberMessagePosition} />
+            onOpenPick={openPickCard} onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
 
           <View
             ref={chatScroll.bottomRef}
