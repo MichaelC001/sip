@@ -1,7 +1,7 @@
 # extensions/sip-extension/
 > L2 | Parent: ../AGENTS.md
 
-README.md: 安装 Chrome 扩展或 Safari 宿主，连接桌面端，验证阅读流程。
+README.md: 安装 Chrome 扩展或 Safari 宿主，连接桌面端，验证网页剪藏和跨书库复习。
 package.json: 声明扩展版本以及 Chrome、Safari 和 Node 测试入口。
 package-lock.json: 锁定 npm ci 的依赖版本和完整性摘要。
 tsconfig.json: 继承 WXT 类型，允许运行时导入 TypeScript 测试依赖。

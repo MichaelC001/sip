@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on rusqlite, serde, serde_json, chrono, rss_db::{RssDb, HighlightItem}
- * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。复扫批注保留浏览器锚点。
+ * [OUTPUT]: 提供本地文件夹、文章笔记与外部划线的数据库操作。复扫时保留浏览器的原定位和最新译文。旧文件缺少译文时沿用已存值。
  * [POS]: 显示名只在 Sip 内更新。目录、文件与来源 ID 保持不变。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -387,18 +387,16 @@ impl RssDb {
     }
 
     pub fn upsert_external_highlight(&self, h: &HighlightItem) -> Result<()> {
-        // Markdown 只记录引文、颜色和批注。回读时保留浏览器的定位、翻译和创建顺序。
+        // 管理块只可更新同一篇已有划线。手机或其他电脑带回的旧稿不能清除本机换译。
         if h.external_id.starts_with("obs_managed:")
             && let Some(previous) = self.get_highlight(&h.id)?
-            && previous.external_id.starts_with("ext-hl:")
         {
             if previous.source_id != h.source_id {
                 return Ok(());
             }
             let (color, note) = crate::rss_db::clean_highlight_color_and_note(&h.color, &h.note);
-            // 管理区块折叠换行。解析器还会剥去引号。相同显示值沿用原始文本。
-            let rendered = previous.quote_orig.replace('\n', " ");
-            let quote = if rendered.trim_matches(['「', '」', '"']).trim() == h.quote_orig {
+            // 旧版将多行显示为一行。外部编辑只改颜色时保留原换行。
+            let quote = if previous.quote_orig.replace('\n', " ") == h.quote_orig {
                 &previous.quote_orig
             } else {
                 &h.quote_orig
@@ -408,12 +406,30 @@ impl RssDb {
             } else {
                 &note
             };
-            if previous.color == color && *quote == previous.quote_orig && *note == previous.note {
+            let browser = previous.external_id.starts_with("ext-hl:");
+            let translation = if h.quote_zh.is_empty() || (browser && !previous.quote_zh.is_empty())
+            {
+                &previous.quote_zh
+            } else {
+                &h.quote_zh
+            };
+            let anchor = if browser || h.anchor_json == "{}" {
+                &previous.anchor_json
+            } else {
+                &h.anchor_json
+            };
+            if previous.color == color
+                && *quote == previous.quote_orig
+                && *note == previous.note
+                && *translation == previous.quote_zh
+                && *anchor == previous.anchor_json
+            {
                 return Ok(());
             }
             self.conn().execute(
-                "UPDATE highlights SET color=?1, note=?2, quote_orig=?3 WHERE id=?4",
-                params![color, note, quote, h.id],
+                "UPDATE highlights SET color=?1, note=?2, quote_orig=?3, quote_zh=?4,
+                 anchor_json=?5 WHERE id=?6",
+                params![color, note, quote, translation, anchor, h.id],
             )?;
             return Ok(());
         }
