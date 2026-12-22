@@ -1,11 +1,11 @@
 /**
  * [INPUT]: assistantNextStep 选择原句追问，合成复制与朗读文本。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 展示对话、限时选读完整原句、观点对照和生成状态。将原文导航和追问交给页面。朗读与复制带上原句与提问。
+ * [OUTPUT]: 展示对话、限时选读完整原句、观点对照和生成状态。将原文导航和追问交给页面。朗读与复制带上原句与提问。偏好写入使用原句。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Image, openUrl, signal, Text, View } from "nsh";
-import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantStatusText, assistantStreamText } from "../store/assistant";
+import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
 import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
 import type { AssistantMessage, AssistantPickCard } from "../types";
@@ -48,6 +48,7 @@ export function AssistantConversation(props: {
       sourceId: card.sourceId,
       title: card.titleZh || card.title,
       summary: card.summary,
+      startQuote: card.startQuote,
     };
   }
 
@@ -77,7 +78,9 @@ export function AssistantConversation(props: {
   async function feedbackPick(card: AssistantPickCard, eventType: "more_like" | "not_interested") {
     const rec = asRec(card);
     const key = recommendationKey(rec);
+    if (eventType === "more_like" && likedKeys()[key]) return;
     const res = await savePreference(rec, eventType);
+    if (res === "failed") notify(t("briefing.savedMuteError"), "error");
     if (res === "saved") {
       if (eventType === "more_like") {
         likedKeys.update((p) => ({ ...p, [key]: true }));
@@ -85,6 +88,8 @@ export function AssistantConversation(props: {
       } else {
         hiddenPickKeys.update((p) => ({ ...p, [key]: true }));
         notify(t("assistant.pickFew"));
+        const step = assistantNextStep();
+        if (step?.targetKind === rec.kind && step.targetId === rec.id) void refreshAssistantNextStep();
       }
     }
   }
@@ -203,6 +208,7 @@ export function AssistantConversation(props: {
             </View>
             <View class="flex-row items-center gap-1">
             <View
+              testID={"assistant-pick-like-" + card.id}
               onPress={() => void feedbackPick(card, "more_like")}
               role="button"
               accessibilityState={{ disabled: savingPreference(rec) || Boolean(likedKeys()[key]) }}
@@ -229,6 +235,7 @@ export function AssistantConversation(props: {
               </Text>
             </View>
             <View
+              testID={"assistant-pick-less-" + card.id}
               onPress={() => void feedbackPick(card, "not_interested")}
               role="button"
               accessibilityState={{ disabled: savingPreference(rec) }}

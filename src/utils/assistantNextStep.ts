@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 根据原句的比例、因果、限制或对比提出导读问题。主动推荐与单篇选读共用问题。回忆题支持挖空与译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
+ * [OUTPUT]: 根据原句的比例、因果、限制或对比提出导读问题。主动推荐用偏好短语解释选读理由。与单篇选读共用问题。回忆题支持挖空与译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -76,6 +76,7 @@ export function formatNextStepReason(
   const days = Math.max(0, Math.round(step.reasonDaysAgo || 0));
   const detail = (step.reasonDetail || "").trim();
 
+  if (step.reasonCode === "liked_passage" && detail) return tr("assistant.nextStepReasonLikedTopic", { topic: detail });
   if (step.reasonCode === "new_vocab") return tr("assistant.nextStepReasonNewWord");
   if (step.reasonCode === "related_saved" && detail) return tr("assistant.nextStepReasonSavedTitle", { title: detail });
   if (step.reasonCode === "recent_learning_topic" && detail) return tr("assistant.nextStepReasonMatchTopic", { topic: detail });
@@ -222,6 +223,9 @@ export function formatNextStepQuestion(
   if (step.targetKind === "article" && step.startQuote?.trim()) {
     const key = passageQuestionKey(step.startQuote);
     if (key) return tr(key);
+    if (step.reasonCode === "liked_passage" && step.reasonDetail?.trim()) {
+      return tr("assistant.nextStepReadLikedTopic", { topic: step.reasonDetail.trim() });
+    }
     if (step.reasonCode === "related_saved") return tr("assistant.nextStepReadSaved");
   }
   const title = formatNextStepTitle(step, tr);

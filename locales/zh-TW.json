@@ -1202,7 +1202,9 @@
     "jumpStreaming": "產生中 · 回到底部",
     "jumpUnread": "有 %{count} 則新回覆",
     "jumpQuestion": "回到問題",
-    "jumpQuestionPreview": "回到問題「%{text}」"
+    "jumpQuestionPreview": "回到問題「%{text}」",
+    "nextStepReasonLikedTopic": "你想多看「%{topic}」，這段也談到了它",
+    "nextStepReadLikedTopic": "關於「%{topic}」，這裡補充了什麼新資訊？"
   },
   "assistantPreferences": {
     "title": "偏好與提醒",

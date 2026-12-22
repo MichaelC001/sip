@@ -1202,7 +1202,9 @@
     "jumpStreaming": "Replying · Jump to latest",
     "jumpUnread": "New replies (%{count})",
     "jumpQuestion": "Back to question",
-    "jumpQuestionPreview": "Back to “%{text}”"
+    "jumpQuestionPreview": "Back to “%{text}”",
+    "nextStepReasonLikedTopic": "You asked for more on “%{topic}”. This passage covers it too.",
+    "nextStepReadLikedTopic": "What does this add to what you know about “%{topic}”?"
   },
   "assistantPreferences": {
     "title": "Preferences and reminders",

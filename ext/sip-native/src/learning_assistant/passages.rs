@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文与用户关注的主题。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。排除推广语和重复句。
+//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -8,6 +8,8 @@ use crate::{
 };
 use markdown::mdast::Node;
 use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) const MAX_QUOTE_CHARS: usize = 170;
 
 // 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
 fn invitation(quote: &str) -> bool {
@@ -25,6 +27,63 @@ fn invitation(quote: &str) -> bool {
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
+}
+
+// 只在两边都能逐字找到短语时解释偏好。按词界取英文，按连续汉字取中文。
+pub(super) fn shared_topic<'a>(
+    quote: &'a str,
+    liked: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let history = liked
+        .filter(|s| !s.is_empty())
+        .take(16)
+        .map(|s| s.chars().take(512).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    if history.is_empty() {
+        return None;
+    }
+    let words: Vec<_> = quote.unicode_word_indices().collect();
+    for size in (2..=8).rev() {
+        for group in words.windows(size) {
+            let (end, last) = group[size - 1];
+            let phrase = &quote[group[0].0..end + last.len()];
+            if phrase.len() > 80
+                || !phrase
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
+            {
+                continue;
+            }
+            if phrase.is_ascii() {
+                if size > 4 || phrase.len() > 40 {
+                    continue;
+                }
+            } else if !(4..=8).contains(&phrase.chars().count()) {
+                continue;
+            }
+            let literal = phrase.to_lowercase();
+            if !super::profile::contains_topic(&history, &literal) {
+                continue;
+            }
+            let terms = tokenize(phrase);
+            if phrase.is_ascii() {
+                if !terms.contains_key(&group[0].1.to_ascii_lowercase())
+                    || !terms.contains_key(&last.to_ascii_lowercase())
+                {
+                    continue;
+                }
+            } else if terms.len() < 3
+                || phrase.starts_with(['的', '在', '与', '和', '是'])
+                || phrase.ends_with(['的', '和', '与', '是', '了'])
+            {
+                continue;
+            }
+            return Some(phrase);
+        }
+    }
+    None
 }
 
 #[derive(Default)]
@@ -136,7 +195,8 @@ impl Paragraphs {
                 start = end;
                 let inner =
                     quote.trim_end_matches(['”', '’', '"', '\'', '」', '』', '）', ')', '»']);
-                if !(18..=170).contains(&quote.chars().take(171).count())
+                if !(18..=MAX_QUOTE_CHARS)
+                    .contains(&quote.chars().take(MAX_QUOTE_CHARS + 1).count())
                     || !inner.ends_with(['。', '！', '？', '.', '?', '!'])
                     || quote == title
                     || quote.contains("://")
@@ -192,6 +252,40 @@ mod tests {
             ..Default::default()
         };
         starting_quote(&article, topic)
+    }
+
+    #[test]
+    fn shared_topic_uses_exact_words_and_never_joins_separate_feedback() {
+        let topic = |quote| {
+            shared_topic(
+                quote,
+                [
+                    "Coastal wetlands are expanding.",
+                    "Wild yeast improves the flavor.",
+                    "保护河流湿地的措施还需要检验。",
+                ]
+                .into_iter(),
+            )
+        };
+        assert_eq!(
+            topic("These coastal wetlands are home to migrating birds."),
+            Some("coastal wetlands")
+        );
+        assert_eq!(topic("Dough can capture wild yeast."), Some("wild yeast"));
+        assert_eq!(topic("河流湿地能调节水位。"), Some("河流湿地"));
+        assert_eq!(topic("A mild yeast infection."), None);
+        assert_eq!(topic("The coastal area includes small wetlands."), None);
+        assert_eq!(
+            shared_topic("Rain forests", ["Rain", "forests"].into_iter()),
+            None
+        );
+        assert_eq!(
+            shared_topic(
+                "Rain forests",
+                ["Strain forests", "Rain forestry"].into_iter()
+            ),
+            None
+        );
     }
 
     #[test]

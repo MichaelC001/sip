@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -200,6 +200,25 @@ test("zh-CN 主动推荐用原句提问，打开的是刚才看到的那一段",
   expect(position).toBeLessThan(0.77);
   expect(app.storage()["assistant.lastAction"]).toBe("article:a1/open/0");
   await shot(app, "daily-article-zh-CN");
+});
+
+test("选读反馈跟随原句，写入失败能重试，少推后移走重复的主动建议", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 810, height: 1120,
+    storage: { "assistant.scenario": "feedback" }, reducedMotion: true });
+  await app.waitFor("id:assistant-next-step-card");
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-like-a1");
+  await app.press("id:assistant-pick-like-a1");
+  await app.waitUntil(() => app.storage()["assistant.feedback"] === "more_like/1");
+  expect(app.texts().join(" ")).not.toContain("已记住偏好");
+  await app.press("id:assistant-pick-like-a1");
+  await app.waitFor("text:已记住偏好");
+  expect(app.storage()["assistant.feedback"]).toBe("more_like/2");
+  expect(app.storage()["assistant.evidence"]).toContain("留给下次练习。");
+  expect(app.storage()["assistant.evidence"]).not.toContain("这是整篇摘要");
+  await app.press("id:assistant-pick-less-a1");
+  await app.waitUntil(() => app.storage()["assistant.feedback"] === "not_interested/3");
+  await app.waitUntil(() => !app.shows("id:assistant-pick-open-a1") && !app.shows("id:assistant-next-step-card"));
 });
 
 test("zh-CN 五分钟单篇选读在窄窗展示三行以后的关键条件", async () => {

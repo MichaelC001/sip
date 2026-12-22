@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。可生成唯一一道练习或相距多条消息的搜索命中。
+ * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟反馈失败与重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -64,7 +64,16 @@ sipApi.getHighlightPractice = async exclude => {
   await Storage.setItem("assistant.practiceRequests", String(++practiceRequests));
   return { nextStep: scenario ? highlight : null };
 };
-sipApi.getAssistantNextStep = async () => ({ nextStep: assistantNextStep() });
+let attempts = 0;
+let rejected = false;
+sipApi.recordBehaviorEvent = async event => {
+  if (event.eventType !== "not_interested" && event.eventType !== "more_like") return { ok: true };
+  rejected = ++attempts > 1 && event.eventType === "not_interested";
+  await Storage.setItem("assistant.evidence", event.metaText || "");
+  await Storage.setItem("assistant.feedback", event.eventType + "/" + attempts);
+  return { ok: attempts > 1 };
+};
+sipApi.getAssistantNextStep = async () => ({ nextStep: rejected ? null : assistantNextStep() });
 sipApi.getAssistantState = async () => ({
   config: assistantConfig(), activePersona: activeAssistantPersona(), presets: [],
   messages: assistantMessages(), unreadCount: 0, nextStep: assistantNextStep(),
@@ -138,6 +147,7 @@ async function start() {
     source.contentHtml = Array.from({ length: 96 }, (_, n) => n === 69 ? text
       : "第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。").join("\n\n");
   }
+  if (scenario === "feedback") assistantNextStep.set({ ...article, startQuote: timedQuote });
   if (scenario === "review") assistantNextStep.set(highlight);
   if (scenario === "history" || scenario === "search") {
     assistantNextStep.set(article);
