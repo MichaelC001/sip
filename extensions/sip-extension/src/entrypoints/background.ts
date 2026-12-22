@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
+ * [OUTPUT]: 划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -34,6 +34,7 @@ import {
   transcribeMediaUrl,
   translateBatch,
   updateHighlightNote,
+  updateHighlightTranslation,
 } from "../lib/sipBridge.ts";
 import type { ClipDocument, ClipResult } from "../lib/clipReceipt";
 import { getBrowserRuntime, loadSettings, saveSettings } from "../lib/storage.ts";
@@ -299,6 +300,11 @@ async function handleMessage(
       return await fetchHighlightsByUrl(String(msg.url ?? ""));
     case "SIP_HIGHLIGHT_UPDATE":
       return await updateHighlightNote(String(msg.id ?? ""), String(msg.note ?? ""));
+    case "SIP_HIGHLIGHT_TRANSLATION":
+      if (typeof msg.id !== "string" || typeof msg.previousQuoteZh !== "string" || typeof msg.quoteZh !== "string") {
+        return { ok: false, error: "请重新选中原句。" };
+      }
+      return await updateHighlightTranslation(msg.id, msg.previousQuoteZh, msg.quoteZh);
     case "SIP_HIGHLIGHT_DELETE":
       return await deleteHighlight(String(msg.id ?? ""));
     case "SIP_MEDIA_TRANSCRIBE_URL":

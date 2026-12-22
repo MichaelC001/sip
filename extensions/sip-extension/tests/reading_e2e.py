@@ -1,6 +1,6 @@
 """
 [INPUT]: 已构建的 Chrome MV3 扩展和 Playwright 自带的 Chromium。
-[OUTPUT]: 核对原文划线、译文摘录、逐段翻译、连接重试和剪藏回执。
+[OUTPUT]: 核对划线的批注框、译文摘录、逐段翻译、连接重试和剪藏回执。
 [POS]: 使用临时浏览器配置和不转发请求的测试代理，完全隔离真实 Sip 与用户浏览器。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -518,7 +518,7 @@ def test_translated_excerpt(page, fixture, evidence):
     open_menu(page)
     page.get_by_role("button", name=saved["quoteOrig"][:48], exact=True).click()
     note = page.get_by_role("dialog", name="已保存划线批注")
-    expect(note.locator("textarea")).to_have_value(note_text)
+    expect(note.get_by_role("textbox", name="批注", exact=True)).to_have_value(note_text)
     expect(note.get_by_text(ONE_ZH, exact=True)).to_be_visible()
     page.screenshot(path=evidence / "04d-bilingual-note-restored.png")
     page.keyboard.press("Escape")

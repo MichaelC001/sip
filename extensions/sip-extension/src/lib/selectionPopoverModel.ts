@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选区、来源位置和 Sip 词典与标注响应。
- * [OUTPUT]: 声明选区卡状态和查询结果，计算卡片位置与稳定划线编号。
+ * [OUTPUT]: 统一原句查询和选用的译文。分开跟踪已存译文与批注。计算卡片位置和稳定划线编号。
  * [POS]: 网页划线与选区卡复用几何和来源判断。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import type { TranslatedSelection } from "./selectionAnchor.ts";
 import type {
   LookupResponse,
   SentenceAnalysisResponse,
+  TranslateEngine,
   WebHighlightItem,
   WordAtlasData,
   WordMemoryTipsResponse,
@@ -15,6 +16,19 @@ import type {
 
 export function lookupTextResult(data: LookupResponse | null | undefined): string {
   return data?.ok ? data.translation?.trim() || data.meaning?.trim() || "" : "";
+}
+
+export function currentTranslation(data: LookupResponse | null, state: CardUiState): string {
+  if (state.loading) return "";
+  return lookupTextResult(data) || lookupTextResult(state.compareResult);
+}
+
+export function selectionLookup(opts: PopoverOpenOptions, engine: TranslateEngine) {
+  return {
+    type: "SIP_LOOKUP", text: opts.text, sentence: opts.sentence ?? "",
+    passage: opts.sentence ?? "", title: opts.sourceTitle ?? document.title,
+    target: opts.targetLang ?? "zh-CN", engine, translateOnly: !isShortEnglishTerm(opts.text),
+  };
 }
 
 export interface PopoverOpenOptions {
@@ -134,13 +148,15 @@ export interface CardUiState {
   audioPlaying?: "uk" | "us" | null;
   reconnecting?: boolean;
   compareOpen?: boolean;
+  compareEngine?: TranslateEngine;
   compareResult?: LookupResponse | null;
   compareLoading?: boolean;
   hlColor?: "amber" | "green" | "blue" | "pink";
   hlNote?: string;
   persistedHlNote?: string;
-  savedHighlightId?: string;
-  savedOriginalOnly?: boolean;
+  savedHighlight?: WebHighlightItem;
+  updatingTranslation?: boolean;
+  translationMessage?: string;
   noteSavedMsg?: string;
   savingNote?: boolean;
   savingHighlight?: boolean;

@@ -1,6 +1,6 @@
 """
 [INPUT]: 实际 Chrome MV3 构建、Playwright 和合成的 Sip 回环服务。
-[OUTPUT]: 验证译文失败、连接中断、原文保存与引擎标签。
+[OUTPUT]: 验证原文保存与补译、跨标签冲突、断网重试和引擎标签。
 [POS]: 测试浏览器选区卡、扩展后台和桥接响应。拒绝所有外部网络访问。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -26,6 +26,7 @@ NEVER_FOUND = "zzzzvfrg"
 @contextmanager
 def fixture_server():
     bridge = {"mode": "success", "lookups": [], "batches": [], "writes": [], "saved": {}, "pair_attempts": 0}
+    bridge["edits"] = []
     body = ARTICLE_HTML + f'<p>Local dictionary: <span id="missing-word">{NEVER_FOUND}</span></p>'
 
     class Handler(BaseHTTPRequestHandler):
@@ -76,6 +77,16 @@ def fixture_server():
                     **payload, "id": str(len(bridge["saved"]) + 1), "createdAt": 1,
                 })
                 self.send(200, {"ok": True, "highlight": item})
+            elif url.path == "/api/ext/highlight/translation":
+                bridge["edits"].append(payload)
+                item = next(item for item in bridge["saved"].values() if item["id"] == payload["id"])
+                if bridge["mode"] == "legacy":
+                    self.send(404, {"ok": False})
+                elif payload["previousQuoteZh"] != item["quoteZh"]:
+                    self.send(409, {"ok": False, "errorCode": "translation_changed"})
+                else:
+                    item["quoteZh"] = payload["quoteZh"]
+                    self.send(200, {"ok": True, "highlight": item})
             elif url.path in ("/api/ext/vocab/index", "/api/ext/atlas/lookup"):
                 self.send(200, {"ok": True, "items": [], "found": False})
             else:
@@ -196,6 +207,46 @@ def run(extension, evidence):
             page.keyboard.press("Escape")
             expect(card).to_have_count(0)
             print("PASS connected translation failure allows original-only saving without overwriting existing translation")
+
+            # 上次只存了原文。恢复服务后可补译，且不得改写其他窗口的新版本。
+            bridge["mode"] = "success"
+            page.set_viewport_size({"width": 355, "height": 515})
+            card = select(page, "#para-one")
+            expect(card.locator(".main-tr")).to_have_text(PRIMARY)
+            page.keyboard.press("h")
+            insert = card.get_by_role("button", name="补上这版译文", exact=True)
+            expect(insert).to_be_enabled()
+            saved_plain = bridge["saved"][plain["externalId"]]
+            assert not bridge["edits"] and saved_plain["quoteZh"] == ""
+            bridge["mode"] = "legacy"
+            insert.click()
+            expect(card.get_by_text("请更新 Sip 桌面端后再试。", exact=True)).to_be_visible()
+            assert saved_plain["quoteZh"] == ""
+            bridge["mode"] = "success"
+            insert.click()
+            expect(card.get_by_text("划线译文已更新", exact=True)).to_be_visible()
+            assert saved_plain["quoteZh"] == PRIMARY
+            assert bridge["edits"][-1] == {"id": saved_plain["id"], "previousQuoteZh": "", "quoteZh": PRIMARY}
+            card.get_by_role("button", name="对比", exact=True).click()
+            card.get_by_role("button", name="用这版", exact=True).click()
+            draft = card.get_by_role("textbox", name="批注", exact=True)
+            draft.fill("这里是没有提交的批注")
+            saved_plain["quoteZh"] = "另一个窗口里的新版"
+            card.get_by_role("button", name="更新划线译文", exact=True).click()
+            expect(card.get_by_text("译文已在别处更改，请重新选中原句。", exact=True)).to_be_visible()
+            expect(draft).to_have_value("这里是没有提交的批注")
+            expect(draft).to_be_focused()
+            field = draft.bounding_box()
+            area = card.get_by_role("region", name="卡片内容").bounding_box()
+            assert area["y"] <= field["y"] and field["y"] + field["height"] <= area["y"] + area["height"]
+            assert saved_plain["quoteZh"] == "另一个窗口里的新版"
+            assert bridge["edits"][-1] == {"id": saved_plain["id"], "previousQuoteZh": PRIMARY, "quoteZh": COMPARISON}
+            page.screenshot(path=evidence / "13-late-translation-keeps-draft.png")
+            draft.fill("")
+            page.keyboard.press("Escape")
+            expect(card).to_have_count(0)
+            page.set_viewport_size({"width": 1120, "height": 790})
+            print("PASS add translation later, keep draft on old desktop and concurrent change")
 
             bridge["mode"] = "compare"
             card = select(page, "#quote-second")

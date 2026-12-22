@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器本地连接设置和 Sip 回环 HTTP 服务。
- * [OUTPUT]: 提供配对、翻译、学习和剪藏接口。打开剪藏只传文章编号。
+ * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。打开剪藏只传文章编号。
  * [POS]: 后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -184,8 +184,13 @@ async function sipFetch<T>(
     }
   }
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error((errBody as { error?: string }).error || `HTTP ${res.status}`);
+    const errBody = await res.json().catch(() => ({})) as { error?: string; errorCode?: string };
+    if (path === "/api/ext/highlight/translation") {
+      if (errBody.errorCode === "translation_changed") throw new Error("译文已在别处更改，请重新选中原句。");
+      if (errBody.errorCode === "highlight_missing") throw new Error("找不到这条划线，请刷新网页。");
+      if (res.status === 404) throw new Error("请更新 Sip 桌面端后再试。");
+    }
+    throw new Error(errBody.error || `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
 }
@@ -486,6 +491,15 @@ export async function updateHighlightNote(id: string, note: string): Promise<{ o
   return await sipFetch("/api/ext/highlight/update", {
     method: "POST",
     body: JSON.stringify({ id, note }),
+  });
+}
+
+export async function updateHighlightTranslation(
+  id: string, previousQuoteZh: string, quoteZh: string,
+): Promise<{ ok: boolean; highlight?: WebHighlightItem }> {
+  return await sipFetch("/api/ext/highlight/translation", {
+    method: "POST",
+    body: JSON.stringify({ id, previousQuoteZh, quoteZh }),
   });
 }
 

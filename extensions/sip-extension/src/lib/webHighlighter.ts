@@ -1,12 +1,13 @@
 /**
- * [INPUT]: Sip 划线、原文节点和选区锚点。
- * [OUTPUT]: 双语排版变化后重新定位划线。跳转提示和批注跟随可见原文。
+ * [INPUT]: Sip 划线、原文节点和选区锚点。selectionSavedEdits 独立写回改译。
+ * [OUTPUT]: 双语排版变化后重新定位划线。跳转提示、批注和译文编辑器跟随可见原文。
  * [POS]: 页面内的阅读标注层，复用划词定位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { findQuoteRangeInText } from "./selectionAnchor.ts";
 export { findQuoteRangeInText } from "./selectionAnchor.ts";
 import { computePopoverPosition } from "./selectionPopover.ts";
+import { bindTranslationEditor } from "./selectionSavedEdits.ts";
 import { sendBgMessage } from "./storage.ts";
 import type { WebHighlightItem } from "./types.ts";
 
@@ -448,7 +449,18 @@ export class WebHighlighter {
         .btn-sec { background: rgba(255,255,255,0.08) !important; color: #f5f2ed !important; }
       }
       .quote { padding: 7px 9px; border-radius: 8px; background: rgba(251, 191, 36, 0.14); font-size: 11.5px; line-height: 1.45; max-height: 80px; overflow-y: auto; }
-      .zh { font-size: 11.5px; opacity: 0.78; line-height: 1.45; }
+      .pop { max-height: calc(100vh - 20px); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+      .pop > * { flex-shrink: 0; }
+      .pop [hidden], .status:empty { display:none; }
+      .section { display:flex; flex-direction:column; gap:8px; }
+      .zh { font-size: 12px; line-height: 1.55; max-height: 112px; overflow-y:auto; white-space:pre-wrap; }
+      .edit-translation { border:0; background:transparent; color:inherit; font-size:12px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; white-space:nowrap; padding:4px 2px; }
+      [data-role="translation-editor"] textarea { min-height: 94px; line-height:1.6; }
+      .pop button:disabled { opacity:0.55; }
+      .row { flex-wrap:wrap; }
+      .pop .translation-row { flex-wrap:nowrap; align-items:baseline; }
+      .pop .status { color:inherit; }
+      .zh:empty { display:none; }
       textarea { width: 100%; min-height: 58px; border-radius: 8px; border: 1px solid rgba(36,31,26,0.14); padding: 6px 8px; font-size: 12px; resize: vertical; background: #fff; color: inherit; }
       .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
       .btn-pri, .btn-sec { border-radius: 7px; padding: 4px 9px; font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
@@ -464,16 +476,29 @@ export class WebHighlighter {
 
     pop.innerHTML = `
       <div class="quote">${escapeHtml(item.quoteOrig)}</div>
-      ${item.quoteZh ? `<div class="zh">${escapeHtml(item.quoteZh)}</div>` : ""}
-      <textarea placeholder="写下你的批注或想法…">${escapeHtml(item.note ?? "")}</textarea>
-      <div class="row">
-        <button type="button" class="btn-del" data-act="del">删除划线</button>
-        <div style="display:flex;gap:5px;align-items:center;">
-          <span class="status"></span>
-          <button type="button" class="btn-sec" data-act="copy">复制</button>
-          <button type="button" class="btn-pri" data-act="save">保存批注</button>
+      <div class="section" data-role="note-view">
+        <div class="row translation-row">
+          <div class="zh">${escapeHtml(item.quoteZh ?? "")}</div>
+          <button type="button" class="edit-translation" data-act="edit-translation" hidden></button>
+        </div>
+        <textarea aria-label="批注" placeholder="写下你的批注或想法…">${escapeHtml(item.note ?? "")}</textarea>
+        <div class="row">
+          <button type="button" class="btn-del" data-act="del">删除划线</button>
+          <div style="display:flex;gap:5px;align-items:center;">
+            <button type="button" class="btn-sec" data-act="copy">复制</button>
+            <button type="button" class="btn-pri" data-act="save">保存批注</button>
+          </div>
         </div>
       </div>
+      <div class="section" data-role="translation-editor" hidden>
+        <label for="sip-hl-translation">用自己的话翻译，复习时可作提示</label>
+        <textarea id="sip-hl-translation" aria-label="划线译文"></textarea>
+        <div class="row">
+          <button type="button" class="btn-sec" data-act="cancel-translation">取消</button>
+          <button type="button" class="btn-pri" data-act="save-translation">保存译文</button>
+        </div>
+      </div>
+      <div class="status" role="status"></div>
     `;
     shadow.appendChild(style);
     shadow.appendChild(pop);
@@ -483,11 +508,12 @@ export class WebHighlighter {
     this.noteAnchor = { id: item.id, url: location.href, panel: pop, line };
     this.trackOverlays();
 
-    const ta = pop.querySelector("textarea")!;
+    bindTranslationEditor(pop, item);
+    const ta = pop.querySelector<HTMLTextAreaElement>("[data-role=note-view] textarea")!;
     const status = pop.querySelector(".status")!;
     pop.querySelector("[data-act='copy']")?.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(item.quoteOrig).catch(() => {});
-      status.textContent = "已复制";
+      const copied = await navigator.clipboard?.writeText(item.quoteOrig).then(() => true, () => false);
+      status.textContent = copied ? "已复制原文" : "未能复制，请选中文字复制";
     });
     pop.querySelector("[data-act='save']")?.addEventListener("click", async () => {
       const nextNote = ta.value.trim();

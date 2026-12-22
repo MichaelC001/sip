@@ -1,9 +1,9 @@
 # extensions/sip-extension/src/lib/
 > L2 | Parent: ../../AGENTS.md
 
-types.ts: 声明默认设置、正文上下文和桥接响应结构。
+types.ts: 声明默认设置、正文上下文和桥接响应。外部编号标识网页划线。
 storage.ts: 串行合并浏览器本地设置。统一运行时消息发送。
-sipBridge.ts: 配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
+sipBridge.ts: 按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
 domainRules.ts: 规范域名并匹配站点开关。
 bilingualPage.ts: 找出可译原文，优先翻译视口内段落。校验导航和原文变化后再写回译文。
 bilingualExporter.ts: 提取原文供剪藏和伴读。打印与 EPUB 可保留双语。
@@ -13,11 +13,12 @@ standaloneTranslate.ts: 独立 Google 翻译客户端和响应解析。扩展运
 inputTranslator.ts: 在可编辑字段识别三次空格。按输入语言请求翻译后替换文本。
 imageOverlay.ts: 在图片旁显示后台解读结果，提供复制和保存笔记。
 selectionAnchor.ts: 用原文选区钩住重复引文。把同段译文选区还原为整段原文锚点。
-selectionEngineChoice.ts: 分开处理本次引擎和后续划词默认。恢复跟随网页时读取当前网页引擎。
-selectionPopover.ts: 管理选区卡焦点、引擎切换、异步查询和同源保存。翻译不可用时仍可保存原文。
-selectionPopoverModel.ts: 定义选区卡状态与有效译文。计算卡片位置和稳定划线编号。
-selectionPopoverView.ts: 分别显示本次引擎、划词默认、实际译文来源和对比结果。重绘时保留焦点与滚动。
-webHighlighter.ts: 按网页恢复并定位原文划线。重排、滚动和换页时重算可见位置。
+selectionEngineChoice.ts: 对比避开本次引擎和实际来源。只有显式保存才改划词默认。
+selectionPopover.ts: 在当前选区交换两版译文。复制和划线共用选定结果。切换引擎后丢弃旧回执。
+selectionPopoverModel.ts: 统一选区查询和可用译文。计算卡片位置和稳定划线编号。
+selectionPopoverView.ts: 区分本次译文、对比来源和划线存档。重绘保留焦点与滚动。
+selectionSavedEdits.ts: 对比选择和手动改译都按已存值核对。批注独立写入，回执保留未提交的修改。
+webHighlighter.ts: 恢复并定位网页原文划线。在批注卡独立校订译文。重排、滚动和换页时重算可见位置。
 vocabHighlighter.ts: 在原文中匹配已存词形和短语，精确读取命中位置的语境。
 difficultAnnotator.ts: 按难度扫描原文并展示词汇提示。
 companionSessions.ts: 按网页地址保留导读、对话与草稿。请求和笔记写回各自来源。
