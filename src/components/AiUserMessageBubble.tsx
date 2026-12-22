@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
- * [OUTPUT]: exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
- * [POS]: Shared user-turn bubble reused by MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
+ * [OUTPUT]: 学习助理可展示完整短引文。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
+ * [POS]: Shared user-turn bubble reused by AssistantConversation, MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal, Text, View } from "nsh";
@@ -130,6 +130,7 @@ export function AiUserMessageBubble(props: {
   jumped?: () => boolean;
   highlighted?: () => boolean;
   sourceQuote?: () => string | null | undefined;
+  fullSourceQuote?: boolean;
   canJumpSource?: () => boolean;
   onJumpSource?: () => void;
   fontSize?: () => number;
@@ -159,7 +160,9 @@ export function AiUserMessageBubble(props: {
     >
       <If when={hasQuote()}>
         <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
-          <Text class="line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground">
+          <Text testID="ai-user-source-quote" class={props.fullSourceQuote
+            ? "text-[13px] leading-[20px] text-foreground/85"
+            : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
             “{props.sourceQuote?.()}”
           </Text>
           <If when={Boolean(props.canJumpSource?.() && props.onJumpSource)}>

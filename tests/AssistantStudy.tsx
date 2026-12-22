@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -126,11 +126,20 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
       },
     ] : undefined,
   };
-  return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...assistantMessages(), message], memoryMarkdown: "", heartbeatMarkdown: "" };
+  // 与持久化会话一致，服务端问题不携带临时引文。
+  const history = assistantMessages().map(({ studyQuote: _, ...row }) => row);
+  return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...history, message], memoryMarkdown: "", heartbeatMarkdown: "" };
 };
 sipApi.previewWebArticle = async () => { throw new Error("offline"); };
 sipApi.listHighlights = async () => ({ highlights: [] });
-sipApi.listArticles = async () => ({ articles: [source] });
+sipApi.listArticles = async () => {
+  if (await Storage.getItem("assistant.slowList")) {
+    await Storage.setItem("assistant.listPhase", "loading");
+    await new Promise<void>(resolve => setTimeout(resolve, 5000));
+    await Storage.setItem("assistant.listPhase", "loaded");
+  }
+  return { articles: [source] };
+};
 sipApi.getArticle = async (id) => {
   if (id === "a2") return { article: {
     ...source, id, title: "读完一本书后，练习复述", sourceName: "Reading Lab",

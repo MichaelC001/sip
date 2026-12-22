@@ -1,14 +1,14 @@
 /**
- * [INPUT]: assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段。朗读和复制带上出处。
+ * [INPUT]: AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 问题上方保留完整引文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Image, openUrl, signal, Text, View } from "nsh";
-import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
+import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
 import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
-import type { AssistantMessage, AssistantPickCard, AssistantStudy } from "../types";
+import type { AssistantPickCard, AssistantStudy } from "../types";
 import { assistantAnswerText, passageStudy, singlePickQuestionKey } from "../utils/assistantNextStep";
 import { localizedPick } from "../utils/assistantPickReason";
 import { isRawFeedUrl } from "../utils/assistantLinks";
@@ -265,9 +265,9 @@ export function AssistantConversation(props: {
     );
   }
 
-  function renderMessage(msg: AssistantMessage) {
+  function renderMessage(msg: AssistantChatRow) {
     if (msg.role === "user") {
-      return <AiUserMessageBubble content={() => msg.content} />;
+      return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote />;
     }
     const picks = msg.picks?.map(localizedPick);
     const key = singlePickQuestionKey(picks);
