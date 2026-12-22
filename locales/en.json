@@ -12,6 +12,11 @@
     "confirm": "Got it",
     "unavailable": "View the full release notes for details about this version."
   },
+  "release052": {
+    "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
+    "switch": "It’s easier to tell whether a switch is on or off in dark themes.",
+    "video": "Titles in explainer videos now leave room for figure labels and fade out with the image."
+  },
   "release051": {
     "brief": "Today’s Sip keeps distinct stories in the same column separate, even when they share a newsletter footer.",
     "feed": "Refresh For You to see fewer copies of stories you just read. Different installments of a series can still appear separately.",

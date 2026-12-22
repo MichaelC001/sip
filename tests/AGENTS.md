@@ -58,7 +58,7 @@ CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证阅读器退
 CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自愈、滚动跟随意图与程序滚动保护窗、对话工作节奏条分类、SipButton 4s/45s 慢网与超时解锁状态机、以及后台辅助模型健康监控与轻量思考档降级。
 Updater.test.ts: 检查 Windows ZIP 地址和防降级规则。验证原生内核优先于 TSX 热更的更新判定、错误显露（不误报最新版）、字节与百分比进度文案格式化以及 AbortError 识别。
 ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.1 说明卡片，不请求网络。
-WhatsNew.test.ts: 验证相邻两版的四语离线说明、手动查看与关闭。覆盖静默首装、升级去重及热更缓存。
+WhatsNew.test.ts: 验证四语离线说明与词典顺序一致。关于页隐藏后续版本。覆盖手动查看与关闭、静默首装、升级去重及热更缓存。
 AiMemory.test.ts: 验证记忆模板、表单回读与主题评分。覆盖四语标题、跨级继承和多行注释。
 Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控制首批响应。
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。
