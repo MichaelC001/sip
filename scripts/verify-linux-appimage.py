@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 同次 NSH 打包生成的 Linux AppImage、tar.gz 与候选版本。
-[OUTPUT]: 验证无 FUSE 启动的实际程序、应用清单、TSX 包及两项本机握手。
+[OUTPUT]: 验证无 FUSE 启动的实际程序、应用清单、TSX 包及两项本机握手。等应用和解压进程依次退出。
 [POS]: build-linux.yml 在上传独立 AppImage 产物前调用。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -59,7 +59,7 @@ def running_program(launcher_pid):
         try:
             path = Path(os.readlink(executable))
             if path.name == PROGRAM and path.parent.parts[-3:] == ("usr", "lib", APP_ID):
-                return executable, path.parent
+                return pid, executable, path.parent
             queue.extend(int(child) for child in (process / f"task/{pid}/children").read_text().split())
         except FileNotFoundError:
             continue
@@ -110,6 +110,7 @@ def verify(image, archive, version):
             [image.resolve(), "--appimage-extract-and-run"],
             cwd=probe, env=env, start_new_session=True,
         )
+        runner = None
         try:
             deadline = time.monotonic() + 90
             while app.poll() is None and time.monotonic() < deadline:
@@ -122,7 +123,7 @@ def verify(image, archive, version):
             else:
                 raise RuntimeError(f"AppImage 未完成启动（退出状态 {app.poll()}）")
 
-            executable, app_dir = runner
+            _, executable, app_dir = runner
             for relative, sha256 in expected.items():
                 actual = executable if relative == Path(PROGRAM) else app_dir / relative
                 with actual.open("rb") as stream:
@@ -134,15 +135,23 @@ def verify(image, archive, version):
             if app.poll() is not None or not executable.exists():
                 raise RuntimeError("AppImage 在握手后退出")
         finally:
-            # 运行时和应用同属本次隔离进程组，临时提取目录由 probe 清理。
-            with suppress(ProcessLookupError):
-                os.killpg(app.pid, signal.SIGTERM)
+            # 先让 Sip 退出。AppImage 启动器等它写完后再清理提取目录。
+            # 一起终止会让 Python 在 Sip 退出刷盘时删除同一个目录。
+            if app.poll() is None:
+                with suppress(ProcessLookupError):
+                    if runner and os.getpgid(runner[0]) == app.pid:
+                        os.kill(runner[0], signal.SIGTERM)
+                    else:
+                        os.killpg(app.pid, signal.SIGTERM)
             try:
                 app.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 with suppress(ProcessLookupError):
                     os.killpg(app.pid, signal.SIGKILL)
-                app.wait()
+                app.wait(timeout=5)
+            # 失败路径下启动器可先退出，不能让孙进程在临时目录继续写入。
+            with suppress(ProcessLookupError):
+                os.killpg(app.pid, signal.SIGKILL)
 
 
 if __name__ == "__main__":
