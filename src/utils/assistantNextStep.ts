@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 根据原句提出导读问题。为回忆题生成挖空和安全译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
+ * [OUTPUT]: 根据原句的比例、因果、限制或对比提出导读问题。主动推荐用偏好短语解释选读理由。缺少完整短语时只说明理由。与单篇选读共用问题。回忆题支持挖空与译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,7 +9,7 @@ import type { AssistantMessage, AssistantNextStep } from "../types";
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
 
 // 复制和朗读不能只留下“先看这一段”。同一段已经出现在回复正文时不重复念。
-export function assistantAnswerText(message: Pick<AssistantMessage, "content" | "picks">): string {
+export function assistantAnswerText(message: Pick<AssistantMessage, "content" | "picks">, question = ""): string {
   const parts = [message.content];
   for (const card of message.picks ?? []) {
     const quote = card.startQuote?.trim();
@@ -22,7 +22,8 @@ export function assistantAnswerText(message: Pick<AssistantMessage, "content" | 
       parts.push([source, card.reasonDetail?.trim() || card.summary?.trim()].filter(Boolean).join("\n"));
     }
   }
-  return parts.join("\n\n");
+  if (question && !message.content.includes(question)) parts.push(question);
+  return parts.filter(Boolean).join("\n\n");
 }
 
 export function formatNextStepLabel(
@@ -75,9 +76,12 @@ export function formatNextStepReason(
   const days = Math.max(0, Math.round(step.reasonDaysAgo || 0));
   const detail = (step.reasonDetail || "").trim();
 
+  if (step.reasonCode === "liked_passage" && detail) return tr("assistant.nextStepReasonLikedTopic", { topic: detail });
   if (step.reasonCode === "new_vocab") return tr("assistant.nextStepReasonNewWord");
   if (step.reasonCode === "related_saved" && detail) return tr("assistant.nextStepReasonSavedTitle", { title: detail });
-  if (step.reasonCode === "recent_learning_topic" && detail) return tr("assistant.nextStepReasonMatchTopic", { topic: detail });
+  if (step.reasonCode === "recent_learning_topic") return detail
+    ? tr("assistant.nextStepReasonMatchTopic", { topic: detail })
+    : tr("assistant.nextStepReasonMatch");
 
   switch (step.signalKind) {
     case "due_vocab":
@@ -189,19 +193,28 @@ export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslat
 }
 
 // 只问原句能引出的具体问题。没有明显线索时沿用收藏和阅读经历。
-function passageQuestion(step: AssistantNextStep, tr: NextStepTranslate): string | null {
-  const quote = step.startQuote?.trim();
-  if (!quote || step.targetKind !== "article") return null;
+function passageQuestionKey(quote: string) {
   if (/\d\s*[%％]|\b\d+(?:\.\d+)?\s+percent\b|百分之[一二三四五六七八九十百零\d]/i.test(quote)) {
-    return tr("assistant.nextStepReadPercent");
+    return "assistant.nextStepReadPercent" as const;
   }
   if (/因为|因為|导致|導致|之所以|原因是|原因在于|原因在於|原因で|によって生じ|\b(because|causes?|caused by|leads? to|results? in|due to)\b/i.test(quote)) {
-    return tr("assistant.nextStepReadCause");
+    return "assistant.nextStepReadCause" as const;
+  }
+  if (/无法|無法|不能|不适用|不適用|できない|できません|には使えず|\b(cannot|can['’]t|unable to|does(n['’]t| not) (apply|support|work))\b/i.test(quote)) {
+    return "assistant.nextStepReadLimit" as const;
   }
   if (/相比|相较|相較|对比|對比|と比べ|に比べ|\b(compared (to|with)|more than|less than|in contrast to|versus)\b/i.test(quote)) {
-    return tr("assistant.nextStepReadContrast");
+    return "assistant.nextStepReadContrast" as const;
   }
-  return step.reasonCode === "related_saved" ? tr("assistant.nextStepReadSaved") : null;
+  return null;
+}
+
+// 只给单篇本地原句配一个追问。对照阅读已有自己的问题。
+export function singlePickQuestionKey(picks?: AssistantMessage["picks"]) {
+  const card = picks?.length === 1 ? picks[0] : null;
+  const quote = card?.startQuote?.trim();
+  if (!quote || !card || card.isExternal || card.kind !== "article" || card.actionKind === "compare_source") return null;
+  return passageQuestionKey(quote) ?? "assistant.nextStepApplyQuote" as const;
 }
 
 export function formatNextStepQuestion(
@@ -209,8 +222,14 @@ export function formatNextStepQuestion(
   tr: NextStepTranslate,
   revealed = false
 ): string {
-  const question = passageQuestion(step, tr);
-  if (question) return question;
+  if (step.targetKind === "article" && step.startQuote?.trim()) {
+    const key = passageQuestionKey(step.startQuote);
+    if (key) return tr(key);
+    if (step.reasonCode === "liked_passage" && step.reasonDetail?.trim()) {
+      return tr("assistant.nextStepReadLikedTopic", { topic: step.reasonDetail.trim() });
+    }
+    if (step.reasonCode === "related_saved") return tr("assistant.nextStepReadSaved");
+  }
   const title = formatNextStepTitle(step, tr);
   const detail = (step.reasonDetail || "").trim();
 

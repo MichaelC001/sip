@@ -1,5 +1,5 @@
 //! [INPUT]: 本机书库、划线、生词、阅读画像与明确偏好。
-//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。
+//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。文章偏好沿用读者看到的原句。用两篇共有的短语说明推荐理由。不展示分词碎片。
 //! [POS]: 学习助理的本地选编。通常保留已展示建议。关注或降权主题改变时重新选编。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{assistant_dir, atomic_write, load_messages, picks::collect_recently_pushed_ids};
@@ -243,12 +243,17 @@ fn recent_interest(
         })
         .take(60)
     {
-        let title = titles
-            .get(&event.item_id)
-            .map(|(_, title)| title.as_str())
-            .unwrap_or(&event.meta_text);
+        // 显式反馈保留读者看到的原句，避免同名专栏的不同主题混在一起。
+        let evidence = if event.event_type == "more_like" && !event.meta_text.trim().is_empty() {
+            event.meta_text.as_str()
+        } else {
+            titles
+                .get(&event.item_id)
+                .map(|(_, title)| title.as_str())
+                .unwrap_or(&event.meta_text)
+        };
         let weight = recency(now, normalize_ts_ms(event.created_at)) / 10.0;
-        for (term, count) in tokenize(title) {
+        for (term, count) in tokenize(evidence) {
             *interest.entry(term).or_default() += count * weight;
         }
     }
@@ -365,6 +370,39 @@ impl Ranking<'_> {
     }
 }
 
+fn explain_article_topic(step: &mut AssistantNextStep, topics: &str, events: &[BehaviorEvent]) {
+    if step.reason_code != "recent_learning_topic" {
+        return;
+    }
+    // 用户自己写下的主题优先。找不到共同短语时，沿用排序阶段的阅读线索。
+    let excerpt = [step.start_quote.as_deref(), step.source_excerpt.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if let Some(topic) =
+        super::profile::matching_topic(topics, &step.title, step.title_zh.as_deref(), &excerpt)
+    {
+        step.reason_detail = Some(topic.to_string());
+        return;
+    }
+    // 中文相似度依靠相邻两字计算。它们能跨词，不能直接当成读者的关注词。
+    if step
+        .reason_detail
+        .as_deref()
+        .is_some_and(|term| !term.is_ascii() && term.chars().count() == 2)
+    {
+        step.reason_detail = None;
+    }
+    let Some(quote) = step.start_quote.as_deref() else {
+        return;
+    };
+    if let Some(phrase) = super::passages::liked_topic(quote, &step.target_id, events) {
+        step.reason_code = "liked_passage".into();
+        step.reason_detail = Some(phrase.to_string());
+    }
+}
+
 fn select_next_step(
     state: &SipState,
     now: i64,
@@ -473,20 +511,13 @@ fn select_next_step(
     let mut step = rank.choose()?;
     if step.target_kind == "article" {
         let topics = super::profile::preferred_topics(state);
-        if step.reason_code == "recent_learning_topic"
-            && let Some(topic) = super::profile::matching_topic(
-                &topics,
-                &step.title,
-                step.title_zh.as_deref(),
-                step.source_excerpt.as_deref().unwrap_or(""),
-            )
-        {
-            step.reason_detail = Some(topic.to_string());
-        }
         // 只解析排在第一的未读文章。推荐摘要不一定逐字出现在正文中。
         let article = state.rss_read().get_article(&step.target_id).ok().flatten();
+        if let Some(article) = article.as_ref() {
+            step.start_quote = super::passages::starting_quote(article, &topics);
+        }
+        explain_article_topic(&mut step, &topics, &events);
         if let Some(article) = article {
-            step.start_quote = super::passages::starting_quote(&article, &topics);
             if step.start_quote.is_some() {
                 step.source_excerpt = None;
             } else if step.source_excerpt.is_none() {
@@ -602,6 +633,15 @@ pub fn record_next_step_action(state: &SipState, payload: &Value) -> Result<Valu
                 .rss_read()
                 .get_highlight(id)?
                 .map(|h| format!("{} {} {}", h.source_title, h.quote_orig, h.note))
+        } else if kind == "article" && !value("startQuote").is_empty() {
+            Some(format!(
+                "{} {}",
+                value("title"),
+                value("startQuote")
+                    .chars()
+                    .take(super::passages::MAX_QUOTE_CHARS)
+                    .collect::<String>()
+            ))
         } else {
             None
         };

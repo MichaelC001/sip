@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理状态仓库与可控制完成顺序的本地 RPC 替身。
- * [OUTPUT]: 验证停止、清空、重试、偏好重排与跨请求回执。
+ * [OUTPUT]: 验证停止、清空、重试、原句偏好、偏好重排与跨请求回执。
  * [POS]: 助理状态的并发回归。无需模型或真实用户数据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -190,6 +190,20 @@ test("助理设置按用户顺序写入一次，过时回执不替换对话和�
   expect(assistantConfig().heartbeatEnabled).toBe(true);
   expect(assistantMessages()).toBe(previous);
   expect(assistantMemoryFiles()?.memoryMarkdown).toBe("新的偏好");
+}));
+
+test("显式偏好附上原句，普通打开和摘要预览不当成原句", isolated(async () => {
+  const quoted = { ...step("同名观察"), startQuote: "湿地修复让更多鸟类回到浅滩。", sourceExcerpt: "无关摘要" };
+  const seen: (string | undefined)[] = [];
+  sipApi.actAssistantNextStep = async payload => {
+    seen.push(payload.startQuote);
+    return { ok: true, nextStep: null };
+  };
+  await actOnAssistantNextStep(quoted, "more_like");
+  await actOnAssistantNextStep(quoted, "not_interested");
+  await actOnAssistantNextStep(quoted, "open");
+  await actOnAssistantNextStep({ ...quoted, startQuote: null }, "more_like");
+  expect(seen).toEqual([quoted.startQuote, quoted.startQuote, undefined, undefined]);
 }));
 
 test("助理下一步行动忽略旧刷新结果，保持对话和阅读锚点", isolated(async () => {

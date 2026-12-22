@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证窄窗译文提示、同题重练和带原句追问。保留原生截图。
+ * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -202,6 +202,75 @@ test("zh-CN 主动推荐用原句提问，打开的是刚才看到的那一段",
   await shot(app, "daily-article-zh-CN");
 });
 
+test("选读反馈跟随原句，写入失败能重试，少推后移走重复的主动建议", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 810, height: 1120,
+    storage: { "assistant.scenario": "feedback" }, reducedMotion: true });
+  await app.waitFor("id:assistant-next-step-card");
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-like-a1");
+  await app.press("id:assistant-pick-like-a1");
+  await app.waitUntil(() => app.storage()["assistant.feedback"] === "more_like/1");
+  expect(app.texts().join(" ")).not.toContain("已记住偏好");
+  await app.press("id:assistant-pick-like-a1");
+  await app.waitFor("text:已记住偏好");
+  expect(app.storage()["assistant.feedback"]).toBe("more_like/2");
+  expect(app.storage()["assistant.evidence"]).toContain("留给下次练习。");
+  expect(app.storage()["assistant.evidence"]).not.toContain("这是整篇摘要");
+  await app.press("id:assistant-pick-less-a1");
+  await app.waitUntil(() => app.storage()["assistant.feedback"] === "not_interested/3");
+  await app.waitUntil(() => !app.shows("id:assistant-pick-open-a1") && !app.shows("id:assistant-next-step-card"));
+});
+
+test("zh-CN 五分钟单篇选读在窄窗展示三行以后的关键条件", async () => {
+  const width = 440;
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 820,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.setViewport(width, 820);
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-open-a1");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-pick-text-a1")));
+  fits(app, "pick-text-a1", width);
+  fits(app, "pick-open-a1", width);
+  expect(app.layout("id:assistant-pick-text-a1")!.height).toBeGreaterThan(65);
+  expect(app.texts().join(" ")).toContain("留给下次练习。");
+  fits(app, "pick-discuss-a1", width);
+  expect(app.texts().join(" ")).toContain("作者给了什么证据");
+  await shot(app, "five-narrow");
+  await app.type("text:这周我读到了哪些相反的观点？", "我的问题先留在这里");
+  await app.press("id:assistant-pick-discuss-a1");
+  await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
+  const prompt = app.storage()["assistant.question"]!;
+  expect(prompt).toContain("给你读过的文章留一道问题 · Learning Notes");
+  expect(prompt).toContain("留给下次练习。");
+  expect(prompt).toContain("作者给了什么证据");
+  expect(prompt).not.toContain("这是整篇摘要");
+  await app.waitFor("id:assistant-turn-a-1");
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.question"] === "我的问题先留在这里");
+});
+
+for (const locale of ["zh-TW", "en", "ja"]) {
+  test("五分钟选读的原句和追问可操作 · " + locale, async () => {
+    const width = 440;
+    using app = await open("./AssistantStudy.tsx", { platform: "windows", locale, width, height: 820,
+      storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+    await app.setViewport(width, 820);
+    await app.press("id:assistant-quick-five");
+    await app.waitFor("id:assistant-pick-discuss-a1");
+    await app.waitUntil(() => Boolean(visible(app, "assistant-pick-open-a1")));
+    for (const name of ["pick-text-a1", "pick-discuss-a1", "pick-open-a1"]) fits(app, name, width);
+    const texts = app.texts().join(" ");
+    expect(texts).toContain(locale === "ja" ? "関心のある話題" : locale === "en" ? "Your interests" : "關注領域");
+    expect(texts).toContain("Reading notes");
+    expect(texts).not.toContain("你想多看关于阅读笔记的内容");
+    await shot(app, "five-narrow-" + locale);
+    await app.press("id:assistant-pick-discuss-a1");
+    await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
+    expect(app.storage()["assistant.question"]).toContain("留给下次练习。");
+    expect(app.storage()["assistant.question"]).not.toContain("作者给了什么证据");
+  });
+}
+
 test("zh-CN 五分钟选读识别跨粗体和链接的原句，打开 Markdown 长文后滚到该段", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 770, height: 770,
     storage: { "assistant.scenario": "timed" }, reducedMotion: true });
@@ -308,6 +377,21 @@ test("只有一道划线时可重抽，同题不沿用上次揭晓与草稿", as
   await app.press(button);
   await app.waitFor(revealed);
   expect(app.shows(answer)).toBe(false);
+});
+
+test("用卡片上显示的主题能找到选读，不匹配被替换的旧理由", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 720, height: 760,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-open-a1");
+  await app.press("id:ai-composer-tools");
+  await app.press("text:搜索对话内容（⌘⇧F）");
+  await app.waitFor("id:assistant-find-bar");
+  await app.type("id:assistant-find-bar", "Reading notes");
+  await app.waitFor("text:1/1");
+  await app.clear("id:assistant-find-bar");
+  await app.type("id:assistant-find-bar", "你想多看关于阅读笔记的内容");
+  await app.waitFor("text:无匹配");
 });
 
 test("搜索对话跳至首个真实命中，回车与上下按钮循环定位", async () => {

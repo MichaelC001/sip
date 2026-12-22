@@ -1,9 +1,11 @@
 /**
- * [INPUT]: reading_profile 合并本机阅读偏好。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
- * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、导语原文和发布时间。短摘要要求主标题和导语均匹配。record_event 写入成功后刷新画像。
+ * [INPUT]: reading_profile 合并本机阅读偏好。recommend_reason 解释入选依据。episode_query 返回未播完单集。recommend_pool 提供可预览的外部内容。
+ * [OUTPUT]: recommend_for_you 对同轮已展示和本批文章核对主标题、连载期号、导语原文和发布时间。保留推荐原因编号和原始书名。短摘要要求主标题和导语均匹配。record_event 写入成功后刷新画像。
  * [POS]: 为你推荐与 MCP 共用的本机排序。保留订阅与书架入口。发现内容补足空位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+#[path = "recommend_reason.rs"]
+mod reason;
 use crate::episode_query;
 use crate::reading_preferences::normalize_ts_ms;
 use crate::reading_profile::ReadingProfile;
@@ -36,6 +38,10 @@ pub struct RecommendedItem {
     pub has_translation: bool,
     pub is_bookmarked: bool,
     pub score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason_subject: Option<String>,
     pub reason_tag: String,
     pub reason_detail: String,
     pub serendipity: bool,
@@ -255,6 +261,8 @@ pub fn recommend_for_you(
                     has_translation: a.has_translation,
                     is_bookmarked: a.is_bookmarked,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
@@ -317,6 +325,8 @@ pub fn recommend_for_you(
                     has_translation: false,
                     is_bookmarked: favorite,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
@@ -382,6 +392,8 @@ pub fn recommend_for_you(
                     has_translation: false,
                     is_bookmarked: bk.highlight_count > 0,
                     score: 0.0,
+                    reason_code: None,
+                    reason_subject: None,
                     reason_tag: String::new(),
                     reason_detail: String::new(),
                     serendipity: false,
@@ -434,6 +446,8 @@ pub fn recommend_for_you(
                 has_translation: false,
                 is_bookmarked: false,
                 score: 0.0,
+                reason_code: None,
+                reason_subject: None,
                 reason_tag: ext.reason_tag,
                 reason_detail: ext.reason_detail,
                 serendipity: true,
@@ -575,63 +589,12 @@ pub fn recommend_for_you(
         c.base_score = (raw * quality_bonus + seed_boost) * penalty * topic.factor;
         c.item.score = (c.base_score * 100.0).round() / 100.0;
 
-        if topic.liked {
-            c.item.reason_tag = "你想多看的主题".into();
-            c.item.reason_detail = "与你选过「多看这类」的内容主题相近".into();
-        } else if let Some(title) = topic.saved_title {
-            c.item.reason_tag = "延伸阅读".into();
-            c.item.reason_detail = format!(
-                "与你收藏的《{}》主题相近",
-                title.chars().take(52).collect::<String>()
-            );
-        } else if topic.memory >= 0.14 {
-            c.item.reason_tag = "关注领域".into();
-            c.item.reason_detail = "与阅读记忆中列出的关注领域相符".into();
-        } else if c.item.is_external {
-            // 保留发现目录提供的来源、试读或试听说明。
-            continue;
-        } else if c.item.kind == "book" && c.item.progress > 0.01 {
-            c.item.reason_tag = "继续阅读".into();
-            c.item.reason_detail = format!("上次读到 {:.0}%，可从原处继续", c.item.progress * 100.);
-        } else if c.item.kind == "book" {
-            c.item.reason_tag = "来自书架".into();
-            c.item.reason_detail = "从书架中尚未读完的书里选出".into();
-        } else if let Some((title, _)) = profile
-            .reading_book_titles
-            .iter()
-            .find(|(_, terms)| cosine_sim(&c.tokens, terms) >= 0.16)
-        {
-            c.item.reason_tag = "在读延伸".into();
-            c.item.reason_detail = format!("与你在读的《{title}》主题相近");
-        } else if profile.source_has_hl.contains(&c.item.source_id) {
-            c.item.reason_tag = "曾有划线".into();
-            c.item.reason_detail = format!("你曾在「{}」的文章中划线", c.item.source_name);
-        } else if sim_topic >= 0.42 && !user_profile.is_empty() {
-            c.item.reason_tag = "话题相近".into();
-            c.item.reason_detail = "与近期阅读记录中的主题相近".into();
-        } else if c.has_transcript {
-            c.item.reason_tag = "已有字幕".into();
-            c.item.reason_detail = "播放时可对照字幕阅读".into();
-        } else if c.item.has_rewrite {
-            c.item.reason_tag = "附有精读".into();
-            c.item.reason_detail = "可打开精读查看要点".into();
-        } else if c.item.kind == "media" {
-            c.item.reason_tag = if c.item.progress > 0. {
-                "继续播放"
-            } else {
-                "尚未播放"
-            }
-            .into();
-            c.item.reason_detail = c.item.source_name.clone();
-        } else {
-            c.item.reason_tag = if age_hours <= 24. {
-                "最近更新"
-            } else {
-                "未读文章"
-            }
-            .into();
-            c.item.reason_detail = format!("来自「{}」的未读文章", c.item.source_name);
-        }
+        c.explain(
+            &profile,
+            &topic,
+            sim_topic >= 0.42 && !user_profile.is_empty(),
+            age_hours <= 24.,
+        );
     }
 
     let shown = if allow_article {

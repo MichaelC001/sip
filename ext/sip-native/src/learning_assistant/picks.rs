@@ -1,5 +1,5 @@
 //! [INPUT]: recommender 返回按阅读价值排序的候选。书库提供正文和播放进度。profile 提供关注主题。passages 提供正文原句。
-//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
+//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句和原始关注词。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
 //! [POS]: 保留首选，补足不同来源。时间有限时优先能读完的条目。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantMessage, AssistantPickCard, SipState, best_markdown_link};
@@ -218,6 +218,12 @@ pub(super) fn recommend(
             .content_html
     });
     let topics = std::cell::LazyCell::new(|| super::profile::preferred_topics(state));
+    let events = std::cell::LazyCell::new(|| {
+        state
+            .rss_read()
+            .list_recent_behavior_events(30, 250)
+            .unwrap_or_default()
+    });
     for card in &mut cards {
         if !card.is_external && card.kind == "article" {
             let article = state.rss_read().get_article(&card.id).ok().flatten();
@@ -225,15 +231,26 @@ pub(super) fn recommend(
                 .as_ref()
                 .and_then(|a| super::passages::starting_quote(a, &topics));
         }
-        if card.reason_tag == "关注领域"
+        if card.reason_code.as_deref() == Some("interest")
             && let Some(topic) = super::profile::matching_topic(
                 &topics,
                 &card.title,
                 card.title_zh.as_deref(),
-                &card.summary,
+                &format!(
+                    "{}\n{}",
+                    card.start_quote.as_deref().unwrap_or(""),
+                    card.summary
+                ),
             )
         {
+            card.reason_subject = Some(topic.to_string());
             card.reason_detail = format!("与你在关注领域中写下的「{topic}」相符");
+        } else if card.reason_code.as_deref() == Some("liked")
+            && let Some(quote) = &card.start_quote
+            && let Some(topic) = super::passages::liked_topic(quote, &card.id, &events)
+        {
+            card.reason_subject = Some(topic.to_string());
+            card.reason_detail = format!("你想多看「{topic}」，这段也谈到了它");
         }
     }
     cards

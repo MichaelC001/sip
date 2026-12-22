@@ -1,14 +1,15 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证原句导读、跨来源定位、译文防泄题、作答核对和引文复制。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证缺少原词时的推荐理由、旧会话、偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
-  assistantAnswerText, matchesRecall, recallCue, recallTranslationHint, nextStepDiscussion,
+  assistantAnswerText, singlePickQuestionKey, matchesRecall, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
   formatNextStepPrimaryAction,
   formatNextStepQuestion,
@@ -78,6 +79,44 @@ test("助理的复制和朗读保留两段原句和各自的出处", () => {
   expect(assistantAnswerText({ content: "比较时间。", picks: [card, next] }))
     .toBe("比较时间。\n\n一周后 · 甲刊\n第一段原句。\n\n八周后 · 乙刊\n第二段原句。");
   expect(assistantAnswerText({ content: "我引用第一段原句。", picks: [card] })).toBe("我引用第一段原句。\n\n一周后 · 甲刊");
+});
+
+test("单篇追问只引用本地原句，复制、朗读和追问保留问题但不重复", () => {
+  const pick = {
+    id: "a", title: "湿地记录", sourceId: "one", sourceName: "自然观察", kind: "article", summary: "水位上升了 25%。",
+    startQuote: "一次观测无法说明整个季节的水位变化。", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+  };
+  expect(singlePickQuestionKey([pick])).toBe("assistant.nextStepReadLimit");
+  expect(singlePickQuestionKey([{ ...pick, isExternal: true }])).toBeNull();
+  expect(singlePickQuestionKey([{ ...pick, startQuote: " " }])).toBeNull();
+  expect(singlePickQuestionKey([{ ...pick, actionKind: "compare_source" }])).toBeNull();
+  expect(singlePickQuestionKey([pick, pick])).toBeNull();
+  const question = "哪个条件还需要验证？";
+  const source = "湿地记录 · 自然观察\n一次观测无法说明整个季节的水位变化。";
+  expect(assistantAnswerText({ content: "", picks: [pick] }, question)).toBe(source + "\n\n" + question);
+  expect(assistantAnswerText({ content: question, picks: [pick] }, question)).toBe(question + "\n\n" + source);
+});
+
+test("推荐理由保留主题和书名，旧会话、未知类型和原文不改写", () => {
+  const pick = {
+    id: "a", title: "Notes", sourceId: "one", sourceName: "Field Lab", kind: "article", summary: "",
+    publishedTs: 1, progress: 0, reasonTag: "旧标签", reasonDetail: "旧说明", isExternal: false,
+  };
+  expect(localizedPick(pick)).toBe(pick);
+  expect(localizedPick({ ...pick, reasonCode: "future" }).reasonDetail).toBe("旧说明");
+  for (const reasonCode of ["liked", "interest", "related_saved", "related_book"]) {
+    const card = localizedPick({ ...pick, reasonCode, reasonSubject: "Wild yeast" });
+    expect(card.reasonDetail).toContain("Wild yeast");
+    expect(assistantAnswerText({ content: "", picks: [card] })).toContain("Wild yeast");
+    expect(card.title).toBe("Notes");
+  }
+  for (const reasonCode of ["fresh", "unread", "highlighted", "unplayed", "resume_book", "resume_media", "transcript", "guide", "recent_topic", "shelf"]) {
+    const card = localizedPick({ ...pick, reasonCode, progress: 0.31 });
+    expect(card.reasonTag).not.toBe("旧标签");
+    expect(card.reasonDetail).not.toBe("旧说明");
+    if (reasonCode.startsWith("resume_")) expect(card.reasonDetail).toContain("31");
+  }
+  expect(pick.reasonTag).toBe("旧标签");
 });
 
 test("assistant link classifier routes feeds, media, social, books, and articles to in-app preview", () => {
@@ -224,6 +263,12 @@ test("主动导读随原句变化。追问保留原句与问题，摘要不触�
   };
   expect(formatNextStepPrimaryAction(step, false, tr)).toBe("assistant.nextStepOpenRead");
   expect(formatNextStepQuestion(step, tr)).toBe("assistant.nextStepQuestionExcerpt");
+  const liked = { ...step, reasonCode: "liked_passage", reasonDetail: "野生酵母", startQuote: "发酵时，野生酵母会消耗面粉里的糖分。" };
+  const withTopic = (key: string, args?: Record<string, string | number>) => key + "/" + args?.topic;
+  expect(formatNextStepReason(liked, withTopic)).toBe("assistant.nextStepReasonLikedTopic/野生酵母");
+  expect(formatNextStepReason({ ...step, reasonCode: "recent_learning_topic", reasonDetail: null }, tr))
+    .toBe("assistant.nextStepReasonMatch");
+  expect(formatNextStepQuestion(liked, withTopic)).toBe("assistant.nextStepReadLikedTopic/野生酵母");
   for (const [quote, lens] of [
     ["当月到课人数占报名总人数的百分之三十。", "Percent"],
     ["Just 25 percent of respondents returned.", "Percent"],
@@ -231,6 +276,11 @@ test("主动导读随原句变化。追问保留原句与问题，摘要不触�
     ["The delay was due to strong winds.", "Cause"],
     ["水位上升導致多條道路暫時封閉。", "Cause"],
     ["与过去三周相比，他们看的书更多了。", "Contrast"],
+    ["A count of visits can’t tell you how much anyone learned.", "Limit"],
+    ["The model does not apply to tidal rivers.", "Limit"],
+    ["总数无法告诉我们，每个人到底读了多少。", "Limit"],
+    ["只看總數，不能斷定每個讀者都回來了。", "Limit"],
+    ["この観測だけでは変化の原因を特定できません。", "Limit"],
   ]) {
     const daily = { ...step, startQuote: quote, sourceExcerpt: null };
     expect(formatNextStepQuestion(daily, tr)).toBe("assistant.nextStepRead" + lens);

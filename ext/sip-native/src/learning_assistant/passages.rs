@@ -1,5 +1,5 @@
-//! [INPUT]: 文章原文与用户关注的主题。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑选一句可在正文中唯一定位的原文。
+//! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
+//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -8,6 +8,99 @@ use crate::{
 };
 use markdown::mdast::Node;
 use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) const MAX_QUOTE_CHARS: usize = 170;
+
+// 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
+fn invitation(quote: &str) -> bool {
+    let lower = quote.to_ascii_lowercase();
+    [
+        "subscribe to our ",
+        "sign up for our ",
+        "keep reading for ",
+        "click here to ",
+        "点击阅读原文",
+        "點擊閱讀原文",
+        "扫码关注",
+        "掃碼關注",
+        "続きを読むには",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+pub(super) fn liked_topic<'a>(
+    quote: &'a str,
+    id: &str,
+    events: &[crate::rss_db::BehaviorEvent],
+) -> Option<&'a str> {
+    let liked = crate::reading_preferences::effective_events(events)
+        .into_iter()
+        .filter(|event| {
+            event.event_type == "more_like" && event.item_kind == "article" && event.item_id != id
+        })
+        .map(|event| event.meta_text.as_str());
+    shared_topic(quote, liked)
+}
+
+// 只在两边都能逐字找到短语时解释偏好。按词界取英文，按连续汉字取中文。
+fn shared_topic<'a, 'b>(quote: &'a str, liked: impl Iterator<Item = &'b str>) -> Option<&'a str> {
+    let history = liked
+        .filter(|s| !s.is_empty())
+        .take(16)
+        .map(|s| s.chars().take(512).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .to_lowercase();
+    if history.is_empty() {
+        return None;
+    }
+    let words: Vec<_> = quote.unicode_word_indices().collect();
+    let mut fallback = None;
+    for size in (2..=8).rev() {
+        for group in words.windows(size) {
+            let (end, last) = group[size - 1];
+            let phrase = &quote[group[0].0..end + last.len()];
+            if phrase.len() > 80
+                || !phrase
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
+            {
+                continue;
+            }
+            if phrase.is_ascii() {
+                if size > 4 || phrase.len() > 40 {
+                    continue;
+                }
+            } else if !(4..=8).contains(&phrase.chars().count()) {
+                continue;
+            }
+            let literal = phrase.to_lowercase();
+            if !super::profile::contains_topic(&history, &literal) {
+                continue;
+            }
+            let terms = tokenize(phrase);
+            if phrase.is_ascii() {
+                if !terms.contains_key(&group[0].1.to_ascii_lowercase())
+                    || !terms.contains_key(&last.to_ascii_lowercase())
+                {
+                    continue;
+                }
+            } else if terms.len() < 3
+                || phrase.starts_with(['的', '在', '与', '和', '是'])
+                || phrase.ends_with(['的', '和', '与', '是', '了'])
+            {
+                continue;
+            }
+            // 中文正文常先给出主题。优先保留句首主题，避免只因状语多一个字就选中状语。
+            if phrase.is_ascii() || group[0].0 == words[0].0 {
+                return Some(phrase);
+            }
+            fallback.get_or_insert(phrase);
+        }
+    }
+    fallback
+}
 
 #[derive(Default)]
 struct Paragraphs {
@@ -97,7 +190,7 @@ impl Paragraphs {
         let title_terms = tokenize(title);
         let mut best = None;
         let mut best_score = -1.0;
-        for range in &self.ranges {
+        for (index, range) in self.ranges.iter().enumerate() {
             let paragraph = &self.text[range.clone()];
             let limit = paragraph
                 .char_indices()
@@ -118,16 +211,27 @@ impl Paragraphs {
                 start = end;
                 let inner =
                     quote.trim_end_matches(['”', '’', '"', '\'', '」', '』', '）', ')', '»']);
-                if !(18..=170).contains(&quote.chars().take(171).count())
+                if !(18..=MAX_QUOTE_CHARS)
+                    .contains(&quote.chars().take(MAX_QUOTE_CHARS + 1).count())
                     || !inner.ends_with(['。', '！', '？', '.', '?', '!'])
                     || quote == title
                     || quote.contains("://")
+                    || invitation(quote)
                 {
                     continue;
                 }
                 let matched = super::profile::matching_topic(topics, "", None, quote).is_some();
-                let similarity = cosine_sim(&title_terms, &tokenize(quote));
-                let score = similarity + if matched { 1.0 } else { 0.0 };
+                let terms = tokenize(quote);
+                let similarity = cosine_sim(&title_terms, &terms);
+                // 目录标签常与标题高度相似。按新词占比给相似度加权，兼顾简短的结论。
+                let added = terms
+                    .keys()
+                    .filter(|key| !title_terms.contains_key(*key))
+                    .count();
+                let context = added as f64 / terms.len().max(1) as f64;
+                // 内容接近时从靠前的解释读起，少把文末的延伸阅读当作结论。
+                let lead = 0.1 / (1.0 + index as f64 / 10.0);
+                let score = (similarity + 0.25) * context + lead + if matched { 1.0 } else { 0.0 };
                 if score <= best_score || self.text.match_indices(quote).take(2).count() != 1 {
                     continue;
                 }
@@ -164,6 +268,118 @@ mod tests {
             ..Default::default()
         };
         starting_quote(&article, topic)
+    }
+
+    #[test]
+    fn shared_topic_uses_exact_words_and_never_joins_separate_feedback() {
+        let topic = |quote| {
+            shared_topic(
+                quote,
+                [
+                    "Coastal wetlands are expanding.",
+                    "Wild yeast improves the flavor.",
+                    "保护河流湿地的措施还需要检验。",
+                ]
+                .into_iter(),
+            )
+        };
+        assert_eq!(
+            topic("These coastal wetlands are home to migrating birds."),
+            Some("coastal wetlands")
+        );
+        assert_eq!(topic("Dough can capture wild yeast."), Some("wild yeast"));
+        assert_eq!(topic("河流湿地能调节水位。"), Some("河流湿地"));
+        assert_eq!(topic("A mild yeast infection."), None);
+        assert_eq!(topic("The coastal area includes small wetlands."), None);
+        assert_eq!(
+            shared_topic("Rain forests", ["Rain", "forests"].into_iter()),
+            None
+        );
+        assert_eq!(
+            shared_topic(
+                "Rain forests",
+                ["Strain forests", "Rain forestry"].into_iter()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn prioritize_the_leading_subject_over_a_longer_chinese_modifier() {
+        assert_eq!(
+            shared_topic(
+                "沿海湿地的消失会影响候鸟迁徙时的停留时间。",
+                ["候鸟迁徙时，需要沿海湿地提供食物与过夜的栖息地。"].into_iter()
+            ),
+            Some("沿海湿地")
+        );
+        assert_eq!(
+            shared_topic(
+                "野生酵母发酵的速度取决于面团温度和面粉中的糖分。",
+                ["制作酸面团时，野生酵母会利用面粉中的糖分让面团膨胀。"].into_iter()
+            ),
+            Some("野生酵母")
+        );
+    }
+
+    #[test]
+    fn prefer_a_concrete_claim_over_a_label_or_invitation() {
+        for (title, topic, label, invite, claim) in [
+            (
+                "River Monitoring API",
+                "- River Monitoring",
+                "The main interface for the River Monitoring API.",
+                "Subscribe to our River Monitoring API newsletter for the latest updates and sample projects.",
+                "The River Monitoring API cannot distinguish a broken sensor from a river that has stopped flowing.",
+            ),
+            (
+                "长江湿地的生态监测与保护",
+                "- 长江湿地",
+                "长江湿地的生态监测与保护，系列文章目录。",
+                "点击阅读原文，了解长江湿地保护研究的新进展。",
+                "过去五年，长江湿地的水鸟数量增加了三成，但越冬的种类几乎没有变化。",
+            ),
+        ] {
+            for markdown in [true, false] {
+                let mut p = Paragraphs::default();
+                if markdown {
+                    p.collect_markdown(&format!("**{label}**\n\n{invite}\n\n{claim}"))
+                        .unwrap();
+                } else {
+                    p.collect_html(&format!("<p>{invite}</p><p>{label}</p><p>{claim}</p>"));
+                }
+                assert_eq!(p.choose(title, topic).as_deref(), Some(claim));
+                assert_eq!(p.choose(title, "").as_deref(), Some(claim));
+            }
+        }
+    }
+
+    #[test]
+    fn prefer_the_explanation_to_a_trailing_reference_without_burying_late_topics() {
+        let first =
+            "A river gauge cannot determine whether the sensor is blocked by a fallen tree.";
+        let reference = "Another example is available in the river gauge installation manual.";
+        let topic = "Flood alarms help park staff decide when to close a crossing.";
+        let mut p = Paragraphs::default();
+        p.add(first, true);
+        for _ in 0..65 {
+            p.add("We returned to the river on foot.", true);
+        }
+        p.add(reference, true);
+        p.add(topic, true);
+        assert_eq!(p.choose("River gauge", "").as_deref(), Some(first));
+        assert_eq!(
+            p.choose("River gauge", "- Flood alarms").as_deref(),
+            Some(topic)
+        );
+    }
+
+    #[test]
+    fn skip_empty_promotions_but_keep_reading_about_subscriptions() {
+        let p = "Subscribe to our free bulletin for daily field notes.";
+        assert_eq!(select(p, true, "- field notes"), None);
+        let quote = "Researchers subscribe to field notes to compare findings across sites.";
+        assert_eq!(select(quote, true, "").as_deref(), Some(quote));
     }
 
     #[test]

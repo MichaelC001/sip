@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、限时选读与原文对照。可生成唯一一道练习或相距多条消息的搜索命中。
+ * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -44,6 +44,9 @@ const source: RssArticle = {
   contentHtml: "<p>这是建议链接打开的合成原文。合上书以后，先写下一个你仍然回答不了的问题。</p>",
 };
 
+const timedEnding = "因为刚读完时觉得熟悉，并不能说明明天还能独立讲清楚，所以隔一天先别打开笔记，试着用生活中的一个例子，把这段话讲给一位没读过这本书的朋友听，等他说出自己的理解，再翻回书里核对，你们各自漏掉了作者强调的哪些条件，把最容易忽略的那一条改成一道新问题，留给下次练习。";
+const timedQuote = "合上书以后，先写下一个你仍然回答不了的问题，" + timedEnding;
+
 let practiceRequests = 0;
 sipApi.getHighlightSource = async id => {
   await Storage.setItem("assistant.sourceId", id);
@@ -61,7 +64,16 @@ sipApi.getHighlightPractice = async exclude => {
   await Storage.setItem("assistant.practiceRequests", String(++practiceRequests));
   return { nextStep: scenario ? highlight : null };
 };
-sipApi.getAssistantNextStep = async () => ({ nextStep: assistantNextStep() });
+let attempts = 0;
+let rejected = false;
+sipApi.recordBehaviorEvent = async event => {
+  if (event.eventType !== "not_interested" && event.eventType !== "more_like") return { ok: true };
+  rejected = ++attempts > 1 && event.eventType === "not_interested";
+  await Storage.setItem("assistant.evidence", event.metaText || "");
+  await Storage.setItem("assistant.feedback", event.eventType + "/" + attempts);
+  return { ok: attempts > 1 };
+};
+sipApi.getAssistantNextStep = async () => ({ nextStep: rejected ? null : assistantNextStep() });
 sipApi.getAssistantState = async () => ({
   config: assistantConfig(), activePersona: activeAssistantPersona(), presets: [],
   messages: assistantMessages(), unreadCount: 0, nextStep: assistantNextStep(),
@@ -88,8 +100,8 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
     id: `a-${old}`, content: quickRead ? "先读下面这段就好，全文留到下次。" : answer, role: "assistant", createdAt: Date.now(),
     picks: quickRead ? [{
       kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
-      summary: "这是整篇摘要。", startQuote: "合上书以后，先写下一个你仍然回答不了的问题。",
-      reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
+      summary: "这是整篇摘要。", startQuote: timedQuote,
+      reasonCode: "interest", reasonSubject: "Reading notes", reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
       publishedTs: 10, progress: 0, isExternal: false,
     }] : compareRead ? [
       {
@@ -124,7 +136,7 @@ async function start() {
     const today = scenario === "daily";
     const text = today
       ? "老师收好所有答卷，按上课时约定的标准评分。四周后，在同一道问题上能举出例子的学生占 **62%**。"
-      : "这是建议链接打开的合成原文。**合上书以后**，先写下[一个你仍然回答不了的问题](https://demo.invalid/why)。";
+      : "这是建议链接打开的合成原文。**合上书以后**，先写下[一个你仍然回答不了的问题](https://demo.invalid/why)，" + timedEnding;
     if (today) {
       assistantNextStep.set({ ...article, sourceExcerpt: null,
         title: "怎么判断一篇阅读笔记有没有用？",
@@ -135,6 +147,7 @@ async function start() {
     source.contentHtml = Array.from({ length: 96 }, (_, n) => n === 69 ? text
       : "第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。").join("\n\n");
   }
+  if (scenario === "feedback") assistantNextStep.set({ ...article, startQuote: timedQuote });
   if (scenario === "review") assistantNextStep.set(highlight);
   if (scenario === "history" || scenario === "search") {
     assistantNextStep.set(article);

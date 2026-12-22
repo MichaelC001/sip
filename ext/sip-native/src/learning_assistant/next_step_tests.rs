@@ -1,5 +1,5 @@
 //! [INPUT]: 下一步选编、临时本机三库与合成的剪藏和阅读动作。
-//! [OUTPUT]: 复验本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
+//! [OUTPUT]: 复验中文分词边界、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
 //! [POS]: next_step 的离线回归。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -262,6 +262,74 @@ fn next_step_keeps_other_clips_from_same_vault() -> Result<()> {
 }
 
 #[test]
+fn ranking_bigrams_stay_internal_but_a_readers_own_short_topic_survives() {
+    let mut step = AssistantNextStep::new("recent_clipping", "article", "a", "湿地观察笔记", 1, 1);
+    step.reason_code = "recent_learning_topic".into();
+    step.reason_detail = Some("察笔".into());
+    explain_article_topic(&mut step, "", &[]);
+    assert!(step.reason_detail.is_none());
+    explain_article_topic(&mut step, "- 湿地", &[]);
+    assert_eq!(step.reason_detail.as_deref(), Some("湿地"));
+}
+
+#[test]
+fn preference_follows_the_shown_passage_even_when_headlines_match() -> Result<()> {
+    for (quote, preferred) in [
+        ("Migrating shorebirds depend on coastal wetlands.", "birds"),
+        ("Sourdough starters depend on wild yeast.", "bread"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let state = make_test_state(dir.path());
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut shown = clip("daily", "Notebook", now);
+        shown.content_html = Some(quote.into());
+        let mut birds = clip("birds", "Notebook", now - DAY);
+        birds.summary = "Coastal wetlands shelter migrating shorebirds.".into();
+        birds.content_html = Some(birds.summary.clone());
+        let mut bread = clip("bread", "Notebook", now - 2 * DAY);
+        bread.summary = "Wild yeast in sourdough starters.".into();
+        bread.content_html = Some(bread.summary.clone());
+        state
+            .rss_db
+            .lock()
+            .upsert_articles(&[shown, birds, bread])?;
+        let step = get_next_step(&state)?["nextStep"].clone();
+        assert_eq!(step["key"], "article:daily");
+        assert_eq!(step["startQuote"], quote);
+        record_next_step_action(
+            &state,
+            &json!({
+                "key": step["key"], "action": "more_like", "title": step["title"],
+                "sourceId": step["sourceId"], "startQuote": step["startQuote"],
+            }),
+        )?;
+        let next =
+            record_next_step_action(&state, &json!({"key":"article:daily", "action":"skip"}))?;
+        assert_eq!(next["nextStep"]["targetId"], preferred);
+        assert_eq!(next["nextStep"]["reasonCode"], "liked_passage");
+        assert_eq!(
+            next["nextStep"]["reasonDetail"],
+            if preferred == "birds" {
+                "Coastal wetlands"
+            } else {
+                "Wild yeast"
+            }
+        );
+        let events = state.rss_read().list_recent_behavior_events(1, 10)?;
+        assert_eq!(events.len(), 1);
+        assert!(events[0].meta_text.contains(quote));
+        let titles = HashMap::from([("daily".into(), ("source".into(), "Notebook".into()))]);
+        let recent = recent_interest(&events, &titles, now);
+        assert!(recent.contains_key(if preferred == "birds" {
+            "wetlands"
+        } else {
+            "yeast"
+        }));
+    }
+    Ok(())
+}
+
+#[test]
 fn next_step_uses_recent_interest_then_rotates_after_the_hold() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let state = make_test_state(dir.path());
@@ -355,6 +423,11 @@ fn preference_editor_updates_held_step_and_local_picks_after_real_reading() -> R
     assert_eq!(initial["nextStep"]["reasonCode"], "related_saved");
     let card = pick();
     assert_eq!(card.id, "bread");
+    assert_eq!(card.reason_code.as_deref(), Some("related_saved"));
+    assert_eq!(
+        card.reason_subject.as_deref(),
+        Some("Sourdough starter fermentation")
+    );
     assert!(
         card.reason_detail
             .contains("Sourdough starter fermentation")
@@ -365,6 +438,11 @@ fn preference_editor_updates_held_step_and_local_picks_after_real_reading() -> R
     let updated = super::super::update_config(&state, &json!({"memoryMarkdown": memory}))?;
     let card = pick();
     assert_eq!(card.id, "water");
+    assert_eq!(card.reason_code.as_deref(), Some("interest"));
+    assert_eq!(
+        card.reason_subject.as_deref(),
+        Some("River restoration ecology")
+    );
     assert!(card.reason_detail.contains("关注领域"));
     assert_eq!(updated["nextStep"]["targetId"], "water");
     assert_eq!(updated["nextStep"]["reasonCode"], "recent_learning_topic");

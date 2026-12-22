@@ -1,5 +1,5 @@
 //! [INPUT]: 从本地三库与设置提取读者资料。仅显式生成档案时调用模型。
-//! [OUTPUT]: 拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效并提供理由原词。
+//! [OUTPUT]: 拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效。按词界核对推荐理由和显式反馈的原词。
 //! [POS]: 对话、工具和偏好页共用读者档案。快照不含凭据。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{SipState, atomic_write, truncate_chars, unwrap_json_reply, user_md_path};
@@ -50,21 +50,23 @@ pub(super) fn matching_topic<'a>(
         .lines()
         .filter_map(|line| line.strip_prefix("- ").map(str::trim))
         .filter(|topic| (2..=40).contains(&topic.chars().count()))
-        .filter(|topic| {
-            let literal = topic.to_lowercase();
-            text.match_indices(&literal).any(|(i, phrase)| {
-                let inside_word = |a: Option<char>, b: Option<char>| {
-                    a.is_some_and(|c| c.is_ascii_alphanumeric())
-                        && b.is_some_and(|c| c.is_ascii_alphanumeric())
-                };
-                !inside_word(text[..i].chars().next_back(), phrase.chars().next())
-                    && !inside_word(
-                        phrase.chars().next_back(),
-                        text[i + phrase.len()..].chars().next(),
-                    )
-            })
-        })
+        .filter(|topic| contains_topic(&text, &topic.to_lowercase()))
         .max_by_key(|topic| topic.chars().count())
+}
+
+// 两边都传小写文本。不能把英文长词内部的短串当成独立话题。
+pub(super) fn contains_topic(text: &str, literal: &str) -> bool {
+    text.match_indices(literal).any(|(i, phrase)| {
+        let inside_word = |a: Option<char>, b: Option<char>| {
+            a.is_some_and(|c| c.is_ascii_alphanumeric())
+                && b.is_some_and(|c| c.is_ascii_alphanumeric())
+        };
+        !inside_word(text[..i].chars().next_back(), phrase.chars().next())
+            && !inside_word(
+                phrase.chars().next_back(),
+                text[i + phrase.len()..].chars().next(),
+            )
+    })
 }
 
 const DOSSIER_START: &str = "<!--SIP_DOSSIER_START-->";

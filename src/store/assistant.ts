@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 限时选读与观点对照直接走本地选编。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
+ * [OUTPUT]: 限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -170,6 +170,8 @@ export async function actOnAssistantNextStep(
       targetId: step.targetKind === "highlight" ? step.revisitId ?? step.targetId : step.targetId,
       sourceId: step.sourceId,
       title: step.titleZh || step.title,
+      ...(step.targetKind === "article" && step.startQuote && (action === "more_like" || action === "not_interested")
+        ? { startQuote: step.startQuote } : {}),
       snoozeHours,
     });
     if (!res.ok) return false;
