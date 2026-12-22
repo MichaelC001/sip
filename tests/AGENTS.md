@@ -57,6 +57,11 @@ Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控�
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。
 ArticleFulltext.test.ts: 验证纯图 RSS 载荷的可见文本长度判定、跨 `personal`/`newsletter_pool`/`qiaomu` 来源的自动全文补抓策略、截断摘要识别以及防正文降级保护。
 Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官方 `auth.ted.com/session/new` 登录入口契约。
+ClipsHub.tsx: 在 SipShell 中打开剪藏混排的文章和单集。
+ClipsHub.test.tsx: 验证混排顺序、切换和刷新。
+ClipsNarrow.tsx: 以实际 StreamList 打开空剪藏。文件选择和目录发现留在内存。
+ClipsNarrow.test.tsx: 验证 250 点栏宽、四语、字号放大及导入操作。原生窗口另存截图。
+aiChatNotes.test.ts: 校验多选顺序、会话切换和批注正文。
 EmptyState.tsx: 在 320px/250px/280px 窄列 `Scroll` 内挂载三按钮 `SipEmptyState` 的几何布局夹具。
 EmptyState.test.tsx: 验证窄列下 `SipEmptyState` 按钮自动换行且零裁切、零横向溢出。
 
