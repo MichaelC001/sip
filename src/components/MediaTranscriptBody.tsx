@@ -1,6 +1,6 @@
 /**
  * [INPUT]: List 回收字幕行。study 共享查找、校准、跟读与循环。restoreTranscript 交换两版字幕。TranscriptionControls 提供换引擎重转和任务操作。recognition 读取模型、语言和可用引擎。SelectionBar 显示整句与选段工具。WordCard 保存字幕原句、译文和起止时间。Popup/SipPopoverCard 提供顶栏「更多」自定义下拉菜单。SIP_ACCENT 提供品牌橙。使用 Overlay、signal、Text、View, appStore, types, utils/format, Icons, SipPixelFriend
- * [OUTPUT]: 字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
+ * [OUTPUT]: 字幕工具条去底线轻浮，未翻译提示收进圆角小卡，底部「回到当前句」升级为单层浅色玻璃胶囊（含循环分割线）。区分转写与翻译失败。长节目按小时显示时间。右侧字幕文稿跟随全局正文字号（较长文正文收敛 2px），不随视频画面字幕字号联动。exports MediaTranscriptBody reusable synced bilingual transcript view with compact overflow toolbar, progressive-disclosure transcription & quote actions
  * [POS]: Shared transcript view mounted inside MediaCompanionPanel (side mode) or directly below player (below mode)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -128,11 +128,14 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   );
   const subMode = computed(() => sipSettings().subtitleMode || "bilingual");
   const zhFirst = computed(() => (sipSettings().subtitleOrder || "zh-first") === "zh-first");
-  const subFontSize = computed(() => sipSettings().subtitleFontSize || 15);
+  // 右侧字幕文稿跟随全局正文字号（较长文正文收敛 2px 适配伴读栏宽度），不随视频画面字幕字号联动
+  const transcriptFontSize = computed(() =>
+    Math.max(12, Math.min(24, (sipSettings().fontSize || 17) - 2))
+  );
   const origFontForLine = (txt: string) =>
     isNonChineseText(txt) ? activeEnglishFontFamily() : activeFontFamily();
   const origSizeForLine = (txt: string, hasZh: boolean) => {
-    const base = hasZh ? Math.max(12, subFontSize() - 2) : subFontSize();
+    const base = hasZh ? Math.max(12, transcriptFontSize() - 2) : transcriptFontSize();
     return isNonChineseText(txt)
       ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 28)
       : base;
@@ -373,11 +376,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={zhFirst() && subMode() !== "en" && Boolean(zhLine())}><View selectable style={{ cursor: "pointer" }} onPress={toggleLineFocus} onSelectionChange={e=>{if(e.dragging)follow.set(false);else if(e.text.trim())select(e.text.trim(),e.pageBounds);}}>
                       <Text
+                        testID={`subtitle-zh-${idx()}`}
                         class="text-foreground"
                         style={{
-                          fontSize: subFontSize(),
+                          fontSize: transcriptFontSize(),
                           lineHeight: Math.round(
-                            subFontSize() * companionPrefs().subtitleLineHeight
+                            transcriptFontSize() * companionPrefs().subtitleLineHeight
                           ),
                           fontFamily: activeFontFamily(),
                         }}
@@ -394,6 +398,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                         if(text)select(text,e.pageBounds);
                       }}>
                       <Text
+                        testID={`subtitle-orig-${idx()}`}
                         class={
                           zhFirst() && Boolean(zhLine())
                             ? "text-muted-foreground"
@@ -419,11 +424,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={!zhFirst() && subMode() !== "en" && Boolean(zhLine())}><View selectable style={{ cursor: "pointer" }} onPress={toggleLineFocus} onSelectionChange={e=>{if(e.dragging)follow.set(false);else if(e.text.trim())select(e.text.trim(),e.pageBounds);}}>
                       <Text
+                        testID={`subtitle-zh-${idx()}`}
                         class="text-muted-foreground"
                         style={{
-                          fontSize: subFontSize(),
+                          fontSize: transcriptFontSize(),
                           lineHeight: Math.round(
-                            subFontSize() * companionPrefs().subtitleLineHeight
+                            transcriptFontSize() * companionPrefs().subtitleLineHeight
                           ),
                           fontFamily: activeFontFamily(),
                         }}
@@ -652,7 +658,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
           {/* Compact single-row transcript toolbar (40px) or inline search bar */}
           <If when={finding()} else={
             <View
-              class="flex-row items-center justify-between gap-1.5 px-2.5 pt-1.5 pb-1 bg-background"
+              class="flex-row items-center justify-between gap-1.5 px-2.5 pt-1.5 pb-1"
               style={{ minHeight: 36, flexShrink: 0 }}
             >
               <View class="flex-row items-center gap-1 min-w-0">
@@ -881,7 +887,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
             </View>
           }>
             <View
-              class="flex-row items-center px-2.5 gap-1 border-b border-border bg-background"
+              class="flex-row items-center px-2.5 gap-1 border-b border-border"
               style={{ height: 40, flexShrink: 0 }}
             >
               <Input autoFocus testID="sub-query" value={query()} placeholder="搜索原文和译文" onChange={e=>{hit.set(0);query.set(e.value);}}

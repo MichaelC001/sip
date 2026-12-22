@@ -1,0 +1,9 @@
+# browser_api/
+> L2 | Parent: ../../AGENTS.md
+
+mod.rs: 按方法和路径分发已授权的浏览器请求。自动发现和连接码共用协议版本与能力表。
+language.rs: 为网页翻译、截图翻译和查词选择引擎。保留原句语境。区分实际来源、词典未收录与服务中断。
+study.rs: 读写生词、熟悉度和复习进度。查询词光插图与发音。
+library.rs: 提供伴读检索、问答、网页划线、剪藏打开、媒体导入和导出。
+
+[PROTOCOL]: Update this header on change, then check AGENTS.md

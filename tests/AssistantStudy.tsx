@@ -1,0 +1,145 @@
+/**
+ * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
+ * [OUTPUT]: 记录重复抽题、原文对照与限时选读。可生成唯一一道练习或相距多条消息的搜索命中。
+ * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import "../src/store/firstTouch";
+import "../src/store/briefingVideo";
+import { locale, mount, Storage, View } from "nsh";
+import { Window } from "nsh/desktop";
+import { sipApi } from "../src/api/client";
+import { LearningAssistantView } from "../src/components/LearningAssistantView";
+import { ArticleReader } from "../src/components/ArticleReader";
+import { activeChannel, sidebarVisible } from "../src/store/appStore";
+import { activeAssistantPersona, assistantConfig, assistantMessages, assistantNextStep } from "../src/store/assistant";
+import type { AssistantMessage, AssistantNextStep, RssArticle } from "../src/types";
+import { applySipUiLanguage } from "../src/utils/i18n";
+
+applySipUiLanguage(locale());
+activeChannel.set({ mode: "assistant", label: "学习助理" });
+sidebarVisible.set(true);
+assistantConfig.set({ ...assistantConfig(), onboarded: true, activePersonaId: "capybara-zen" });
+const highlight: AssistantNextStep = {
+  key: "highlight:h-demo", mode: "review", signalKind: "highlight_review",
+  targetKind: "highlight", targetId: "h-demo", revisitKind: "web", revisitId: "https://demo.invalid/research",
+  sourceId: "", sourceName: "Reading Lab", title: "Why we remember the examples we make",
+  titleZh: "为什么自己举过的例子更容易记住？",
+  reasonCode: "highlight_review", reasonCount: 1, reasonDaysAgo: 3,
+  recallAnswer: "In the first week, the class wrote about “active recall” in a journal.",
+  recallAnswerZh: "第一周，学生们在日记里写下了对「主动回忆」的理解。", progress: 0, timestamp: 1,
+};
+const article: AssistantNextStep = {
+  key: "article:a1", mode: "read", signalKind: "recent_clipping", targetKind: "article", targetId: "a1",
+  sourceId: "s2", sourceName: "Learning Notes", title: "给你读过的文章留一道问题",
+  sourceExcerpt: "合上书以后，先写下一个你仍然回答不了的问题。下次再读，就从它开始。",
+  reasonCode: "related_saved", reasonDetail: "如何记下一本书", reasonCount: 1, reasonDaysAgo: 0, progress: 0, timestamp: 2,
+};
+
+const source: RssArticle = {
+  id: "a1", sourceId: "s2", sourceName: "Learning Notes", origin: "obsidian",
+  title: "给你读过的文章留一道问题", summary: article.sourceExcerpt ?? "",
+  link: "https://demo.invalid/question", publishedTs: 10, isRead: false,
+  isBookmarked: false, hasRewrite: false, hasTranslation: false,
+  contentHtml: "<p>这是建议链接打开的合成原文。合上书以后，先写下一个你仍然回答不了的问题。</p>",
+};
+
+let practiceRequests = 0;
+sipApi.getHighlightSource = async id => {
+  await Storage.setItem("assistant.sourceId", id);
+  return {
+    source: id === "h-demo" ? {
+      ...highlight, revisitKind: "article", revisitId: "a2",
+      recallAnswer: "我先合上书试着复述，再回头查刚才漏掉了哪些问题。",
+    } : null,
+    sourceKind: "article",
+  };
+};
+sipApi.getHighlightPractice = async exclude => {
+  const scenario = await Storage.getItem("assistant.scenario");
+  await Storage.setItem("assistant.excluded", exclude || "empty");
+  await Storage.setItem("assistant.practiceRequests", String(++practiceRequests));
+  return { nextStep: scenario ? highlight : null };
+};
+sipApi.getAssistantNextStep = async () => ({ nextStep: assistantNextStep() });
+sipApi.getAssistantState = async () => ({
+  config: assistantConfig(), activePersona: activeAssistantPersona(), presets: [],
+  messages: assistantMessages(), unreadCount: 0, nextStep: assistantNextStep(),
+});
+sipApi.markAssistantSeen = async () => ({ ok: true, unreadCount: 0 });
+sipApi.actAssistantNextStep = async (input) => {
+  await Storage.setItem("assistant.lastAction", `${input.key}/${input.action}/${input.snoozeHours ?? 0}`);
+  return { ok: true, nextStep: input.key === highlight.key ? article : null };
+};
+sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model }) => {
+  if (quickRead) {
+    await Storage.setItem("assistant.quickRead", [language, providerId, model].join("/"));
+  }
+  if (compareRead) await Storage.setItem("assistant.compareRead", "true");
+  const old = Number(await Storage.getItem("assistant.questionCount")) || 0;
+  await Storage.setItem("assistant.questionCount", String(old + 1));
+  await Storage.setItem("assistant.question", question);
+  if (question.includes("active recall") && question.includes("主动复述")) {
+    await Storage.setItem("assistant.usedSource", "yes");
+  }
+  const answer = compareRead ? "这两处谈到相近的问题，目前还看不出分歧。两位作者各自用了什么证据？"
+    : "你能举一个自己上周用过的例子吗？";
+  const message: AssistantMessage = {
+    id: `a-${old}`, content: quickRead ? "先读下面这段就好，全文留到下次。" : answer, role: "assistant", createdAt: Date.now(),
+    picks: quickRead ? [{
+      kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
+      summary: "这是整篇摘要。", startQuote: "合上书以后，先写下一个你仍然回答不了的问题。",
+      reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
+      publishedTs: 10, progress: 0, isExternal: false,
+    }] : compareRead ? [
+      {
+        kind: "highlight", id: "h-demo", title: "读完一本书后，练习复述", sourceId: "", sourceName: "Reading Lab",
+        startQuote: "我先合上书试着复述，再回头查刚才漏掉了哪些问题。", actionKind: "compare_source",
+        summary: "", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+      },
+      {
+        kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
+        startQuote: "合上书以后，先写下一个你仍然回答不了的问题。", actionKind: "compare_source",
+        summary: "", publishedTs: 2, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+      },
+    ] : undefined,
+  };
+  return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...assistantMessages(), message], memoryMarkdown: "", heartbeatMarkdown: "" };
+};
+sipApi.previewWebArticle = async () => { throw new Error("offline"); };
+sipApi.listHighlights = async () => ({ highlights: [] });
+sipApi.listArticles = async () => ({ articles: [source] });
+sipApi.getArticle = async (id) => {
+  if (id === "a2") return { article: {
+    ...source, id, title: "读完一本书后，练习复述", sourceName: "Reading Lab",
+    contentHtml: "<p>从另一篇剪藏打开。我先合上书试着复述，再回头查刚才漏掉了哪些问题。</p>",
+  }, chat: [] };
+  if (id !== source.id) throw new Error("unexpected fixture article " + id);
+  return { article: source, chat: [] };
+};
+
+async function start() {
+  const scenario = await Storage.getItem("assistant.scenario");
+  if (scenario === "timed") {
+    source.contentHtml = Array.from({ length: 96 }, (_, n) => n === 69 ? source.contentHtml :
+      "<p>第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。</p>").join("");
+  }
+  if (scenario === "review") assistantNextStep.set(highlight);
+  if (scenario === "history" || scenario === "search") {
+    assistantNextStep.set(article);
+    assistantMessages.set(Array.from({ length: 24 }, (_, i) => ({
+      id: `history-${i + 1}`, role: i % 2 === 0 ? "user" : "assistant", createdAt: i + 1,
+      content: `上次讨论的第 ${i + 1} 个问题。你能举个例子吗？\n\n我们先保留原文中的条件，再想想怎样证明观点。${scenario === "search" && [1, 11, 19].includes(i) ? " 月相样本。" : ""}`,
+    })));
+  }
+  mount(() => (
+    <Window id="main" title="Sip" defaultSize={{ width: 900, height: 740 }}>
+      <View class="flex-1 bg-background">
+        <If when={activeChannel().mode === "assistant"} else={<ArticleReader hideSidebarToggle />}>
+          <LearningAssistantView />
+        </If>
+      </View>
+    </Window>
+  ));
+}
+void start();

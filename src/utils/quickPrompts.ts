@@ -94,7 +94,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = [
     slash: "diagram",
     scope: "all",
     builtin: true,
-    body: "/画图 请将当前内容的核心逻辑与关键要点绘制成一张清晰、现代编辑杂志风的中文概念信息图（Infographic），使用温润浅米白底色、清晰的层级卡片与逻辑箭头、高对比度中文标题与要点关键词。",
+    body: "/画图 请将当前内容的核心逻辑、关键数据与反直觉结论提炼成一张高审美中文信息图（Infographic），突出视觉层级、数据锚点与留白构图，避免大段文字堆砌。",
   },
   {
     id: "builtin-infographic-svg",
@@ -289,7 +289,7 @@ export type SlashMenuItem =
       slash: string;
       title: string;
       description: string;
-      action: "multi_select_notes";
+      action: "multi_select_notes" | "find_in_chat";
       keywords: string;
     }
   | {
@@ -396,6 +396,15 @@ const BUILTIN_ACTION_SLASH_ITEMS: readonly Extract<SlashMenuItem, { kind: "actio
     description: "进入多选模式，自由勾选提问与回答合并或 AI 提炼存为笔记",
     action: "multi_select_notes",
     keywords: "note notes save 存笔记 整理笔记 合并 多选 转为笔记",
+  },
+  {
+    kind: "action",
+    id: "action-find-chat",
+    slash: "搜索",
+    title: "搜索当前对话",
+    description: "在当前 AI 对话记录中快速查找并跳转关键词（⌘⇧F）",
+    action: "find_in_chat",
+    keywords: "find search grep 查找 搜索 定位 检索",
   },
 ];
 

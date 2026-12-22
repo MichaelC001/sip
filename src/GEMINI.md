@@ -2,8 +2,13 @@
 > L2 | Parent: ../AGENTS.md
 
 Member list
-types.ts: 区分音频和视频的字幕开关。PdfFonts 约定本次 A4 导出的字体。简报携带待补译数量。定义 `ClipsMixedItem`、`mode: "clips"` 与 `collection: "imported"` 支持「剪藏与导入」三栏混排。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
-api/client.ts: 简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
+types.ts: 定义限时选读原句、学习建议、助理消息、多处例句与剪藏定位。区分音频和视频的字幕开关。PdfFonts 约定本次 A4 导出的字体。简报携带待补译数量。定义 `ClipsMixedItem`、`mode: "clips"` 与 `collection: "imported"` 支持「剪藏与导入」三栏混排。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
+api/client.ts: 约定助理动作、按划线编号回到原文和前后台的剪藏轮询。简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
+utils/assistantLinks.ts: 区分助理回答中的本地内容、订阅预览和外部链接。
+utils/assistantNextStep.ts: 为复制和朗读补全出处与原句。从原文和笔记生成挖空、核对反馈与追问。按真实信号解释来源。
+utils/assistantPersonas.ts: 将内置助理映射到本地头像与口吻。
+utils/folderTree.ts: 把分组路径整理为侧栏可展开的树。
+utils/passageFocus.ts: 将归一化锚点换算成原生正文中的 UTF-16 位置。
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
 utils/format.ts: 识别 X/微博/Bluesky/即刻/知乎/Reddit 与小宇宙/播客 RSS 链接。Human-friendly date/time, media duration, timestamp parsing, and URL helpers.
 utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览和订阅提供同一来源标识。归一化并去重发现候选（乔木精选/RSS/博客/视听/Hacker Books/远程播客与社交博主），提供链接直达分类与已订阅判断，供 `CommandModal` 与发现流程复用。
@@ -34,15 +39,17 @@ utils/desktopPlatform.ts: 统一 NSH 与 Node 系统名。独立于账户、书�
 utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
 utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。
 utils/youtubePlayer.ts: YouTube 内嵌播放器 URL/HTML 生成器（`strict-origin-when-cross-origin` + `youtube-nocookie.com` 自动回退 + `YT.Player` 双向控制与进度消息解析）及原生流分步容灾与机器人校验识别工具，供 `MediaWorkspace` 复用。
-utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
-utils/scrollFollowIntent.ts: 程序滚动保护窗、NSH/DOM 滚轮归一化（`extractWheelDelta`）、顶部锚定留白（`computeAnchorSpacerHeight`）、悬浮回底胶囊迟滞阈值（`shouldShowJumpToBottomPill`）与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
+utils/streamingMarkdown.ts: 流式 Markdown 实时自愈纯函数（自动闭合未完成代码块、表格、行内代码、粗体/斜体/删除线、残缺链接/图片与块级公式），供 `AiArtifactMessage` 全端流式问答复用。
+utils/streamingReveal.ts: CJK 边界自适应流式吐字平滑控制器（`createStreamingReveal` / `advanceRevealLength`）与输入框打字降频信号（`markComposerTyping` / `isComposerTypingRecently`）。
+utils/scrollFollowIntent.ts: 程序滚动保护窗、NSH/DOM 滚轮归一化（`extractWheelDelta`）、顶部锚定留白与 Cindy 首屏可见保护（`computeAnchorSpacerHeight` + `MIN_VISIBLE_REPLY_OPENING_PX`）、阅读位置恢复目标（`resolveReadingRestoreTarget`）、刻度轨激活轮次（`computeActiveTurnIndex`）、悬浮回底胶囊迟滞阈值（`shouldShowJumpToBottomPill`）与垂直滚轮/拖拽意图判定工具，防止字幕跟随与流式问答抢占用户手动滚动。
+utils/chatInteractions.ts: 跨模态 AI 对话共享状态与纯函数工具（`createChatQueueState` 生成中排队与停止暂停队列、`formatQuotedFollowUp`/`clampQuotePreview` 回答划词引用拼接、`findChatMatches` 对话内检索、`createChatDraftStore` LRU 草稿表、`buildInterruptedReplyMarkdown`/`isInterruptedReply`/`CONTINUE_GENERATION_PROMPT` 中断与一键继续、长粘贴折叠 `shouldFoldPastedText`/`createPastedTextBlock`/`composeFinalPrompt`、`estimateChatContextUsage` 上下文容量估算、`buildMultiSelectPosterDraft` 多选长图草稿、`createPromptHistoryNav` 空框历史提问回溯、跨重启未完成恢复 `markChatInFlight`/`getInterruptedRecovery`）。
 utils/auxiliaryModelHealth.ts: 后台轻量 AI 任务健康监控与熔断冷却器（区分配置错误立即熔断与运行时滑窗 3 次提醒/5 次 60s 冷却/单次成功清零，并提供 `resolveLightestEffort` 轻量思考档降级）。
 utils/aiErrorAction.ts: 统一分类 AI 登录过期（`relogin`）与配置/密钥/额度异常（`configure`），过滤社交/视频平台登录错误与普通问答正文，输出可直达对应服务商设置的引导动作。
 utils/videoSource.ts: 提取文章正文、节目字幕、书籍选文和当前章。超长文跨段采样。剔除来源链接的查询令牌。
 utils/videoArtifacts.ts: 新建默认自由定制与自动匹配。手作、动画、摄影、粒子和印刷预设以完整动作提示为标识。保留既有首屏顺序。讲解视频和手动日报共用预设。日报单次选择不覆盖偏好。按次授权联网和配图。解析历史作品与发布素材。
 utils/useChatVideoGen.ts: 按内容隔离后台视频与首镜预览。取消后忽略迟到响应。重试使用原任务配置。
-utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列化/解析、5 档画幅比例（`1:1`/`3:4`/`4:3`/`16:9`/`9:16` 含平台语义与微缩框尺寸）、自然语言比例与风格自动识别（`extractImageRatioFromText`/`extractImageStyleFromText`）、视觉风格预设及跨三端持久化偏好。
-utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用自然语言识别出的比例/风格、失败内联重试且不锁对话输入）。
+utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列化/解析、5 档画幅比例（`1:1`/`3:4`/`4:3`/`16:9`/`9:16` 含平台语义与微缩框尺寸）、8 套出版级信息图风格预设（默认 `swiss_editorial`，含三色色板与反丑化负面约束、旧风格 ID 迁移）、显式风格词与默认风格路由（`extractImageStyleFromText`/`resolveEffectiveImageStyle`）及跨三端持久化偏好。
+utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用比例与默认/显式信息图风格并传给后端提示词导演、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
 utils/whatsNew.ts: 按版本和构建号决策更新提示。0.5.0 至 0.5.2 各自提供四语离线说明。关于页隐藏后续版本。手动查看只显示本版说明。

@@ -1,7 +1,10 @@
 # locales/
 > L2 | Parent: ../AGENTS.md
 
-release050 至 release052 按版本提供离线说明。release052 依次列出未读筛选、深色开关、视频标题。whatsNew 提供卡片操作。
+release050 至 release052 按版本提供离线说明。release052 列出未读筛选、深色开关、视频标题、学习助理和网页双语。whatsNew 提供卡片操作。
+browserExtension 区分 Sip 浏览器扩展、连接码与乔木剪藏。按系统显示剪藏快捷键。
+assistant 提供原句复习、建议依据、阅读入口与追问。
+assistantPreferences 提供偏好、安静时段与手动编辑提示。
 manualSignIn 提供手动登录的格式和防误存提示。
 reader 提供文章侧栏标签和保留内容的说明。
 media 提供换位、独立伴读标签、专注播放条与画面开关文案。

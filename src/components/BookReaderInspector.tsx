@@ -9,7 +9,7 @@ import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
-import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, keymap, openUrl, Scroll, signal, Text, untracked, View, type Bounds, type InputRef, type ViewRef } from "nsh";
 import { Input, TextView } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
@@ -59,8 +59,15 @@ import {
 } from "../utils/aiArtifacts";
 import {
   AiAnswerActionBar,
+  AiAnswerSelectionPill,
+  AiChatFindBar,
+  AiComposerQueueTray,
   AiFollowUpChips,
+  AiInterruptedContinueBanner,
+  AiMessageNavRail,
   AiMultiSelectActionBar,
+  AiNewRowsMarker,
+  AiPrevQuestionChip,
   AiReasoningTrace,
   AiScrollToBottomPill,
   AiSelectableMessageRow,
@@ -79,6 +86,23 @@ import {
   type VerifiedSourceAnchor,
 } from "./AiChatPrimitives";
 import {
+  buildInterruptedReplyMarkdown,
+  buildMultiSelectPosterDraft,
+  clearChatInFlight,
+  composeFinalPrompt,
+  CONTINUE_GENERATION_PROMPT,
+  createChatQueueState,
+  dismissInterruptedRecovery,
+  estimateChatContextUsage,
+  findChatMatches,
+  formatCleanCopyText,
+  formatQuotedFollowUp,
+  getInterruptedRecovery,
+  isInterruptedReply,
+  markChatInFlight,
+  type PastedTextBlock,
+} from "../utils/chatInteractions";
+import {
   AI_NOTE_TAG,
   cleanAiTurnContent,
   createChatNoteSelectionState,
@@ -91,7 +115,13 @@ import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { expandSlashQuickPrompt } from "../utils/quickPrompts";
 import { classifyAiAssistantFailureTurn } from "../utils/aiErrorAction";
 import { useChatImageGen } from "../utils/useChatImageGen";
-import type { AiImageArtifactData } from "../utils/imageArtifacts";
+import {
+  getImageStylePreset,
+  normalizeInfographicStyle,
+  type AiImageArtifactData,
+  type InfographicStyleId,
+} from "../utils/imageArtifacts";
+import { ImageGenSetupDialog } from "./ImageGenSetupDialog";
 import type { VideoAspectRatio } from "../utils/videoArtifacts";
 import { ImageGenErrorCard, ImageGenProgressBar } from "./AiImageArtifactCard";
 import { MarkdownNoteView } from "./MarkdownNoteView";
@@ -179,12 +209,26 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const morePromptsOpen = signal(false);
   const editPrompts = signal<BookQuickPrompt[]>([]);
   const bookNoteSelection = createChatNoteSelectionState(bookNoteScope, buildBookSelectableTurns);
+  const bookChatQueue = createChatQueueState();
+  const bookAttachedQuote = signal<string | null>(null);
+  const bookPastedBlocks = signal<PastedTextBlock[]>([]);
+  const bookComposerFocused = signal(false);
+  const bookDismissedContinueKey = signal<string | null>(null);
+  const bookAnswerSelection = signal<{ text: string; pageBounds: Bounds } | null>(null);
+  const bookFindOpen = signal(false);
+  const bookFindQuery = signal("");
+  const bookFindIdx = signal(0);
+  const highlightedBookTurnIdx = signal<number | null>(null);
+  let bookComposerInputRef: InputRef | null = null;
+  let bookHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeBookStreamKey: string | null = null;
+  const cancelledBookStreamKeys = new Set<string>();
   const confirmDeleteChatId = signal<string | null>(null);
   const aiChatMode = signal<AiComposerMode>("ask");
   const aiDrawingTurnIdx = signal<number | null>(null);
   const pendingUserQuestion = signal<{ content: string; sourceQuote?: string } | null>(null);
   const chatScroll = createChatAutoScroll({
-    isStreaming: () => sending(),
+    isStreaming: () => sending() || bookImageGen.busy() || bookVideoGen.busy(),
   });
   cleanup(() => {
     chatScroll.dispose();
@@ -294,15 +338,26 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     });
   }
 
+  const imageSetupTarget = signal<{
+    mode: "create" | "redraw";
+    prompt: string;
+    rawPrompt: string;
+    turnIdx?: number;
+    style: InfographicStyleId;
+    ratio: ImageAspectRatio;
+  } | null>(null);
+
   async function runBookImageGen(
     promptText: string,
     displayUserLabel?: string,
     turnIdx?: number,
     overrideRatio?: ImageAspectRatio,
-    rawPrompt?: string
+    rawPrompt?: string,
+    overrideStyle?: InfographicStyleId,
+    opts?: { isInfographic?: boolean; isDrawMode?: boolean; persistRatio?: boolean }
   ) {
     if (!promptText.trim() || bookImageGen.busy()) return;
-    if (overrideRatio) bookImageGen.setRatio(overrideRatio);
+    if (overrideRatio && opts?.persistRatio !== false) bookImageGen.setRatio(overrideRatio);
     const book = props.book();
     const bookId = book.id;
     const originSessionId = activeSessionId() || undefined;
@@ -312,6 +367,8 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       { role: "user", content: displayUserLabel || `/画图 ${promptText}` },
       originSessionId
     );
+    chatScroll.jumpToBottom(true);
+    setTimeout(() => chatScroll.jumpToBottom(true), 80);
     try {
       const ctx = props.aiContext();
       await bookImageGen.start({
@@ -322,6 +379,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         body: ctx?.text || "",
         kindLabel: "电子书",
         aspectRatio: overrideRatio,
+        style: overrideStyle,
+        isInfographic: opts?.isInfographic,
+        isDrawMode: opts?.isDrawMode,
         onOpen: () => {
           requestChatFocus(`book:${bookId}`);
           void openBookReader(bookId);
@@ -354,9 +414,31 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
   }
 
-  function handleRedrawBookImage(image: AiImageArtifactData, nextRatio: ImageAspectRatio) {
+  function openBookImageRedraw(image: AiImageArtifactData) {
     const basePrompt = image.rawPrompt || image.prompt || `《${props.book().title}》核心视觉图解`;
-    void runBookImageGen(basePrompt, `按 ${nextRatio} 重画图解`, undefined, nextRatio, basePrompt);
+    const style =
+      image.style && image.style !== "auto"
+        ? normalizeInfographicStyle(image.style)
+        : bookImageGen.style();
+    imageSetupTarget.set({
+      mode: "redraw",
+      prompt: basePrompt,
+      rawPrompt: basePrompt,
+      style,
+      ratio: image.aspectRatio,
+    });
+  }
+
+  function openBookImageCustomize(answer: string, turnIdx?: number) {
+    const prompt = buildDiagramPromptFromAnswer(answer, props.book().title);
+    imageSetupTarget.set({
+      mode: "create",
+      prompt,
+      rawPrompt: prompt,
+      turnIdx,
+      style: bookImageGen.style(),
+      ratio: bookImageGen.ratio(),
+    });
   }
 
   function handleBookImageToVideo(image: AiImageArtifactData) {
@@ -489,27 +571,137 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }
     return -1;
   });
+  const bookFindMatches = computed(() =>
+    findChatMatches(activeSession()?.turns ?? [], bookFindQuery())
+  );
+  const bookNavItems = computed(() =>
+    (activeSession()?.turns ?? [])
+      .map((t, i) => ({ turnIndex: i, role: t.role, label: t.content }))
+      .filter((t) => t.role === "user")
+      .map(({ turnIndex, label }) => ({ turnIndex, label }))
+  );
+  const bookPromptHistory = computed(() =>
+    (activeSession()?.turns ?? [])
+      .filter((t) => t.role === "user")
+      .map((t) => t.content)
+  );
+  const bookContextUsage = computed(() =>
+    estimateChatContextUsage({
+      sourceChars: props.aiContext()?.text?.length ?? 0,
+      turns: activeSession()?.turns ?? [],
+      modelName: activeChatModel(),
+    })
+  );
+  const bookInterruptedBanner = computed(() => {
+    if (sending()) return null;
+    const bid = props.book().id;
+    const sid = activeSession()?.id ?? "";
+    if (!bid) return null;
+    const scopeKey = `book:${bid}:${sid}`;
+    const recovery = getInterruptedRecovery(scopeKey);
+    if (recovery && bookDismissedContinueKey() !== `${scopeKey}:rec`) {
+      return { key: `${scopeKey}:rec`, label: "上次回答在退出前未完成" };
+    }
+    const turns = activeSession()?.turns ?? [];
+    const last = turns[turns.length - 1];
+    if (last && last.role === "assistant" && isInterruptedReply(last.content)) {
+      const k = `${scopeKey}:stop:${turns.length}`;
+      if (bookDismissedContinueKey() !== k) {
+        return { key: k, label: "回答已停止，可一键接着写" };
+      }
+    }
+    return null;
+  });
 
-  // Snap to bottom of existing history when opening AI tab or switching book/session
+  function flashBookTurn(idx: number) {
+    highlightedBookTurnIdx.set(idx);
+    chatScroll.scrollToTurn(idx, true);
+    if (bookHighlightTimer) clearTimeout(bookHighlightTimer);
+    bookHighlightTimer = setTimeout(() => {
+      highlightedBookTurnIdx.set(null);
+    }, 1200);
+  }
+
+  function stepBookFind(delta: 1 | -1) {
+    const matches = bookFindMatches();
+    if (matches.length === 0) return;
+    const next = (bookFindIdx() + delta + matches.length) % matches.length;
+    bookFindIdx.set(next);
+    const hit = matches[next];
+    if (hit) flashBookTurn(hit.turnIndex);
+  }
+
+  let prevFindQueryForBook = "";
+  effect(() => {
+    const q = bookFindQuery();
+    if (q === prevFindQueryForBook) return;
+    prevFindQueryForBook = q;
+    bookFindIdx.set(0);
+    const first = untracked(() => bookFindMatches())[0];
+    if (first) flashBookTurn(first.turnIndex);
+  });
+
+  cleanup(() => {
+    if (bookHighlightTimer) clearTimeout(bookHighlightTimer);
+  });
+
+  // Restore saved reading offset or snap to bottom when opening AI tab or switching book/session
   let lastBookIdForReset = "";
   effect(() => {
     const isAi = props.tab() === "ai";
     const bid = props.book().id;
     const sid = activeSession()?.id ?? "";
     if (!isAi || !bid) return;
-    void sid;
     if (lastBookIdForReset && lastBookIdForReset !== bid) {
       pendingUserQuestion.set(null);
+      bookAttachedQuote.set(null);
+      bookPastedBlocks.set([]);
+      bookDismissedContinueKey.set(null);
+      bookAnswerSelection.set(null);
+      bookFindOpen.set(false);
+      bookFindQuery.set("");
     }
     lastBookIdForReset = bid;
-    chatScroll.resetToBottom();
+    chatScroll.syncScope(`book:${bid}:${sid}`);
   });
 
   effect(() => {
-    const ctx = props.aiContext();
-    if (props.tab() === "ai" && ctx?.kind === "selection" && !sending()) {
-      chatScroll.resetToBottom();
+    chatScroll.syncTurnCount(activeSession()?.turns?.length ?? 0);
+  });
+
+  let bookFocusTimer: ReturnType<typeof setTimeout> | null = null;
+  let wasBookAiTab = false;
+  effect(() => {
+    const isAi = props.tab() === "ai";
+    if (isAi && !wasBookAiTab && !untracked(() => bookNoteSelection.active() || bookFindOpen())) {
+      if (bookFocusTimer) clearTimeout(bookFocusTimer);
+      bookFocusTimer = setTimeout(() => {
+        bookFocusTimer = null;
+        if (props.tab() === "ai" && !bookNoteSelection.active() && !bookFindOpen()) {
+          bookComposerInputRef?.focus();
+        }
+      }, 60);
+    } else if (!isAi && bookFocusTimer) {
+      clearTimeout(bookFocusTimer);
+      bookFocusTimer = null;
     }
+    wasBookAiTab = isAi;
+  });
+  cleanup(() => {
+    if (bookFocusTimer) clearTimeout(bookFocusTimer);
+  });
+
+  let wasBookSendingForQueue = false;
+  effect(() => {
+    const isSending = sending();
+    const bid = props.book().id;
+    if (wasBookSendingForQueue && !isSending && bid) {
+      const next = bookChatQueue.dequeueNext();
+      if (next) {
+        void sendQuestion(next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text);
+      }
+    }
+    wasBookSendingForQueue = isSending;
   });
 
   let prevBookScopeKey = "";
@@ -626,12 +818,30 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   }
 
   async function sendQuestion(explicitPrompt?: string) {
-    const rawQ = (explicitPrompt ?? draft()).trim();
-    if (!rawQ || sending()) return;
-    const q = expandSlashQuickPrompt(rawQ, "book") ?? rawQ;
+    const pasted = explicitPrompt ? [] : bookPastedBlocks();
+    const rawDraft = (explicitPrompt ?? draft()).trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = explicitPrompt
+      ? rawDraft
+      : composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    if (sending()) {
+      if (!explicitPrompt) {
+        bookChatQueue.enqueue(rawQ, bookAttachedQuote() ?? undefined);
+        onDraftChange("");
+        bookAttachedQuote.set(null);
+        bookPastedBlocks.set([]);
+      }
+      return;
+    }
+    const attached = explicitPrompt ? null : bookAttachedQuote();
+    const expanded = expandSlashQuickPrompt(rawQ, "book") ?? rawQ;
+    const q = attached ? formatQuotedFollowUp(attached, expanded) : expanded;
+    bookAnswerSelection.set(null);
     const vidIntent = detectVideoIntent(q);
     if (aiChatMode() === "video" || vidIntent.mode === "direct") {
       draft.set("");
+      bookAttachedQuote.set(null);
+      bookPastedBlocks.set([]);
       morePromptsOpen.set(false);
       const promptText = vidIntent.mode === "direct" ? vidIntent.prompt : q;
       await runBookVideoGen(promptText, q);
@@ -640,14 +850,20 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const intent = detectImageIntent(q);
     if (aiChatMode() === "draw" || intent.mode === "direct") {
       draft.set("");
+      bookAttachedQuote.set(null);
+      bookPastedBlocks.set([]);
       morePromptsOpen.set(false);
       const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
-      await runBookImageGen(promptText, q, undefined, undefined, q);
+      await runBookImageGen(promptText, q, undefined, undefined, q, undefined, {
+        isDrawMode: aiChatMode() === "draw",
+      });
       return;
     }
     const reqBookId = props.book().id;
     if (!explicitPrompt) {
       draft.set("");
+      bookAttachedQuote.set(null);
+      bookPastedBlocks.set([]);
       void sipApi.saveBookDraft(reqBookId, "");
     }
     morePromptsOpen.set(false);
@@ -666,10 +882,14 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     );
 
     const streamKey = `book:${reqBookId}:${Date.now()}`;
+    const inflightScope = `book:${reqBookId}:${activeSessionId() || ""}`;
+    activeBookStreamKey = streamKey;
+    markChatInFlight(inflightScope, q);
     activeStopPoll?.();
     const stopPoll = startAiStreamPoll(
       streamKey,
       (text) => {
+        if (cancelledBookStreamKeys.has(streamKey)) return;
         if (props.book().id === reqBookId) streamText.set(text);
       },
       undefined,
@@ -692,6 +912,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         model: activeChatModel() || undefined,
         streamKey,
       });
+      if (cancelledBookStreamKeys.has(streamKey)) return;
       if (props.book().id === reqBookId) {
         props.onChatsChanged(res.sessions);
         activeSessionId.set(res.session.id);
@@ -713,17 +934,125 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         }
       }
     } catch (e) {
+      if (cancelledBookStreamKeys.has(streamKey)) return;
       if (props.book().id === reqBookId) {
         notify(`AI 伴读失败：${String(e)}`, "error");
       }
     } finally {
       stopPoll();
+      clearChatInFlight(inflightScope);
       if (activeStopPoll === stopPoll) activeStopPoll = null;
+      if (activeBookStreamKey === streamKey) {
+        activeBookStreamKey = null;
+        sending.set(false);
+        pendingUserQuestion.set(null);
+        streamText.set("");
+        liveSources.set([]);
+      }
+      cancelledBookStreamKeys.delete(streamKey);
+    }
+  }
+
+  function queueBookDraft() {
+    const pasted = bookPastedBlocks();
+    const rawDraft = draft().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    bookChatQueue.enqueue(rawQ, bookAttachedQuote() ?? undefined);
+    onDraftChange("");
+    bookAttachedQuote.set(null);
+    bookPastedBlocks.set([]);
+    bookComposerInputRef?.focus();
+  }
+
+  function steerBookDraft() {
+    const pasted = bookPastedBlocks();
+    const rawDraft = draft().trim();
+    if (!rawDraft && pasted.length === 0) return;
+    const rawQ = composeFinalPrompt({ draft: rawDraft, pastedBlocks: pasted });
+    const attached = bookAttachedQuote();
+    bookChatQueue.pause();
+    stopBookQuestion();
+    onDraftChange("");
+    bookAttachedQuote.set(null);
+    bookPastedBlocks.set([]);
+    const prompt = attached ? formatQuotedFollowUp(attached, rawQ) : rawQ;
+    void sendQuestion(prompt);
+  }
+
+  function stopBookQuestion() {
+    const key = activeBookStreamKey;
+    if (!key) return;
+    bookChatQueue.pause();
+    cancelledBookStreamKeys.add(key);
+    activeBookStreamKey = null;
+    const partial = streamText();
+    const pq = pendingUserQuestion();
+    const bid = props.book().id;
+    const sid = activeSessionId() || undefined;
+    clearChatInFlight(`book:${bid}:${sid ?? ""}`);
+    activeStopPoll?.();
+    activeStopPoll = null;
+    sending.set(false);
+    pendingUserQuestion.set(null);
+    streamText.set("");
+    liveSources.set([]);
+    void sipApi.cancelAiJob({ requestId: key }).catch(() => {});
+    const savedPartial = buildInterruptedReplyMarkdown(partial);
+    if (savedPartial && bid) {
+      const modelLabel = activeChatModel() || "AI";
+      if (pq?.content) {
+        appendPersistedBookTurn(bid, { role: "user", content: pq.content }, sid);
+      }
+      appendPersistedBookTurn(bid, { role: "assistant", content: savedPartial, model: modelLabel }, sid);
+    }
+    notify(savedPartial ? "已停止生成，保留当前内容" : "已停止生成");
+  }
+
+  async function handleRewindBookTurn(turnIdx: number) {
+    const bid = props.book().id;
+    const sid = activeSessionId() || undefined;
+    const target = activeSession()?.turns?.[turnIdx];
+    if (!bid || !sid) return;
+    if (activeBookStreamKey) {
+      const key = activeBookStreamKey;
+      cancelledBookStreamKeys.add(key);
+      activeBookStreamKey = null;
+      activeStopPoll?.();
+      activeStopPoll = null;
       sending.set(false);
       pendingUserQuestion.set(null);
       streamText.set("");
       liveSources.set([]);
+      clearChatInFlight(`book:${bid}:${sid}`);
+      void sipApi.cancelAiJob({ requestId: key }).catch(() => {});
     }
+    try {
+      const res = await sipApi.truncateChatTurns({
+        targetKey: `book:${bid}`,
+        sessionId: sid,
+        keepCount: turnIdx,
+      });
+      if (props.book().id === bid && Array.isArray(res.sessions)) {
+        props.onChatsChanged(res.sessions);
+      }
+      if (target?.role === "user") {
+        onDraftChange(target.content);
+        bookComposerInputRef?.focus();
+      }
+    } catch (e) {
+      notify(`回溯失败：${String(e)}`, "error");
+    }
+  }
+
+  function handleBookAnswerSelection(e: { text: string; pageBounds?: Bounds | null; dragging: boolean }) {
+    if (e.dragging) return;
+    const text = (e.text || "").trim();
+    if (text.length < 2 || !e.pageBounds) {
+      bookAnswerSelection.set(null);
+      return;
+    }
+    bookAnswerSelection.set({ text, pageBounds: e.pageBounds });
   }
 
   async function handleAddBookmark() {
@@ -943,22 +1272,34 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     const t = escapeDismissTick();
     if (t !== lastEscBookMs) {
       lastEscBookMs = t;
-      if (bookNoteSelection.active() && !bookNoteSelection.savingMode()) {
+      if (bookFindOpen()) {
+        bookFindOpen.set(false);
+      } else if (bookAnswerSelection()) {
+        bookAnswerSelection.set(null);
+      } else if (bookNoteSelection.active() && !bookNoteSelection.savingMode()) {
         bookNoteSelection.exit();
       }
     }
   });
 
   effect(() => {
-    const canBind = props.tab() === "ai" && (activeSession()?.turns?.length ?? 0) > 0;
+    const canBind = props.tab() === "ai";
     if (!canBind) return;
     return keymap.bind(
       {
         "mod+shift+s": () => {
-          if (bookNoteSelection.active()) return;
           const len = activeSession()?.turns?.length ?? 0;
+          if (len === 0 || bookNoteSelection.active()) return;
           bookNoteSelection.enter(Array.from({ length: len }, (_, i) => i));
         },
+        "mod+shift+f": () => {
+          if ((activeSession()?.turns?.length ?? 0) === 0) return;
+          bookFindOpen.set(true);
+        },
+        "alt+pageup": () => chatScroll.scrollBy(-360, false),
+        "alt+pagedown": () => chatScroll.scrollBy(360, false),
+        "alt+home": () => chatScroll.scrollToTop(true),
+        "alt+end": () => chatScroll.jumpToBottom(true),
       },
       { when: "always" }
     );
@@ -1025,11 +1366,11 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
 
   return (
     <View
-      class="border-l border-border bg-background flex-col overflow-hidden"
+      class="border-l border-border bg-sip-companion flex-col overflow-hidden"
       style={{ width: props.width(), flexShrink: 0 }}
     >
       {/* 4 Clean Text-Only Pill Tabs (aligned with article & media companion panels) */}
-      <View class="flex-row items-center gap-1 border-b border-border px-2 bg-background" style={{ height: 44 }}>
+      <View class="flex-row items-center gap-1 border-b border-border px-2 bg-sip-companion" style={{ height: 44 }}>
         {(
           [
             ["ai", "AI 伴读"],
@@ -1064,7 +1405,26 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
 
       {/* ── TAB 1: AI 伴读 ───────────────────────────────────────────────────── */}
       <If when={props.tab() === "ai"}>
-        <View class="flex-1 flex-col overflow-hidden">
+        <View
+          class="flex-1 flex-col overflow-hidden"
+          onKeyDown={(e) => {
+            if (
+              bookComposerFocused() ||
+              bookFindOpen() ||
+              bookNoteSelection.active() ||
+              e.defaultPrevented ||
+              e.isComposing ||
+              e.modifiers.platform ||
+              e.modifiers.control ||
+              e.modifiers.alt ||
+              e.key.length !== 1
+            ) {
+              return;
+            }
+            bookComposerInputRef?.focus();
+            bookComposerInputRef?.insertText(e.key);
+          }}
+        >
           {/* Session Bar */}
           <View class="px-3 pt-2.5 pb-1 flex-row items-center justify-between gap-2">
             <Scroll horizontal class="flex-1" contentStyle={{ gap: 6, flexDirection: "row", alignItems: "center" }}>
@@ -1147,6 +1507,10 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               {(turn, idx) => {
                 const isUser = () => turn().role === "user";
                 return (
+                  <View class="gap-2">
+                    <If when={chatScroll.unreadStartIndex() === idx()}>
+                      <AiNewRowsMarker />
+                    </If>
                   <AiSelectableMessageRow
                     rowRef={(r) => {
                       if (!pendingUserQuestion() && latestLocalBookUserIdx() === -1 && idx() === latestPersistedBookUserIdx()) {
@@ -1154,12 +1518,14 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                       }
                     }}
                     onLayout={(e) => {
+                      chatScroll.onTurnLayout(idx(), e);
                       if (!pendingUserQuestion() && latestLocalBookUserIdx() === -1 && idx() === latestPersistedBookUserIdx()) {
                         chatScroll.onAnchorLayout(e);
                       }
                     }}
                     selecting={() => bookNoteSelection.active()}
                     selected={() => bookNoteSelection.isSelected(idx())}
+                    highlighted={() => highlightedBookTurnIdx() === idx()}
                     onToggle={(shift) =>
                       bookNoteSelection.toggle(
                         idx(),
@@ -1167,10 +1533,27 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                         (activeSession()?.turns ?? []).map((_, i) => i)
                       )
                     }
+                    onContextEdit={
+                      isUser()
+                        ? () => {
+                            onDraftChange(turn().content);
+                            bookComposerInputRef?.focus();
+                          }
+                        : undefined
+                    }
+                    onContextRewind={
+                      isUser()
+                        ? () => void handleRewindBookTurn(idx())
+                        : undefined
+                    }
+                    rewindFollowingCount={() =>
+                      Math.max(0, (activeSession()?.turns?.length ?? 0) - idx() - 1)
+                    }
                     onContextSaveSingle={() => void saveBookSingleTurn(idx(), "pair")}
                     onContextMultiSelect={() => bookNoteSelection.enter([idx()])}
                     onContextCopy={() => {
-                      void Clipboard.write({ text: cleanAiTurnContent(turn()) });
+                      const cleaned = formatCleanCopyText(cleanAiTurnContent(turn())) || cleanAiTurnContent(turn());
+                      void Clipboard.write({ text: cleaned });
                       notify("已复制内容");
                     }}
                     class={
@@ -1189,8 +1572,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           <AiArtifactMessage
                             markdown={() => splitThinkingAndBody(turn().content).body || turn().content}
                             onEditVideo={runBookVideoGen}
-                            onRedrawImage={handleRedrawBookImage}
+                            onOpenImageRedraw={openBookImageRedraw}
                             onImageToVideo={handleBookImageToVideo}
+                            onSelectionChange={handleBookAnswerSelection}
                             onImagePress={({ image }) =>
                               openMarkdownImageLightbox(turn().content, image.src)
                             }
@@ -1267,23 +1651,23 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           content={() => splitThinkingAndBody(turn().content).body || turn().content}
                           drawing={() => aiDrawingTurnIdx() === idx()}
                           imageRatio={() => bookImageGen.ratio()}
-                          onDrawDiagram={(overrideRatio) =>
-                            void runBookImageGen(
-                              buildDiagramPromptFromAnswer(turn().content, props.book().title),
-                              overrideRatio
-                                ? `按 ${overrideRatio} 将上面的回答画成知识图解`
-                                : "将上面的回答画成知识图解",
-                              idx(),
-                              overrideRatio
-                            )
+                          imageStyle={() => bookImageGen.style()}
+                          onDrawDiagram={() =>
+                            openBookImageCustomize(turn().content, idx())
                           }
                           videoGenerating={() => bookVideoGen.busy()}
                           suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                           onGenerateVideo={() => bookVideoGen.popoverOpen.set(true)}
+                          onRegenerate={
+                            idx() > 0 && (activeSession()?.turns?.[idx() - 1]?.role === "user")
+                              ? () => void sendQuestion(activeSession()!.turns[idx() - 1]!.content)
+                              : undefined
+                          }
                           saved={() => bookNoteSelection.wasSaved({ ...turn(), index: idx() })}
                           onSaveNote={() => void saveBookSingleTurn(idx(), "pair")}
                           onSaveAnswerOnly={() => void saveBookSingleTurn(idx(), "answer_only")}
                           onEnterMultiSelect={() => bookNoteSelection.enter([idx()])}
+                          readAloudOwnerId={() => `book-chat:${props.book().id}:${activeSession()?.id ?? ""}:${idx()}`}
                           onSaveAllChat={() =>
                             bookNoteSelection.enter(
                               (activeSession()?.turns ?? []).map((_, i) => i)
@@ -1293,6 +1677,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                       </If>
                     </If>
                   </AiSelectableMessageRow>
+                  </View>
                 );
               }}
             </Each>
@@ -1324,7 +1709,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                         <AiArtifactMessage
                           markdown={() => imgTurn().content}
                           onEditVideo={runBookVideoGen}
-                          onRedrawImage={handleRedrawBookImage}
+                          onOpenImageRedraw={openBookImageRedraw}
                           onImageToVideo={handleBookImageToVideo}
                           onImagePress={({ image }) =>
                             openMarkdownImageLightbox(imgTurn().content, image.src)
@@ -1422,6 +1807,27 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               </If>
             </If>
 
+            <If when={bookInterruptedBanner()}>
+              {(banner) => (
+                <AiInterruptedContinueBanner
+                  message={() => banner().label}
+                  onContinue={() => {
+                    const bid = props.book().id;
+                    const sid = activeSession()?.id ?? "";
+                    if (bid) dismissInterruptedRecovery(`book:${bid}:${sid}`);
+                    bookDismissedContinueKey.set(banner().key);
+                    void sendQuestion(CONTINUE_GENERATION_PROMPT);
+                  }}
+                  onDismiss={() => {
+                    const bid = props.book().id;
+                    const sid = activeSession()?.id ?? "";
+                    if (bid) dismissInterruptedRecovery(`book:${bid}:${sid}`);
+                    bookDismissedContinueKey.set(banner().key);
+                  }}
+                />
+              )}
+            </If>
+
             <If when={!bookNoteSelection.active() && !sending() && (activeSession()?.turns?.length ?? 0) > 0}>
               <AiFollowUpChips
                 suggestions={() => ["用现实案例类比解释", "本章有哪些反直觉观点？", "/画图 把这一章核心概念画成结构图解"]}
@@ -1435,11 +1841,48 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             />
             <View style={{ height: chatScroll.spacerHeight() }} />
           </Scroll>
+          <AiMessageNavRail
+            items={() => bookNavItems()}
+            activeTurnIndex={chatScroll.activeTurnIndex}
+            onJump={(turnIdx) => flashBookTurn(turnIdx)}
+          />
+          <AiPrevQuestionChip
+            target={() =>
+              bookFindOpen() ? null : chatScroll.prevQuestionAbove(activeSession()?.turns ?? [])
+            }
+            onJump={(turnIdx) => {
+              chatScroll.dismissPrevQuestionForTurn(turnIdx);
+              flashBookTurn(turnIdx);
+            }}
+          />
+          <AiChatFindBar
+            open={() => bookFindOpen()}
+            query={() => bookFindQuery()}
+            onQueryChange={(q) => bookFindQuery.set(q)}
+            matchCount={() => bookFindMatches().length}
+            activeIndex={() => bookFindIdx()}
+            onPrev={() => stepBookFind(-1)}
+            onNext={() => stepBookFind(1)}
+            onClose={() => {
+              bookFindOpen.set(false);
+              bookFindQuery.set("");
+              bookComposerInputRef?.focus();
+            }}
+          />
           <AiScrollToBottomPill
             testID="book-chat-jump-bottom"
             visible={chatScroll.showJumpPill}
             streaming={() => sending()}
+            unreadCount={() => chatScroll.unreadCount(activeSession()?.turns?.length ?? 0)}
             onPress={() => chatScroll.jumpToBottom(true)}
+          />
+          <AiAnswerSelectionPill
+            selection={() => bookAnswerSelection()}
+            onQuoteAsk={(text) => {
+              bookAttachedQuote.set(text);
+              bookComposerInputRef?.focus();
+            }}
+            onDismiss={() => bookAnswerSelection.set(null)}
           />
           </View>
 
@@ -1594,6 +2037,43 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             </View>
           </If>
 
+          <ImageGenSetupDialog
+            open={() => Boolean(imageSetupTarget())}
+            onClose={() => imageSetupTarget.set(null)}
+            mode={() => imageSetupTarget()?.mode ?? "create"}
+            contentTitle={() => props.book().title}
+            contentKindLabel={() => "电子书"}
+            initialStyle={() => imageSetupTarget()?.style ?? bookImageGen.style()}
+            initialRatio={() => imageSetupTarget()?.ratio ?? bookImageGen.ratio()}
+            busy={() => bookImageGen.busy()}
+            onGenerate={({ style, ratio, extraInstruction, saveAsDefault }) => {
+              const target = imageSetupTarget();
+              if (!target) return;
+              imageSetupTarget.set(null);
+              if (saveAsDefault) {
+                bookImageGen.setStyle(style);
+                bookImageGen.setRatio(ratio);
+              }
+              const styleLabel = getImageStylePreset(style).label;
+              const finalPrompt = extraInstruction
+                ? `${target.prompt}\n\n补充要求：${extraInstruction}`
+                : target.prompt;
+              const userLabel =
+                target.mode === "redraw"
+                  ? `按「${styleLabel} · ${ratio}」重画信息图`
+                  : `按「${styleLabel} · ${ratio}」将上面的回答画成信息图`;
+              void runBookImageGen(
+                finalPrompt,
+                userLabel,
+                target.turnIdx,
+                ratio,
+                target.rawPrompt,
+                style,
+                { isInfographic: true, persistRatio: saveAsDefault }
+              );
+            }}
+          />
+
           <VideoGenSetupDialog
             open={() => bookVideoGen.popoverOpen()}
             onClose={() => bookVideoGen.popoverOpen.set(false)}
@@ -1624,30 +2104,85 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           <If
             when={bookNoteSelection.active()}
             else={
-              <AiUnifiedComposer
-                scope="book"
-                value={() => draft()}
-                onChange={(v) => onDraftChange(v)}
-                onSubmit={() => void sendQuestion()}
-                placeholder={() => "围绕本书提问，或让 AI 画图解…"}
-                busy={() => sending()}
-                mode={() => aiChatMode()}
-                onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") bookVideoGen.popoverOpen.set(false); }}
-                ratio={() => bookImageGen.ratio()}
-                onRatioChange={(r) => bookImageGen.setRatio(r)}
-                imageStyle={() => bookImageGen.style()}
-                onImageStyleChange={(s) => bookImageGen.setStyle(s)}
-                onToggleVideoConfig={() => bookVideoGen.popoverOpen.update((v) => !v)}
-                videoConfigOpen={() => bookVideoGen.popoverOpen()}
-                quickPrompts={() =>
-                  bookQuickPrompts().map((qp) => ({ id: qp.id, title: qp.name, prompt: qp.prompt }))
-                }
-                hasTurns={() => (activeSession()?.turns?.length ?? 0) > 0}
-                onEnterMultiSelect={() =>
-                  bookNoteSelection.enter((activeSession()?.turns ?? []).map((_, i) => i))
-                }
-                onPickPrompt={(p) => void sendQuestion(p)}
-              />
+              <View class="flex-col">
+                <AiComposerQueueTray
+                  items={bookChatQueue.items}
+                  paused={bookChatQueue.paused}
+                  onResume={() => {
+                    bookChatQueue.resume();
+                    if (!sending()) {
+                      const next = bookChatQueue.dequeueNext();
+                      if (next) {
+                        void sendQuestion(
+                          next.quote ? formatQuotedFollowUp(next.quote, next.text) : next.text
+                        );
+                      }
+                    }
+                  }}
+                  onClear={() => bookChatQueue.clear()}
+                  onMoveUp={(id) => bookChatQueue.moveUp(id)}
+                  onRemove={(id) => bookChatQueue.remove(id)}
+                  onSendNow={(id) => {
+                    const entry = bookChatQueue.pullForEdit(id);
+                    if (!entry) return;
+                    bookChatQueue.pause();
+                    stopBookQuestion();
+                    void sendQuestion(
+                      entry.quote ? formatQuotedFollowUp(entry.quote, entry.text) : entry.text
+                    );
+                  }}
+                  onEdit={(id) => {
+                    const entry = bookChatQueue.pullForEdit(id);
+                    if (entry) {
+                      onDraftChange(entry.text);
+                      bookAttachedQuote.set(entry.quote ?? null);
+                      bookComposerInputRef?.focus();
+                    }
+                  }}
+                />
+                <AiUnifiedComposer
+                  scope="book"
+                  value={() => draft()}
+                  onChange={(v) => onDraftChange(v)}
+                  onSubmit={() => void sendQuestion()}
+                  onStop={stopBookQuestion}
+                  onQueueSubmit={queueBookDraft}
+                  onSteerSubmit={steerBookDraft}
+                  pastedBlocks={() => bookPastedBlocks()}
+                  onAddPastedBlock={(blk) => bookPastedBlocks.update((prev) => [...prev, blk])}
+                  onRemovePastedBlock={(id) =>
+                    bookPastedBlocks.update((prev) => prev.filter((b) => b.id !== id))
+                  }
+                  promptHistory={() => bookPromptHistory()}
+                  contextUsage={() => bookContextUsage()}
+                  onFocusedChange={(f) => bookComposerFocused.set(f)}
+                  onUserTyping={() => chatScroll.clearUnread()}
+                  placeholder={() => "围绕本书提问，或让 AI 画图解…"}
+                  busy={() => sending()}
+                  mode={() => aiChatMode()}
+                  onModeChange={(m) => { aiChatMode.set(m); if (m !== "video") bookVideoGen.popoverOpen.set(false); }}
+                  ratio={() => bookImageGen.ratio()}
+                  onRatioChange={(r) => bookImageGen.setRatio(r)}
+                  imageStyle={() => bookImageGen.style()}
+                  onImageStyleChange={(s) => bookImageGen.setStyle(s)}
+                  onToggleVideoConfig={() => bookVideoGen.popoverOpen.update((v) => !v)}
+                  videoConfigOpen={() => bookVideoGen.popoverOpen()}
+                  quickPrompts={() =>
+                    bookQuickPrompts().map((qp) => ({ id: qp.id, title: qp.name, prompt: qp.prompt }))
+                  }
+                  hasTurns={() => (activeSession()?.turns?.length ?? 0) > 0}
+                  onOpenFind={() => bookFindOpen.set(true)}
+                  onEnterMultiSelect={() =>
+                    bookNoteSelection.enter((activeSession()?.turns ?? []).map((_, i) => i))
+                  }
+                  onPickPrompt={(p) => void sendQuestion(p)}
+                  attachedQuote={() => bookAttachedQuote()}
+                  onClearQuote={() => bookAttachedQuote.set(null)}
+                  inputRef={(r) => {
+                    bookComposerInputRef = r;
+                  }}
+                />
+              </View>
             }
           >
             <AiMultiSelectActionBar
@@ -1661,6 +2196,21 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
               onMergeSave={() => void saveBookTurnsMerged()}
               onAiRefineSave={() => void saveBookTurnsRefined()}
               onSaveEach={() => void saveBookTurnsEach()}
+              onSharePoster={() => {
+                const pickedIds = new Set(bookNoteSelection.selectedIndices());
+                const picked = buildBookSelectableTurns().filter((t) =>
+                  pickedIds.has(t.index)
+                );
+                if (picked.length === 0) return;
+                openPosterForQuote(
+                  buildMultiSelectPosterDraft({
+                    turns: picked,
+                    sourceTitle: props.book().title,
+                    sourceAuthor: props.book().author || "Sip 书籍伴读",
+                  })
+                );
+                bookNoteSelection.exit();
+              }}
               onClose={() => bookNoteSelection.exit()}
             />
           </If>

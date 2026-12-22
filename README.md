@@ -37,6 +37,17 @@
 
 <!-- /sip:notes -->
 
+### 用 Sip 浏览器扩展读外文，再回到原句练习
+
+这组功能需要本次源码构建或支持协议 4 的新版桌面端。0.5.1 尚未提供这组接口。[Sip 扩展安装与连接指南](extensions/sip-extension/)涵盖 Chrome 和 Safari。
+
+- **读懂这一段**。鼠标指向正文，轻按 `Shift`。选中原文可以批注，选中译文可以把整段双语一起存好。用键盘选字后按 `Alt/Option + Enter` 打开选区卡。
+- **回到这一句**。按 `Alt/Option + S` 保存网页，在回执上点「在 Sip 中读」。有划线的网页会定位到保存的原句。重复剪藏会保留已写的笔记。
+- **抽一道题**。打开「学习助理」，点「拿划线考考我」。先写下自己的理解，再核对原文、译文和批注。可以安排明天再练，也可以带着作答追问。
+- **有五分钟就读一段**。点「我只有五分钟」，从书库选一条内容。长文可先试读。有原句时点「从这段读起」。限时选读和划线抽题都不要求配置模型。
+- **对照两段原文**。点「找个不同观点」，从划线和读过的文章中挑两段讨论同一问题的原文。点任意一段回到出处，比较研究对象、条件和结果。材料不足时，助理会告诉你。
+- **让建议跟着兴趣变**。在「偏好与提醒」写下想多看和少看的主题，设置安静时段。切换助理会保留阅读记忆。
+
 ### 用乔木剪藏保存网页和 X 书签
 
 1. 在同一台电脑上打开 Sip 0.4.1 或更高版本，安装或更新 [乔木剪藏](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 至 1.20.0 或更高版本。若商店仍显示旧版，请等待新版上线。
@@ -84,7 +95,7 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 选中任意一句双语字幕即可回听原声，遇到生词原地查词并连同原句与时间戳一起收藏。
 
 - **多平台与本地视听**：原生接入 Apple Podcasts、YouTube（官方无边框播放器 + 三级流容灾）、B 站（扫码登录、关注导入、官方/AI 字幕与原声转写）、TED（官方英中双语字幕直取与片单导入），以及直接拖入本地音视频文件托管转写。
-- **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon 按需启用 Cohere 离线转写（可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
+- **离线与云端双轨转写**：默认集成 Qwen3-ASR，支持 Apple Silicon Mac 与 Windows x64 按需启用 Cohere 离线转写（Windows 提供 Vulkan / CPU 加速与自动回退，可暂停与继续）、云端转写及社区共享字幕，字幕覆盖前自动保留上一版快照。
 - **画面内字幕与跟读教练**：视频画面内叠加可点词双语字幕（3 套场景预设、中/英 6 色独立配色），点词查词自动冻结当前句并暂停播放；内置行内跟读教练条（Shadowing），结合本地或云端 ASR 实时声纹与逐词评分。
 - **听播客时跟读**　左右分栏时，有时间轴的音频会在播放器下方显示当前句。点当前句重听，点「下一句」跳转。空间不足时优先保留当前句。用倍速旁的字幕按钮可单独开关。
 - **伴读标签**　字幕和问答固定。点标签旁的箭头，自选精读、卡片和导读。按 `T` 切换时间戳，也可以进入专注模式或按句朗读。
@@ -319,6 +330,10 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 **Export an A4 PDF on Windows or macOS.** Choose **Export as A4 PDF** from the article menu or export a Deep Read, Guide, Q&A, or transcript. Deep Read and Guide share a font. Q&A uses its own font. Articles and transcripts use their respective fonts and your English font preference. Code stays monospaced. Sip numbers duplicate titles in Downloads. On Windows, PDF export and explainer videos use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 **Clip from Chrome.** Open Sip 0.4.1 or later and pair [Qiaomu Clipper](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 1.20.0 or later in extension settings. Enable X bookmark sync to save new bookmarks locally. If the store lists an earlier version, wait for the update.
+
+**Read and practise with Sip.** Pair the [Sip extension for Chrome or Safari](extensions/sip-extension/) with a desktop build supporting protocol 4. The published 0.5.1 desktop app predates this integration. Hover over a paragraph and tap Shift to translate. Select text to annotate it or save the bilingual paragraph. Press Alt/Option + S to clip the original, then follow the receipt back to your highlight in Sip.
+
+**Try a short study session.** In Learning Assistant, practise with a saved highlight, get one reading suggestion for the next five minutes, or compare two passages from different sources. Tap a passage to see it in context. All three actions work without a chat model. Reveal the original after answering, choose when to revisit it, or ask for feedback on your answer. Adjust topics and quiet hours in Preferences & reminders.
 
 **[Jump to the visual tour](#tour)**
 

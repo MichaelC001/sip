@@ -1,6 +1,6 @@
 /**
  * [INPUT]: study 定义单集时间和章节。 (pure domain types matching ext/sip-native JSON serialization)
- * [OUTPUT]: audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
+ * [OUTPUT]: 限时推荐带可定位的原句。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
  * [POS]: Shared type contract between src/api/client.ts, src/store/appStore.ts, and all UI components
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -809,9 +809,26 @@ export interface VocabCardState {
   due: number;
   stability: number;
   difficulty: number;
+  scheduled_days?: number;
+  learning_steps?: number;
   reps: number;
   lapses: number;
   state: number;
+  last_review?: number | null;
+}
+
+export interface WordContext {
+  sentence: string;
+  sentenceZh?: string | null;
+  sourceKind?: "web" | "youtube" | "article" | "book" | "media" | "manual" | string;
+  episodeId?: string;
+  episodeTitle?: string;
+  showTitle?: string | null;
+  sourceUrl?: string | null;
+  start?: number;
+  end?: number;
+  added?: number;
+  thumbnail?: string | null;
 }
 
 export interface VocabWord {
@@ -830,6 +847,10 @@ export interface VocabWord {
   end: number;
   added: number;
   card: VocabCardState;
+  contexts?: WordContext[];
+  sourceUrl?: string | null;
+  forms?: string[];
+  familiarity?: number;
 }
 
 export interface VocabBookResponse {
@@ -1065,6 +1086,7 @@ export interface SipSettings {
   showImages: boolean;
   showDiscover?: boolean;
   showForYou?: boolean;
+  showAssistant?: boolean;
   showWalk?: boolean;
   showFeatured?: boolean;
   showBookshelf?: boolean;
@@ -2117,6 +2139,7 @@ export type ChannelSelection =
   | { mode: "discover"; tab?: string; label: string }
   | { mode: "walk"; label: string }
   | { mode: "recommend"; label: string }
+  | { mode: "assistant"; label: string }
   | { mode: "stats"; label: string }
   | { mode: "qiaomu"; fromWalk?: boolean; divider?: string; sourceId?: string; label: string }
   | { mode: "personal"; groupName?: string; feedId?: string; label: string }
@@ -2128,5 +2151,155 @@ export type ChannelSelection =
   | { mode: "book-reader"; bookId: string; targetCfi?: string; targetPage?: number; label: string }
   | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local" | "imported"; label: string }
   | { mode: "highlights"; label: string }
-  | { mode: "vocab"; label: string }
+  | { mode: "vocab"; wordId?: string; label: string }
   | { mode: "settings"; section?: SettingsSectionId; subTab?: string; label: string };
+
+// ── Personal Learning Assistant (Personas, Layered Memory & Heartbeat) ───────
+export interface AssistantPreset {
+  id: string;
+  defaultName: string;
+  avatar: string;
+  tag: string;
+  greeting: string;
+}
+
+export interface AssistantPersonaOverride {
+  name?: string;
+  avatar?: string;
+  customPrompt?: string;
+}
+
+export interface AssistantConfig {
+  onboarded: boolean;
+  activePersonaId: string;
+  personas: Record<string, AssistantPersonaOverride>;
+  heartbeatEnabled: boolean;
+  quietHoursStart: number;
+  quietHoursEnd: number;
+  dailyProactiveCap: number;
+  unreadProactiveStreak: number;
+  lastHeartbeatAt: number;
+  lastDailyPickDate: string;
+  lastDailyLogDate: string;
+  lastWeeklySummaryWeek: string;
+  proactiveCountDate: string;
+  proactiveCountToday: number;
+}
+
+export interface AssistantActivePersona {
+  id: string;
+  name: string;
+  avatar: string;
+  tag: string;
+  greeting: string;
+}
+
+export interface AssistantPickCard {
+  startQuote?: string | null;
+  estimatedMinutes?: number | null;
+  sampleOnly?: boolean;
+  id: string;
+  kind: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  titleZh?: string | null;
+  summary: string;
+  cover?: string | null;
+  publishedTs: number;
+  durationSec?: number | null;
+  progress: number;
+  reasonTag: string;
+  reasonDetail: string;
+  isExternal: boolean;
+  actionKind?: string | null;
+  actionUrl?: string | null;
+  url?: string | null;
+}
+
+export interface AssistantToolCall {
+  tool: string;
+  label: string;
+  ok: boolean;
+  summary: string;
+}
+
+export interface AssistantAskEffects {
+  settingsPatch?: Partial<SipSettings> | null;
+  refreshSubscriptions?: boolean;
+  refreshBooks?: boolean;
+  refreshHighlights?: boolean;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  createdAt: number;
+  model?: string | null;
+  personaId?: string | null;
+  personaName?: string | null;
+  personaAvatar?: string | null;
+  kind?: "chat" | "heartbeat_pick" | "heartbeat_summary" | "heartbeat_nudge" | string | null;
+  picks?: AssistantPickCard[];
+  toolCalls?: AssistantToolCall[];
+  memoryDiff?: string | null;
+  unread?: boolean;
+}
+
+export interface AssistantNextStep {
+  key: string;
+  mode: "review" | "read" | string;
+  signalKind:
+    | "due_vocab"
+    | "highlight_review"
+    | "unfinished_media"
+    | "unfinished_book"
+    | "recent_clipping"
+    | "saved_unread"
+    | "recent_highlight_match"
+    | string;
+  targetKind: "vocab" | "highlight" | "media" | "book" | "article" | string;
+  targetId: string;
+  revisitKind?: "article" | "media" | "book" | "web" | "highlight" | "vocab" | string | null;
+  revisitTimestampSec?: number | null;
+  sourceExcerpt?: string | null;
+  revisitId?: string | null;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  titleZh?: string | null;
+  reasonCode: string;
+  reasonCount: number;
+  reasonDaysAgo: number;
+  reasonDetail?: string | null;
+  recallPrompt?: string | null;
+  recallAnswer?: string | null;
+  recallAnswerZh?: string | null;
+  recallNote?: string | null;
+  url?: string | null;
+  progress: number;
+  timestamp: number;
+}
+
+export interface AssistantStatePayload {
+  config: AssistantConfig;
+  activePersona: AssistantActivePersona;
+  presets: AssistantPreset[];
+  messages: AssistantMessage[];
+  unreadCount: number;
+  nextStep?: AssistantNextStep | null;
+}
+
+export interface AssistantDailyLog {
+  date: string;
+  content: string;
+}
+
+export interface AssistantMemoryFiles {
+  assistantMarkdown: string;
+  userProfileMarkdown: string;
+  memoryMarkdown: string;
+  heartbeatMarkdown: string;
+  dailyLogs: AssistantDailyLog[];
+}

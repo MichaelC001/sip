@@ -1,6 +1,6 @@
 /**
  * [INPUT]: knowledge 提供本地词典。depends on state::SipState, book_db, rss_db::HighlightItem, subcast_core::{agents, llm, ops, settings}, reqwest, serde_json
- * [OUTPUT]: exports Book AI Companion streaming Q&A, local note-title extractor, 离线查词（offlineOnly）与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
+ * [OUTPUT]: 选文查词与翻译返回实际引擎。exports Book AI Companion streaming Q&A, local note-title extractor, 离线查词（offlineOnly）与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
  * [POS]: Intelligent reading, lookup, annotation export, and Anki synchronization engine for Sip Ebooks
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -264,7 +264,11 @@ pub async fn ask_book(state: &SipState, payload: &Value) -> Result<Value> {
     });
 
     let sink = state.stream_sink(stream_key);
-    let req_id = format!("book-qa:{}", chrono::Utc::now().timestamp_millis());
+    let req_id = stream_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("book-qa:{}", chrono::Utc::now().timestamp_millis()));
     let answer_res = ops::llm_chat(
         &state.subcast,
         &req_id,
@@ -465,6 +469,7 @@ async fn google_translate_direct_once(
 fn free_engine_label(engine: &str) -> &'static str {
     match engine.trim().to_ascii_lowercase().as_str() {
         "bilibili" | "bili" | "index-translate" => "B 站翻译",
+        "offline" => "离线词典",
         "microsoft" | "bing" | "edge" => "微软翻译",
         "google" => "Google 翻译",
         "google2" => "Google2 翻译",
@@ -480,7 +485,7 @@ async fn free_translate_raw(
     target: &str,
     engine: &str,
     is_term: bool,
-) -> Result<(String, String, Vec<Value>, String)> {
+) -> Result<(String, String, Vec<Value>, String, &'static str)> {
     let parsed_engine = subcast_core::translate::FreeEngine::parse(engine);
     let want_google_rich =
         is_term && (parsed_engine == subcast_core::translate::FreeEngine::Google
@@ -489,7 +494,7 @@ async fn free_translate_raw(
 
     if want_google_rich {
         match google_translate_direct_once(state, text, target).await {
-            Ok(ok) => return Ok(ok),
+            Ok((t, lang, defs, ipa)) => return Ok((t, lang, defs, ipa, "google")),
             Err(_) => {
                 subcast_core::translate::mark_endpoint_failed("google_direct");
             }
@@ -497,12 +502,12 @@ async fn free_translate_raw(
     }
 
     // Fast multi-engine translation (Microsoft Edge / Google2 / Google / Relay / Yandex / DeepL Free)
-    if let Ok((translated, detected)) =
-        subcast_core::translate::translate_single_with_engine(text, target, parsed_engine).await
+    if let Ok((translated, detected, source)) =
+        subcast_core::translate::translate_single_with_source(text, target, parsed_engine).await
     {
         let clean = translated.trim().to_string();
         if !clean.is_empty() {
-            return Ok((clean, detected, Vec::new(), String::new()));
+            return Ok((clean, detected, Vec::new(), String::new(), source.id()));
         }
     }
 
@@ -514,7 +519,7 @@ async fn free_translate_raw(
         if let Some(entry) = crate::knowledge::lookup_local_dict(state, text) {
             let meaning = entry.meaning.trim();
             if !meaning.is_empty() {
-                return Ok((meaning.to_string(), "en".to_string(), Vec::new(), entry.ipa));
+                return Ok((meaning.to_string(), "en".to_string(), Vec::new(), entry.ipa, "offline"));
             }
         }
     }
@@ -653,22 +658,23 @@ pub async fn lookup_or_translate(state: &SipState, payload: &Value) -> Result<Va
     }
 
     // Default / fallback: Fast Free Machine Translation (Microsoft / Google2 / Google / Yandex / DeepL)
-    let (mut translated, detected, mut senses, mut phonetic) =
+    let (mut translated, detected, mut senses, mut phonetic, mut engine_id) =
         free_translate_raw(state, text, &actual_target, engine, is_term).await?;
 
     // If source language equals target language, automatically swap to fallback language
     let det_base = detected.to_ascii_lowercase();
     let tgt_base = actual_target.to_ascii_lowercase();
     if !det_base.is_empty() && (det_base == tgt_base || (det_base.starts_with("zh") && tgt_base.starts_with("zh"))) {
-        actual_target = fallback_target(&actual_target).to_string();
-        if let Ok((t2, _, s2, p2)) = free_translate_raw(state, text, &actual_target, engine, is_term).await {
+        let alternate = fallback_target(&actual_target);
+        if let Ok((t2, _, s2, p2, source)) = free_translate_raw(state, text, alternate, engine, is_term).await {
+            actual_target = alternate.to_string();
             translated = t2;
             senses = s2;
             phonetic = p2;
+            engine_id = source;
         }
     }
 
-    let engine_id = if engine == "ai" { "auto" } else { engine };
     let engine_label = free_engine_label(engine_id);
 
     if is_term {

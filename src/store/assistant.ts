@@ -1,0 +1,588 @@
+/**
+ * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
+ * [OUTPUT]: 限时选读与观点对照直接走本地选编。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
+ * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { computed, Picker, signal } from "nsh";
+import { bumpSettingsWriteEpoch, sipApi } from "../api/client";
+import type {
+  AssistantConfig,
+  AssistantMemoryFiles,
+  AssistantMessage,
+  AssistantNextStep,
+  AssistantPersonaOverride,
+  AssistantPreset,
+  AssistantStatePayload,
+} from "../types";
+import {
+  ASSISTANT_PRESETS,
+  resolveActivePersonaDisplay,
+} from "../utils/assistantPersonas";
+import {
+  activeChatModel,
+  activeChatProviderId,
+  activeChannel,
+  bootstrapApp,
+  loadHighlights,
+  notify,
+  selectChannel,
+  reloadSettings,
+  startAiStreamPoll,
+  unifiedSettings,
+} from "./appStore";
+import { resolvedUiLocale, t } from "../utils/i18n";
+import { reloadBooks } from "./bookStore";
+
+const DEFAULT_CONFIG: AssistantConfig = {
+  onboarded: false,
+  activePersonaId: "shiba-editor",
+  personas: {},
+  heartbeatEnabled: true,
+  quietHoursStart: 22,
+  quietHoursEnd: 8,
+  dailyProactiveCap: 2,
+  unreadProactiveStreak: 0,
+  lastHeartbeatAt: 0,
+  lastDailyPickDate: "",
+  lastDailyLogDate: "",
+  lastWeeklySummaryWeek: "",
+  proactiveCountDate: "",
+  proactiveCountToday: 0,
+};
+
+export const assistantConfig = signal<AssistantConfig>(DEFAULT_CONFIG);
+export const assistantPresets = signal<readonly AssistantPreset[]>(ASSISTANT_PRESETS);
+export const assistantMessages = signal<AssistantMessage[]>([]);
+export const assistantUnreadCount = signal(0);
+export const assistantLoaded = signal(false);
+export const assistantBusy = signal(false);
+export const assistantStreamText = signal("");
+export const assistantStatusText = signal("");
+export const assistantHeartbeatBusy = signal(false);
+export const assistantProfileRefreshing = signal(false);
+export const assistantAvatarGenerating = signal(false);
+export const assistantMemoryFiles = signal<AssistantMemoryFiles | null>(null);
+export const assistantPersonaModalOpen = signal(false);
+export const assistantMemoryModalOpen = signal(false);
+export const assistantNextStep = signal<AssistantNextStep | null>(null);
+export const assistantNextStepBusy = signal(false);
+
+export const activeAssistantPersona = computed(() =>
+  resolveActivePersonaDisplay(assistantConfig())
+);
+
+/** Sidebar display label: plain "学习助理" before onboarding, then the persona's name. */
+export const assistantSidebarLabel = computed(() => {
+  const cfg = assistantConfig();
+  return cfg.onboarded ? activeAssistantPersona().name : "学习助理";
+});
+
+interface AssistantTurn {
+  key: string;
+  user: AssistantMessage;
+  stopPoll?: () => void;
+}
+
+let activeTurn: AssistantTurn | undefined;
+let turnSequence = 0;
+let retryTurn: { question: string; ids: string[] } | undefined;
+let historyRevision = 0;
+let historyEdit: Promise<boolean> | undefined;
+let configRevision = 0;
+let configWrites = 0;
+let configQueue: Promise<unknown> = Promise.resolve();
+let memoryRevision = 0;
+let memoryReadRevision = 0;
+let nextStepRevision = 0;
+let stateLoad: Promise<void> | undefined;
+let markSeenPending = false;
+let heartbeat: object | undefined;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+
+function setMessages(messages: AssistantMessage[]) {
+  assistantMessages.set(messages);
+  assistantUnreadCount.set(messages.filter((m) => m.role === "assistant" && m.unread).length);
+}
+
+function mergeMessages(incoming: AssistantMessage[], replacing?: string) {
+  const previous = assistantMessages();
+  const rows = new Map(previous.filter((m) => m.id !== replacing).map((m) => [m.id, m]));
+  let changed = rows.size !== previous.length;
+  for (const message of incoming) {
+    const existing = rows.get(message.id);
+    if (!existing || (existing.unread && message.unread === false)) {
+      rows.set(message.id, message);
+      changed = true;
+    }
+  }
+  if (changed) setMessages([...rows.values()].sort((a, b) => a.createdAt - b.createdAt));
+}
+
+function setNextStep(step: AssistantNextStep | null) {
+  const previous = assistantNextStep();
+  if (previous !== step && JSON.stringify(previous) !== JSON.stringify(step)) {
+    assistantNextStep.set(step);
+  }
+}
+
+function cancelHeartbeatReceipt() {
+  heartbeat = undefined;
+  assistantHeartbeatBusy.set(false);
+}
+
+function applyMemoryPatch(patch: Partial<AssistantMemoryFiles>) {
+  const settings = unifiedSettings();
+  if (typeof patch.memoryMarkdown === "string" && settings &&
+      settings.sip.aiMemoryMarkdown !== patch.memoryMarkdown) {
+    bumpSettingsWriteEpoch();
+    unifiedSettings.set({ ...settings, sip: { ...settings.sip, aiMemoryMarkdown: patch.memoryMarkdown } });
+  }
+  const files = assistantMemoryFiles();
+  if (files) assistantMemoryFiles.set({ ...files, ...patch });
+}
+
+export async function refreshAssistantNextStep(): Promise<void> {
+  if (assistantNextStepBusy()) return;
+  const request = ++nextStepRevision;
+  try {
+    const res = await sipApi.getAssistantNextStep();
+    if (request === nextStepRevision) setNextStep(res.nextStep ?? null);
+  } catch {
+    // 读取失败时保留当前建议，允许重新打开页面再试。
+  }
+}
+
+export async function actOnAssistantNextStep(
+  step: AssistantNextStep,
+  action: "open" | "recalled" | "snooze" | "skip" | "more_like" | "not_interested",
+  snoozeHours?: number
+): Promise<boolean> {
+  if (assistantNextStepBusy()) return false;
+  const request = ++nextStepRevision;
+  assistantNextStepBusy.set(true);
+  try {
+    const res = await sipApi.actAssistantNextStep({
+      key: step.key,
+      action,
+      targetKind: step.targetKind === "highlight" ? step.revisitKind ?? "highlight" : step.targetKind,
+      targetId: step.targetKind === "highlight" ? step.revisitId ?? step.targetId : step.targetId,
+      sourceId: step.sourceId,
+      title: step.titleZh || step.title,
+      snoozeHours,
+    });
+    if (!res.ok) return false;
+    if (request === nextStepRevision && action !== "more_like") {
+      setNextStep(res.nextStep ?? null);
+    }
+    return true;
+  } catch (e) {
+    notify(String(e), "error");
+    return false;
+  } finally {
+    assistantNextStepBusy.set(false);
+  }
+}
+
+export function loadAssistantState(): Promise<void> {
+  if (stateLoad) return stateLoad;
+  const settings = configRevision;
+  const history = historyRevision;
+  const step = nextStepRevision;
+  stateLoad = sipApi.getAssistantState().then((res: AssistantStatePayload) => {
+    if (settings === configRevision && configWrites === 0) assistantConfig.set(res.config);
+    if (Array.isArray(res.presets) && res.presets.length > 0) assistantPresets.set(res.presets);
+    if (history === historyRevision && !historyEdit && Array.isArray(res.messages)) {
+      mergeMessages(res.messages);
+    }
+    if (step === nextStepRevision && !assistantNextStepBusy() && res.nextStep !== undefined) {
+      setNextStep(res.nextStep);
+    }
+    assistantLoaded.set(true);
+  }).catch(() => {
+    // 启动或早期测试环境未就绪时保留当前可见状态。
+  }).finally(() => {
+    stateLoad = undefined;
+  });
+  return stateLoad;
+}
+
+export async function markAssistantSeen(): Promise<void> {
+  const unread = new Set(assistantMessages().filter((m) => m.unread).map((m) => m.id));
+  if (markSeenPending || unread.size === 0 || historyEdit) return;
+  const history = historyRevision;
+  markSeenPending = true;
+  let accepted = false;
+  try {
+    const res = await sipApi.markAssistantSeen();
+    if (res.ok && history === historyRevision) {
+      accepted = true;
+      setMessages(assistantMessages().map((m) => unread.has(m.id) && m.unread ? { ...m, unread: false } : m));
+    }
+  } catch {
+    // 保留未读标记。再次打开助理时重试。
+  } finally {
+    markSeenPending = false;
+  }
+  if (accepted && activeChannel().mode === "assistant" && assistantUnreadCount() > 0) {
+    void markAssistantSeen();
+  }
+}
+
+export async function openLearningAssistant(): Promise<void> {
+  const loaded = assistantLoaded() ? refreshAssistantNextStep() : loadAssistantState();
+  await selectChannel({ mode: "assistant", label: assistantSidebarLabel() });
+  await loaded;
+  if (activeChannel().mode === "assistant") void markAssistantSeen();
+}
+
+export async function updateAssistantConfig(payload: {
+  onboarded?: boolean;
+  activePersonaId?: string;
+  personaOverride?: { id?: string } & AssistantPersonaOverride;
+  heartbeatEnabled?: boolean;
+  quietHoursStart?: number;
+  quietHoursEnd?: number;
+  dailyProactiveCap?: number;
+  memoryMarkdown?: string;
+  heartbeatMarkdown?: string;
+  userProfileMarkdown?: string;
+}): Promise<boolean> {
+  const memory = {
+    ...(payload.memoryMarkdown === undefined ? {} : { memoryMarkdown: payload.memoryMarkdown.trim() }),
+    ...(payload.heartbeatMarkdown === undefined ? {} : { heartbeatMarkdown: payload.heartbeatMarkdown }),
+  };
+  const changesMemory = Object.keys(memory).length > 0 || payload.userProfileMarkdown !== undefined;
+  ++configRevision;
+  if (changesMemory) ++memoryRevision;
+  configWrites++;
+  cancelHeartbeatReceipt();
+  const write = configQueue.then(async () => {
+    try {
+      const stepBeforeSave = nextStepRevision;
+      const res = await sipApi.updateAssistantConfig(payload);
+      ++configRevision;
+      assistantConfig.set(res.config);
+      if (changesMemory) {
+        ++memoryRevision;
+        applyMemoryPatch(memory);
+        // 保存已带回重排结果。按用户最后一次操作为准，不重置刚做完的题。
+        if (payload.memoryMarkdown !== undefined && res.nextStep !== undefined &&
+            stepBeforeSave === nextStepRevision && !assistantNextStepBusy()) {
+          ++nextStepRevision;
+          setNextStep(res.nextStep);
+        }
+        if (payload.userProfileMarkdown !== undefined && assistantMemoryFiles()) {
+          void loadAssistantMemoryFiles();
+        }
+      }
+      return true;
+    } catch (e) {
+      notify(`保存助理设置失败：${String(e)}`, "error");
+      return false;
+    } finally {
+      configWrites--;
+    }
+  });
+  configQueue = write;
+  return write;
+}
+
+export async function switchAssistantPersona(personaId: string): Promise<boolean> {
+  const ok = await updateAssistantConfig({
+    activePersonaId: personaId,
+    onboarded: true,
+  });
+  if (ok) {
+    notify(`已切换到「${activeAssistantPersona().name}」，共享同一套记忆`);
+  }
+  return ok;
+}
+
+function clearTurn(turn: AssistantTurn) {
+  turn.stopPoll?.();
+  if (activeTurn !== turn) return;
+  activeTurn = undefined;
+  assistantStreamText.set("");
+  assistantStatusText.set("");
+  assistantBusy.set(false);
+}
+
+function stopActiveTurn() {
+  const turn = activeTurn;
+  if (!turn) return false;
+  retryTurn = { question: turn.user.content, ids: [turn.user.id] };
+  clearTurn(turn);
+  void sipApi.cancelAiJob({ requestId: turn.key }).catch(() => {});
+  return true;
+}
+
+export async function askLearningAssistant(question: string, intent?: "five" | "compare"): Promise<void> {
+  const q = question.trim();
+  if (!q || activeTurn) return;
+  cancelHeartbeatReceipt();
+
+  const now = Date.now();
+  const id = `${now}-${++turnSequence}`;
+  const turn: AssistantTurn = {
+    key: `assistant:${id}`,
+    user: { id: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat" },
+  };
+  activeTurn = turn;
+  assistantBusy.set(true);
+  assistantStreamText.set("");
+  assistantStatusText.set("");
+  const discarded = retryTurn?.question === q ? new Set(retryTurn.ids) : undefined;
+  retryTurn = undefined;
+  setMessages([...assistantMessages().filter((m) => !discarded?.has(m.id)), turn.user]);
+
+  try {
+    if (historyEdit) await historyEdit;
+    if (activeTurn !== turn) return;
+    const memory = memoryRevision;
+    const persona = activeAssistantPersona();
+    if (!intent) turn.stopPoll = startAiStreamPoll(turn.key, (text) => {
+      if (activeTurn === turn) assistantStreamText.set(text);
+    }, (status) => {
+      if (activeTurn === turn) assistantStatusText.set(status);
+    });
+
+    const res = await sipApi.askAssistant({
+      question: q,
+      ...(intent ? {
+        ...(intent === "five" ? { quickRead: true } : { compareRead: true }),
+        language: resolvedUiLocale(),
+      } : {
+        providerId: activeChatProviderId() || undefined,
+        model: activeChatModel() || undefined,
+      }),
+      streamKey: turn.key,
+      personaId: persona.id,
+    });
+    if (activeTurn !== turn) return;
+    mergeMessages(res.messages, turn.user.id);
+    if (memory === memoryRevision) {
+      ++memoryRevision;
+      applyMemoryPatch({
+        memoryMarkdown: res.memoryMarkdown,
+        heartbeatMarkdown: res.heartbeatMarkdown,
+        ...(res.userProfileMarkdown === undefined ? {} : { userProfileMarkdown: res.userProfileMarkdown }),
+      });
+    }
+    if (res.effects) {
+      // 工具已在原生端保存设置，读取其结果即可。
+      if (res.effects.settingsPatch) void reloadSettings();
+      if (res.effects.refreshSubscriptions) void bootstrapApp();
+      if (res.effects.refreshBooks) void reloadBooks();
+      if (res.effects.refreshHighlights) void loadHighlights();
+    }
+    if (res.message?.memoryDiff) notify(res.message.memoryDiff);
+  } catch (e) {
+    if (activeTurn !== turn) return;
+    const msg = String(e);
+    const persona = activeAssistantPersona();
+    const error: AssistantMessage = {
+      id: `a-err-${id}`,
+      role: "assistant",
+      content: `抱歉，这次没连上：${msg}`,
+      createdAt: Date.now(),
+      personaId: persona.id,
+      personaName: persona.name,
+      personaAvatar: persona.avatar,
+      kind: "chat",
+    };
+    retryTurn = { question: q, ids: [turn.user.id, error.id] };
+    setMessages([...assistantMessages(), error]);
+    notify(msg, "error");
+  } finally {
+    clearTurn(turn);
+  }
+}
+
+export function stopLearningAssistant(): void {
+  if (stopActiveTurn()) notify("已停止生成");
+}
+
+function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMessage[] }>, errorLabel: string) {
+  if (historyEdit) return historyEdit;
+  ++historyRevision;
+  stopActiveTurn();
+  cancelHeartbeatReceipt();
+  historyEdit = (async () => {
+    try {
+      const res = await write();
+      if (!res.ok) throw new Error("历史记录未写入");
+      // 新问题等待这次操作后发送。旧对话清除时，保留新问题的气泡。
+      const pending = activeTurn?.user;
+      retryTurn = undefined;
+      setMessages(pending ? [...res.messages, pending] : res.messages);
+      return true;
+    } catch (e) {
+      notify(`${errorLabel}：${String(e)}`, "error");
+      return false;
+    } finally {
+      historyEdit = undefined;
+    }
+  })();
+  return historyEdit;
+}
+
+export async function clearLearningAssistant(): Promise<void> {
+  if (await changeHistory(() => sipApi.clearAssistantChat(), "清空失败")) notify("已清空助理对话");
+}
+
+export function rewindLearningAssistant(keepCount: number): Promise<boolean> {
+  const persistedCount = assistantMessages().slice(0, keepCount)
+    .filter((m) => !m.id.startsWith("u-tmp-") && !m.id.startsWith("a-err-")).length;
+  return changeHistory(() => sipApi.rewindAssistantChat(persistedCount), "回溯失败");
+}
+
+export async function loadAssistantMemoryFiles(): Promise<AssistantMemoryFiles | null> {
+  const request = ++memoryReadRevision;
+  const write = memoryRevision;
+  const current = () => request === memoryReadRevision && write === memoryRevision;
+  try {
+    const files = await sipApi.getAssistantMemoryFiles();
+    if (!current()) return null;
+    assistantMemoryFiles.set(files);
+    return files;
+  } catch (e) {
+    if (current()) notify(`读取记忆文件失败：${String(e)}`, "error");
+    return null;
+  }
+}
+
+export async function refreshAssistantProfile(useAi = true): Promise<string | null> {
+  if (assistantProfileRefreshing()) return null;
+  assistantProfileRefreshing.set(true);
+  const request = ++memoryRevision;
+  try {
+    const res = await sipApi.refreshAssistantProfile(useAi);
+    if (request !== memoryRevision) return null;
+    ++memoryRevision;
+    applyMemoryPatch({ userProfileMarkdown: res.userProfileMarkdown });
+    notify(useAi ? "已根据本机账号与阅读记录生成读者画像" : "已刷新账号与订阅快照");
+    return res.userProfileMarkdown;
+  } catch (e) {
+    if (request === memoryRevision) notify(`更新读者画像失败：${String(e)}`, "error");
+    return null;
+  } finally {
+    assistantProfileRefreshing.set(false);
+  }
+}
+
+export async function triggerAssistantHeartbeat(opts?: {
+  force?: boolean;
+  kind?: "auto" | "daily_pick" | "summary";
+}): Promise<boolean> {
+  if (heartbeat || activeTurn || historyEdit || configWrites > 0) return false;
+  const cfg = assistantConfig();
+  if (!opts?.force && (!assistantLoaded() || !cfg.onboarded || !cfg.heartbeatEnabled)) return false;
+  const request = {};
+  heartbeat = request;
+  if (opts?.force) assistantHeartbeatBusy.set(true);
+  try {
+    const res = await sipApi.runAssistantHeartbeat(opts);
+    if (heartbeat !== request) return false;
+    if (res.spoke && res.message) mergeMessages([res.message]);
+    if (opts?.force && res.spoke) {
+      notify(opts.kind === "summary" ? t("assistant.summaryReady") : t("assistant.picksReady"));
+    } else if (opts?.force && res.status === "NO_EVIDENCE") {
+      notify(opts.kind === "summary" ? t("assistant.noSummaryEvidence") : t("assistant.noNewPicks"));
+    }
+    return res.spoke;
+  } catch (e) {
+    if (heartbeat === request && opts?.force) notify(`运行失败：${String(e)}`, "error");
+    return false;
+  } finally {
+    if (heartbeat === request) cancelHeartbeatReceipt();
+  }
+}
+
+export async function generateCustomAssistantAvatar(promptText: string, personaId?: string): Promise<string | null> {
+  const clean = promptText.trim();
+  if (!clean || assistantAvatarGenerating()) return null;
+  assistantAvatarGenerating.set(true);
+  try {
+    const fullPrompt = `${clean}，温暖日式编辑插画风格，居中头像构图，留白适合圆形裁切，纯色柔和背景，无文字，无水印`;
+    const res = await sipApi.generateChatImage({
+      prompt: fullPrompt,
+      aspectRatio: "1:1",
+    });
+    const url = res.fileUrl || res.path;
+    if (!url) throw new Error("未返回图片地址");
+    const targetId = personaId || assistantConfig().activePersonaId;
+    await updateAssistantConfig({
+      personaOverride: { id: targetId, avatar: url },
+    });
+    notify("已生成并换上新头像");
+    return url;
+  } catch (e) {
+    notify(`生成头像失败：${String(e)}`, "error");
+    return null;
+  } finally {
+    assistantAvatarGenerating.set(false);
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export async function pickLocalAssistantAvatar(personaId?: string): Promise<string | null> {
+  try {
+    const picked = await Picker.pickFiles({
+      multiple: false,
+      maxSize: 8 * 1024 * 1024,
+      filters: [{ name: "头像图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    const item = picked[0];
+    if (!item || item.status !== "read" || !item.file) return null;
+    const bytes = new Uint8Array(await item.file.arrayBuffer());
+    const base64 = bytesToBase64(bytes);
+    const uploaded = await sipApi.uploadAssistantAvatar({
+      fileName: item.file.name,
+      base64,
+    });
+    const targetId = personaId || assistantConfig().activePersonaId;
+    await updateAssistantConfig({
+      personaOverride: { id: targetId, avatar: uploaded.fileUrl },
+    });
+    notify("已更换本地头像");
+    return uploaded.fileUrl;
+  } catch (e) {
+    notify(`选择头像失败：${String(e)}`, "error");
+    return null;
+  }
+}
+
+export function startAssistantHeartbeatLoop(): () => void {
+  if (heartbeatTimer || initialHeartbeatTimer) {
+    return () => {};
+  }
+  // Wait gently after startup so we never contend with first-frame rendering
+  initialHeartbeatTimer = setTimeout(() => {
+    initialHeartbeatTimer = null;
+    void triggerAssistantHeartbeat({ force: false, kind: "auto" });
+  }, 15_000);
+  heartbeatTimer = setInterval(() => {
+    void triggerAssistantHeartbeat({ force: false, kind: "auto" });
+  }, 30 * 60 * 1000);
+  return () => {
+    cancelHeartbeatReceipt();
+    if (initialHeartbeatTimer) {
+      clearTimeout(initialHeartbeatTimer);
+      initialHeartbeatTimer = null;
+    }
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+}

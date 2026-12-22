@@ -114,6 +114,8 @@ import { SipTooltip, isMacPlatform } from "./SipTooltip";
 import type { DiscoverFinder } from "./DiscoverHeader";
 import { DiscoverView } from "./DiscoverView";
 import { ForYouView } from "./ForYouView";
+import { LearningAssistantView } from "./LearningAssistantView";
+import { loadAssistantState, startAssistantHeartbeatLoop } from "../store/assistant";
 import { KnowledgeHub } from "./KnowledgeHub";
 import { MediaLightbox } from "./MediaLightbox";
 import { MediaWorkspace } from "./MediaWorkspace";
@@ -468,6 +470,9 @@ export function SipShell(props: PosterOptions = {}) {
 
   let prevChannelMode = activeChannel().mode;
   let prevArticleId = activeArticle()?.id ?? null;
+  void loadAssistantState();
+  const stopAssistantHb = startAssistantHeartbeatLoop();
+  cleanup(stopAssistantHb);
   effect(() => {
     const mode = activeChannel().mode;
     const artId = activeArticle()?.id ?? null;
@@ -491,6 +496,7 @@ export function SipShell(props: PosterOptions = {}) {
       m === "stats" ||
       m === "discover" ||
       m === "recommend" ||
+      m === "assistant" ||
       m === "books" ||
       m === "settings"
     );
@@ -1165,6 +1171,9 @@ export function SipShell(props: PosterOptions = {}) {
         </If>
         <If when={activeChannel().mode === "recommend"}>
           <ForYouView />
+        </If>
+        <If when={activeChannel().mode === "assistant"}>
+          <LearningAssistantView />
         </If>
         <If when={activeChannel().mode === "social"}>
           <SocialStreamView />

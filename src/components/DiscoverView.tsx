@@ -10,6 +10,8 @@ import { sipApi } from "../api/client";
 import {
   activeChannel,
   activeTasks,
+  feedFolders,
+  folderParents,
   importLocalMediaViaPicker,
   mediaShows,
   notify,
@@ -956,6 +958,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     try {
       const res = await sipApi.importOpml(xml);
       personalFeeds.set(res.personalFeeds);
+      if (res.folders) feedFolders.set(res.folders);
+      if (res.folderParents) folderParents.set(res.folderParents);
       opmlText.set("");
       opmlOpen.set(false);
       notify(`已导入 ${res.added} 个新 RSS 订阅`);

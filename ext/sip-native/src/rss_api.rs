@@ -1108,6 +1108,8 @@ pub struct OpmlEntry {
     pub title: String,
     pub url: String,
     pub group_name: String,
+    #[serde(default)]
+    pub parent_group: Option<String>,
     pub site_url: Option<String>,
 }
 
@@ -1133,10 +1135,18 @@ pub fn parse_opml(xml: &str) -> Result<Vec<OpmlEntry>> {
                         .attribute("htmlUrl")
                         .or_else(|| child.attribute("htmlurl"))
                         .map(String::from);
+                    let (parent_group, group_name) = if group_path.len() >= 2 {
+                        (Some(group_path[0].clone()), group_path[1..].join(" / "))
+                    } else if group_path.len() == 1 {
+                        (None, group_path[0].clone())
+                    } else {
+                        (None, String::new())
+                    };
                     out.push(OpmlEntry {
                         title,
                         url: url.to_string(),
-                        group_name: group_path.join(" / "),
+                        group_name,
+                        parent_group,
                         site_url,
                     });
                 } else {
@@ -1176,11 +1186,36 @@ pub fn import_opml_into_db(state: &SipState, xml: &str) -> Result<usize> {
         if existing.contains(&e.url.trim().to_lowercase()) {
             continue;
         }
+        let effective_group = if let Some(parent) = e.parent_group.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let child = e.group_name.trim();
+            let folders = db.list_feed_folders();
+            let parents = db.get_feed_folder_parents();
+            let collides = !child.is_empty()
+                && (child == parent
+                    || parents.values().any(|pv| pv == child)
+                    || (folders.iter().any(|f| f == child)
+                        && parents.get(child).map(String::as_str) != Some(parent)));
+            let target_child = if child.is_empty() {
+                parent.to_string()
+            } else if collides {
+                format!("{parent} · {child}")
+            } else {
+                child.to_string()
+            };
+            if target_child == parent {
+                let _ = db.create_feed_folder(parent);
+            } else {
+                let _ = db.create_feed_folder_with_parent(&target_child, Some(parent));
+            }
+            target_child
+        } else {
+            e.group_name
+        };
         let feed = PersonalFeed {
             id: format!("feed:{}", sha256_short(&e.url.to_lowercase())),
             title: e.title,
             url: e.url,
-            group_name: e.group_name,
+            group_name: effective_group,
             site_url: e.site_url,
             updated_at: 0,
             last_error: None,
@@ -1201,41 +1236,107 @@ pub fn import_opml_into_db(state: &SipState, xml: &str) -> Result<usize> {
 }
 
 pub fn export_opml_from_db(state: &SipState) -> Result<String> {
-    let feeds = state.rss_db.lock().list_personal_feeds()?;
+    let (feeds, folders, parents) = {
+        let db = state.rss_db.lock();
+        (
+            db.list_personal_feeds()?,
+            db.list_feed_folders(),
+            db.get_feed_folder_parents(),
+        )
+    };
     let esc = |s: &str| {
         s.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     };
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>Sip · 细品 RSS 订阅</title></head>\n  <body>\n",
-    );
-    for f in feeds {
+    let write_feed = |xml: &mut String, indent: &str, f: &PersonalFeed| {
         let html_attr = f
             .site_url
             .as_deref()
             .map(|u| format!(" htmlUrl=\"{}\"", esc(u)))
             .unwrap_or_default();
-        if !f.group_name.is_empty() {
-            xml.push_str(&format!(
-                "    <outline text=\"{}\" title=\"{}\">\n      <outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"{}/>\n    </outline>\n",
-                esc(&f.group_name),
-                esc(&f.group_name),
-                esc(&f.title),
-                esc(&f.title),
-                esc(&f.url),
-                html_attr
-            ));
+        xml.push_str(&format!(
+            "{indent}<outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"{}/>\n",
+            esc(&f.title),
+            esc(&f.title),
+            esc(&f.url),
+            html_attr
+        ));
+    };
+
+    let mut by_group: std::collections::BTreeMap<String, Vec<PersonalFeed>> =
+        std::collections::BTreeMap::new();
+    let mut ungrouped: Vec<PersonalFeed> = Vec::new();
+    for f in feeds {
+        let g = f.group_name.trim().to_string();
+        if g.is_empty() {
+            ungrouped.push(f);
         } else {
-            xml.push_str(&format!(
-                "    <outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"{}/>\n",
-                esc(&f.title),
-                esc(&f.title),
-                esc(&f.url),
-                html_attr
-            ));
+            by_group.entry(g).or_default().push(f);
         }
+    }
+
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>Sip · 细品 RSS 订阅</title></head>\n  <body>\n",
+    );
+    let mut emitted_groups: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for folder in &folders {
+        if parents.contains_key(folder) {
+            continue;
+        }
+        let direct = by_group.get(folder);
+        let child_folders: Vec<&String> = folders
+            .iter()
+            .filter(|c| parents.get(*c).map(String::as_str) == Some(folder.as_str()))
+            .filter(|c| by_group.get(*c).is_some_and(|v| !v.is_empty()))
+            .collect();
+        if direct.is_none_or(Vec::is_empty) && child_folders.is_empty() {
+            continue;
+        }
+        emitted_groups.insert(folder.clone());
+        xml.push_str(&format!(
+            "    <outline text=\"{}\" title=\"{}\">\n",
+            esc(folder),
+            esc(folder)
+        ));
+        if let Some(list) = direct {
+            for f in list {
+                write_feed(&mut xml, "      ", f);
+            }
+        }
+        for child in child_folders {
+            emitted_groups.insert(child.clone());
+            xml.push_str(&format!(
+                "      <outline text=\"{}\" title=\"{}\">\n",
+                esc(child),
+                esc(child)
+            ));
+            if let Some(list) = by_group.get(child) {
+                for f in list {
+                    write_feed(&mut xml, "        ", f);
+                }
+            }
+            xml.push_str("      </outline>\n");
+        }
+        xml.push_str("    </outline>\n");
+    }
+    for (g, list) in &by_group {
+        if emitted_groups.contains(g) || list.is_empty() {
+            continue;
+        }
+        xml.push_str(&format!(
+            "    <outline text=\"{}\" title=\"{}\">\n",
+            esc(g),
+            esc(g)
+        ));
+        for f in list {
+            write_feed(&mut xml, "      ", f);
+        }
+        xml.push_str("    </outline>\n");
+    }
+    for f in &ungrouped {
+        write_feed(&mut xml, "    ", f);
     }
     xml.push_str("  </body>\n</opml>\n");
     Ok(xml)
@@ -1344,5 +1445,37 @@ Convenience food rarely invites a second look once it leaves the freezer aisle.<
             item_opaque.id,
             format!("local:{}", sha256_short(&format!("{feed_url}|{opaque_guid}")))
         );
+    }
+
+    #[test]
+    fn parse_opml_preserves_two_level_parent_and_child_groups() -> Result<()> {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <body>
+    <outline text="AI">
+      <outline type="rss" text="Direct" xmlUrl="https://example.com/direct.xml"/>
+      <outline text="播客">
+        <outline type="rss" text="Pod" xmlUrl="https://example.com/pod.xml"/>
+      </outline>
+      <outline text="论文">
+        <outline text="精读">
+          <outline type="rss" text="Deep" xmlUrl="https://example.com/deep.xml"/>
+        </outline>
+      </outline>
+    </outline>
+    <outline type="rss" text="Top" xmlUrl="https://example.com/top.xml"/>
+  </body>
+</opml>"#;
+        let entries = parse_opml(xml)?;
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].parent_group, None);
+        assert_eq!(entries[0].group_name, "AI");
+        assert_eq!(entries[1].parent_group.as_deref(), Some("AI"));
+        assert_eq!(entries[1].group_name, "播客");
+        assert_eq!(entries[2].parent_group.as_deref(), Some("AI"));
+        assert_eq!(entries[2].group_name, "论文 / 精读");
+        assert_eq!(entries[3].parent_group, None);
+        assert_eq!(entries[3].group_name, "");
+        Ok(())
     }
 }

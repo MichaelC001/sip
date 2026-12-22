@@ -128,6 +128,7 @@ function isLongUserPrompt(raw: string): boolean {
 export function AiUserMessageBubble(props: {
   content: () => string;
   jumped?: () => boolean;
+  highlighted?: () => boolean;
   sourceQuote?: () => string | null | undefined;
   canJumpSource?: () => boolean;
   onJumpSource?: () => void;
@@ -139,6 +140,7 @@ export function AiUserMessageBubble(props: {
   const preset = () => summarizeBuiltInPrompt(props.content());
   const longText = () => !preset() && isLongUserPrompt(props.content());
   const hasQuote = () => Boolean(props.sourceQuote?.());
+  const isLit = () => Boolean(props.jumped?.() || props.highlighted?.());
   const fontSize = () => props.fontSize?.() ?? 13;
   const lineHeight = () => props.lineHeight?.() ?? Math.round(fontSize() * 1.54);
 
@@ -146,10 +148,10 @@ export function AiUserMessageBubble(props: {
     <View
       testID="ai-user-bubble"
       class={
-        props.jumped?.()
+        isLit()
           ? hasQuote()
-            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 gap-1.5"
-            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/22 px-3.5 py-2.5 max-w-[90%] gap-1.5"
+            ? "self-stretch rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 gap-1.5"
+            : "self-end rounded-2xl bg-sip-dot/[0.08] border border-sip-dot/28 px-3.5 py-2.5 max-w-[90%] gap-1.5"
           : hasQuote()
             ? "self-stretch rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 gap-1.5"
             : "self-end rounded-2xl bg-secondary border border-border/70 px-3.5 py-2.5 max-w-[90%] gap-1.5"

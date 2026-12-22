@@ -9,8 +9,9 @@ import {Input} from "nsh/base";
 import {sipApi} from "../api/client";
 import {hasAiReady,highlights,notify,openPosterForQuote,saveHighlight,unifiedSettings,vocabBook} from "../store/appStore";
 import {configuringTools,names,prefs,resetTools,toolLabel,tools,wordSource,type Passage,type Place,type Tool} from "../store/selection";
+import type {BookLookupResponse,SentenceAnalysisResult} from "../types";
 import {t} from "../utils/i18n";
-import {englishTerm,openWordCard} from "./WordCard";
+import {englishTerm,openWordCard,PronounceButton} from "./WordCard";
 import {isAnalyzableEnglishSentence,openSentenceAnalysis} from "./SentenceAnalysisDialog";
 import {SipButton} from "./SipButton";
 import {SipDialog} from "./SipDialog";
@@ -87,14 +88,57 @@ type Panel="more"|"color"|"note"|null;
 type Actions={passage:()=>Passage;close:()=>void;ask?:()=>void;read?:()=>void;afterNote?:()=>void;onTranslate?:()=>void;onLookup?:()=>void};
 const current=signal<Passage|null>(null);
 const translation=signal(""),pending=signal(false),engine=signal<"auto"|"bilibili"|"microsoft"|"google"|"google2"|"yandex"|"deepl"|"ai">("auto"),target=signal("zh-CN");
+const dictPreview=signal<BookLookupResponse|null>(null);
+const analysisResult=signal<SentenceAnalysisResult|null>(null);
+const analyzing=signal(false);
+const analysisError=signal("");
 let version=0;
 export const translatingSelection=()=>!!current();
 export function closeTranslation(){
   if(!current())return false;
-  version++;current.set(null);pending.set(false);return true;
+  version++;
+  current.set(null);
+  pending.set(false);
+  dictPreview.set(null);
+  analysisResult.set(null);
+  analyzing.set(false);
+  analysisError.set("");
+  return true;
+}
+function loadDictPreview(p:Passage,ticket:number){
+  dictPreview.set(null);
+  const term=englishTerm(p.quote.quoteOrig);
+  if(!term||term.split(/\s+/).length>4)return;
+  void sipApi.bookLookup({text:term,offlineOnly:true})
+    .then(res=>{if(ticket===version&&(res.meaning||res.phonetic))dictPreview.set(res);})
+    .catch(()=>{});
+}
+async function runInlineAnalysis(p:Passage){
+  if(analyzing())return;
+  const ticket=version;
+  analyzing.set(true);
+  analysisError.set("");
+  try{
+    const res=await sipApi.analyzeSentence({
+      sentence:p.quote.quoteOrig.trim(),
+      context:p.sentence,
+      title:p.quote.sourceTitle,
+    });
+    if(ticket===version)analysisResult.set(res);
+  }catch(e){
+    if(ticket===version)analysisError.set(e instanceof Error?e.message:String(e));
+  }finally{
+    if(ticket===version)analyzing.set(false);
+  }
 }
 async function translate(p:Passage,useExisting=false){
   const ticket=++version;
+  if(useExisting){
+    analysisResult.set(null);
+    analyzing.set(false);
+    analysisError.set("");
+    loadDictPreview(p,ticket);
+  }
   translation.set(useExisting && target()==="zh-CN"?p.quote.quoteZh?.trim()||"":"");
   pending.set(!translation());
   if(!pending())return;
@@ -330,7 +374,11 @@ export function SelectionTranslation(){
     <If when={current()}>{snapshot=>{
       const raw=()=>snapshot().quote.quoteOrig;
       const word=()=>englishTerm(raw());
-      const single=()=>word()&&!word().includes(" ")&&target()==="zh-CN"&&!!translation();
+      const wordCount=()=>word()?word().split(/\s+/).filter(Boolean).length:0;
+      const isSentenceText=()=>/[.!?。！？]$/.test(raw().trim());
+      const canQuickSaveWord=()=>Boolean(word()&&wordCount()>=1&&wordCount()<=3&&!isSentenceText()&&target()==="zh-CN"&&translation());
+      const canAnalyze=()=>isAnalyzableEnglishSentence(raw());
+      const single=()=>canQuickSaveWord();
       const sourceLine=()=>[snapshot().quote.sourceAuthor,snapshot().quote.sourceTitle,snapshot().quote.timeLabel].filter(Boolean).join(" · ");
       const close=()=>{resetCopied();closeTranslation();};
       return <SipDialog
@@ -378,6 +426,21 @@ export function SelectionTranslation(){
                     notify("已复制译文");
                   }catch{notify("无法复制译文","error");}
                 }}
+              />
+            </If>
+            <If when={Boolean(word())}>
+              <PronounceButton word={word()} label="发音" />
+            </If>
+            <If when={canAnalyze()}>
+              <SipButton
+                size="sm"
+                variant={analysisResult() ? "secondary" : "ghost"}
+                testID="translation-analyze"
+                icon={GitBranch}
+                label={analysisResult() ? "已拆解" : "长难句拆解"}
+                loading={analyzing}
+                loadingLabel="拆解中…"
+                onPress={() => void runInlineAnalysis(snapshot())}
               />
             </If>
             <If when={snapshot().quote.sourceKind==="book"&&prefs.note.enabled()&&!!translation()}>
@@ -443,10 +506,23 @@ export function SelectionTranslation(){
           </>
         }
       >
-        <Scroll style={{height:Math.min(264,74+Math.ceil((raw().length+translation().length)/28)*24)}}>
+        <Scroll style={{height:Math.min(320,88+Math.ceil((raw().length+translation().length)/28)*24+(dictPreview()?56:0)+(analysisResult()?136:0))}}>
           <View selectable class="gap-3">
-            <View class="rounded-xl bg-muted px-3.5 py-2.5">
+            <View class="rounded-xl bg-muted px-3.5 py-2.5 gap-1.5">
               <Text class="text-[13.5px] leading-[21px] text-[#6B665F] dark:text-[#AAA49B]">{raw()}</Text>
+              <If when={Boolean(dictPreview()?.phonetic||dictPreview()?.meaning)}>
+                <View class="flex-row flex-wrap items-baseline gap-2 pt-1.5 border-t border-border/60">
+                  <View class="rounded bg-card px-1.5 py-0.5 border border-border/60">
+                    <Text class="text-[10px] font-medium text-sip-accent">离线词典</Text>
+                  </View>
+                  <If when={Boolean(dictPreview()?.phonetic)}>
+                    <Text class="text-[11px] font-mono text-muted-foreground">/{dictPreview()!.phonetic}/</Text>
+                  </If>
+                  <If when={Boolean(dictPreview()?.meaning)}>
+                    <Text class="flex-1 min-w-[140px] text-[12px] leading-[18px] text-foreground/85 line-clamp-2">{dictPreview()!.meaning}</Text>
+                  </If>
+                </View>
+              </If>
             </View>
             <If when={pending()} else={
               <Text class={"text-[16.5px] leading-[27px] px-0.5 "+(translation()?ink:"text-[14px] text-[#847E76] dark:text-[#9E988E]")}>
@@ -457,6 +533,45 @@ export function SelectionTranslation(){
                 <SipSpinner size={14} color={SIP_ACCENT.mark} trackColor="rgba(233,111,26,0.22)"/>
                 <Text class="text-[14px] text-[#7D776F] dark:text-muted-foreground">正在翻译…</Text>
               </View>
+            </If>
+            <If when={Boolean(analysisError())}>
+              <Text class="text-[12px] text-destructive px-0.5">{analysisError()}</Text>
+            </If>
+            <If when={analysisResult()}>
+              {ar => (
+                <View class="rounded-xl bg-[#FAF8F5] dark:bg-[#24221F] border border-border/75 px-3.5 py-2.5 gap-2">
+                  <View class="flex-row items-center justify-between gap-2">
+                    <Text class="text-[11.5px] font-semibold text-foreground/85">长难句语法结构</Text>
+                    <If when={Boolean(ar().engineLabel)}>
+                      <Text class="text-[10.5px] text-muted-foreground">{ar().engineLabel}</Text>
+                    </If>
+                  </View>
+                  <If when={Boolean(ar().trunk)}>
+                    <View class="rounded-lg bg-card border border-border/60 px-2.5 py-1.5 gap-0.5">
+                      <Text class="text-[10.5px] font-medium text-sip-accent">主干</Text>
+                      <Text class="text-[12.5px] leading-[19px] text-foreground">{ar().trunk}</Text>
+                      <If when={Boolean(ar().trunkZh)}>
+                        <Text class="text-[11.5px] leading-[17px] text-muted-foreground">{ar().trunkZh}</Text>
+                      </If>
+                    </View>
+                  </If>
+                  <If when={(ar().chunks?.length??0)>0}>
+                    <View class="flex-row flex-wrap gap-1.5">
+                      <Each of={ar().chunks.slice(0,8)}>
+                        {ch=>(
+                          <View class={ch().isTrunk?"rounded-md bg-amber-500/12 border border-amber-500/30 px-2 py-1":"rounded-md bg-card border border-border/60 px-2 py-1"}>
+                            <Text class="text-[11px] font-medium text-foreground">{ch().text}</Text>
+                            <Text class="text-[10px] text-muted-foreground">{ch().role}</Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </If>
+                  <If when={Boolean(ar().summary)}>
+                    <Text class="text-[11.5px] leading-[18px] text-muted-foreground">{ar().summary}</Text>
+                  </If>
+                </View>
+              )}
             </If>
           </View>
         </Scroll>

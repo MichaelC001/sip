@@ -342,7 +342,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
         break;
       }
       case "larger":case "smaller":
-        void updateSipTypography({subtitleFontSize:Math.max(12,Math.min(24,subFontSize()+(action==="larger"?1:-1)))});
+        void updateSipTypography({subtitleFontSize:Math.max(12,Math.min(32,subFontSize()+(action==="larger"?1:-1)))});
         break;
       case "captions":
         void updateSipTypography({subtitleMode:subMode()==="bilingual"?"zh":subMode()==="zh"?"en":"bilingual",videoSubtitleOverlay:true});
@@ -1437,7 +1437,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                 style={{
                   pointerEvents: "auto",
                   backgroundColor: subLook() === "box" ? "rgba(12, 11, 10, 0.78)" : "transparent",
-                  maxWidth: mediaFullscreen() ? 860 : 620,
+                  maxWidth: mediaFullscreen() ? 920 : 720,
                 }}
               >
                 <If when={zhFirst() && subMode() !== "en" && Boolean(displaySubtitle()?.zh)}>
@@ -1458,7 +1458,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                             ? subFontSize() + 5
                             : subFontSize();
                       return isEn()
-                        ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 32)
+                        ? resolveEnglishFontSize(base, sipSettings().englishFontSizeOffset, 11, 38)
                         : base;
                     };
                     const lineHeight = () => Math.round(finalOrigSize() * 1.4);
@@ -2450,7 +2450,7 @@ export function MediaWorkspace(props: { sidebarInline?: boolean; onToggleNavigat
                         class="ml-1 rounded-md border border-border bg-secondary px-2 py-0.5 hover:opacity-85 active:opacity-75"
                       >
                         <Text class="text-[11px] font-medium text-sip-accent">
-                          ← 返回发现
+                          {previewSession()?.returnLabel ? `← ${previewSession()!.returnLabel}` : "← 返回发现"}
                         </Text>
                       </View>
                     </If>
