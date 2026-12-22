@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
- * [OUTPUT]: exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
+ * [OUTPUT]: Reddit 凭据更新要求登录仍有效。后台查询在退出后丢弃旧结果。exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
  * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1023,6 +1023,7 @@ pub fn capture_webview_cookie(
     platform: &str,
     extra_token: Option<&str>,
     manual: bool,
+    native_session: Option<u64>,
 ) -> Result<Value> {
     let not_captured = || {
         Ok(json!({
@@ -1033,14 +1034,19 @@ pub fn capture_webview_cookie(
             "config": get_social_config(state),
         }))
     };
-    if platform == "reddit" && !manual && crate::wk_cookies::is_native_login_window_open() {
-        if crate::wk_cookies::native_login_current_url()
-            .as_deref()
-            .is_some_and(crate::wk_cookies::is_reddit_login_or_auth_url)
-        {
+    let reddit_revision = if platform == "reddit" {
+        let Some(session) = native_session else { return not_captured() };
+        let active = crate::wk_cookies::with_native_login_session(session, || {
+            manual || crate::wk_cookies::native_login_current_url().as_deref()
+                .is_some_and(|url| !crate::wk_cookies::is_reddit_login_or_auth_url(url))
+        });
+        if active != Some(true) {
             return not_captured();
         }
-    }
+        Some(REDDIT_CREDENTIAL_REVISION.lock().0)
+    } else {
+        None
+    };
     let cookies = crate::wk_cookies::read_all_wk_cookies();
     let Some(extracted) = crate::wk_cookies::extract_platform_cookie(platform, &cookies) else {
         return not_captured();
@@ -1053,59 +1059,68 @@ pub fn capture_webview_cookie(
             return not_captured();
         }
     }
-    match platform {
-        "x" => {
-            state.set_local_api_key(KEY_X_COOKIE, &extracted)?;
-            crate::x_client::reset_circuit_breaker();
-        }
-        "weibo" => {
-            state.set_local_api_key(KEY_WEIBO_COOKIE, &extracted)?;
-            crate::weibo::invalidate_weibo_following_cache();
-        }
-        "jike" => {
-            state.set_local_api_key(KEY_JIKE_COOKIE, &extracted)?;
-        }
-        "zhihu" => {
-            state.set_local_api_key(KEY_ZHIHU_COOKIE, &extracted)?;
-            crate::zhihu::invalidate_zhihu_following_cache();
-        }
-        "xiaohongshu" => {
-            state.set_local_api_key(KEY_XHS_COOKIE, &extracted)?;
-            crate::xiaohongshu::reset_xhs_circuit();
-        }
-        "reddit" => {
-            state.set_local_api_key(KEY_REDDIT_COOKIE, &extracted)?;
-            invalidate_reddit_following_cache();
-        }
-        "wechat" => {
-            let tok_owned = extra_token
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    crate::wk_cookies::native_login_current_url()
-                        .and_then(|u| crate::wk_cookies::extract_wechat_token_from_url(&u))
-                })
-                .unwrap_or_default();
-            if tok_owned.is_empty() {
-                return Ok(json!({
-                    "captured": false,
-                    "supported": crate::wk_cookies::supports_native_cookie_capture(),
-                    "nativeWindowOpen": crate::wk_cookies::is_native_login_window_open(),
-                    "nativeError": crate::wk_cookies::native_login_last_error(),
-                    "config": get_social_config(state),
-                }));
+    let persist = || {
+        match platform {
+            "x" => {
+                state.set_local_api_key(KEY_X_COOKIE, &extracted)?;
+                crate::x_client::reset_circuit_breaker();
             }
-            state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_COOKIE, &extracted)?;
-            state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_TOKEN, &tok_owned)?;
-            crate::wechat_mp::reset_wechat_circuit();
+            "weibo" => {
+                state.set_local_api_key(KEY_WEIBO_COOKIE, &extracted)?;
+                crate::weibo::invalidate_weibo_following_cache();
+            }
+            "jike" => {
+                state.set_local_api_key(KEY_JIKE_COOKIE, &extracted)?;
+            }
+            "zhihu" => {
+                state.set_local_api_key(KEY_ZHIHU_COOKIE, &extracted)?;
+                crate::zhihu::invalidate_zhihu_following_cache();
+            }
+            "xiaohongshu" => {
+                state.set_local_api_key(KEY_XHS_COOKIE, &extracted)?;
+                crate::xiaohongshu::reset_xhs_circuit();
+            }
+            "reddit" => {
+                let Some(revision) = reddit_revision else { return not_captured() };
+                if !replace_reddit_credential(state, &extracted, Some(revision))? {
+                    return not_captured();
+                }
+            }
+            "wechat" => {
+                let tok_owned = extra_token
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        crate::wk_cookies::native_login_current_url()
+                            .and_then(|u| crate::wk_cookies::extract_wechat_token_from_url(&u))
+                    })
+                    .unwrap_or_default();
+                if tok_owned.is_empty() {
+                    return Ok(json!({
+                        "captured": false,
+                        "supported": crate::wk_cookies::supports_native_cookie_capture(),
+                        "nativeWindowOpen": crate::wk_cookies::is_native_login_window_open(),
+                        "nativeError": crate::wk_cookies::native_login_last_error(),
+                        "config": get_social_config(state),
+                    }));
+                }
+                state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_COOKIE, &extracted)?;
+                state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_TOKEN, &tok_owned)?;
+                crate::wechat_mp::reset_wechat_circuit();
+            }
+            _ => return Err(anyhow!("不支持一键登录捕获的平台：{platform}")),
         }
-        _ => return Err(anyhow!("不支持一键登录捕获的平台：{platform}")),
+        Ok(json!({
+            "captured": true,
+            "config": get_social_config(state),
+        }))
+    };
+    if let Some(session) = native_session {
+        return crate::wk_cookies::with_native_login_session(session, persist)
+            .unwrap_or_else(not_captured);
     }
-    Ok(json!({
-        "captured": true,
-        "config": get_social_config(state),
-    }))
+    persist()
 }
 
 pub fn logout_platform_cookie(state: &SipState, platform: &str) -> Result<Value> {
@@ -1131,8 +1146,7 @@ pub fn logout_platform_cookie(state: &SipState, platform: &str) -> Result<Value>
             crate::xiaohongshu::reset_xhs_circuit();
         }
         "reddit" => {
-            state.set_local_api_key(KEY_REDDIT_COOKIE, "")?;
-            invalidate_reddit_following_cache();
+            replace_reddit_credential(state, "", None)?;
         }
         "wechat" => {
             state.set_local_api_key(crate::wechat_mp::KEY_WECHAT_MP_COOKIE, "")?;
@@ -1203,7 +1217,11 @@ pub fn save_social_config(state: &SipState, payload: &Value) -> Result<Value> {
                     "未识别到有效的 X 登录凭证，请粘贴 auth_token 值或包含 auth_token= 的完整 Cookie"
                 ));
             }
-            state.set_local_api_key(slot, clean)?;
+            if slot == KEY_REDDIT_COOKIE {
+                replace_reddit_credential(state, clean, None)?;
+            } else {
+                state.set_local_api_key(slot, clean)?;
+            }
             if slot == KEY_X_COOKIE {
                 crate::x_client::reset_circuit_breaker();
                 if clean.is_empty() {
@@ -1230,7 +1248,6 @@ pub fn save_social_config(state: &SipState, payload: &Value) -> Result<Value> {
                     crate::wk_cookies::clear_platform_wk_cookies("xiaohongshu");
                 }
             } else if slot == KEY_REDDIT_COOKIE {
-                invalidate_reddit_following_cache();
                 if clean.is_empty() {
                     crate::wk_cookies::clear_platform_wk_cookies("reddit");
                 }
@@ -5137,6 +5154,45 @@ struct RedditFollowingCacheEntry {
     has_more_topics: bool,
 }
 
+#[derive(Default)]
+struct RedditCredentialRevision(u64);
+
+impl RedditCredentialRevision {
+    fn permits(&self, expected: Option<u64>) -> bool {
+        expected.is_none_or(|revision| revision == self.0)
+    }
+
+    fn changed(&mut self) {
+        self.0 += 1;
+    }
+}
+
+static REDDIT_CREDENTIAL_REVISION: parking_lot::Mutex<RedditCredentialRevision> =
+    parking_lot::const_mutex(RedditCredentialRevision(0));
+
+fn reddit_credential(state: &SipState) -> Option<(u64, String)> {
+    let revision = REDDIT_CREDENTIAL_REVISION.lock();
+    Some((revision.0, get_secret(state, KEY_REDDIT_COOKIE)?))
+}
+
+fn replace_reddit_credential(state: &SipState, cookie: &str, expected: Option<u64>) -> Result<bool> {
+    let mut revision = REDDIT_CREDENTIAL_REVISION.lock();
+    if !revision.permits(expected) {
+        return Ok(false);
+    }
+    state.set_local_api_key(KEY_REDDIT_COOKIE, cookie)?;
+    revision.changed();
+    invalidate_reddit_following_cache();
+    Ok(true)
+}
+
+fn update_reddit_credential(state: &SipState, expected: u64, old: &str, new: &str) -> bool {
+    let revision = REDDIT_CREDENTIAL_REVISION.lock();
+    revision.permits(Some(expected))
+        && get_secret(state, KEY_REDDIT_COOKIE).as_deref() == Some(old)
+        && state.set_local_api_key(KEY_REDDIT_COOKIE, new).is_ok()
+}
+
 static REDDIT_FOLLOWING_CACHE: Lazy<
     std::sync::Mutex<Option<(std::time::Instant, RedditFollowingCacheEntry)>>,
 > = Lazy::new(|| std::sync::Mutex::new(None));
@@ -5160,7 +5216,15 @@ fn extract_reddit_cookie_value(cookie: &str, name: &str) -> Option<String> {
     })
 }
 
-async fn refresh_reddit_cookie_via_wk(state: &SipState, old_token: Option<&str>) -> Option<String> {
+async fn refresh_reddit_cookie_via_wk(
+    state: &SipState,
+    revision: u64,
+    previous: &str,
+    old_token: Option<&str>,
+) -> Option<String> {
+    if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+        return None;
+    }
     // 1. First check if the shared WKWebsiteDataStore already holds a fresher token_v2.
     let direct = crate::wk_cookies::extract_platform_cookie(
         "reddit",
@@ -5169,11 +5233,13 @@ async fn refresh_reddit_cookie_via_wk(state: &SipState, old_token: Option<&str>)
     if let Some(ref fresh) = direct {
         let new_tok = extract_reddit_cookie_value(fresh, "token_v2");
         if new_tok.is_some() && new_tok.as_deref() != old_token {
-            let _ = state.set_local_api_key(KEY_REDDIT_COOKIE, fresh);
-            return Some(fresh.clone());
+            return update_reddit_credential(state, revision, previous, fresh).then(|| fresh.clone());
         }
     }
 
+    if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+        return None;
+    }
     // 2. Otherwise trigger an offscreen WKWebView visit to www.reddit.com so reddit_session mints a new token_v2.
     let js_expr = r#"(function(){
         return JSON.stringify({ ready: document.readyState === 'complete' || document.readyState === 'interactive' });
@@ -5184,12 +5250,14 @@ async fn refresh_reddit_cookie_via_wk(state: &SipState, old_token: Option<&str>)
     })
     .await;
 
+    if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+        return None;
+    }
     let refreshed = crate::wk_cookies::extract_platform_cookie(
         "reddit",
         &crate::wk_cookies::read_all_wk_cookies(),
     )?;
-    let _ = state.set_local_api_key(KEY_REDDIT_COOKIE, &refreshed);
-    Some(refreshed)
+    update_reddit_credential(state, revision, previous, &refreshed).then_some(refreshed)
 }
 
 fn sanitize_reddit_error_body(status: u16, body: &str) -> String {
@@ -5301,11 +5369,11 @@ async fn reddit_curl_get_raw(url: &str, bearer_token: &str) -> Result<(u16, Stri
 }
 
 async fn reddit_oauth_get_json(state: &SipState, url: &str) -> Result<Value, (u16, String)> {
-    let mut cookie = get_secret(state, KEY_REDDIT_COOKIE)
+    let (revision, mut cookie) = reddit_credential(state)
         .ok_or_else(|| (401, "未登录 Reddit".to_string()))?;
     let mut token = extract_reddit_cookie_value(&cookie, "token_v2");
     if token.is_none() {
-        if let Some(refreshed) = refresh_reddit_cookie_via_wk(state, None).await {
+        if let Some(refreshed) = refresh_reddit_cookie_via_wk(state, revision, &cookie, None).await {
             cookie = refreshed;
             token = extract_reddit_cookie_value(&cookie, "token_v2");
         }
@@ -5313,6 +5381,9 @@ async fn reddit_oauth_get_json(state: &SipState, url: &str) -> Result<Value, (u1
     let mut tok = token.ok_or_else(|| (401, "缺少 Reddit OAuth token_v2".to_string()))?;
 
     for attempt in 0..2 {
+        if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+            return Err((401, "Reddit 登录态已更新".to_string()));
+        }
         let (status, body) = match reddit_curl_get_raw(url, &tok).await {
             Ok(pair) => pair,
             Err(_) => {
@@ -5331,11 +5402,15 @@ async fn reddit_oauth_get_json(state: &SipState, url: &str) -> Result<Value, (u1
                 (st, txt)
             }
         };
+        if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+            return Err((401, "Reddit 登录态已更新".to_string()));
+        }
         if status == 401 && attempt == 0 {
-            if let Some(refreshed) = refresh_reddit_cookie_via_wk(state, Some(&tok)).await {
+            if let Some(refreshed) = refresh_reddit_cookie_via_wk(state, revision, &cookie, Some(&tok)).await {
                 if let Some(next_tok) = extract_reddit_cookie_value(&refreshed, "token_v2") {
                     if next_tok != tok {
                         tok = next_tok;
+                        cookie = refreshed;
                         continue;
                     }
                 }
@@ -5372,31 +5447,24 @@ fn parse_reddit_user_profile(
 }
 
 async fn fetch_reddit_current_user(state: &SipState) -> Result<(String, Option<String>), (u16, String)> {
-    match reddit_oauth_get_json(state, "https://oauth.reddit.com/api/v1/me").await {
-        Ok(v) => parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v)
-            .ok_or_else(|| (401, "Reddit 登录态已失效".to_string())),
-        Err(oauth_err) => {
-            if let Some(v) =
-                fetch_reddit_json_via_wkwebview("https://www.reddit.com/api/me.json", false).await
-            {
-                if let Some(profile) =
-                    parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v)
-                {
-                    if let Some(fresh) = crate::wk_cookies::extract_platform_cookie(
-                        "reddit",
-                        &crate::wk_cookies::read_all_wk_cookies(),
-                    ) {
-                        let _ = state.set_local_api_key(KEY_REDDIT_COOKIE, &fresh);
-                    }
-                    return Ok(profile);
-                }
-                if v.is_object() {
-                    return Err((401, "Reddit 登录态已失效".to_string()));
-                }
-            }
-            Err(oauth_err)
-        }
+    let (revision, _) = reddit_credential(state).ok_or_else(|| (401, "未登录 Reddit".to_string()))?;
+    let result = reddit_oauth_get_json(state, "https://oauth.reddit.com/api/v1/me").await;
+    if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+        return Err((401, "Reddit 登录态已更新".to_string()));
     }
+    let profile = match result {
+        Ok(v) => parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v),
+        Err(error) => {
+            let Some(v) = fetch_reddit_json_via_wkwebview("https://www.reddit.com/api/me.json", false).await else {
+                return Err(error);
+            };
+            parse_reddit_user_profile(|u| proxy_if_needed(state, u), &v)
+        }
+    };
+    if !REDDIT_CREDENTIAL_REVISION.lock().permits(Some(revision)) {
+        return Err((401, "Reddit 登录态已更新".to_string()));
+    }
+    profile.ok_or_else(|| (401, "Reddit 登录态已失效".to_string()))
 }
 
 fn parse_reddit_subscribed_listing(
@@ -5532,7 +5600,7 @@ pub async fn list_reddit_following(
     query: &str,
     refresh: bool,
 ) -> Result<Value> {
-    if get_secret(state, KEY_REDDIT_COOKIE).is_none() {
+    let Some((revision, _)) = reddit_credential(state) else {
         return Ok(json!({
             "loggedIn": false,
             "authExpired": false,
@@ -5545,7 +5613,7 @@ pub async fn list_reddit_following(
             "hasMoreUsers": false,
             "hasMoreTopics": false,
         }));
-    }
+    };
 
     let cached_valid = if !refresh {
         REDDIT_FOLLOWING_CACHE
@@ -5658,6 +5726,10 @@ pub async fn list_reddit_following(
             has_more_users: false,
             has_more_topics: has_more,
         };
+        let current = REDDIT_CREDENTIAL_REVISION.lock();
+        if !current.permits(Some(revision)) {
+            return Err(anyhow!("Reddit 登录态已更新，请重新打开关注列表"));
+        }
         if let Ok(mut guard) = REDDIT_FOLLOWING_CACHE.lock() {
             *guard = Some((std::time::Instant::now(), built.clone()));
         }
@@ -9487,6 +9559,18 @@ mod tests {
         assert_eq!(users[0].id, "reddit:user:karpathy");
         assert_eq!(users[0].handle, "u/karpathy");
         assert_eq!(users[0].input_url, "https://www.reddit.com/user/karpathy");
+    }
+
+    #[test]
+    fn reddit_logout_rejects_receipts_from_the_previous_revision() {
+        let mut revision = RedditCredentialRevision::default();
+        let request = revision.0;
+        assert!(revision.permits(Some(request)));
+        revision.changed();
+        assert!(!revision.permits(Some(request)));
+        revision.changed();
+        assert!(!revision.permits(Some(request)));
+        assert!(revision.permits(None));
     }
 
     #[test]
