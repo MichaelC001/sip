@@ -1,5 +1,5 @@
 //! [INPUT]: 剪藏、笔记、媒体与本地检索。
-//! [OUTPUT]: 读写划线。按编号打开。提供问答、文件导入与导出。
+//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开。提供问答、文件导入与导出。
 //! [POS]: 浏览器的书库操作。复用桌面端的内容入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::query_param;
@@ -329,11 +329,13 @@ pub(super) async fn highlight_update(state: &Arc<SipState>, body_bytes: &[u8]) -
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let note = v
-        .get("note")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    // 缺少批注不表示清空。仅接受显式的字符串，空串仍可删除批注。
+    let Some(note) = v["note"].as_str().map(str::to_owned) else {
+        return json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "Missing note" }),
+        );
+    };
     if id.trim().is_empty() {
         return json_reply(
             StatusCode::BAD_REQUEST,
@@ -356,6 +358,50 @@ pub(super) async fn highlight_update(state: &Arc<SipState>, body_bytes: &[u8]) -
             json!({ "ok": false, "error": e.to_string() }),
         ),
     };
+}
+
+pub(super) async fn highlight_translation(state: &Arc<SipState>, body_bytes: &[u8]) -> Reply {
+    use crate::browser_reading::{TranslationUpdate, update_translation};
+
+    let payload = serde_json::from_slice::<Value>(body_bytes).unwrap_or_default();
+    let (Some(id), Some(previous), Some(translation)) = (
+        payload["id"].as_str().filter(|s| !s.trim().is_empty()),
+        payload["previousQuoteZh"].as_str(),
+        payload["quoteZh"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    ) else {
+        return json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({"ok":false, "error":"请提供划线编号、原译文和非空的新译文。"}),
+        );
+    };
+    let st = Arc::clone(state);
+    let (id, previous, translation) = (id.to_owned(), previous.to_owned(), translation.to_owned());
+    match tokio::task::spawn_blocking(move || update_translation(&st, &id, &previous, &translation))
+        .await
+    {
+        Ok(Ok(TranslationUpdate::Saved(item))) => {
+            json_reply(StatusCode::OK, json!({"ok":true, "highlight":item}))
+        }
+        Ok(Ok(TranslationUpdate::Missing)) => json_reply(
+            StatusCode::NOT_FOUND,
+            json!({"ok":false, "errorCode":"highlight_missing", "error":"找不到这条网页划线，请重新选中原句。"}),
+        ),
+        Ok(Ok(TranslationUpdate::Changed)) => json_reply(
+            StatusCode::CONFLICT,
+            json!({"ok":false, "errorCode":"translation_changed", "error":"这条划线的译文已更改，请重新选中原句。"}),
+        ),
+        Ok(Err(e)) => json_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok":false, "error":e.to_string()}),
+        ),
+        Err(e) => json_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok":false, "error":e.to_string()}),
+        ),
+    }
 }
 
 pub(super) async fn highlight_delete(state: &Arc<SipState>, body_bytes: &[u8]) -> Reply {

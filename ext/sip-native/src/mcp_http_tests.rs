@@ -1,5 +1,5 @@
 //! [INPUT]: 独立书库、本地监听器和 HTTP 客户端。
-//! [OUTPUT]: 核对长连接、分块消息、剪藏和扩展操作。
+//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。
 //! [POS]: 只在测试构建中装载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -160,6 +160,12 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
     assert_eq!(hs_json["protocolVersion"], 4);
     assert_eq!(pair_json["protocolVersion"], hs_json["protocolVersion"]);
     assert_eq!(pair_json["capabilities"], hs_json["capabilities"]);
+    assert!(
+        hs_json["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("highlightTranslation"))
+    );
 
     let read_denied = client
         .post(format!("{base}/api/ext/vocab/add"))
@@ -319,6 +325,8 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
         .await?;
     assert_eq!(bad_pdf.status(), StatusCode::BAD_REQUEST);
 
+    check_translation(&client, &base).await?;
+
     // Highlights sync roundtrip (add -> by-url -> update -> delete)
     let hl_add = client
         .post(format!("{base}/api/ext/highlight/add"))
@@ -335,6 +343,18 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
         .await?;
     assert_eq!(hl_add["ok"], true);
     let hl_id = hl_add["highlight"]["id"].as_str().unwrap().to_string();
+
+    let non_browser = client
+        .post(format!("{base}/api/ext/highlight/translation"))
+        .bearer_auth("write")
+        .json(&json!({"id":hl_id,"previousQuoteZh":"","quoteZh":"不应写入"}))
+        .send()
+        .await?;
+    assert_eq!(non_browser.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        non_browser.json::<Value>().await?["errorCode"],
+        "highlight_missing"
+    );
 
     let hl_list = client
         .get(format!(
@@ -406,5 +426,86 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
     assert!(std::path::Path::new(epub_path).is_file());
     let _ = std::fs::remove_file(epub_path);
 
+    Ok(())
+}
+
+// 从只选原文开始。旧卡片不能覆盖已保存的新译文，也不能借批注接口清空笔记。
+async fn check_translation(client: &reqwest::Client, base: &str) -> anyhow::Result<()> {
+    let post = |action: &str, body: &Value| {
+        client
+            .post(format!("{base}/api/ext/highlight/{action}"))
+            .bearer_auth("write")
+            .json(body)
+    };
+    let add = json!({
+        "quoteOrig":"This passage needs a careful second reading.",
+        "sourceUrl":"https://example.invalid/second-reading",
+        "sourceTitle":"Reading twice", "externalId":"ext-hl:translate",
+        "anchorJson":r#"{"quote":{"prefix":"example"}}"#,
+        "tags":["原文摘录","手动标签"], "color":"green", "note":"对照前文"
+    });
+    let mut item = post("add", &add).send().await?.json::<Value>().await?["highlight"].clone();
+    let id = item["id"].as_str().unwrap().to_owned();
+    let first = json!({"id":id,"previousQuoteZh":"","quoteZh":"这段话值得细读。"});
+    let denied = client
+        .post(format!("{base}/api/ext/highlight/translation"))
+        .bearer_auth("read")
+        .json(&first)
+        .send()
+        .await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        post("update", &first).send().await?.status(),
+        StatusCode::BAD_REQUEST
+    );
+    for bad in [
+        json!([id, "", "不能按数组位置更新"]),
+        json!({"id":id,"quoteZh":"缺少旧译"}),
+        json!({"id":id,"previousQuoteZh":null,"quoteZh":"旧译非字符串"}),
+        json!({"id":id,"previousQuoteZh":"","quoteZh":"  "}),
+    ] {
+        assert_eq!(
+            post("translation", &bad).send().await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    item["quoteZh"] = first["quoteZh"].clone();
+    for _ in 0..2 {
+        let response = post("translation", &first).send().await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>().await?,
+            json!({"ok":true,"highlight":item})
+        );
+    }
+    for previous in ["", "这段话值得细读。 "] {
+        let stale = json!({"id":id,"previousQuoteZh":previous,"quoteZh":"过期的备选译文"});
+        let conflict = post("translation", &stale).send().await?;
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        let body = conflict.json::<Value>().await?;
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["errorCode"], "translation_changed");
+        assert!(body["error"].as_str().unwrap().contains("重新选中"));
+    }
+    let list = client
+        .get(format!("{base}/api/ext/highlights/by-url"))
+        .bearer_auth("read")
+        .query(&[("url", add["sourceUrl"].as_str().unwrap())])
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    assert_eq!(list["highlights"], json!([item]));
+    assert_eq!(
+        post("delete", &json!({"id":id})).send().await?.status(),
+        StatusCode::OK
+    );
+    let missing = post("translation", &first).send().await?;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        missing.json::<Value>().await?["errorCode"],
+        "highlight_missing"
+    );
     Ok(())
 }

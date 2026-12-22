@@ -1,12 +1,12 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 显示本次引擎、划词默认与实际结果。重绘时恢复焦点和滚动。
+ * [OUTPUT]: 区分选用译文、对比结果和已存译文。按回执显示保存状态。重绘后保持输入框可见。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { SELECTION_ENGINE_LABELS, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
-import { isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
+import { currentTranslation, isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
 import type { LookupResponse } from "./types.ts";
 
 export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
@@ -30,6 +30,13 @@ export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
     : null;
   (replacement ?? card).focus({ preventScroll: true });
   if (replacement instanceof HTMLInputElement && caret) replacement.setSelectionRange(caret[0], caret[1]);
+  // 新增的保存回执会占掉一行。仅滚动卡片，让正在编辑的控件留在可视区域。
+  if (body && replacement && body !== replacement && body.contains(replacement)) {
+    const bounds = body.getBoundingClientRect();
+    const field = replacement.getBoundingClientRect();
+    if (field.bottom > bounds.bottom - 4) body.scrollTop += field.bottom - bounds.bottom + 4;
+    else if (field.top < bounds.top + 4) body.scrollTop -= bounds.top - field.top + 4;
+  }
 }
 
 function sourceKindBadge(kind?: string): string {
@@ -61,13 +68,22 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function savedBanner(state: CardUiState, label: string): string {
-  if (!state.savedHighlightId) return "";
+function savedBanner(state: CardUiState, label: string, chosen = ""): string {
+  if (!state.savedHighlight) return "";
+  const stored = state.savedHighlight.quoteZh?.trim() ?? "";
+  const changed = chosen && stored !== chosen;
   return `<div class="saved-banner">
     <div class="saved-head">
       <span role="status">${label}</span>
       <button type="button" class="audio-pill" data-act="jump-saved">定位原文</button>
     </div>
+    ${changed || state.updatingTranslation ? `<div class="saved-choice">
+      <span class="muted">${stored ? "已存译文 · " + escapeHtml(stored) : "原划线还没有译文"}</span>
+      <button type="button" class="btn-sec" data-act="update-translation" ${state.updatingTranslation ? "disabled" : ""}>
+        ${state.updatingTranslation ? "更新中…" : stored ? "更新划线译文" : "补上这版译文"}
+      </button>
+    </div>` : ""}
+    ${state.translationMessage ? `<span role="status">${escapeHtml(state.translationMessage)}</span>` : ""}
     <div class="hl-bar">
       <input class="hl-note-input" data-role="quick-note" aria-label="批注"
         placeholder="补充一句批注" value="${escapeHtml(state.hlNote ?? "")}" />
@@ -125,6 +141,9 @@ export function lookupCardView(
   const { current: engine, defaultEngine, saving, message } = engineChoice;
   const mainTranslation = lookupTextResult(data);
   const compareTranslation = lookupTextResult(state.compareResult);
+  const sameTranslation = Boolean(compareTranslation && mainTranslation === compareTranslation);
+  const canSwap = !isTerm && !state.loading && !state.compareLoading && !sameTranslation
+    && Boolean(mainTranslation && compareTranslation && state.compareEngine);
   const missingWord = data?.errorCode === "dictionary_miss"
     || (isTerm && data?.engine === "offline" && !mainTranslation && !data?.dict?.meaning);
   const noTranslation = !isTerm && !mainTranslation;
@@ -169,7 +188,7 @@ export function lookupCardView(
                 `<button type="button" data-engine="${id}" aria-pressed="${engine === id}" class="${engine === id ? "active" : ""}">${lbl}</button>`,
             )
             .join("")}
-          <button type="button" data-act="compare" aria-expanded="${Boolean(state.compareOpen)}" class="${state.compareOpen ? "active" : ""}">对比</button>
+          <button type="button" data-act="compare" ${state.loading ? "disabled" : ""} aria-expanded="${Boolean(state.compareOpen)}" class="${state.compareOpen ? "active" : ""}">对比</button>
         </div>
       </div>
       <div class="engine-default" role="group" aria-label="后续划词">
@@ -253,9 +272,9 @@ export function lookupCardView(
                   ${
                     mainTranslation && mainTranslation !== data.dict?.meaning
                       ? `${data.engineLabel || data.engine ? `<div class="muted">结果来源 · ${escapeHtml(data.engineLabel || data.engine || "")}</div>` : ""}
-                         <div class="main-tr">${escapeHtml(mainTranslation)}</div>`
+                         <div class="main-tr" aria-live="polite">${escapeHtml(mainTranslation)}</div>`
                       : !data.dict?.meaning
-                        ? `<div class="main-tr">${escapeHtml(mainTranslation || "暂无结果")}</div>`
+                        ? `<div class="main-tr" aria-live="polite">${escapeHtml(mainTranslation || "暂无结果")}</div>`
                         : ""
                   }
                 </div>
@@ -265,14 +284,17 @@ export function lookupCardView(
       }
       ${state.compareOpen
         ? `<div class="box" aria-label="对比结果">
-            <span class="badge neutral">对比${compareTranslation && (state.compareResult?.engineLabel || state.compareResult?.engine)
+            <div class="compare-head"><span class="badge neutral">对比${compareTranslation && (state.compareResult?.engineLabel || state.compareResult?.engine)
               ? ` · ${escapeHtml(state.compareResult.engineLabel || state.compareResult.engine || "")}` : ""}</span>
+              ${canSwap ? `<button type="button" class="btn-sec" data-act="use-comparison"
+                title="本次复制和划线用这版" ${state.savingHighlight || state.updatingTranslation ? "disabled" : ""}>用这版</button>` : ""}
+            </div>
             ${state.compareLoading
               ? `<div><span class="spinner"></span> <span class="muted">对照翻译中…</span></div>`
-              : `<div role="status">${escapeHtml(compareTranslation || state.compareResult?.error || "暂无对照结果")}</div>`}
+              : `<div role="status">${escapeHtml(sameTranslation ? "两版译文相同" : compareTranslation || state.compareResult?.error || "暂无对照结果")}</div>`}
           </div>`
         : ""}
-      ${savedBanner(state, state.savedOriginalOnly ? "原文已保存" : "已高亮保存")}
+      ${savedBanner(state, state.savedHighlight?.quoteZh?.trim() ? "已高亮保存" : "原文已保存", currentTranslation(data, state))}
       ${
         atlas && ((atlas.collocations?.length ?? 0) > 0 || (atlas.family?.length ?? 0) > 0 || atlas.tip)
           ? `<div class="box">
@@ -378,8 +400,9 @@ export function lookupCardView(
                       `<button type="button" class="hl-dot ${(state.hlColor ?? "amber") === c ? "active" : ""}" data-hl-color="${c}" style="background:${hex};" aria-label="${lbl}高亮"></button>`,
                   )
                   .join("")}</div>`
-              : `<button type="button" class="btn-sec" data-act="copy">复制</button>`
+              : ""
           }
+          <button type="button" class="btn-sec" data-act="copy" ${state.loading ? "disabled" : ""} title="复制当前结果 (C)">复制</button>
           ${
             isTerm && !state.tips?.ok && data?.ok
               ? `<button type="button" class="btn-sec" data-act="word-tips" ${state.tipsLoading ? "disabled" : ""}>${state.tipsLoading ? "生成中…" : "记忆技巧"}</button>`
@@ -398,7 +421,7 @@ export function lookupCardView(
         </div>
         <div class="foot-group">
           ${
-            state.statusText && !state.savedHighlightId
+            state.statusText && !state.savedHighlight
               ? `<span class="muted" style="color:${state.statusTone === "err" ? "#c2410c" : "#15803d"};font-weight:600;">${escapeHtml(state.statusText)}</span>`
               : ""
           }
@@ -539,6 +562,9 @@ export const SELECTION_POPOVER_CSS = `
         padding: 9px 11px; border-radius: 10px; background: #f8f4ee; border: 1px solid rgba(36, 31, 26, 0.07);
         display: flex; flex-direction: column; gap: 5px;
       }
+      .compare-head, .saved-choice { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+      .compare-head .badge { align-self: center; }
+      .saved-choice span { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; }
       .badge-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
       .badge {
         display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10px; font-weight: 600;
@@ -610,6 +636,7 @@ export const SELECTION_POPOVER_CSS = `
       .fsrs-btn.g2 { color: #b45309; }
       .fsrs-btn.g3 { color: #15803d; }
       .fsrs-btn.g4 { color: #1d4ed8; }
+      .foot .hl-bar { width: auto; }
       .hl-bar { display: flex; align-items: center; gap: 6px; width: 100%; }
       .hl-dot {
         width: 17px; height: 17px; border-radius: 999px; border: 2px solid transparent; cursor: pointer; padding: 0;

@@ -1,15 +1,17 @@
 /**
  * [INPUT]: 原文和译文选区、卡片模板与 Sip 学习服务。
- * [OUTPUT]: 原位查词、翻译重试与对比。没有译文时仍可保存原文和批注。
+ * [OUTPUT]: 在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
  * [POS]: 网页与字幕共用的选区卡控制器，负责焦点、操作和异步回包。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { TranslatedSelection } from "./selectionAnchor.ts";
-import type { SelectionEngineChoice } from "./selectionEngineChoice.ts";
+import { comparisonEngine, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
+import { bindSavedEdits } from "./selectionSavedEdits.ts";
 import {
   computePopoverPosition,
+  currentTranslation,
+  selectionLookup,
   isShortEnglishTerm,
-  lookupTextResult,
   makeHighlightExternalId,
   type CardUiState,
   type PopoverOpenOptions,
@@ -87,7 +89,7 @@ export class SelectionPopover {
         ev.preventDefault();
         ev.stopPropagation();
         const state = this.cardState;
-        if (state.savedHighlightId && state.hlNote?.trim() !== (state.persistedHlNote ?? "")) {
+        if (state.savedHighlight && state.hlNote?.trim() !== (state.persistedHlNote ?? "")) {
           state.noteSavedMsg = "批注尚未保存。按 Enter 保存。";
           this.renderCard(card);
           card.querySelector<HTMLInputElement>("[data-role='quick-note']")?.focus();
@@ -206,6 +208,7 @@ export class SelectionPopover {
     if (focused !== this.host) this.previousFocus = focused instanceof HTMLElement ? focused : null;
     this.stopAudio();
     this.requestSeq += 1;
+    this.compareSeq += 1;
     this.currentOpts = opts;
     this.openedUrl = location.href;
     this.engineChoice.begin();
@@ -301,14 +304,7 @@ export class SelectionPopover {
 
     try {
       let res = await sendBgMessage<LookupResponse>({
-        type: "SIP_LOOKUP",
-        text: opts.text,
-        sentence: opts.sentence ?? "",
-        passage: opts.sentence ?? "",
-        title: opts.sourceTitle ?? document.title,
-        target: opts.targetLang ?? "zh-CN",
-        engine: this.engineChoice.current,
-        translateOnly: !isTerm,
+        ...selectionLookup(opts, this.engineChoice.current),
         phraseCandidates,
       });
       if (seq !== this.requestSeq || location.href !== startedUrl) return;
@@ -334,7 +330,12 @@ export class SelectionPopover {
   }
 
   private async retryLookup(card: HTMLElement, opts: PopoverOpenOptions): Promise<void> {
-    this.cardState = { ...this.cardState, loading: true, statusText: undefined, statusTone: undefined };
+    this.compareSeq += 1;
+    this.cardState = {
+      ...this.cardState, loading: true, statusText: undefined, statusTone: undefined,
+      compareOpen: false, compareResult: null, compareEngine: undefined, compareLoading: false,
+      translationMessage: undefined,
+    };
     this.renderCard(card);
     await this.fetchLookup(card, opts);
   }
@@ -354,7 +355,7 @@ export class SelectionPopover {
     const note = this.cardState.hlNote?.trim() ?? "";
     const original = paragraph?.original ?? opts.text;
     const mainTranslation = paragraph?.translation
-      ?? (lookupTextResult(this.currentData) || lookupTextResult(this.cardState.compareResult));
+      ?? currentTranslation(this.currentData, this.cardState);
     const prefix = paragraph?.prefix ?? opts.prefix ?? "";
     const suffix = paragraph?.suffix ?? opts.suffix ?? "";
     const sourceUrl = opts.sourceUrl || location.href;
@@ -402,6 +403,7 @@ export class SelectionPopover {
       } else if (res?.ok) {
         const savedItem: WebHighlightItem = res.highlight ?? {
           id: externalId,
+          externalId,
           quoteOrig: original,
           quoteZh: mainTranslation,
           note,
@@ -415,8 +417,7 @@ export class SelectionPopover {
           ...this.cardState,
           savingHighlight: false,
           saved: true,
-          savedHighlightId: savedItem.id,
-          savedOriginalOnly: !savedItem.quoteZh?.trim(),
+          savedHighlight: savedItem,
           hlNote: savedItem.note ?? note,
           persistedHlNote: (savedItem.note ?? note).trim(),
           statusText: undefined,
@@ -439,7 +440,7 @@ export class SelectionPopover {
         statusTone: "err",
       };
     }
-    const focusNote = this.cardState.savedHighlightId && this.shadow?.activeElement === card;
+    const focusNote = this.cardState.savedHighlight && this.shadow?.activeElement === card;
     this.renderCard(card);
     if (focusNote) card.querySelector<HTMLInputElement>("[data-role='quick-note']")?.focus();
   }
@@ -482,41 +483,17 @@ export class SelectionPopover {
   private bindSavedActions(card: HTMLElement, opts: PopoverOpenOptions): void {
     card.querySelector("[data-act='continue']")?.addEventListener("click", () => this.hide());
     card.querySelector("[data-act='jump-saved']")?.addEventListener("click", () => {
-      const id = this.cardState.savedHighlightId;
+      const id = this.cardState.savedHighlight?.id;
       if (!id || !opts.onJumpToHighlight) return;
       if (opts.translatedSelection?.kind === "paragraph") opts.translatedSelection.revealOriginal();
       this.hide();
       opts.onJumpToHighlight(id);
     });
 
-    const input = card.querySelector<HTMLInputElement>("[data-role='quick-note']");
-    const button = card.querySelector<HTMLButtonElement>("[data-act='save-note']");
-    if (!input || !button) return;
-    const save = async () => {
-      const id = this.cardState.savedHighlightId;
-      if (!id || this.cardState.savingNote) return;
-      const note = input.value.trim();
-      this.cardState.savingNote = true;
-      button.disabled = true;
-      button.textContent = "保存中…";
-      const res = await sendBgMessage<{ ok?: boolean }>({
-        type: "SIP_HIGHLIGHT_UPDATE", id, note,
-      }).catch(() => null);
-      if (this.currentOpts !== opts || this.cardState.savedHighlightId !== id || location.href !== this.openedUrl) return;
-      this.cardState.savingNote = false;
-      this.cardState.hlNote = input.value;
-      if (res?.ok) this.cardState.persistedHlNote = note;
-      this.cardState.noteSavedMsg = res?.ok
-        ? (input.value.trim() === note ? "批注已保存" : "上一版批注已保存，当前修改尚未保存")
-        : "批注保存失败，请重试";
-      this.renderCard(card);
-    };
-    input.addEventListener("input", () => {
-      this.cardState.hlNote = input.value;
-      this.cardState.noteSavedMsg = undefined;
-      card.querySelector("[data-note-status]")?.remove();
-    });
-    button.addEventListener("click", () => void save());
+    bindSavedEdits(card, opts, currentTranslation(this.currentData, this.cardState), () =>
+      this.currentOpts === opts && location.href === this.openedUrl ? this.cardState : null,
+      () => this.renderCard(card),
+    );
   }
 
   private renderTranslatedCard(card: HTMLElement, opts: PopoverOpenOptions, selection: TranslatedSelection): void {
@@ -630,22 +607,29 @@ export class SelectionPopover {
         this.renderCard(card);
         return;
       }
-      this.cardState = { ...this.cardState, compareOpen: true, compareLoading: true };
+      const engine = comparisonEngine(this.engineChoice.current, data?.engine);
+      this.cardState = { ...this.cardState, compareOpen: true, compareEngine: engine, compareLoading: true };
       this.renderCard(card);
-      const res = await sendBgMessage<LookupResponse>({
-        type: "SIP_LOOKUP",
-        text: opts.text,
-        sentence: opts.sentence ?? "",
-        target: opts.targetLang ?? "zh-CN",
-        engine: "google",
-        translateOnly: !isTerm,
-      }).catch(() => null);
+      const res = await sendBgMessage<LookupResponse>(selectionLookup(opts, engine)).catch(() => null);
       if (compareSeq !== this.compareSeq || this.currentOpts !== opts || location.href !== this.openedUrl) return;
       this.cardState = {
         ...this.cardState,
         compareLoading: false,
         compareResult: res,
       };
+      this.renderCard(card);
+    });
+
+    card.querySelector("[data-act='use-comparison']")?.addEventListener("click", () => {
+      const { compareResult, compareEngine, loading, savingHighlight, updatingTranslation } = this.cardState;
+      if (loading || savingHighlight || updatingTranslation || !compareEngine || !compareResult?.ok) return;
+      const previous = this.engineChoice.current;
+      this.engineChoice.select(compareEngine);
+      this.cardState = {
+        ...this.cardState, compareEngine: previous, compareResult: this.currentData,
+        statusText: undefined, translationMessage: undefined,
+      };
+      this.currentData = compareResult;
       this.renderCard(card);
     });
 
@@ -705,9 +689,13 @@ export class SelectionPopover {
       }
     });
     card.querySelector("[data-act='copy']")?.addEventListener("click", async () => {
-      const txt = mainTranslation || lookupTextResult(this.cardState.compareResult) || data?.dict?.meaning || opts.text;
-      await navigator.clipboard.writeText(txt).catch(() => {});
-      this.cardState = { ...this.cardState, statusText: "已复制", statusTone: "ok" };
+      const txt = currentTranslation(this.currentData, this.cardState) || data?.dict?.meaning || opts.text;
+      const copied = await navigator.clipboard?.writeText(txt).then(() => true, () => false);
+      if (this.currentOpts !== opts || this.currentData !== data || location.href !== this.openedUrl) return;
+      this.cardState = {
+        ...this.cardState, statusText: copied ? "已复制" : "未能复制，请选中文字复制",
+        statusTone: copied ? "ok" : "err",
+      };
       this.renderCard(card);
     });
     card.querySelector("[data-act='word-tips']")?.addEventListener("click", async () => {

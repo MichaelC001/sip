@@ -1,6 +1,6 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 返回实际文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
+[OUTPUT]: 比较、换译和手改译文后返回文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
 [POS]: 仅显式验收时加载已构建的 MV3 包。只模拟选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -31,7 +31,10 @@ NOTE = "核对第二处引文所说的独立结果"
 ADD, UPDATE = "/api/ext/highlight/add", "/api/ext/highlight/update"
 CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
 LIST = "/api/ext/highlights/by-url"
-ALLOWED = {ADD, UPDATE, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
+TRANSLATION = "/api/ext/highlight/translation"
+CHOSEN = "清楚的记录让变化更易于理解。"
+ALTERNATIVE = "记录清晰，回看变化就容易了。"
+ALLOWED = {ADD, UPDATE, TRANSLATION, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
 
 
 @contextmanager
@@ -75,7 +78,8 @@ def isolated_proxy(port, token):
             if path == "/api/ext/lookup":
                 assert body["text"] == QUOTE and SECOND in body["sentence"]
                 return self.reply(200, json.dumps({
-                    "ok": True, "mode": "translate", "translation": "清楚的记录让变化更易于理解。"
+                    "ok": True, "mode": "translate", "engine": body["engine"],
+                    "translation": ALTERNATIVE if body["engine"] == "google" else CHOSEN,
                 }).encode())
             if path == CLIP:
                 assert body["url"] == article and body["openInSip"] is False
@@ -118,8 +122,20 @@ def check_article(page, cdp, url, committed, opened, evidence):
     expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
     drag_text(page, page.locator("#quote-second"), QUOTE)
     card = page.get_by_role("dialog", name="Sip 语境查词与高亮")
-    card.get_by_role("button", name="高亮保存").click()
-    card.get_by_role("textbox", name="批注").fill(NOTE)
+    expect(card.locator(".main-tr")).to_have_text(CHOSEN)
+    card.get_by_role("button", name="对比", exact=True).click()
+    adopt = card.get_by_role("button", name="用这版", exact=True)
+    adopt.click()
+    expect(card.locator(".main-tr")).to_have_text(ALTERNATIVE)
+    page.keyboard.press("h")
+    note = card.get_by_role("textbox", name="批注", exact=True)
+    note.fill(NOTE)
+    adopt.click()
+    expect(card.locator(".main-tr")).to_have_text(CHOSEN)
+    expect(card.get_by_text(f"已存译文 · {ALTERNATIVE}", exact=True)).to_be_visible()
+    card.get_by_role("button", name="更新划线译文", exact=True).click()
+    expect(card.get_by_text("划线译文已更新", exact=True)).to_be_visible()
+    expect(note).to_have_value(NOTE)
     card.get_by_role("button", name="保存批注", exact=True).click()
     expect(card.get_by_text("批注已保存", exact=True)).to_be_visible()
     highlighted_second(page)
@@ -131,7 +147,26 @@ def check_article(page, cdp, url, committed, opened, evidence):
         open_menu(page)
         page.get_by_role("button", name=QUOTE, exact=True).click()
         dialog = page.get_by_role("dialog", name="已保存划线批注")
-        expect(dialog.get_by_role("textbox")).to_have_value(NOTE)
+        note = dialog.get_by_role("textbox", name="批注", exact=True)
+        expect(note).to_have_value(NOTE)
+        expect(dialog.get_by_text(CHOSEN, exact=True)).to_be_visible()
+        if screenshot.startswith("02"):
+            draft = NOTE + "，未提交的修改"
+            note.fill(draft)
+            edit = dialog.get_by_role("button", name="改译", exact=True)
+            edit.click()
+            field = dialog.get_by_role("textbox", name="划线译文", exact=True)
+            expect(field).to_have_value(CHOSEN)
+            field.fill("取消这次修改")
+            field.press("Escape")
+            expect(note).to_have_value(draft)
+            for new_text in ("清楚的记录，让变化有迹可循。", CHOSEN):
+                edit.click()
+                field.fill(new_text)
+                dialog.get_by_role("button", name="保存译文", exact=True).click()
+                expect(dialog.get_by_text("划线译文已更新", exact=True)).to_be_visible()
+                expect(dialog.get_by_text(new_text, exact=True)).to_be_visible()
+                expect(note).to_have_value(draft)
         page.screenshot(path=evidence / screenshot)
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
@@ -151,6 +186,7 @@ def check_article(page, cdp, url, committed, opened, evidence):
             click_receipt(page, cdp, "在 Sip 中读", evidence / "03-open-receipt.png")
             assert opened.wait(5)
     restored("04-linked-note.png")
+    return [ALTERNATIVE, CHOSEN, "清楚的记录，让变化有迹可循。", CHOSEN]
 
 
 def run(port, token):
@@ -178,7 +214,7 @@ def run(port, token):
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             assert worker.url.startswith("chrome-extension://")
             set_settings(worker, bridge, token=token)
-            check_article(page, context.new_cdp_session(page), origin + "/article", committed, opened, evidence)
+            expected_versions = check_article(page, context.new_cdp_session(page), origin + "/article", committed, opened, evidence)
         except Exception:
             page.screenshot(path=evidence / "failure.png")
             raise
@@ -207,6 +243,16 @@ def run(port, token):
     restored, = exchanges(LIST)[-1][1]["highlights"]
     assert restored["id"] == saved["id"] and restored["sourceId"] == article_id
     assert restored["note"] == NOTE and restored["anchorJson"] == payload["anchorJson"]
+    assert restored["quoteZh"] == CHOSEN
+    versions = [saved["quoteZh"]]
+    for change, response in exchanges(TRANSLATION):
+        assert set(change) == {"id", "previousQuoteZh", "quoteZh"} and change["id"] == saved["id"]
+        assert change["previousQuoteZh"] == versions[-1]
+        item = response["highlight"]
+        assert item["quoteZh"] == change["quoteZh"] and item["id"] == saved["id"]
+        assert item["quoteOrig"] == QUOTE and item["anchorJson"] == payload["anchorJson"]
+        versions.append(item["quoteZh"])
+    assert versions == (expected_versions or [CHOSEN])
     return {"articleId": article_id, "highlightId": saved["id"], "note": NOTE,
             "quoteOrig": QUOTE, "sourceUrl": origin + "/article", "anchorJson": payload["anchorJson"]}
 

@@ -87,7 +87,7 @@ src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在�
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
 src/windows_pdf.rs: 检查内嵌字体状态。用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
-src/browser_reading.rs: 将网页划线绑定到已有或新剪藏。用原文前后文区分重复引文。测试从真实 Chromium 扩展剪藏。验证助理抽题和回跳。
+src/browser_reading.rs: 将网页划线绑定到已有或新剪藏。事务内按原译文换译。保留定位、标签与批注。用原文前后文区分重复引文。测试从真实 Chromium 扩展剪藏。验证助理抽题和回跳。
 src/learning_assistant.rs: 追问保留精确的原文入口。选读卡保留原因编号和原词。汇合助理状态、用户偏好、剪藏和文章原句对照及问答。按真实阅读行为给出主动建议。
 src/learning_assistant/: [助理模块](src/learning_assistant/AGENTS.md)按阅读时间、记忆和反馈选择下一步。
 src/router.rs: 分发助理问答、划线原文定位、抽题与复习动作。桌面休眠时只取主动打开请求。转发独立社交登录窗的会话编号。交由推荐模块写入偏好并刷新画像。/wechat/circuit-status 只读进程内冷却秒数。 /export/pdf 传递本次导出字体。简报首屏支持 deferTranslation。/fonts/catalog/{preview,add} 分开预览与入库。/agents/detect 支持后台发现。通过回环连接实测 MCP。发现目录沿用首屏接口。可选 offset 读取后续页。回收成功后才移除本地文章记录。分发单集下载选项与导出。/saved/counts 分库取数。/rss/bookmark 共用预览保存入口。将 issueDate 交给当期换篇。将 afterId 交给最新列表查询。将节目筛选字段交给 episode_query。校验音视频分组 ID，空分组返回空页。`/agents/pool/shutdown` 在退出时清理本机 Agent，保留翻译任务状态。后台预取关闭 markRead。按文章 ID 标已读。入库后再统计未读数。`/rss/article` 移除短摘要个人 RSS 的同步整源重拉阻塞以保障本地亚毫秒直出；`/rss/articles` 支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回 `personalFeeds`。暴露 `/fonts/system`、`/fonts/builtin/{status,ensure}` 与 `/books/font/{import,delete}` 字体端点；将高并发只读查询切至 `state.rss_read()` 只读池。将 /media/study 交给 study 模块。注册 `/media/shadow/*` 跟读打分与 `/export/pdf` 原生 A4 PDF 导出端点。 恢复字幕时排除同一集的转写和翻译。分派缓存读写与转写控制。接收分组排序（含 `/rss/folders/reorder` 与 `/rss/subscriptions/order`）与分页参数。注册 `/article/bilingual-translate` 段落批量双语翻译端点、`/rss/personal/restore` 订阅撤销恢复与 `/rss/sources/batch-read` 批量标已读、`/social/jike-following`、`/social/jike-video`、`/social/weibo-following`、`/social/weibo-video`、`/social/weibo-hydrate`（及 `/rss/article` 微博截断长文自动按需水合）、`/social/zhihu-following`、`/social/xhs-hydrate`（及 `/rss/article` 小红书存根按需水合）与 `/hn/*`（榜单、讨论缓存、AI 总结、评论翻译）端点。提供 `/ai/stream`（支持 `offset` 增量 delta）队列状态、`/ai/cancel` 任务取消与 `/agents/models`、`/agents/pool/{status,reset}` 路由。 JSON-RPC route dispatcher connecting TSX UI calls to RSS, HN, Discovery, and Media/AI handlers. 微信读书按 bookId 取简介与目录，按 chapterUid 取热门榜。
@@ -114,8 +114,8 @@ assets/assets-manifest.json: 核心打包资产（词典、电子书引擎、离
 src/capabilities.rs: 单一能力注册表（统一维护 9 项读写能力元数据、权限级别、输入 Schema 与调度执行），同时服务 `mcp_server`、`router` 与前端自检。
 src/diagnostics.rs: MCP 报告区分鉴权、读取和 JSON 解析失败。结构化错误码枚举（`SipErrorCode`）与零泄露本地健康自检引擎（`/diagnostics/run`，核验数据库、内嵌资产清单、MCP、同步、AI 引擎与动态代理并输出脱敏 Markdown 报告）。
 src/browser_api/: [协议 4](src/browser_api/AGENTS.md) 提供网页翻译、生词与书库操作。回执按编号打开。
-src/mcp_http_tests.rs: 隔离验证协议复用和扩展请求。
-src/mcp_http.rs: 解析请求并转发浏览器操作。只汇总外部 POST 次数。计数不写磁盘。自检通过本机端口完成握手和分块工具查询。为 MCP、剪藏和书签解码长连接与分块请求。逐次校验权限。正文上限 8 MiB。按发送与接收顺序关闭套接字。
+src/mcp_http_tests.rs: 隔离验证协议复用和扩展请求。覆盖换译权限、首译、过期回执与重复提交。
+src/mcp_http.rs: 解析请求并转发浏览器操作。划线换译只允许写令牌。只汇总外部 POST 次数。计数不写磁盘。自检通过本机端口完成握手和分块工具查询。为 MCP、剪藏和书签解码长连接与分块请求。逐次校验权限。正文上限 8 MiB。按发送与接收顺序关闭套接字。
 src/mcp_server.rs: 向浏览器提供本机连接。提供本次启动的外部请求摘要。只在本机监听。交给 mcp_http 读取请求。保留本机令牌、工具声明和 JSON-RPC 分派。Embedded local MCP 2025-03-26 JSON-RPC 2.0 Streamable HTTP server (`127.0.0.1:41937/mcp`) backed by `capabilities.rs`, persistent read/write Bearer token separation (`mcp-tokens.json`), and `/api/x-bookmarks/*` Clipper gateway.
 src/rss_xml.rs: 复用 subcast-core 的尾部网页识别。按解压后字节设限。读满 50 篇后校验直接子项和 XML，再提前结束网络读取。仅在 XML 报错后修复裸 &、排版实体、控制字符和尾部脚本。保留 CDATA 与合法引用。不展开自定义实体。
 src/rss_api.rs: RSS 与 Atom 统一公众号链接。预览、订阅、刷新和简报通过 read_feed_response 共用 10 MiB 上限。刷新失败保留原文并记录错误。XML 首次解析失败才向 rss_xml 请求重试。RSS 预览按原文编号回填站内收藏。正文补全只更新内容。路由决定是否写入已读。Qiaomu RSS public API client (https://rss.qiaomu.ai), priority-ordered full-text RSS 2.0/Atom 1.0 XML parser (content before summary + multi-node CDATA/XHTML), non-mutating RSS feed preview, and OPML 2.0 import/export.

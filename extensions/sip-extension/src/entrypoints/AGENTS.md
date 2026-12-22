@@ -1,7 +1,7 @@
 # extensions/sip-extension/src/entrypoints/
 > L2 | Parent: ../../AGENTS.md
 
-background.ts: 在浏览器命令回调内打开 Chrome 侧栏。伴读抽屉和剪藏回执各自跟随原标签。分开处理剪藏写入和打开。
+background.ts: 分开提交批注和划线译文。在浏览器命令回调内打开 Chrome 侧栏。伴读抽屉和剪藏回执各自跟随原标签。分开处理剪藏写入和打开。
 content.ts: 提取网页原文和视频上下文。为选区卡读取独立引擎。划线、伴读和剪藏回执跟随来源页。
 yt-bootstrap.content.ts: 在播放器启动前向页面上下文加载字幕脚本。
 popup/index.html: 工具栏挂载点。

@@ -1,5 +1,5 @@
-//! [INPUT]: 扩展送来的网页地址、划线锚点和剪藏后的文章编号。
-//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。返回继续阅读的目标。测试从隔离 Chromium 保存划线。助理回查原句和批注。
+//! [INPUT]: 扩展提供网页地址、划线锚点、新旧译文和剪藏后的文章编号。
+//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。助理回查原句和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -62,6 +62,45 @@ pub(crate) fn link_and_find_duplicate(
     Ok(None)
 }
 
+pub(crate) enum TranslationUpdate {
+    Saved(Box<HighlightItem>),
+    Missing,
+    Changed,
+}
+
+/// 旧卡片只能替换自己读到的译文。同一事务读取回执，重试相同译文时不再写入。
+pub(crate) fn update_translation(
+    state: &SipState,
+    id: &str,
+    previous: &str,
+    translation: &str,
+) -> Result<TranslationUpdate> {
+    ensure!(!translation.trim().is_empty(), "译文不能为空");
+    let (changed, item) = {
+        let db = state.rss_db.lock();
+        let tx = db.conn().unchecked_transaction()?;
+        let changed = tx.execute(
+            "UPDATE highlights SET quote_zh=?3
+             WHERE id=?1 AND deleted_at IS NULL AND external_id GLOB 'ext-hl:*'
+             AND quote_zh=?2 AND quote_zh<>?3",
+            params![id, previous, translation],
+        )?;
+        let item = db.get_highlight(id)?;
+        tx.commit()?;
+        (changed, item)
+    };
+    let Some(item) = item.filter(|h| h.external_id.starts_with("ext-hl:")) else {
+        return Ok(TranslationUpdate::Missing);
+    };
+    if item.quote_zh != translation {
+        return Ok(TranslationUpdate::Changed);
+    }
+    if changed > 0 && !item.source_id.is_empty() {
+        let _ = crate::obsidian_source::writeback_article_to_obsidian(state, &item.source_id);
+    }
+    Ok(TranslationUpdate::Saved(Box::new(item)))
+}
+
 /// 先划线、后剪藏。只认领该地址下尚未关联文章的浏览器划线，保留颜色、笔记和原编号。
 pub(crate) fn attach_saved_highlights(db: &RssDb, url: &str, article_id: &str) -> Result<usize> {
     let target = normalize_match_url(url);
@@ -117,6 +156,35 @@ pub(crate) fn reading_target(state: &SipState, id: &str) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::{knowledge::add_highlight, test_state::make_test_state};
+    #[test]
+    fn translation_cannot_modify_a_soft_deleted_browser_highlight() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = make_test_state(dir.path());
+        let saved = add_highlight(
+            &state,
+            &json!({"quoteOrig":"A private note.", "quoteZh":"旧译", "externalId":"ext-hl:gone"}),
+        )?;
+        let id = saved["highlight"]["id"].as_str().unwrap();
+        state
+            .rss_db
+            .lock()
+            .conn()
+            .execute("UPDATE highlights SET deleted_at=1 WHERE id=?1", [id])?;
+        for target in ["旧译", "新译"] {
+            assert!(matches!(
+                update_translation(&state, id, "旧译", target)?,
+                TranslationUpdate::Missing
+            ));
+        }
+        let stored: String = state.rss_read().conn().query_row(
+            "SELECT quote_zh FROM highlights WHERE id=?1 AND deleted_at=1",
+            [id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(stored, "旧译");
+        Ok(())
+    }
+
     #[test]
     fn saved_passage_follows_clipping_in_both_orders() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -212,9 +280,9 @@ mod integration {
 
         mcp_server::start_mcp_server(state.clone());
         let server = mcp_server::get_mcp_info().expect("启动临时回环服务");
-        if let Some(python) = std::env::var_os("SIP_MV3_E2E_PYTHON") {
-            verify_browser(&state, &server, &folder, python)?;
-        }
+        let browser_step = std::env::var_os("SIP_MV3_E2E_PYTHON")
+            .map(|python| verify_browser(&state, &server, &folder, python))
+            .transpose()?;
         state.rt.block_on(async {
             let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(15)).build()?;
             let base = format!("http://127.0.0.1:{}", server.port);
@@ -259,6 +327,14 @@ mod integration {
             post("ext/highlight/update", &note).await?;
             let rendered_note = "第二次阅读后 的笔记";
             assert!(fs::read_to_string(&path)?.contains(rendered_note), "更新的批注应写回本地 Markdown");
+            // -- 读者在旧卡片打开后改过批注。换译仅影响译文，复习即时回查。 --
+            let chosen = "仔细观察，才能写出更好的读书笔记。";
+            let change = json!({"id":one["id"], "previousQuoteZh":highlight["quoteZh"],
+                "quoteZh":chosen, "note":"过时的批注"});
+            let updated = post("ext/highlight/translation", &change).await?;
+            assert_eq!(updated["highlight"]["sourceId"], id);
+            assert_eq!(updated["highlight"]["note"], note["note"]);
+            assert_eq!(updated["highlight"]["quoteZh"], chosen);
             let repeated = post("clip/ingest", &document).await?;
             assert!(fs::read_to_string(&path)?.contains(rendered_note), "重复剪藏后必须保留本地批注");
             assert_eq!(repeated["articleId"], id);
@@ -269,7 +345,16 @@ mod integration {
             assert_eq!(linked.quote_orig, passage);
             assert_eq!(linked.anchor_json, highlight["anchorJson"]);
             assert_eq!(linked.color, "emerald");
-            assert_eq!(linked.quote_zh, highlight["quoteZh"]);
+            assert_eq!(linked.quote_zh, chosen);
+            // 有实包时，上一题也是带笔记的双语划线。沿用「下一题」语义排除刚验过的卡。
+            let practice = crate::learning_assistant::highlight_practice(
+                &state, &json!({"excludeKey":browser_step}),
+            )?;
+            let step = &practice["nextStep"];
+            assert_eq!(step["targetId"], one["id"]);
+            assert_eq!(step["recallAnswer"], passage);
+            assert_eq!(step["recallAnswerZh"], chosen);
+            assert_eq!(step["recallNote"], note["note"]);
             assert_eq!(linked.external_id, highlight["externalId"]);
 
             // -- 用户在外部编辑器中添加正文和修改批注。原标题变更也复用同一文件。 --
@@ -288,6 +373,7 @@ mod integration {
             assert_eq!(duplicate["deduplicated"], true);
             assert_eq!(duplicate["highlight"]["note"], "手动修改的批注");
             assert_eq!(duplicate["highlight"]["color"], "sky");
+            assert_eq!(duplicate["highlight"]["quoteZh"], chosen);
             assert_eq!(duplicate["highlight"]["anchorJson"], highlight["anchorJson"]);
             assert_eq!(state.rss_read().list_highlights_for_source(id)?.len(), 1);
 
@@ -336,7 +422,7 @@ mod integration {
         server: &mcp_server::McpServerInfo,
         folder: &std::path::Path,
         python: std::ffi::OsString,
-    ) -> Result<()> {
+    ) -> Result<String> {
         use std::{io::Write, process::Stdio};
 
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -395,7 +481,11 @@ mod integration {
         let source = crate::learning_assistant::highlight_source(state, &json!({"id":saved.id}))?;
         assert_eq!(source["source"]["revisitId"], id);
         assert_eq!(source["anchorJson"], ui["anchorJson"]);
-        eprintln!("PASS Chromium MV3 → Sip → 学习助理。SQLite、Markdown、阅读队列、原句、译文、批注与定位一致");
-        Ok(())
+        let key = format!("highlight:{}", saved.id);
+        assert_eq!(step["key"], key);
+        eprintln!(
+            "PASS Chromium MV3 → Sip → 学习助理。SQLite、Markdown、阅读队列、原句、译文、批注与定位一致"
+        );
+        Ok(key)
     }
 }

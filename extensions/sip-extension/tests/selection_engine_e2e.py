@@ -1,6 +1,6 @@
 """
 [INPUT]: 构建后的 Chrome MV3、Playwright 和翻译失败回环夹具。
-[OUTPUT]: 验证划词引擎偏好、实际结果来源、刷新、跟随网页与设置写入失败。
+[OUTPUT]: 验证对比避开相同服务、交换结果、划词引擎偏好、实际结果来源、刷新、跟随网页与设置写入失败。
 [POS]: 从扩展界面操作实际浏览器存储。隔离用户配置、桌面端和外部请求。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -89,7 +89,26 @@ def run(extension, evidence):
             expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
             expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
             assert bridge["lookups"][-1]["engine"] == "google"
+            # 请求谷歌，实际返回微软。用第三家对比，不重复请求前两家。
+            card.get_by_role("button", name="对比", exact=True).click()
+            adopt = card.get_by_role("button", name="用这版", exact=True)
+            expect(adopt).to_be_visible()
+            assert bridge["lookups"][-1]["engine"] == "bilibili"
+            queries = len(bridge["lookups"])
+            adopt.focus()
+            page.keyboard.press("Enter")
+            expect(card.locator(".main-tr")).to_have_text(PRIMARY)
+            expect(adopt).to_be_focused()
+            expect(card.get_by_role("button", name="复制", exact=True)).to_be_enabled()
+            expect(card.get_by_role("button", name="B 站", exact=True)).to_have_attribute("aria-pressed", "true")
+            expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
+            adopt.click()
+            expect(card.locator(".main-tr")).to_have_text(COMPARISON)
+            assert len(bridge["lookups"]) == queries
+            assert read_settings(worker)["selectionTranslateEngine"] == "google"
+            print("PASS two-way swap chooses another source without a third lookup or changing the default")
             choose(page, card, "ai")
+            expect(adopt).to_have_count(0)
             card.get_by_role("button", name="对比", exact=True).click()
             expect(card.get_by_text("对比 · 微软翻译", exact=True)).to_be_visible()
             expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()

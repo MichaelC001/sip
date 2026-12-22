@@ -1,5 +1,5 @@
 //! [INPUT]: mcp_http 完成请求解析与权限检查。
-//! [OUTPUT]: 按方法和路径分派浏览器操作。提供统一握手和能力列表。
+//! [OUTPUT]: 按方法和路径分派浏览器操作。握手与自动配对共用能力表。按能力开放划线换译。
 //! [POS]: 语言、生词和书库操作共用的扩展入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Reply, SipState, StatusCode, empty, json_reply, query_param};
@@ -24,6 +24,7 @@ pub(super) const EXT_CAPABILITIES: &[&str] = &[
     "aiCompanion",
     "pdfImport",
     "highlightsSync",
+    "highlightTranslation",
     "mediaTranscribe",
     "vision",
     "spotlight",
@@ -77,6 +78,9 @@ pub(super) async fn dispatch(
         ("POST", "/api/ext/pdf/import-url") => library::pdf_import_url(state, body_bytes).await,
         ("GET", "/api/ext/highlights/by-url") => library::highlights_by_url(state, target).await,
         ("POST", "/api/ext/highlight/update") => library::highlight_update(state, body_bytes).await,
+        ("POST", "/api/ext/highlight/translation") => {
+            library::highlight_translation(state, body_bytes).await
+        }
         ("POST", "/api/ext/highlight/delete") => library::highlight_delete(state, body_bytes).await,
         ("POST", "/api/ext/media/transcribe-url") => {
             library::media_transcribe_url(state, body_bytes).await

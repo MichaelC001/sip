@@ -1,15 +1,35 @@
 /**
  * [INPUT]: 划词引擎状态、异步配置回执和模拟 browser.storage.local。
- * [OUTPUT]: 验证临时切换、显式保存、并发设置、失败重试和恢复网页引擎。
+ * [OUTPUT]: 验证对比来源、临时切换、显式保存、并发设置、失败重试和恢复网页引擎。
  * [POS]: 测试实际偏好状态与浏览器设置读写。无需启动 Sip 或浏览器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { SelectionEngineChoice } from "../src/lib/selectionEngineChoice.ts";
+import { comparisonEngine, SelectionEngineChoice } from "../src/lib/selectionEngineChoice.ts";
+import { currentTranslation } from "../src/lib/selectionPopoverModel.ts";
 import { loadSettings, saveSettings } from "../src/lib/storage.ts";
 import { DEFAULT_EXT_SETTINGS, type ExtSettings } from "../src/lib/types.ts";
+
+test("对比避开当前请求及实际来源，同服务的备用接口也视为同一译者", () => {
+  assert.equal(comparisonEngine("auto"), "google");
+  assert.equal(comparisonEngine("ai", "google2"), "microsoft");
+  assert.equal(comparisonEngine("google", "google"), "microsoft");
+  assert.equal(comparisonEngine("google", "Microsoft"), "bilibili");
+  assert.equal(comparisonEngine("google", "edge"), "bilibili");
+  assert.equal(comparisonEngine("microsoft", "google"), "bilibili");
+  assert.equal(comparisonEngine("bilibili", "microsoft"), "google");
+});
+
+test("复制和划线取同一版有效译文，重新查询时禁用上次的结果", () => {
+  const primary = { ok: true, translation: " 本次选用 " };
+  const compareResult = { ok: true, translation: " 对比译文 " };
+  assert.equal(currentTranslation(primary, { loading: false, compareResult }), "本次选用");
+  assert.equal(currentTranslation(primary, { loading: true, compareResult }), "");
+  assert.equal(currentTranslation({ ok: false }, { loading: false, compareResult }), "对比译文");
+  assert.equal(currentTranslation(null, { loading: false, compareResult: { ok: false, error: "失败" } }), "");
+});
 
 test("划词默认只保存点击时选择的引擎，后续打开和跟随网页读取现行偏好", async () => {
   let settings: ExtSettings = { ...DEFAULT_EXT_SETTINGS, translateEngine: "microsoft" };
