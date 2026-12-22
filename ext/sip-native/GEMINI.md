@@ -122,7 +122,7 @@ src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
 src/briefing_catalog.rs: 为 48 个公开 HTTPS 来源标注中英主题。每日轮换三席。跳过已降权来源。
 src/briefing_pool.rs: 复用 RSS 容量上限。每个来源按日期取近两周内的四篇。缓存保留往期原文入口。手动联网测试核验目录。
-src/briefing_feedback.rs: 区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
+src/briefing_feedback.rs: 分别计算标题和摘要的权重。避免固定页脚把不同事件合并。区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
 src/daily_briefing.rs: 往期按当前已读记录统计略过来源。每期每个来源至多计一次。在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
