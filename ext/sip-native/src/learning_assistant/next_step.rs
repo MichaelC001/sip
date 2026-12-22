@@ -1,5 +1,5 @@
 //! [INPUT]: 本机书库、划线、生词、阅读画像与明确偏好。
-//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。文章偏好沿用读者看到的原句。用两篇共有的短语说明推荐理由。
+//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。文章偏好沿用读者看到的原句。用两篇共有的短语说明推荐理由。不展示分词碎片。
 //! [POS]: 学习助理的本地选编。通常保留已展示建议。关注或降权主题改变时重新选编。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{assistant_dir, atomic_write, load_messages, picks::collect_recently_pushed_ids};
@@ -385,6 +385,14 @@ fn explain_article_topic(step: &mut AssistantNextStep, topics: &str, events: &[B
     {
         step.reason_detail = Some(topic.to_string());
         return;
+    }
+    // 中文相似度依靠相邻两字计算。它们能跨词，不能直接当成读者的关注词。
+    if step
+        .reason_detail
+        .as_deref()
+        .is_some_and(|term| !term.is_ascii() && term.chars().count() == 2)
+    {
+        step.reason_detail = None;
     }
     let Some(quote) = step.start_quote.as_deref() else {
         return;

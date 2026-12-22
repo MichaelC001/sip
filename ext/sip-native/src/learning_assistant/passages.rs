@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。排除推广语和重复句。
+//! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -56,6 +56,7 @@ fn shared_topic<'a, 'b>(quote: &'a str, liked: impl Iterator<Item = &'b str>) ->
         return None;
     }
     let words: Vec<_> = quote.unicode_word_indices().collect();
+    let mut fallback = None;
     for size in (2..=8).rev() {
         for group in words.windows(size) {
             let (end, last) = group[size - 1];
@@ -91,10 +92,14 @@ fn shared_topic<'a, 'b>(quote: &'a str, liked: impl Iterator<Item = &'b str>) ->
             {
                 continue;
             }
-            return Some(phrase);
+            // 中文正文常先给出主题。优先保留句首主题，避免只因状语多一个字就选中状语。
+            if phrase.is_ascii() || group[0].0 == words[0].0 {
+                return Some(phrase);
+            }
+            fallback.get_or_insert(phrase);
         }
     }
-    None
+    fallback
 }
 
 #[derive(Default)]
@@ -296,6 +301,24 @@ mod tests {
                 ["Strain forests", "Rain forestry"].into_iter()
             ),
             None
+        );
+    }
+
+    #[test]
+    fn prioritize_the_leading_subject_over_a_longer_chinese_modifier() {
+        assert_eq!(
+            shared_topic(
+                "沿海湿地的消失会影响候鸟迁徙时的停留时间。",
+                ["候鸟迁徙时，需要沿海湿地提供食物与过夜的栖息地。"].into_iter()
+            ),
+            Some("沿海湿地")
+        );
+        assert_eq!(
+            shared_topic(
+                "野生酵母发酵的速度取决于面团温度和面粉中的糖分。",
+                ["制作酸面团时，野生酵母会利用面粉中的糖分让面团膨胀。"].into_iter()
+            ),
+            Some("野生酵母")
         );
     }
 

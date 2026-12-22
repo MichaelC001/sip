@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证四语理由与旧会话、偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证缺少原词时的推荐理由、旧会话、偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -266,6 +266,8 @@ test("主动导读随原句变化。追问保留原句与问题，摘要不触�
   const liked = { ...step, reasonCode: "liked_passage", reasonDetail: "野生酵母", startQuote: "发酵时，野生酵母会消耗面粉里的糖分。" };
   const withTopic = (key: string, args?: Record<string, string | number>) => key + "/" + args?.topic;
   expect(formatNextStepReason(liked, withTopic)).toBe("assistant.nextStepReasonLikedTopic/野生酵母");
+  expect(formatNextStepReason({ ...step, reasonCode: "recent_learning_topic", reasonDetail: null }, tr))
+    .toBe("assistant.nextStepReasonMatch");
   expect(formatNextStepQuestion(liked, withTopic)).toBe("assistant.nextStepReadLikedTopic/野生酵母");
   for (const [quote, lens] of [
     ["当月到课人数占报名总人数的百分之三十。", "Percent"],

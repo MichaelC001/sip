@@ -1,5 +1,5 @@
 //! [INPUT]: 下一步选编、临时本机三库与合成的剪藏和阅读动作。
-//! [OUTPUT]: 复验跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
+//! [OUTPUT]: 复验中文分词边界、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
 //! [POS]: next_step 的离线回归。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -259,6 +259,17 @@ fn next_step_keeps_other_clips_from_same_vault() -> Result<()> {
             .contains("same-local-vault")
     );
     Ok(())
+}
+
+#[test]
+fn ranking_bigrams_stay_internal_but_a_readers_own_short_topic_survives() {
+    let mut step = AssistantNextStep::new("recent_clipping", "article", "a", "湿地观察笔记", 1, 1);
+    step.reason_code = "recent_learning_topic".into();
+    step.reason_detail = Some("察笔".into());
+    explain_article_topic(&mut step, "", &[]);
+    assert!(step.reason_detail.is_none());
+    explain_article_topic(&mut step, "- 湿地", &[]);
+    assert_eq!(step.reason_detail.as_deref(), Some("湿地"));
 }
 
 #[test]
