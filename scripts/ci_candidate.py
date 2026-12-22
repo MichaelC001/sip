@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: ci_runner.py 核验的主干回执、四语词典、两份相同提交的干净副本。
-[OUTPUT]: 并行运行本机回归与三端备包。只在全部通过后记录可复验的清单。
+[OUTPUT]: 并行进行三端备包与本机回归。限制 NSH 测试引擎并发，保留单项超时。只在全部通过后记录可复验的清单。
 [POS]: 预备和发布均调用 release.sh。verify 只读复核，不能自行写入版本或公开。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -110,7 +110,8 @@ def check(sha, env):
         run("nsh", "check")
         run(sys.executable, "-B", "scripts/test-agent-shutdown.py")
         offset = output.tell()
-        run("nsh", "test")
+        # 默认按整机核数同时开引擎，后台运行时会挤占大书架测试的 30 秒预算。
+        run("nsh", "test", "--jobs", "4")
     clean(TEST, sha)
     result = test_summary(target.read_bytes()[offset:].decode(errors="replace"))
     log("测试完成", result, "用时", round(time.monotonic() - start), "秒")

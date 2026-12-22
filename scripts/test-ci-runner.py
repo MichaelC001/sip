@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 合成 GitHub 工作流、压缩回执、临时状态文件和替代的子进程。
-[OUTPUT]: 验证主干身份、过时任务、互斥、发布隔离与中断恢复。
+[OUTPUT]: 验证短暂故障重读、主干身份、过时任务、互斥、发布隔离与中断恢复。
 [POS]: 离线测试 ci_runner。禁止派发、登录服务、访问签名密钥或公开版本。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -98,6 +98,19 @@ class WorkerTests(unittest.TestCase):
         runner.api.side_effect = [{"artifacts": [row]}, data]
         with self.assertRaises(ValueError):
             runner.receipt(RUN, SHA)
+
+    read_original = staticmethod(runner.api)
+
+    def test_read_retries_503_but_not_forbidden(self):
+        unavailable = subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 503")
+        forbidden = subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 403")
+        with patch.object(subprocess, "check_output", side_effect=[unavailable, b'{"ok": true}', forbidden]) as call, \
+                patch.object(runner.time, "sleep") as delay:
+            self.assertEqual(self.read_original("actions/runs/123"), {"ok": True})
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                self.read_original("actions/runs/123")
+            delay.assert_called_once_with(1)
+            self.assertEqual(call.call_count, 3)
 
     def test_conditional_http_304_is_idle_not_a_failed_job(self):
         idle = Mock(returncode=1, stdout=b"HTTP/2.0 304 Not Modified\r\n\r\n")
