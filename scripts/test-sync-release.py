@@ -1,6 +1,6 @@
 """
 [INPUT]: 本地 README 和模拟的 GitHub Release。
-[OUTPUT]: 验证完整版与 OTA 的 AppImage 选择、下载页校验及原有同步边界。
+[OUTPUT]: 用真实 README 标记验证完整版与 OTA 的 AppImage 选择、下载页校验及原有同步边界。
 [POS]: 发版后同步脚本的离线回归测试。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -136,7 +136,7 @@ class SyncTests(unittest.TestCase):
     def test_appimage_is_optional_and_added_to_readme_with_versioned_links(self):
         old = metadata(fixture(), fixture(), False)
         self.assertNotIn("appImageAsset", old)
-        text = source.rstrip() + "\n\n" + MARKERS + "\n"
+        text = source
         self.assertEqual(readme(readme(text, old), old), readme(text, old))
 
         full = with_appimage(fixture())
@@ -151,12 +151,22 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(readme(result, data), result)
         self.assertNotIn(IMAGE, readme(result, old))
 
+    def test_appimage_needs_one_download_section_in_the_repository(self):
+        self.assertEqual(source.count("<!-- sip:appimage -->"), 1)
+        self.assertEqual(source.count("<!-- /sip:appimage -->"), 1)
+        full = with_appimage(fixture())
+        data = metadata(full, full, False)
+        with self.assertRaisesRegex(ValueError, "README 标记数量异常"):
+            readme(source + "\n" + MARKERS, data)
+        with self.assertRaisesRegex(ValueError, "README 标记数量异常"):
+            readme(source.replace("<!-- sip:appimage -->", ""), data)
+
     def test_ota_uses_only_the_appimage_from_its_public_full_release(self):
         current = with_appimage(fixture(True), sha="c" * 64)
         full = with_appimage(fixture())
         data = metadata(current, full, False)
         self.assertEqual(data["appImageSha"], APPIMAGE_SHA)
-        result = readme(source + "\n" + MARKERS, data)
+        result = readme(source, data)
         self.assertIn(f"/download/v1.2.3/{IMAGE}", result)
         self.assertNotIn(f"/download/{current['tag_name']}/{IMAGE}", result)
 
@@ -181,7 +191,7 @@ class SyncTests(unittest.TestCase):
                 full["assets"][-2:] = pair
                 data = metadata(full, full, False)
                 self.assertTrue({"appImageAsset", "appImageSha", "appImageSize"}.isdisjoint(data))
-                self.assertNotIn(IMAGE, readme(source + "\n" + MARKERS, data))
+                self.assertNotIn(IMAGE, readme(source, data))
 
     def test_incomplete_appimage_does_not_block_local_verification_of_legacy_files(self):
         full = fixture()
