@@ -1,6 +1,6 @@
 /**
  * [INPUT]: BookReaderWorkspace 提供页脚排版。ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
- * [OUTPUT]: 验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
+ * [OUTPUT]: 分书源验证大书架滚动挂载范围。验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -28,33 +28,44 @@ test("书架按宽度排版，小窗口保留可操作的书格", () => {
   expect(notesWidth(1100, 280)).toBe(320);
 });
 
-test("两千本地书和九百多本云端书只读取视口附近的书名", async () => {
+async function expectWindowedTitles(app: Awaited<ReturnType<typeof open>>) {
+  await app.press("id:reads");
+  const count = Number(
+    app.texts().find((t) => t.startsWith("读取 "))?.split(" ").pop(),
+  );
+  expect(count > 0 && count < 150).toBe(true);
+}
+
+// -- NSH 每帧滚动 10 点。后台合并唤醒时，290 帧实测约 33 秒。仅放宽这两次长滚动。 --
+const shelfScrollTimeoutMs = 45_000;
+test("大书架虚拟滚动 · 两千本地书切换列表和云端只读视口附近的书名", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
   await app.setViewport(1150, 800);
-  const readCount = async () => {
-    await app.press("id:reads");
-    const count = Number(
-      app
-        .texts()
-        .find((t) => t.startsWith("读取 "))
-        ?.split(" ")
-        .pop(),
-    );
-    expect(count > 0 && count < 150).toBe(true);
-  };
   await app.waitFor("id:shelf-open-local0");
-  await readCount();
+  await expectWindowedTitles(app);
   await app.scroll("id:shelf-grid", 2600);
   expect(app.shows("id:shelf-open-local0")).toBe(false);
   await app.press("id:shelf-list-toggle");
   await app.waitFor("id:local-list");
-  await readCount();
+  await expectWindowedTitles(app);
   await app.press("id:bookshelf-tab-weread");
   await app.waitFor("id:shelf-open-weread:wr0");
-  await readCount();
+  await expectWindowedTitles(app);
+}, shelfScrollTimeoutMs);
+
+test("大书架虚拟滚动 · 九百多本云端书滚动前后只读视口附近的书名", async () => {
+  using app = await open("./Shelf.tsx", { platform: "macos" });
+  await app.setViewport(1150, 800);
+  await app.waitFor("id:shelf-open-local0");
+  await expectWindowedTitles(app);
+  await app.press("id:bookshelf-tab-weread");
+  await app.waitFor("id:shelf-open-weread:wr0");
+  await expectWindowedTitles(app);
   await app.scroll("id:shelf-grid", 2900);
   expect(app.shows("id:shelf-open-weread:wr0")).toBe(false);
-});
+  await expectWindowedTitles(app);
+}, shelfScrollTimeoutMs);
+
 test("分栏、原文、书籍详情、热门条数、按章切换、海报和排版", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
   await app.setViewport(1150, 800);

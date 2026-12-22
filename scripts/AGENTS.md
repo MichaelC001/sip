@@ -14,20 +14,20 @@ check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对�
 check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
 test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
 ci_dispatch.py: 从主干 Git 树确定下个补丁。记录两端任务编号。初次查询缺字段时只重读原编号。只取消过时的自动候选。
-ci_runner.py: 本机客户端只接收所有者的主干回执。隔离测试与打包副本。备包与人工公开互斥。
-ci_candidate.py: 同一提交并行测试和打包。按四语离线说明生成候选。通过验收后才委托 release.sh 预传。
+ci_runner.py: 本机客户端只接收所有者的主干回执。临时读取失败按原编号重试。隔离测试与打包副本。备包与人工公开互斥。
+ci_candidate.py: 同一提交并行测试和打包。NSH 同时运行四个测试文件。仅允许测试目录的本机助手。按四语离线说明生成候选。通过验收后才委托 release.sh 预传。
 ci_verify.py: 核验三端任务、版本、架构、签名、公证和文件清单。复验签名缓存与已分发基准。
 verify-update.rs: 用客户端实际依赖选择并还原差分。ci_verify.py 比对完整签名归档。
 ci_draft.py: 记录私有草稿编号与摘要。只刷新自有的同版草稿。明确发版后才改指向版本提交。
 test-ci-dispatch.py: 覆盖延迟填充的任务标题、派发身份、提交变化、版本递增、跳过和取消范围。
-test-ci-runner.py: 合成主干与压缩回执。验证来源、过时任务、复验、互斥与中断保护。
-test-ci-candidate.py: 验证测试与打包并行、失败隔离、四语文案与候选一致。
+test-ci-runner.py: 模拟网络失败、主干与压缩回执。验证来源、过时任务、复验、互斥与中断保护。
+test-ci-candidate.py: 验证测试工具目录隔离、全量回归并发数、测试与打包并行、失败隔离、四语文案与候选一致。
 test-ci-draft.py: 模拟预传、同版刷新、拒绝手工改动和最终清单上传顺序。全程离线。
 release-macos.sh: release.sh 在签名后按架构并行公证与制镜。两端工作均结束后才移交文件。
 release_api.py: 统一包名和只读查询。核对 AppImage 线上大小与校验原文。并发核对线上文件大小及清单、签名原文。
 desktop_release.py: 自动候选缺失原回执时禁止另行派发。统一三个平台的版本数据。本机与云端按同次 Linux 验收采集压缩包与独立 AppImage。本机以 GitHub 摘要复核原始 ZIP。按提交、版本和构建号派发并复用 CI 任务。Windows 检查时只临时下载。成功后复核任务次数和产物编号。仅将核验后的安装包与校验文件送入发布目录。
 release_transfer.py: 预传按草稿编号写入。只按旧摘要移除自有附件。云端复验并复制安装包、校验文件和镜像别名。本机先传镜像和大文件。按本地记录核对草稿和续传。仅本机公开。
-test-agent-shutdown.py: 通过 NSH 无界面测试运行真实 App 入口，验证退出时在途的模型查询、临时文件和子进程均已清理。
+test-agent-shutdown.py: 验证外部 PATH 中的程序不可见。仅使用独立目录的模拟工具。通过 NSH 无界面测试运行真实 App 入口，验证退出时在途的模型查询、临时文件和子进程均已清理。
 test-release-transfer.py: 模拟草稿上传。验证 AppImage 云端复验、上传顺序与旧草稿续传。覆盖远端半成品、目标变化、续传拒绝和清单顺序。
 test-appimage-release.py: 模拟 AppImage 候选、摘要、作业运行次数及线上响应。覆盖缓存损坏、链接替换与临时目录隔离。
 test-desktop-release.py: 用微型 ZIP 和 tar.gz 验证候选包。覆盖临时包隔离、原生缓存损坏、公证失败、源码漂移、失败中断、缓存续跑与版本不符。

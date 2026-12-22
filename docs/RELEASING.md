@@ -23,6 +23,10 @@ Sip 的正式发布、抢先体验（Beta）发布与 Apple 公证（Notarizatio
   公开仓库的 PR、分支工作流和任意远程命令没有本机执行入口。
 - 两个独立 main 副本分别跑回归、`release.sh app … --prepare`。
   每次使用独立数据目录。Rust 测试串行执行，避免干扰检索耗时断言。
+  测试进程的 SUBCAST_TEST_AGENT_DIR 指向临时空目录。
+  退出清理测试单独指定模拟工具。正式构建不读取这个开关。
+  NSH 同时运行四个测试文件。大书架保留 2,923 本样本。
+  后台计时器合并唤醒。仅两项长滚动各限时 45 秒，其他测试沿用各自上限。
   从上一正式版还原两种架构的差分，比对完整归档。保留全量回退。
 - 全部通过后，`release.sh` 的内部 `--stage-ci` 步骤预传未公开草稿。
   当前四语双差分配置上传 18 件。清单和签名留在本机。
@@ -277,6 +281,9 @@ SIP_WAIT_FOR_DESKTOP=1 ./scripts/release.sh app "$VERSION" "$NOTES" --notes-en "
 ---
 
 ### Windows 和 Linux 构建缓存
+
+Linux 分别记录软件包索引、GTK 和 NSH 下载耗时。更新 NSH 时同步更新工作流里的 `NSH_LINUX_SHA256`。
+对照 longbridge/nsh 发行页、校验文件和实际下载，三份 SHA-256 须一致。
 
 NSH 在根目录的 `target` 编译依赖。Cargo 清单在 `ext/sip-native` 和 `ext/subcast-core`。
 缓存键区分编译任务、平台、Rust 工具链和 NSH 依赖。

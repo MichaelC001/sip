@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 独立测试目录、合成四语词典和模拟的构建回执。
-[OUTPUT]: 验证并行、失败隔离、四语说明、验收记录与只读复核。
+[OUTPUT]: 验证本机助手隔离、引擎并发、全量测试、失败隔离、四语说明、验收记录与只读复核。
 [POS]: 不调用打包器、签名服务或 GitHub。配合 test-ci-draft.py 覆盖预传前的本机流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -57,6 +57,22 @@ class Candidate(unittest.TestCase):
             (folder / "ja.json").write_text(json.dumps({"release052": bad}))
             with self.assertRaises(ValueError):
                 ci.release_notes(self.base, "0.5.2")
+
+    def test_full_suite_uses_four_engines_and_empty_agent_directory(self):
+        (self.base / "logs").mkdir()
+        calls = []
+        def record(args, **kw):
+            calls.append(args)
+            if args[:2] == ("nsh", "test"):
+                agents = Path(kw["env"]["SUBCAST_TEST_AGENT_DIR"])
+                self.assertEqual(agents.parent, Path(kw["env"]["SIP_DATA_DIR"]).parent)
+                self.assertEqual(list(agents.iterdir()), [])
+                self.assertEqual(kw["env"]["RUST_TEST_THREADS"], "1")
+                kw["stdout"].write(b"3 tests: 2 passed, 0 failed, 1 skipped")
+        ci.subprocess.run.side_effect = record
+        self.assertEqual(ci.check(SHA, {})["passed"], 2)
+        self.assertIn(("nsh", "check"), calls)
+        self.assertEqual(calls[-1], ("nsh", "test", "--jobs", "4"))
 
     def test_summary_must_be_unambiguous_and_successful(self):
         good = "✓ 5 tests: 3 passed, 0 failed, 2 skipped"

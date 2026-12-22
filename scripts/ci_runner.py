@@ -2,7 +2,7 @@
 """
 [INPUT]: GitHub 主干推送工作流的回执、仓库所有者身份、登录用户的独立编译目录。
 [OUTPUT]: 安装、停用和查询本机 CI。仅显式 publish 命令可以进入正式发布流程。
-[POS]: 安装时复制到源码目录外。核实主干推送与产物后才允许检出主干。没有入站端口。
+[POS]: 安装时复制到源码目录外。短暂网络故障只重试读取。核实主干推送与产物后才允许检出主干。没有入站端口。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import argparse
@@ -52,8 +52,19 @@ def git(folder, *args):
 
 
 def api(path, binary=False):
-    data = subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"], timeout=45)
-    return data if binary else json.loads(data)
+    # 安装后的独立客户端不加载工作区模块。此入口只能读取，不能重试派发或写请求。
+    args = ["gh", "api", f"repos/{REPO}/{path}"]
+    for delay in (1, 2, 4, None):
+        try:
+            data = subprocess.check_output(args, timeout=45, stderr=subprocess.PIPE)
+            return data if binary else json.loads(data)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            message = (exc.stderr or b"").decode(errors="replace").strip()
+            transient = isinstance(exc, subprocess.TimeoutExpired) or re.search(
+                r"HTTP (?:408|429|50[0234])\b|timeout|timed out|reset by peer|temporary failure|EOF", message, re.I)
+            if delay is None or not transient:
+                raise RuntimeError(f"读取 {path} 失败 {message or str(exc)}") from exc
+            time.sleep(delay)
 
 
 def main_sha():
@@ -205,7 +216,7 @@ def pipeline(action, job):
                     if action == "prepare" and state()["phase"] != "uploading":
                         try:
                             current = main_sha()
-                        except (subprocess.SubprocessError, OSError):
+                        except (subprocess.SubprocessError, OSError, RuntimeError):
                             continue
                         require(current == job["source"], "主干已更新，停止旧候选")
         finally:
