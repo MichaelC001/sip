@@ -190,6 +190,7 @@ test("五分钟选读保留建议中的真实原句，打开长文后滚到该�
 test("zh-CN 两段对照原句在窄窗可读，第二段能直接打开到原文位置", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 480, height: 810,
     storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.setViewport(480, 810);
   await app.waitFor("id:assistant-quick-compare");
   await app.press("id:assistant-quick-compare");
   await app.waitFor("id:assistant-compare-open-a1");
@@ -198,6 +199,7 @@ test("zh-CN 两段对照原句在窄窗可读，第二段能直接打开到原�
   expect(texts).toContain("哪些问题");
   expect(texts).toContain("一个你仍然回答不了的问题");
   expect(texts).toContain("看不出分歧");
+  expect(texts).toContain("本地选读");
   expect(app.shows("id:assistant-pick-open-a1")).toBe(false);
   fits(app, "compare-open-h-demo", 480);
   fits(app, "compare-open-a1", 480);

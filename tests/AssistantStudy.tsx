@@ -104,7 +104,7 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
       },
     ] : undefined,
   };
-  return { answer, model: "fixture", message, messages: [...assistantMessages(), message], memoryMarkdown: "", heartbeatMarkdown: "" };
+  return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...assistantMessages(), message], memoryMarkdown: "", heartbeatMarkdown: "" };
 };
 sipApi.previewWebArticle = async () => { throw new Error("offline"); };
 sipApi.listHighlights = async () => ({ highlights: [] });

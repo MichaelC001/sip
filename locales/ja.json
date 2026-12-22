@@ -1142,10 +1142,10 @@
     "lookingForPicks": "%{name} が次に読むものを探しています…",
     "screening": "購読中の記事や新着から新しい視点を探しています",
     "quickFive": "5 分だけ読める",
-    "promptFive": "購読中の記事やライブラリから、5分以内で読める・聴けるものを一つ選びます。",
+    "promptFive": "読み切れる長さを優先",
     "quickPractice": "ハイライトから出題",
     "quickCompare": "別の見方を探す",
-    "promptCompare": "読んだ記事やハイライトから同じテーマの原文を二つ選び、結論と条件を見比べます。",
+    "promptCompare": "原文を二つ見比べる",
     "nextStepAnswerHint": "答えを入力するか、そのまま確認できます",
     "nextStepAnswerMatch": "原文と一致しました",
     "nextStepAnswerCompare": "自分の回答「%{text}」",
@@ -1170,7 +1170,11 @@
     "summaryReady": "今週の振り返りができました",
     "picksReady": "おすすめを選びました",
     "compareOpen": "原文へ",
-    "sourceRemoved": "このハイライトは削除されました。会話には原文が残っています。"
+    "sourceRemoved": "このハイライトは削除されました。会話には原文が残っています。",
+    "localSelection": "ライブラリから",
+    "localReview": "読書記録",
+    "summaryBadge": "振り返り",
+    "pickBadge": "おすすめ"
   },
   "assistantPreferences": {
     "title": "好みとリマインダー",

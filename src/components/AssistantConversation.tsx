@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 展示对话、限时选读原句、观点对照和生成状态。将来源点击交给页面。
+ * [INPUT]: assistantNextStep 合成复制与朗读文本。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 展示对话、限时选读原句、观点对照和生成状态。将来源点击交给页面。朗读与复制带上原句。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistan
 import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
 import type { AssistantMessage, AssistantPickCard } from "../types";
+import { assistantAnswerText } from "../utils/assistantNextStep";
 import { isRawFeedUrl } from "../utils/assistantLinks";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { resolveFontFamily } from "../utils/fonts";
@@ -255,7 +256,7 @@ export function AssistantConversation(props: {
           <If when={isHeartbeat}>
             <View class="rounded-md bg-secondary border border-border px-1.5 py-0.5">
               <Text class="text-[10.5px] text-muted-foreground">
-                {msg.kind === "heartbeat_summary" ? "主动复盘" : "主动推荐"}
+                {msg.kind === "heartbeat_summary" ? t("assistant.summaryBadge") : t("assistant.pickBadge")}
               </Text>
             </View>
           </If>
@@ -308,8 +309,8 @@ export function AssistantConversation(props: {
           </If>
 
           <AiAnswerActionBar
-            modelLabel={msg.model ? () => msg.model! : undefined}
-            content={() => msg.content}
+            modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
+            content={() => assistantAnswerText(msg)}
             readAloudOwnerId={() => `assistant:${msg.id}`}
           />
         </View>

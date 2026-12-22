@@ -1,12 +1,29 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 生成回忆线索、核对后的练习、推荐理由及带引文的追问。
+ * [OUTPUT]: 复制与朗读保留原句来源。生成回忆线索、核对后的练习、推荐理由及带引文的追问。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { AssistantNextStep } from "../types";
+import type { AssistantMessage, AssistantNextStep } from "../types";
 
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
+
+// 复制和朗读不能只留下“先看这一段”。同一段已经出现在回复正文时不重复念。
+export function assistantAnswerText(message: Pick<AssistantMessage, "content" | "picks">): string {
+  const parts = [message.content];
+  for (const card of message.picks ?? []) {
+    const quote = card.startQuote?.trim();
+    const title = card.titleZh?.trim() || card.title.trim();
+    const source = [title, card.sourceName?.trim()].filter(Boolean).join(" · ");
+    if (quote) {
+      if (!message.content.includes(quote)) parts.push([source, quote].filter(Boolean).join("\n"));
+      else if (title && !message.content.includes(title)) parts.push(source);
+    } else if (title && !message.content.includes(title)) {
+      parts.push([source, card.reasonDetail?.trim() || card.summary?.trim()].filter(Boolean).join("\n"));
+    }
+  }
+  return parts.join("\n\n");
+}
 
 export function formatNextStepLabel(
   step: AssistantNextStep,

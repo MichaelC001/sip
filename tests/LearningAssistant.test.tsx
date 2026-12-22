@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh/test (open, test, expect) and Sip App.tsx / assistant store
- * [OUTPUT]: 验证不同书库、位置、语言和主动回忆。 verifies pure 今日细品 (no 更多推荐 tab), sidebar 学习助理 entry, 6 preset personas (including 卡皮巴拉), onboarding + rename, persona hot-swap modal, and layered memory/heartbeat modal
+ * [OUTPUT]: 验证复制与朗读中的原句和来源。验证不同书库、位置、语言和主动回忆。 verifies pure 今日细品 (no 更多推荐 tab), sidebar 学习助理 entry, 6 preset personas (including 卡皮巴拉), onboarding + rename, persona hot-swap modal, and layered memory/heartbeat modal
  * [POS]: Regression test suite for Sip Personal Learning Assistant Phase 1
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,7 +8,7 @@ import { expect, open, test } from "nsh/test";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
-  recallCue, nextStepDiscussion,
+  assistantAnswerText, recallCue, nextStepDiscussion,
   formatNextStepLabel,
   formatNextStepPrimaryAction,
   formatNextStepQuestion,
@@ -67,6 +67,17 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   await app.press("id:assistant-mem-tab-heartbeat");
   await app.waitFor("id:assistant-heartbeat-toggle");
   await app.keyboard.press("escape");
+});
+
+test("助理的复制和朗读保留两段原句和各自的出处", () => {
+  const card = {
+    id: "a", title: "一周后", sourceId: "one", sourceName: "甲刊", kind: "article", summary: "",
+    startQuote: "第一段原句。", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+  };
+  const next = { ...card, title: "八周后", sourceName: "乙刊", startQuote: "第二段原句。" };
+  expect(assistantAnswerText({ content: "比较时间。", picks: [card, next] }))
+    .toBe("比较时间。\n\n一周后 · 甲刊\n第一段原句。\n\n八周后 · 乙刊\n第二段原句。");
+  expect(assistantAnswerText({ content: "我引用第一段原句。", picks: [card] })).toBe("我引用第一段原句。\n\n一周后 · 甲刊");
 });
 
 test("assistant link classifier routes feeds, media, social, books, and articles to in-app preview", () => {

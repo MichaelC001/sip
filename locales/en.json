@@ -1142,10 +1142,10 @@
     "lookingForPicks": "%{name} is choosing something to read…",
     "screening": "Comparing new ideas across subscriptions and discoveries",
     "quickFive": "I have five minutes",
-    "promptFive": "Choose one item from my library that fits the next five minutes.",
+    "promptFive": "Find a short read or listen",
     "quickPractice": "Quiz me on a highlight",
     "quickCompare": "Find a counterpoint",
-    "promptCompare": "Compare two passages on the same topic from your reading and highlights.",
+    "promptCompare": "Compare two passages",
     "nextStepAnswerHint": "Type an answer or reveal the original",
     "nextStepAnswerMatch": "Matches the original",
     "nextStepAnswerCompare": "My answer “%{text}”",
@@ -1170,7 +1170,11 @@
     "summaryReady": "Your weekly review is ready",
     "picksReady": "Your picks are ready",
     "compareOpen": "See in context",
-    "sourceRemoved": "This highlight has been removed. The original passage is still here in the conversation."
+    "sourceRemoved": "This highlight has been removed. The original passage is still here in the conversation.",
+    "localSelection": "From your library",
+    "localReview": "Reading history",
+    "summaryBadge": "Review",
+    "pickBadge": "For you"
   },
   "assistantPreferences": {
     "title": "Preferences and reminders",

@@ -1142,10 +1142,10 @@
     "lookingForPicks": "%{name} 正在挑选值得读的内容…",
     "screening": "对照订阅和新发现，挑出有新意的观点",
     "quickFive": "我只有五分钟",
-    "promptFive": "从订阅和书库中挑一条，优先选能在五分钟内读完或听完的内容。",
+    "promptFive": "优先选能读完或听完的",
     "quickPractice": "拿划线考考我",
     "quickCompare": "找个不同观点",
-    "promptCompare": "从读过的文章和划线中找出讨论同一问题的两段原文，对照它们的结论和条件。",
+    "promptCompare": "对照两段原文",
     "nextStepAnswerHint": "写下你的答案，或直接核对",
     "nextStepAnswerMatch": "和原文一致",
     "nextStepAnswerCompare": "我的回答「%{text}」",
@@ -1170,7 +1170,11 @@
     "summaryReady": "这周的复盘已准备好",
     "picksReady": "已帮你挑好新内容",
     "compareOpen": "回到原文",
-    "sourceRemoved": "这条划线已移除，仍可在对话里查看原句。"
+    "sourceRemoved": "这条划线已移除，仍可在对话里查看原句。",
+    "localSelection": "本地选读",
+    "localReview": "阅读记录",
+    "summaryBadge": "主动复盘",
+    "pickBadge": "主动推荐"
   },
   "assistantPreferences": {
     "title": "偏好与提醒",
