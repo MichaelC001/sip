@@ -14,7 +14,7 @@ FeatureTipBanner.tsx: 克制、可永久关闭的语境式轻提示横幅，替�
 FirstTouchShowcase.tsx: 有内容时在精读后显示单行入口。空刊显示四张体验卡。FirstTouchQuickBar 提供列表捷径。
 SipAiCraftStage.tsx: Shared 60fps AI crafting theater (bespoke Canvas animations, 4-step live pipeline checklist, queue-state banner, task cancellation, asymptotic progress bar, and clickable rotating reading aphorisms) for Cards, Deep Read, and Guide processing.
 SipButton.tsx: 无文字按钮收紧图标间距。加载结束才重置计时。接入 `sipButtonTransition`（连续曲率圆角+色彩/按压过渡）与 `sipPressStyle`（仅按压缩放 `0.975`，悬停零抖动），强调/危险/成功态采用柔和淡描边，完成态保持清爽原版 `Check` 图标。Shared 5-state interactive button primitive enforcing pointer cursor, hover/active press feedback, 60fps SipSpinner loading lock with 4s slow-network tabular-nums elapsed cue and 45s safety-timeout unlock, danger variant, inline confirmation state, distinct disabled/loading opacity, and optional custom SipTooltip with zero layout jitter.
-SipMotion.tsx: 导出原生 Animate-UI 风格动效原语：`SipSwitch`（弹簧滑轨开关，支持 `interactive={false}` 内嵌行）、`SipChevron`（弹簧旋转 0°/90° 折叠箭头）、`SipPulseIcon`（仅 `false->true` 触发单次微弹）、`SipSpinIcon`（360° 刷新旋动）、`SipCopyButton`（复制/已复制防抖动过渡）与 `SipCountingNumber`（`tabular-nums` 平滑数字滚动，尊重 `reduceMotion()`）。
+SipMotion.tsx: 深色开启时，滑块改用按钮前景色。导出原生 Animate-UI 风格动效原语：`SipSwitch`（弹簧滑轨开关，支持 `interactive={false}` 内嵌行）、`SipChevron`（弹簧旋转 0°/90° 折叠箭头）、`SipPulseIcon`（仅 `false->true` 触发单次微弹）、`SipSpinIcon`（360° 刷新旋动）、`SipCopyButton`（复制/已复制防抖动过渡）与 `SipCountingNumber`（`tabular-nums` 平滑数字滚动，尊重 `reduceMotion()`）。
 SipChrome.tsx: fill 让分段控件平分可用宽度。动态提示同步为按钮的辅助功能名称。`SipSegmentedControl` 内置 `onLayout` 测量与 `SIP_SPRING_PILL` 弹簧滑动胶囊（首帧无飞入、无测量回退）；`SipIconButton` 接入 `sipButtonTransition` 与 `sipIconPressStyle`。Shared chrome primitives (`SipPageHeader` locking TOP_BAR_H: 48, `SipSegmentedControl` with fixed font-medium anti-jitter, and `SipIconButton` with uniform 28/24pt sizing and custom SipTooltip).
 SipTooltip.tsx: 按系统转换组合键和旧式 Mac 符号。isMacPlatform 按运行平台选择快捷键标记。开启 `startingStyle`/`endingStyle` 轻微缩放淡入淡出过渡。Custom Sip-styled floating tooltip primitive powered by nsh/base `<Tooltip>` with optional monospaced keyboard shortcut keycap, reactive label/disabled getters, and zero hover jitter.
 SipDialog.tsx: autoFocus 默认聚焦首个控件。弹窗打开时卡片主体执行 `scale(0.968 -> 1)` + `translateY(8 -> 0)` 入场动效（尊重 `reduceMotion()`），关闭按钮接入 `sipIconPressStyle`。SipToastLayer 在最上层弹窗显示反馈与撤销入口。activeDialogToastSlot 连接 SipShell。统一弹窗容器。导出 SipDialog、SipDialogCloseButton、SipDialogFooter、SipDialogSize、openSipDialogCount 与 dismissTopSipDialog；内置遮罩点击关闭、Esc 分层退出、进行态关闭锁定、顶部图标关闭和底栏左辅右主动作层级。
@@ -170,7 +170,7 @@ SipShell.tsx: 播放页专注时隐藏导航和节目列表。Esc 先收起画�
 WatchFolders.tsx: 浏览并选择多个目录（支持递归扫描子文件夹）。SipShell 启动定时检查，手动扫描共用去重逻辑。
 WebDavSettings.tsx: 全站多端云同步配置卡片与后台静默同步钩子（useWebDavSync），在设置与书架弹窗复用，支持「云盘文件夹（iCloud / OneDrive / 坚果云本地盘，免密码一键开启）」与「WebDAV（坚果云安全页直达 + 剪贴板填密）」，提供 7 项同步内容范围开关（电子书/订阅分组/播客视频节目/已读收藏/跨模态金句/生词本/AI 阅读记忆）、子文件夹扫描开关与浏览目录入口，已配置时默认收起表单只呈摘要。
 WebDavBrowserModal.tsx: 全局云端目录挑书弹窗，支持多级子文件夹钻取、本页筛选、单本「加入并阅读」与多选批量加入书架，兼容 WebDAV 与本机云盘文件夹。
-ArtControls.tsx: 卡片与海报共用字体、比例等控件。设置复用开关。
+ArtControls.tsx: 卡片与海报共用字体、比例等控件。设置复用 ArtToggle 整行开关。SipSwitch 显示状态。
 
 FeedGroups.tsx: 导出 `resolveSiteFaviconUrl`（为 Newsletter/乔木精选/个人 RSS 解析站点 favicon）与 `SubscriptionMark`（首字彩色占位并在原生头像加载完成后无缝覆盖）、`openSubscriptionManager` 与预设状态；侧栏弹窗和设置页共用分组编辑器与全类型重命名/新建分组移入弹窗（`SubscriptionActionDialog`）。
 

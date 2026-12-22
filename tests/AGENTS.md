@@ -48,8 +48,8 @@ SidebarOrder.tsx: 为侧栏跨模态分组折叠、四维排序、本地多文�
 SidebarOrder.test.tsx: 验证侧栏分组默认折叠、四维排序切换、拖拽命中计算纯函数、多本地文件夹连续添加及书房标签页显隐联动。
 SidebarVisibility.test.tsx: 固定简体中文核对剪藏标签。验证侧栏模块纯显隐规则（auto 空集合、showHn 继承与独立覆盖、空分区自动收起、回退路由）及原地编辑模式勾选隐藏/恢复默认流程。
 DesktopFiles.test.ts: 核对文件 URL 还原、保留字符、系统文件操作文案。
-MotionPolish.tsx: 隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
-MotionPolish.test.tsx: 验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。
+MotionPolish.tsx: 展示明暗主题下的整行开关与独立开关。隔离挂载 SipSwitch、SipSegmentedControl、SipCopyButton、SipChevron 与 SipCountingNumber 的测试夹具。
+MotionPolish.test.tsx: 核对五主题轨道与滑块颜色。Windows 原生窗口保存深色开关截图。验证 `src/utils/motion.ts` 的 `reduceMotion()` 退化与按压缩放契约，以及 `SipSwitch`、`SipSegmentedControl`、`SipCopyButton`、`SipChevron`、`SipCountingNumber` 的状态切换与无障碍语义。
 SubcastAbsorption.test.tsx: 校验 A4 内嵌字体许可。验证字幕导出语言和有效句数。验证从 SubCast 吸收的中文词边界折行、词级时间推进、并发空洞与直播未开播检测、字幕颜色与观影场景预设、跟读词级比对与停顿时长、A4 PDF 原文与改写选择、文件名显示以及播放器内实时样式编辑器交互。
 UxAuditFixes.test.tsx: 检查快捷键平台、隐藏搜索、切换频道、末篇边界和自动主题。
 Recommendation.test.tsx: 模拟延迟和乱序写入。验证同源防重、分页、预取与跨栏目详情载入。
