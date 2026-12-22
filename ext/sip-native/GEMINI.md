@@ -111,7 +111,7 @@ src/diagnostics.rs: MCP 报告区分鉴权、读取和 JSON 解析失败。结�
 src/mcp_http.rs: 只汇总外部 POST 次数。计数不写磁盘。自检通过本机端口完成握手和分块工具查询。为 MCP、剪藏和书签解码长连接与分块请求。逐次校验权限。正文上限 8 MiB。按发送与接收顺序关闭套接字。
 src/mcp_server.rs: 提供本次启动的外部请求摘要。只在本机监听。交给 mcp_http 读取请求。保留本机令牌、工具声明和 JSON-RPC 分派。Embedded local MCP 2025-03-26 JSON-RPC 2.0 Streamable HTTP server (`127.0.0.1:41937/mcp`) backed by `capabilities.rs`, persistent read/write Bearer token separation (`mcp-tokens.json`), and `/api/x-bookmarks/*` Clipper gateway.
 src/rss_xml.rs: 复用 subcast-core 的尾部网页识别。按解压后字节设限。读满 50 篇后校验直接子项和 XML，再提前结束网络读取。仅在 XML 报错后修复裸 &、排版实体、控制字符和尾部脚本。保留 CDATA 与合法引用。不展开自定义实体。
-src/rss_api.rs: RSS 与 Atom 统一公众号链接。预览、订阅和刷新共用 10 MiB 上限。刷新失败保留原文并记录错误。XML 首次解析失败才向 rss_xml 请求重试。RSS 预览按原文编号回填站内收藏。正文补全只更新内容。路由决定是否写入已读。Qiaomu RSS public API client (https://rss.qiaomu.ai), priority-ordered full-text RSS 2.0/Atom 1.0 XML parser (content before summary + multi-node CDATA/XHTML), non-mutating RSS feed preview, and OPML 2.0 import/export.
+src/rss_api.rs: RSS 与 Atom 统一公众号链接。预览、订阅、刷新和简报通过 read_feed_response 共用 10 MiB 上限。刷新失败保留原文并记录错误。XML 首次解析失败才向 rss_xml 请求重试。RSS 预览按原文编号回填站内收藏。正文补全只更新内容。路由决定是否写入已读。Qiaomu RSS public API client (https://rss.qiaomu.ai), priority-ordered full-text RSS 2.0/Atom 1.0 XML parser (content before summary + multi-node CDATA/XHTML), non-mutating RSS feed preview, and OPML 2.0 import/export.
 src/discovery.rs: 筛选后按偏移返回当前页和匹配总数。博客只复制当前页。Offline/online discovery catalog unifying Qiaomu featured feeds (with `lookup_qiaomu_source_description` over 201 curated intros), BestBlogs-backed WeChat RSS (375 accounts with curated intros and `lookup_bestblogs_wechat_for_legacy_t5t6` migration resolver), 2,010 independent blogs/newsletters/engineering blogs (Chinese + Global) with descriptions, and 184 SubCast video/podcast picks.
 src/english_study.rs: 英语学习后端引擎（`/study/scan-words` 100% 离线 SQLite 词典 8 级考试标签+词频+FSRS 生词本回显扫描、`/study/known-words/*` 已认识词表维护、`/study/analyze-sentence` 长难句主干/意群/从句/阅读难点结构化剖析、`/study/word-tips` 去幻觉 AI 词根/辨析/CEFR 记忆技巧）。
 src/knowledge.rs: 汇总文章、书籍和媒体划线。内嵌预编译 SQLite 只读词典索引 `assets/dict/en.sqlite.gz`（零 JSON 启动解析、mmap 亚毫秒查词）。生词与原句出处一起保存。
@@ -120,9 +120,10 @@ src/cards.rs: 复用系统下载目录。清理保留文件名。防止覆盖同
 src/models_catalog.rs: Remote LLM catalog fetcher (`/settings/fetch-models`) querying Google Gemini native `/v1beta/models` (with `models/` normalization, pagination, filtering & Gemini 4 newest-first ranking), OpenRouter, OpenAI-compatible gateways, Anthropic, and Ollama `/api/tags`.
 src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/WeChat/2,010 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books rankings) backing infinite "换一批" rotation.
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
-src/briefing_catalog.rs: 为公共通讯标注中英主题。每日轮换三席。跳过已降权来源。
+src/briefing_catalog.rs: 为 48 个公开 HTTPS 来源标注中英主题。每日轮换三席。跳过已降权来源。
+src/briefing_pool.rs: 复用 RSS 容量上限。每个来源按日期取近两周内的四篇。缓存保留往期原文入口。手动联网测试核验目录。
 src/briefing_feedback.rs: 区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
-src/daily_briefing.rs: 在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
+src/daily_briefing.rs: 往期按当前已读记录统计略过来源。每期每个来源至多计一次。在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
 src/transcription.rs: 约束单集任务并发。按阶段上报进度与剩余时间。转发停止和分段暂停。

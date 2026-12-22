@@ -1,6 +1,6 @@
 /**
- * [INPUT]: briefing_catalog 选择双语标注的公共来源。briefing_feedback 从有效行为选文并生成推荐理由。rss_briefing 按统一时间返回候选与反馈。briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
- * [OUTPUT]: 只把已排序的候选交给模型。保留本机推荐依据。只在当期展示时隐藏已拒绝的卡片。首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
+ * [INPUT]: briefing_pool 按时间过滤公共来源。briefing_feedback 从有效行为选文并生成推荐理由。rss_briefing 按统一时间返回候选与反馈。briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
+ * [OUTPUT]: 用实时已读状态核对往期曝光。只把已排序的候选交给模型。保留本机推荐依据。只在当期展示时隐藏已拒绝的卡片。首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
  * [POS]: Backend engine for the "今日细品" (Daily Briefing) magazine experience inside ForYouView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,9 +24,12 @@ use crate::recommend_terms::{cosine_sim as cosine, tokenize};
 
 #[path = "briefing_catalog.rs"]
 mod catalog;
-use catalog::select_profile_public_sources;
 #[cfg(test)]
-use catalog::PUBLIC_NEWSLETTERS;
+use catalog::{PUBLIC_NEWSLETTERS,select_profile_public_sources};
+
+#[path = "briefing_pool.rs"]
+mod pool;
+use pool::load_public_newsletter_pool;
 
 #[path = "briefing_feedback.rs"]
 mod feedback;
@@ -346,12 +349,6 @@ fn next_issue_number(state: &SipState, today: &str) -> i64 {
     next
 }
 
-#[derive(Serialize, Deserialize)]
-struct CachedPublicPool {
-    fetched_at_ms: i64,
-    articles: Vec<RssArticle>,
-}
-
 fn resolve_briefing_provider(state: &SipState) -> Option<settings::ResolvedProvider> {
     crate::media::resolve_scenario_provider(
         &state.subcast,
@@ -372,104 +369,6 @@ fn resolve_briefing_provider(state: &SipState) -> Option<settings::ResolvedProvi
             .ok()
             .filter(settings::provider_ready)
     })
-}
-
-/// Fetches the profile-routed public Newsletter RSS pool concurrently (2h SQLite KV cache; <= 3.5s per feed).
-async fn load_public_newsletter_pool(
-    state: &SipState,
-    allow_network: bool,
-    profile: Option<&BriefingFeedback>,
-    ignored_sources: Option<&HashMap<String, usize>>,
-    today: &str,
-) -> Vec<RssArticle> {
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let cache_key = format!("briefing_nl_pool_v3:{today}");
-
-    let cached_raw = state.rss_read().get_kv(&cache_key);
-    if let Some(raw) = cached_raw {
-        if let Ok(pool) = serde_json::from_str::<CachedPublicPool>(&raw) {
-            if !allow_network || (now_ms - pool.fetched_at_ms) < 2 * 3_600_000 {
-                state.cache_preview_articles(&pool.articles);
-                return pool.articles;
-            }
-        }
-    }
-
-    if !allow_network {
-        return Vec::new();
-    }
-
-    let empty = BriefingFeedback::default();
-    let empty_ign = HashMap::new();
-    let selected = select_profile_public_sources(
-        profile.unwrap_or(&empty), ignored_sources.unwrap_or(&empty_ign), today,
-    );
-
-    let http = crate::http_client::client();
-    let mut handles = Vec::with_capacity(selected.len());
-
-    for src in selected {
-        let feed_id = src.id;
-        let feed_name = src.name;
-        let feed_url = src.url;
-        let client = http.clone();
-        handles.push(tokio::spawn(async move {
-            tokio::time::timeout(std::time::Duration::from_millis(3500), async move {
-                let resp = tokio::time::timeout(
-                    std::time::Duration::from_millis(2400),
-                    client
-                        .get(feed_url)
-                        .header("User-Agent", "SipReader/1.0 (+https://sip.qiaomu.ai)")
-                        .send(),
-                )
-                .await
-                .ok()?
-                .ok()?;
-
-                if !resp.status().is_success() {
-                    return None;
-                }
-                let xml = tokio::time::timeout(std::time::Duration::from_millis(1400), resp.text())
-                    .await
-                    .ok()?
-                    .ok()?;
-
-                let (_title, _site, mut items) =
-                    crate::rss_api::parse_feed_xml(feed_id, feed_url, feed_name, &xml).ok()?;
-                for it in &mut items {
-                    it.source_id = feed_id.to_string();
-                    it.source_name = feed_name.to_string();
-                    it.origin = "newsletter_pool".to_string();
-                }
-                // Keep up to 4 newest posts per public newsletter
-                items.truncate(4);
-                Some(items)
-            })
-            .await
-            .ok()
-            .flatten()
-        }));
-    }
-
-    let mut collected: Vec<RssArticle> = Vec::new();
-    for h in handles {
-        if let Ok(Some(mut batch)) = h.await {
-            collected.append(&mut batch);
-        }
-    }
-
-    if !collected.is_empty() {
-        state.cache_preview_articles(&collected);
-        let payload = CachedPublicPool {
-            fetched_at_ms: now_ms,
-            articles: collected.clone(),
-        };
-        if let Ok(serialized) = serde_json::to_string(&payload) {
-            let _ = state.rss_db.lock().set_kv(&cache_key, &serialized);
-        }
-    }
-
-    collected
 }
 
 /// Collects article IDs, title vectors, and ignored-impression counts per source from past 7 issues
@@ -502,10 +401,30 @@ fn collect_recently_published(
             }
         }
         if let Some(p) = found {
-            for d in p.deep_reads {
-                if !d.is_read {
-                    *ignored_sources.entry(d.source_name.clone()).or_insert(0) += 1;
+            // 简报发布后阅读进度会变化。按当前记录判断，同一期同来源至多计一次。
+            let ids: Vec<_> = p.deep_reads.iter().map(|d| d.id.as_str())
+                .chain(p.briefs.iter().map(|b| b.id.as_str()))
+                .chain(p.briefs.iter().flat_map(|b| b.article_ids.iter().map(String::as_str)))
+                .collect();
+            if let Ok(read) = db.briefing_read_ids(&ids) {
+                let mut opened = HashSet::new();
+                let mut shown = HashSet::new();
+                for d in &p.deep_reads {
+                    shown.insert(d.source_name.as_str());
+                    if read.contains(&d.id) { opened.insert(d.source_name.as_str()); }
                 }
+                for b in &p.briefs {
+                    let Some(src) = b.sources.first() else { continue };
+                    shown.insert(src.as_str());
+                    if read.contains(&b.id) || b.article_ids.iter().any(|id| read.contains(id)) {
+                        opened.insert(src.as_str());
+                    }
+                }
+                for src in shown.difference(&opened).filter(|s| !s.is_empty()) {
+                    *ignored_sources.entry((*src).to_owned()).or_default() += 1;
+                }
+            }
+            for d in p.deep_reads {
                 seen_ids.insert(d.id);
                 let tv = tokenize(&format!("{} {}", d.title, d.title_orig.unwrap_or_default()));
                 if !tv.is_empty() {
@@ -513,11 +432,6 @@ fn collect_recently_published(
                 }
             }
             for b in p.briefs {
-                if !b.is_read {
-                    if let Some(src) = b.sources.first() {
-                        *ignored_sources.entry(src.clone()).or_insert(0) += 1;
-                    }
-                }
                 seen_ids.insert(b.id);
                 for aid in b.article_ids {
                     seen_ids.insert(aid);
@@ -2490,6 +2404,26 @@ mod tests {
         let db = state.rss_read();
         assert_eq!(db.get_kv(&key).as_deref(), Some(raw.as_str()));
         assert!(db.briefing_read_ids(&["hide"])?.contains("hide"));
+        Ok(())
+    }
+
+    #[test]
+    fn later_reads_prevent_an_entire_source_being_penalized_by_a_cached_issue() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        let issue = json!({
+            "date":"2026-12-18", "weekday":"周五","issueNumber":2, "headline":"本周", "subhead":"",
+            "scannedCount":3, "newsletterCount":1, "generatedByAi":false, "profileSummary":"",
+            "deepReads":[], "briefs":(["a","b"].map(|id|json!({
+                "id":id, "articleIds":[id,format!("{id}-other")],"headline":"冬季观鸟","summary":"冬季","group":"自然",
+                "sources":["鸟类观察"], "mergedCount":2,"isRead":false,"publishedTs":1
+            })))
+        });
+        state.rss_db.lock().set_kv("daily_briefing_v5:2026-12-18", &issue.to_string())?;
+        let ignored = || collect_recently_published(&state, "2026-12-19").2;
+        assert_eq!(ignored().get("鸟类观察"), Some(&1));
+        state.rss_db.lock().set_read("b-other", true)?;
+        assert!(ignored().is_empty());
         Ok(())
     }
 
