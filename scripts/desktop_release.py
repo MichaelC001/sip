@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: main 上的已验证提交、候选版本与构建号、两条只读 CI 构建任务。
-[OUTPUT]: 同次 Linux 候选的 AppImage 供本机发布。在 .nsh 下保存任务编号和校验通过的候选包。按任务的运行次数隔离重跑结果。
+[OUTPUT]: 本机和云端共用同次 Linux 压缩包与 AppImage 的核验流程。在 .nsh 下保存任务编号和校验通过的候选包。按任务的运行次数隔离重跑结果。
 [POS]: Windows 打包后先临时下载。检查通过且来源复核一致后才接收文件。此模块不发布 Release。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -322,14 +322,22 @@ def artifact_identity(artifacts):
     return [[artifact["id"], artifact["digest"]] for artifact in artifacts]
 
 
-def checked_linux_candidate(source, candidate, task, dest):
+def linux_payload(source, candidate, task, dest, *, reuse_local):
     successful_linux_run(source, task)
     artifacts = linux_artifacts(source, candidate, task)
-    linux = checked_candidate("linux", source, candidate, task, dest)
+    if reuse_local:
+        linux = checked_candidate("linux", source, candidate, task, dest)
+    else:
+        linux = collect("linux", task[0], candidate, dest)
     image = download_appimage(artifacts[1], candidate.split("+")[0], dest)
     successful_linux_run(source, task)
     require(linux_artifacts(source, candidate, task) == artifacts, "下载期间 Linux 候选产物已改变")
 
+    return linux, image, artifacts
+
+
+def checked_linux_candidate(source, candidate, task, dest):
+    linux, image, artifacts = linux_payload(source, candidate, task, dest, reuse_local=True)
     record = appimage_receipt(source, candidate)
     evidence = dict(run=task[0], attempt=task[1], artifacts=artifact_identity(artifacts),
                     tar_sha=linux[1].read_text().split()[0], appimage_sha=image[1].read_text().split()[0])
