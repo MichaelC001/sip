@@ -109,5 +109,7 @@ UiTypography.test.ts: 验证界面字体中英混排栈顺序、不抢占中文�
 NoteMarkdown.test.ts: 验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
 BookNoteMarkdown.tsx: 隔离挂载 `BookReaderInspector` 本书笔记栏，记录保存的批注内容。
 BookNoteMarkdown.test.tsx: 验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
+SocialWechatTab.tsx: 用合成 RPC 挂载 SettingsSocialPanel。模拟登录过期、后台频控和自然到期。
+SocialWechatTab.test.tsx: 验证登录检测边界、冷却禁发、设置页同步恢复与配置保留。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md
