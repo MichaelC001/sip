@@ -159,7 +159,7 @@ SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页�
 SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
 ArticleDeleteDialog.tsx: 区分列表移除与系统回收。文件回收失败时保留条目并允许重试。
 GlobalShortcutHud.tsx: 按快捷键时选屏。在可用区域右上角显示不抢焦点的 panel，支持右侧独立「查看」动作与悬停暂停倒计时（点击左侧主体仅关闭）。
-UpdateWhatsNewCard.tsx: 右下角非模态「Sip 已更新」亮点说明浮窗，按 `version#build` 每版严格只弹一次、支持 Esc 关闭、自动避让 Toast 与随机漫步底部栏、提供「完整更新日志」外链与「知道了」确认。
+UpdateWhatsNewCard.tsx: 显示可滚动的本版说明。标题、版本标记与操作跟随界面语言。避让漫步栏与临时提示。
 OnboardingArt.tsx: 原生画布叠加热气、水光、银杏叶和窗外雪。WGSL 绘制翻页。
 OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位。离页释放。
 OnboardingOverlay.tsx: 关于页手动打开四季指南。提供播客试听、海外资讯双语试读、AI 伴读与主题对照。仅点击下载时获取离线模型。
@@ -189,7 +189,7 @@ SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封�
 MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
 VideoDownloadDialog.tsx: 集中选择画质、字幕与烧录字体。预览单集双语字幕。支持换句和调换行序。提示缺译条数。回车确认，Tab 交还控件焦点。确认后将任务交给下载浮窗。
 MediaDownloadDock.tsx: 按任务起始时间排列。阶段变化时保留行高。支持收起与取消。已知比例使用原生过渡。等待时撤销过期速度。
-SocialLoginDialog.tsx: 关闭和切换使旧回执失效。等待清理后才能打开独立窗口。基于 SipDialog（640px 桌面视口）的跨平台社交登录弹窗：macOS 下 X 与 Reddit 使用支持 Google/Apple 弹窗的独立 `WKWebView` 窗口，Windows 下除即刻外全部使用自动注入 Sip 代理且支持 Google/Apple 弹窗与 `HttpOnly` Cookie 捕获的独立 `WebView2` 窗口；自动检测窗口关闭与网络受阻并保留一键「改用浏览器凭证」兜底。
+SocialLoginDialog.tsx: 等待清理后再打开系统登录窗。切换或关闭时作废旧回执。手动保存前调用 manualSignIn 校验两栏。隐藏输入与底层异常。
 YouTubeLoginDialog.tsx: 基于 SipDialog 的 YouTube 可选登录弹窗（macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态与 Sip 代理；过滤重定向取消误报），供 `SettingsAboutPanel` 与 `MediaWorkspace` 机器人校验兜底一键调用。
 BilibiliLoginDialog.tsx: 基于 SipDialog 的 B 站一键登录弹窗（`passport.bilibili.com`，macOS 内嵌 Safari UA `WKWebView`，Windows 独立 `WebView2` 窗口共享 `Sip/webview2-login` 登录态；过滤重定向取消误报），供 `VideoPlatformHub`、`SettingsAboutPanel` 与 `MediaWorkspace` 调用。
 TedLoginDialog.tsx: 基于 SipDialog 与 macOS、Windows 原生独立 OAuth 窗口（`auth.ted.com/session/new`，支持 Google / Apple / 邮箱登录）的 TED 登录弹窗，含窗口存活感知轮询、登录后自动同步「TED 最新演讲」最近 8 条双语视频到视听库、非 macOS 降级说明，供 `VideoPlatformHub`、`SocialVideoTab`、`PreviewDrawer`、`DiscoverView` 与 `MediaWorkspace` 调用。

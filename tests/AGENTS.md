@@ -33,7 +33,8 @@ Player.tsx: 用隔离存储回读保存请求中的伴读标签。支持长精�
 
 Player.test.tsx: 视频只显示画面叠加开关。无译文时只开放原文导出。中文导航断言固定 zh-CN。验证双语搜索、手动翻阅、时间映射、漏译、校订与导出。 验证恢复上一版和切回。验证万行字幕定位和单次重新识别。验证全屏往返、语速分离、逐句控制和引擎选择。
 SocialLogin.tsx: 用受控回执挂载社交登录弹窗。记录会话编号。
-SocialLogin.test.tsx: 验证取消、过期回执、切换和清理失败。
+SocialLogin.test.tsx: 验证取消、过期回执、切换和清理失败。验证手动输入不误存或回显。
+manualSignIn.test.ts: 用虚构文本验证两栏拒绝导出文件，提示不包含输入。
 SocialStats.tsx: 提供动态订阅、单篇预览和跨模态学习统计的离线隔离窗口。
 SocialStats.test.tsx: 验证逐图失败提示和重试。验证动态卡片流、人物搜索、动态开关显隐、公众号/RSS 正文内联图片与引用图片全局灯箱及缩放/首尾快捷键、单篇预览直读与返回，以及跨模态学习统计工作台。
 Theme.test.tsx: 验证五套四字界面主题、设置页与侧栏一键明暗切换及默认霜银琥珀配置。
@@ -56,7 +57,8 @@ StreamInteraction.test.tsx: 验证延迟正文、收藏与已读的并发操作�
 CoreReliability.test.tsx: 覆盖列表已读与后台预取。验证阅读器退出进度刷盘串行门禁、跨全频道与前后台切换阅读心跳必刷与防后台虚增、短摘要个人 RSS 非阻塞单次全文补抓、列表突破 120/200 上限的 offset 分页与 J 键按可见筛选列表预取导航、单源刷新零冗余 bootstrap、500 段长文划线 AST 纯函数注入性能、个人/动态源未读角标实时同步、中文周刊跨行 HTML 标签防双语误判、CLI Agent 路由自愈及双语对照统一单 TextView 跨段选中与译文划线。
 CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自愈、滚动跟随意图与程序滚动保护窗、对话工作节奏条分类、SipButton 4s/45s 慢网与超时解锁状态机、以及后台辅助模型健康监控与轻量思考档降级。
 Updater.test.ts: 检查 Windows ZIP 地址和防降级规则。验证原生内核优先于 TSX 热更的更新判定、错误显露（不误报最新版）、字节与百分比进度文案格式化以及 AbortError 识别。
-WhatsNew.test.ts: 验证更新后右下角说明浮窗的首次安装静默基线、同版本不重复弹出、OTA 缓存 Markdown 清理、DMG 内置日志兜底、TSX 热更 build 递增触发及无说明降级 Toast。
+ReleaseNotice.tsx: 在最小桌面窗口挂载本版说明卡片，不请求网络。
+WhatsNew.test.ts: 验证四语离线说明、手动查看与关闭。覆盖静默首装、升级去重及热更缓存。
 AiMemory.test.ts: 验证记忆模板、表单回读与主题评分。覆盖四语标题、跨级继承和多行注释。
 Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控制首批响应。
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。

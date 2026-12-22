@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialLogin 内存回执与登录窗。
- * [OUTPUT]: 验证取消、切换和清理失败的行为。
+ * [OUTPUT]: 验证手动输入防误存、取消、切换和清理失败。
  * [POS]: 以本地原生模拟事件控制回执发生顺序。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -55,4 +55,24 @@ test("清理失败保留登录弹窗且不发出窗口打开或读取请求", as
   expect(app.shows("id:social-login-dialog")).toBe(true);
   await app.press("id:social-login-capture-btn");
   expect(app.shows("text:清理 reddit")).toBe(true);
+});
+
+test("手动保存前拒绝浏览器导出文件，失败时不显示原始异常", async () => {
+  using app = await launch({});
+  await select(app, "reddit");
+  await app.waitFor("id:social-login-native-manual-btn");
+  await app.press("id:social-login-native-manual-btn");
+  await app.waitFor("id:social-login-manual-cookie");
+  await app.type("id:social-login-manual-cookie", "# Netscape HTTP Cookie File");
+  await app.press("id:social-login-manual-save");
+  expect(app.texts().some(text => text.includes("cookies.txt"))).toBe(true);
+  expect(app.texts().some(text => text.includes("请求保存"))).toBe(false);
+  await select(app, "x");
+  await app.waitFor("id:social-login-native-manual-btn");
+  await app.press("id:social-login-native-manual-btn");
+  await app.waitFor("id:social-login-manual-cookie");
+  await app.type("id:social-login-manual-cookie", "example=value");
+  await app.press("id:social-login-manual-save");
+  await app.waitFor("text:无法保存登录信息，请检查格式后重试。");
+  expect(app.texts().some(text => text.includes("synthetic-sensitive-detail"))).toBe(false);
 });

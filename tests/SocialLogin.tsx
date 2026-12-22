@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 真实社交登录弹窗与受控清理、打开、读取回执。
- * [OUTPUT]: 记录每次模拟请求的顺序与会话编号。
+ * [OUTPUT]: 记录模拟请求顺序与会话编号。保存接口仅模拟失败。
  * [POS]: 隔离登录窗口与外部服务。测试不启动 WebView、不保存凭据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -48,6 +48,10 @@ sipApi.captureSocialCookie = async (name, _token, manual, session) => {
     config: { redditCookieConfigured: name === "reddit", xCookieConfigured: name === "x" } as
       Awaited<ReturnType<typeof sipApi.captureSocialCookie>>["config"],
   };
+};
+sipApi.saveSocialConfig = async () => {
+  record("请求保存");
+  throw new Error("synthetic-sensitive-detail");
 };
 const InputEvents = nativeComponent<{}, { select: { platform: Platform }; release: { name: string } }>(
   "sip.test.login-events", { props: [], events: ["select", "release"] },
