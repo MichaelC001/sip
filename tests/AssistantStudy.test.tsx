@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [OUTPUT]: 验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -75,6 +75,8 @@ test("追问接着原句和本次作答练习", async () => {
   await app.waitFor("text:帮我看看");
   await app.press("id:assistant-next-step-discuss");
   await app.waitUntil(() => app.storage()["assistant.usedSource"] === "yes");
+  expect(JSON.parse(app.storage()["assistant.study"]!).kind).toBe("practice");
+  expect(app.storage()["assistant.language"]).toBe("zh-CN");
 });
 
 for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
@@ -202,6 +204,32 @@ test("zh-CN 主动推荐用原句提问，打开的是刚才看到的那一段",
   await shot(app, "daily-article-zh-CN");
 });
 
+test("zh-CN 从主动导读的短答回到原句，保留本轮阅读进度", async () => {
+  const width = 440;
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 820,
+    storage: { "assistant.scenario": "daily", "assistant.slowList": "1" }, reducedMotion: true });
+  await app.setViewport(width, 820);
+  await app.waitFor("id:assistant-next-step-discuss");
+  await app.press("id:assistant-next-step-discuss");
+  await app.waitFor("id:assistant-study-open-a1");
+  const material = JSON.parse(app.storage()["assistant.study"]!);
+  expect(material.id).toBe("a1");
+  expect(material.quote).toBe("四周后，在同一道问题上能举出例子的学生占 62%。");
+  expect(app.storage()["assistant.question"]).toBe("基数是什么？换个基数，结论还成立吗？");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-a1")));
+  fits(app, "study-open-a1", width);
+  expect(app.shows("id:assistant-pick-discuss-a1")).toBe(false);
+  await app.press("id:assistant-study-open-a1");
+  await app.waitFor("id:article-document");
+  await app.wait(350);
+  const doc = app.layout("id:article-document")!;
+  const position = (app.layout("id:article-scroll")!.y - doc.y) / doc.height;
+  expect(position).toBeGreaterThan(0.54);
+  expect(position).toBeLessThan(0.77);
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+  expect(app.storage()["assistant.listPhase"]).toBe("loading");
+});
+
 test("选读反馈跟随原句，写入失败能重试，少推后移走重复的主动建议", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 810, height: 1120,
     storage: { "assistant.scenario": "feedback" }, reducedMotion: true });
@@ -240,13 +268,25 @@ test("zh-CN 五分钟单篇选读在窄窗展示三行以后的关键条件", as
   await app.press("id:assistant-pick-discuss-a1");
   await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
   const prompt = app.storage()["assistant.question"]!;
-  expect(prompt).toContain("给你读过的文章留一道问题 · Learning Notes");
-  expect(prompt).toContain("留给下次练习。");
-  expect(prompt).toContain("作者给了什么证据");
-  expect(prompt).not.toContain("这是整篇摘要");
-  await app.waitFor("id:assistant-turn-a-1");
+  const material = JSON.parse(app.storage()["assistant.study"]!);
+  expect(material.kind).toBe("passage");
+  expect(material.title).toBe("给你读过的文章留一道问题");
+  expect(material.sourceName).toBe("Learning Notes");
+  expect(material.quote).toContain("留给下次练习。");
+  expect(material.quote).not.toContain("这是整篇摘要");
+  expect(prompt).toBe("作者给了什么证据？还有别的解释吗？");
+  await app.waitFor("id:assistant-study-open-a1");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-a1")));
+  fits(app, "study-open-a1", width);
+  expect(app.texts().join(" ")).toContain("Study fixture");
+  const quote = app.layout("id:ai-user-source-quote")!;
+  expect(quote.height).toBeGreaterThan(65);
+  expect(quote.x + quote.width).toBeLessThanOrEqual(width + 0.5);
+  await shot(app, "study-answer");
   await app.press("id:ai-composer-send");
   await app.waitUntil(() => app.storage()["assistant.question"] === "我的问题先留在这里");
+  expect(app.storage()["assistant.study"]).toBe("null");
+  expect(app.storage()["assistant.language"]).toBe("zh-CN");
 });
 
 for (const locale of ["zh-TW", "en", "ja"]) {
@@ -266,8 +306,13 @@ for (const locale of ["zh-TW", "en", "ja"]) {
     await shot(app, "five-narrow-" + locale);
     await app.press("id:assistant-pick-discuss-a1");
     await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
-    expect(app.storage()["assistant.question"]).toContain("留给下次练习。");
+    expect(app.storage()["assistant.language"]).toBe(locale);
+    expect(JSON.parse(app.storage()["assistant.study"]!).quote).toContain("留给下次练习。");
+    expect(app.storage()["assistant.question"]).not.toContain("留给下次练习。");
     expect(app.storage()["assistant.question"]).not.toContain("作者给了什么证据");
+    await app.waitFor("id:assistant-study-open-a1");
+    await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-a1")));
+    fits(app, "study-open-a1", width);
   });
 }
 

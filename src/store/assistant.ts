@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
+ * [OUTPUT]: 本轮提问保留可见原句。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import type {
   AssistantMemoryFiles,
   AssistantMessage,
   AssistantNextStep,
+  AssistantStudy,
   AssistantPersonaOverride,
   AssistantPreset,
   AssistantStatePayload,
@@ -53,7 +54,9 @@ const DEFAULT_CONFIG: AssistantConfig = {
 
 export const assistantConfig = signal<AssistantConfig>(DEFAULT_CONFIG);
 export const assistantPresets = signal<readonly AssistantPreset[]>(ASSISTANT_PRESETS);
-export const assistantMessages = signal<AssistantMessage[]>([]);
+// 聊天视图专用。原句保存在短答的出处卡里，不拼进问题。
+export type AssistantChatRow = AssistantMessage & { studyQuote?: string };
+export const assistantMessages = signal<AssistantChatRow[]>([]);
 export const assistantUnreadCount = signal(0);
 export const assistantLoaded = signal(false);
 export const assistantBusy = signal(false);
@@ -80,7 +83,7 @@ export const assistantSidebarLabel = computed(() => {
 
 interface AssistantTurn {
   key: string;
-  user: AssistantMessage;
+  user: AssistantChatRow;
   stopPoll?: () => void;
 }
 
@@ -101,8 +104,15 @@ let heartbeat: object | undefined;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 
-function setMessages(messages: AssistantMessage[]) {
-  assistantMessages.set(messages);
+function setMessages(messages: AssistantChatRow[]) {
+  assistantMessages.set(messages.map((row, i) => {
+    if (row.role !== "user" || row.studyQuote) return row;
+    const answer = messages[i + 1];
+    const quote = answer?.role === "assistant"
+      ? answer.picks?.find(card => card.actionKind === "study_source")?.startQuote
+      : undefined;
+    return quote ? { ...row, studyQuote: quote } : row;
+  }));
   assistantUnreadCount.set(messages.filter((m) => m.role === "assistant" && m.unread).length);
 }
 
@@ -320,7 +330,7 @@ function stopActiveTurn() {
   return true;
 }
 
-export async function askLearningAssistant(question: string, intent?: "five" | "compare"): Promise<void> {
+export async function askLearningAssistant(question: string, intent?: "five" | "compare" | AssistantStudy): Promise<void> {
   const q = question.trim();
   if (!q || activeTurn) return;
   cancelHeartbeatReceipt();
@@ -329,7 +339,10 @@ export async function askLearningAssistant(question: string, intent?: "five" | "
   const id = `${now}-${++turnSequence}`;
   const turn: AssistantTurn = {
     key: `assistant:${id}`,
-    user: { id: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat" },
+    user: {
+      id: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat",
+      studyQuote: typeof intent === "object" && intent.kind === "passage" ? intent.quote : undefined,
+    },
   };
   activeTurn = turn;
   assistantBusy.set(true);
@@ -344,7 +357,8 @@ export async function askLearningAssistant(question: string, intent?: "five" | "
     if (activeTurn !== turn) return;
     const memory = memoryRevision;
     const persona = activeAssistantPersona();
-    if (!intent) turn.stopPoll = startAiStreamPoll(turn.key, (text) => {
+    const offline = intent === "five" || intent === "compare";
+    if (!offline) turn.stopPoll = startAiStreamPoll(turn.key, (text) => {
       if (activeTurn === turn) assistantStreamText.set(text);
     }, (status) => {
       if (activeTurn === turn) assistantStatusText.set(status);
@@ -352,10 +366,9 @@ export async function askLearningAssistant(question: string, intent?: "five" | "
 
     const res = await sipApi.askAssistant({
       question: q,
-      ...(intent ? {
-        ...(intent === "five" ? { quickRead: true } : { compareRead: true }),
-        language: resolvedUiLocale(),
-      } : {
+      language: resolvedUiLocale(),
+      ...(offline ? (intent === "five" ? { quickRead: true } : { compareRead: true }) : {
+        study: intent,
         providerId: activeChatProviderId() || undefined,
         model: activeChatModel() || undefined,
       }),

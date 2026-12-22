@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 将剪藏命令投递到来源页。将划词引擎补丁单独广播。
+ * [OUTPUT]: 剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -67,54 +67,58 @@ async function broadcastToTabs(message: Record<string, unknown>): Promise<void> 
   }
 }
 
-async function sendToActiveTab(message: Record<string, unknown>): Promise<unknown> {
-  const api = getBrowserRuntime();
-  if (!api?.tabs?.query || !api?.tabs?.sendMessage) return null;
-  const tabs = await api.tabs.query({ active: true, currentWindow: true });
-  const tabId = tabs[0]?.id;
-  if (typeof tabId !== "number") return null;
-  return await api.tabs.sendMessage(tabId, message).catch(() => null);
+type SourceTab = { id?: number; url?: string; windowId?: number };
+
+function validBrowserId(value?: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+async function sendToTab(message: Record<string, unknown>, source?: SourceTab): Promise<unknown> {
+  const tabs = getBrowserRuntime()?.tabs;
+  if (!tabs?.sendMessage) return null;
+  try {
+    const tabId = source?.id ?? (await tabs.query({
+      active: true,
+      ...(validBrowserId(source?.windowId) ? { windowId: source.windowId } : { currentWindow: true }),
+    }))[0]?.id;
+    return validBrowserId(tabId) ? await tabs.sendMessage(tabId, message) : null;
+  } catch {
+    // 来源标签已关闭或未载入扩展。保留原目标。
+    return null;
+  }
 }
 
 async function openCompanionBrain(
-  windowId?: number,
-): Promise<{ ok: boolean; mode: "sidepanel" | "drawer" }> {
+  source?: SourceTab,
+): Promise<{ ok: boolean; mode: "sidepanel" | "drawer"; error?: string }> {
   const chromeSidePanel = (
     globalThis as {
       chrome?: {
         sidePanel?: {
-          open?: (opts: { windowId: number }) => Promise<void>;
+          open?: (opts: { windowId: number } | { tabId: number }) => Promise<void>;
         };
       };
     }
   ).chrome?.sidePanel;
 
-  if (typeof chromeSidePanel?.open === "function") {
+  const target = validBrowserId(source?.id) ? { tabId: source.id }
+    : validBrowserId(source?.windowId) ? { windowId: source.windowId } : null;
+  if (target && typeof chromeSidePanel?.open === "function") {
     try {
-      let targetWindowId = windowId;
-      if (typeof targetWindowId !== "number") {
-        const api = getBrowserRuntime();
-        const tabs = (await api?.tabs?.query({ active: true, currentWindow: true })) as
-          | Array<{ windowId?: number }>
-          | undefined;
-        targetWindowId = tabs?.[0]?.windowId;
-      }
-      if (typeof targetWindowId === "number") {
-        await chromeSidePanel.open({ windowId: targetWindowId });
-        return { ok: true, mode: "sidepanel" };
-      }
+      // Chrome 需要在浏览器命令或点击回调内调用。查询标签会打断这次手势。
+      await chromeSidePanel.open(target);
+      return { ok: true, mode: "sidepanel" };
     } catch {
       // Fall back to in-page drawer
     }
   }
-  await sendToActiveTab({ type: "TOGGLE_COMPANION_DRAWER" });
-  return { ok: true, mode: "drawer" };
+  const drawer = await sendToTab({ type: "TOGGLE_COMPANION_DRAWER" }, source) as { ok?: boolean } | null;
+  return drawer?.ok ? { ok: true, mode: "drawer" }
+    : { ok: false, mode: "drawer", error: "无法打开此页的 Sip 伴读，请刷新原网页后重试" };
 }
 
-type ClipTab = { id?: number; url?: string; windowId?: number };
-
 // -- 菜单、网页与弹窗都传入来源标签。只有缺少标签参数的快捷键查询一次。 --
-async function clipSourceTab(source?: ClipTab): Promise<ClipResult> {
+async function clipSourceTab(source?: SourceTab): Promise<ClipResult> {
   const tabs = getBrowserRuntime()?.tabs;
   try {
     const tab = source ?? (await tabs?.query({ active: true, currentWindow: true }))?.[0];
@@ -169,31 +173,31 @@ function registerMenusAndCommands(): void {
           void api.tabs?.sendMessage(tab.id, { type: "TRANSLATE_IMAGE", imageUrl: srcUrl });
         }
       } else if (info.menuItemId === "sip-companion") {
-        void openCompanionBrain((tab as { windowId?: number }).windowId);
+        void openCompanionBrain(tab);
       } else if (info.menuItemId === "sip-clip-page") {
         void clipSourceTab(tab);
       }
     });
   }
 
-  api?.commands?.onCommand.addListener((command, tab?: ClipTab) => {
+  api?.commands?.onCommand.addListener((command, tab?: SourceTab) => {
     if (command === "toggle-bilingual") {
-      void sendToActiveTab({ type: "TOGGLE_BILINGUAL" });
+      void sendToTab({ type: "TOGGLE_BILINGUAL" });
     } else if (command === "toggle-vocab-highlights") {
-      void sendToActiveTab({ type: "TOGGLE_VOCAB_HIGHLIGHTS" });
+      void sendToTab({ type: "TOGGLE_VOCAB_HIGHLIGHTS" });
     } else if (command === "clip-page") {
       void clipSourceTab(tab);
     } else if (command === "open-companion") {
-      void openCompanionBrain();
+      void openCompanionBrain(tab);
     } else if (command === "open-spotlight") {
-      void sendToActiveTab({ type: "TOGGLE_SPOTLIGHT" });
+      void sendToTab({ type: "TOGGLE_SPOTLIGHT" });
     }
   });
 }
 
 async function handleMessage(
   msg: Record<string, unknown>,
-  sender?: { tab?: ClipTab },
+  sender?: { tab?: SourceTab },
 ): Promise<unknown> {
   const type = String(msg?.type ?? "");
   switch (type) {
@@ -355,11 +359,12 @@ async function handleMessage(
         typeof msg.title === "string" ? msg.title : undefined,
       );
     case "SIP_OPEN_COMPANION":
-      return await openCompanionBrain(
-        typeof msg.windowId === "number" ? msg.windowId : sender?.tab?.windowId,
-      );
+      return await openCompanionBrain(sender?.tab ?? {
+        id: typeof msg.tabId === "number" ? msg.tabId : undefined,
+        windowId: typeof msg.windowId === "number" ? msg.windowId : undefined,
+      });
     case "SIP_OPEN_SPOTLIGHT":
-      await sendToActiveTab({ type: "TOGGLE_SPOTLIGHT" });
+      await sendToTab({ type: "TOGGLE_SPOTLIGHT" });
       return { ok: true };
     case "SIP_CLIP_PAGE":
       return clipSourceTab(sender?.tab ?? {
@@ -391,7 +396,7 @@ export default defineBackground(() => {
     if (!msg?.type || !String(msg.type).startsWith("SIP_")) {
       return undefined;
     }
-    const promise = handleMessage(msg, sender as { tab?: ClipTab }).catch((err) => ({
+    const promise = handleMessage(msg, sender as { tab?: SourceTab }).catch((err) => ({
       ok: false,
       error: err instanceof Error ? err.message : String(err),
     }));

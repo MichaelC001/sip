@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 页面提供临时练习轮次。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 阅读建议展示可定位原句。每轮独立作答。译文提示按需展开。核对时才展示完整原句。
+ * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题每轮独立作答，译文按需展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,7 +8,7 @@ import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { actOnAssistantNextStep, assistantBusy, assistantNextStepBusy } from "../store/assistant";
 import { notify } from "../store/appStore";
-import type { AssistantNextStep } from "../types";
+import type { AssistantNextStep, AssistantStudy } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
   formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallCue, recallTranslationHint,
@@ -31,7 +31,7 @@ export function AssistantStudyCard(props: {
   endPractice: () => void;
   changePractice: () => void;
   onOpen: (step: AssistantNextStep) => unknown;
-  onDiscuss: (prompt: string) => unknown;
+  onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
 }) {
   const revealedAttempt = signal("");
   const translationHintAttempt = signal("");
@@ -204,7 +204,7 @@ export function AssistantStudyCard(props: {
                 label={() => ownAnswer().trim() ? t("assistant.nextStepAnswerCoach")
                   : isReview() ? t("assistant.nextStepPractice") : t("assistant.nextStepDiscuss")}
                 size="sm" variant="ghost" disabled={() => busy() || assistantBusy()}
-                onPress={() => props.onDiscuss(nextStepDiscussion(step(), tr, ownAnswer()))} />
+                onPress={() => props.onDiscuss(...nextStepDiscussion(step(), tr, ownAnswer()))} />
             </If>
           </View>
           <If when={!revealed()}>

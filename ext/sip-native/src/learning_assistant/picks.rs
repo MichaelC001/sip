@@ -1,9 +1,11 @@
 //! [INPUT]: recommender 返回按阅读价值排序的候选。书库提供正文和播放进度。profile 提供关注主题。passages 提供正文原句。
-//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句和原始关注词。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
-//! [POS]: 保留首选，补足不同来源。时间有限时优先能读完的条目。
+//! [OUTPUT]: 限时试读按可定位的原句核对兴趣。为主动推荐和限时选读提供原始关注词。导读出处和观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
+//! [POS]: 多篇选读补足不同来源。限时选读先找能读完的内容。试读优先保留可定位的原句、续读位置和明确的兴趣。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantMessage, AssistantPickCard, SipState, best_markdown_link};
-use crate::{ambient_brain::strip_markup_and_urls, query_dsl::estimate_reading_minutes};
+use crate::{
+    ambient_brain::strip_markup_and_urls, query_dsl::estimate_reading_minutes, rss_db::RssArticle,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -27,10 +29,7 @@ pub(super) fn time_budget(question: &str) -> Option<i32> {
     (1..=180).contains(&n).then_some(n)
 }
 
-fn active_minutes(
-    card: &AssistantPickCard,
-    article: impl FnOnce() -> Option<String>,
-) -> Option<i32> {
+fn active_minutes(card: &AssistantPickCard, article: Option<&str>) -> Option<i32> {
     if card.is_external {
         return None;
     }
@@ -43,11 +42,11 @@ fn active_minutes(
         }
         "article" => {
             // 摘要长度不代表阅读耗时，只用已取得的正文。
-            let body = article()?;
-            if body.is_empty() || body.len() > 800_000 {
+            let body = article?;
+            if body.is_empty() || body.len() > super::passages::MAX_ARTICLE_BYTES {
                 return None;
             }
-            let text = strip_markup_and_urls(&body, body.len());
+            let text = strip_markup_and_urls(body, body.len());
             // 与 articleFulltext.ts 的补抓标准一致。RSS 缺正文时会把摘要放进正文列。
             static EXCERPT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
                 regex::Regex::new(r"(?i)(?:\.{3}|…|\[\.{3}\]|\[…\]|\bread\s+more\b|\bcontinue\s+reading\b|\bfull\s+story\b|\bview\s+full\s+article\b|阅读原文|查看全文|展开全文|继续阅读)\s*[→»›>]*\s*$").unwrap()
@@ -95,12 +94,84 @@ fn to_card(item: &Value) -> Option<AssistantPickCard> {
     Some(card)
 }
 
+fn quote_topic<'a>(card: &AssistantPickCard, topics: &'a str) -> Option<&'a str> {
+    super::profile::matching_topic(topics, "", None, card.start_quote.as_deref()?)
+}
+
+// 限时只选一条。不要先按标题排重，同名的短文仍有机会入选。
+fn timed_pick(
+    mut pool: Vec<AssistantPickCard>,
+    budget: i32,
+    load: impl Fn(&str) -> Option<RssArticle>,
+    topics: &str,
+) -> AssistantPickCard {
+    let mut preferred = None;
+    let mut sample = None;
+    for (index, card) in pool.iter_mut().enumerate() {
+        if card.is_external {
+            continue;
+        }
+        let article = if card.kind == "article" {
+            load(&card.id)
+        } else {
+            None
+        };
+        card.estimated_minutes = active_minutes(
+            card,
+            article.as_ref().and_then(|a| a.content_html.as_deref()),
+        );
+        let fits = card.estimated_minutes.is_some_and(|m| m <= budget);
+        if !fits && preferred.is_some() {
+            continue;
+        }
+        // 书架自动生成的格式说明不能证明这本书适合试读。
+        let resume = card.progress > 0.0 && card.progress < 1.0;
+        let personal = matches!(
+            card.reason_code.as_deref(),
+            Some("liked" | "interest" | "related_saved")
+        );
+        if let Some(article) = article {
+            // 已有可读原句后，只额外解析有明确兴趣线索的长文。最终以展示的原句核对。
+            let candidate = fits
+                || sample.is_none()
+                || personal
+                || (!topics.trim().is_empty()
+                    && article.content_html.as_deref().is_some_and(|body| {
+                        body.len() <= super::passages::MAX_ARTICLE_BYTES
+                            && super::profile::matching_topic(topics, "", None, body).is_some()
+                    }));
+            if candidate {
+                card.start_quote = super::passages::starting_quote(&article, topics);
+            }
+        }
+        if fits {
+            return pool.remove(index);
+        }
+        if resume || personal || quote_topic(card, topics).is_some() {
+            preferred = Some(index);
+        } else if card.start_quote.is_some() {
+            sample.get_or_insert(index);
+        }
+    }
+    let index = preferred
+        .or(sample)
+        .or_else(|| {
+            pool.iter()
+                .position(|c| !c.is_external && !c.summary.is_empty())
+        })
+        .unwrap_or(0);
+    let mut card = pool.remove(index);
+    card.sample_only = true;
+    card
+}
+
 fn select(
     items: &[Value],
     limit: usize,
     budget: Option<i32>,
     excluded: &HashSet<String>,
-    body: impl Fn(&str) -> Option<String>,
+    load: impl Fn(&str) -> Option<RssArticle>,
+    topics: &str,
 ) -> Vec<AssistantPickCard> {
     let mut ids = HashSet::new();
     let mut titles = HashSet::new();
@@ -111,6 +182,9 @@ fn select(
         .filter(|card| {
             if excluded.contains(&card.id) {
                 return false;
+            }
+            if budget.is_some() {
+                return true;
             }
             let title = card
                 .title_zh
@@ -144,21 +218,7 @@ fn select(
         return Vec::new();
     }
     if let Some(budget) = budget {
-        // 只给一项。在前面的候选已合适时，避免继续读取其余文章。
-        for card in &mut pool {
-            card.estimated_minutes = active_minutes(card, || body(&card.id));
-            if card.estimated_minutes.is_some_and(|m| m <= budget) {
-                return vec![card.clone()];
-            }
-        }
-        // 没有可确认能读完的条目时，提供可以先读的一段，不承诺读完。
-        let index = pool
-            .iter()
-            .position(|c| !c.is_external && !c.summary.is_empty())
-            .unwrap_or(0);
-        let mut card = pool.remove(index);
-        card.sample_only = true;
-        return vec![card];
+        return vec![timed_pick(pool, budget, load, topics)];
     }
     let mut selected = vec![pool.remove(0)];
     while !pool.is_empty() && selected.len() < limit {
@@ -186,7 +246,12 @@ pub(super) fn collect_recently_pushed_ids(messages: &[AssistantMessage]) -> Hash
         .rev()
         .take(24)
         .flat_map(|m| &m.picks)
-        .filter(|p| p.action_kind.as_deref() != Some("compare_source"))
+        .filter(|p| {
+            !matches!(
+                p.action_kind.as_deref(),
+                Some("compare_source" | super::guided::SOURCE)
+            )
+        })
         .map(|p| p.id.clone())
         .collect()
 }
@@ -209,15 +274,9 @@ pub(super) fn recommend(
     let Some(items) = value["items"].as_array() else {
         return vec![];
     };
-    let mut cards = select(items, count, budget, &excluded, |id| {
-        state
-            .rss_read()
-            .get_article(id)
-            .ok()
-            .flatten()?
-            .content_html
-    });
-    let topics = std::cell::LazyCell::new(|| super::profile::preferred_topics(state));
+    let topics = super::profile::preferred_topics(state);
+    let load = |id: &str| state.rss_read().get_article(id).ok().flatten();
+    let mut cards = select(items, count, budget, &excluded, load, &topics);
     let events = std::cell::LazyCell::new(|| {
         state
             .rss_read()
@@ -225,11 +284,16 @@ pub(super) fn recommend(
             .unwrap_or_default()
     });
     for card in &mut cards {
-        if !card.is_external && card.kind == "article" {
-            let article = state.rss_read().get_article(&card.id).ok().flatten();
-            card.start_quote = article
-                .as_ref()
-                .and_then(|a| super::passages::starting_quote(a, &topics));
+        if budget.is_none() && !card.is_external && card.kind == "article" {
+            card.start_quote =
+                load(&card.id).and_then(|a| super::passages::starting_quote(&a, &topics));
+        }
+        // 长文的兴趣词常在正文深处，标题和摘要不含这个词。
+        if matches!(card.reason_code.as_deref(), Some("fresh" | "unread"))
+            && quote_topic(card, &topics).is_some()
+        {
+            card.reason_code = Some("interest".into());
+            card.reason_tag = "关注领域".into();
         }
         if card.reason_code.as_deref() == Some("interest")
             && let Some(topic) = super::profile::matching_topic(
@@ -319,6 +383,13 @@ pub(super) fn fallback(picks: &[AssistantPickCard]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    fn article(body: &str) -> RssArticle {
+        RssArticle {
+            content_html: Some(body.to_string()),
+            ..Default::default()
+        }
+    }
+
     fn item(id: &str, kind: &str, source: &str) -> Value {
         json!({"id":id,"title":id,"kind":kind,"sourceId":source,"sourceName":source,"reasonDetail":"延续你的收藏","summary":"<p>来自正文</p>"})
     }
@@ -334,6 +405,7 @@ mod tests {
             None,
             &HashSet::new(),
             |_| panic!("unexpected article read"),
+            "",
         );
         assert_eq!(cards[0].id, "bookmarked");
         assert_eq!(cards[1].id, "different");
@@ -346,7 +418,8 @@ mod tests {
                 2,
                 None,
                 &HashSet::from(["bookmarked".into()]),
-                |_| None
+                |_| None,
+                "",
             )
             .is_empty()
         );
@@ -369,11 +442,18 @@ mod tests {
         audio["progress"] = json!(0.9);
         let short = item("short", "article", "blog");
         let select_for = |options: &[Value]| {
-            select(options, 1, Some(5), &HashSet::new(), |id| match id {
-                "long" => Some("这里是很长的文章。".repeat(600)),
-                "short" => Some("这是一段话。".repeat(45)),
-                _ => None,
-            })
+            select(
+                options,
+                1,
+                Some(5),
+                &HashSet::new(),
+                |id| match id {
+                    "long" => Some(article(&"这里是很长的文章。".repeat(600))),
+                    "short" => Some(article(&"这是一段话。".repeat(45))),
+                    _ => None,
+                },
+                "",
+            )
         };
         let picks = select_for(&[long.clone(), audio, short.clone()]);
         assert_eq!(picks[0].id, "episode");
@@ -385,13 +465,63 @@ mod tests {
         assert!(picks[0].sample_only);
     }
     #[test]
+    fn trial_prefers_a_readable_passage_over_a_book_format_without_losing_a_resume_point() {
+        let quote = "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。";
+        let body = format!("<p>{quote}</p>{}", "<p>这里是很长的文章。</p>".repeat(600));
+        let mut shelf = item("starter", "book", "library");
+        shelf["summary"] = json!("作者 · EPUB 格式电子书，随时沉浸精读");
+        shelf["reasonCode"] = json!("shelf");
+        let mut long = item("field", "article", "journal");
+        long["summary"] = json!("");
+        let pick = |items: &[Value], seen: &[&str]| {
+            select(
+                items,
+                1,
+                Some(5),
+                &seen.iter().map(|s| s.to_string()).collect(),
+                |id| match id {
+                    "field" => Some(article(&body)),
+                    "other" => Some(article(&body.replace(
+                        quote,
+                        "在谷仓温度一样的条件下，两种酵母的发酵时间仍然不同。",
+                    ))),
+                    "short" => Some(article(&"这是一段话。".repeat(45))),
+                    _ => panic!("不应查询非文章正文"),
+                },
+                "- 河流生态",
+            )
+            .remove(0)
+        };
+        for pair in [[shelf.clone(), long.clone()], [long.clone(), shelf.clone()]] {
+            let first = pick(&pair, &[]);
+            assert_eq!(first.start_quote.as_deref(), Some(quote));
+            assert!(first.sample_only);
+            assert_eq!(pick(&pair, &["field"]).id, "starter");
+        }
+        let unrelated = item("other", "article", "bread");
+        let matched = pick(&[unrelated, long.clone()], &[]);
+        assert_eq!(matched.id, "field");
+        assert_eq!(quote_topic(&matched, "- 河流生态"), Some("河流生态"));
+        let mut short = item("short", "article", "notes");
+        short["title"] = long["title"].clone();
+        let complete = pick(&[long.clone(), short], &[]);
+        assert_eq!(complete.id, "short");
+        assert!(!complete.sample_only);
+        shelf["progress"] = json!(0.45);
+        assert_eq!(pick(&[shelf.clone(), long.clone()], &[]).id, "starter");
+        shelf["progress"] = json!(0.0);
+        shelf["reasonCode"] = json!("liked");
+        assert_eq!(pick(&[shelf, long], &[]).id, "starter");
+    }
+
+    #[test]
     fn exact_five_minutes_left_is_not_rounded_up_to_six() {
         let mut episode = to_card(&item("episode", "media", "lab")).unwrap();
         episode.duration_sec = Some(3600);
         episode.progress = 3300.0 / 3600.0;
-        assert_eq!(active_minutes(&episode, || None), Some(5));
+        assert_eq!(active_minutes(&episode, None), Some(5));
         episode.progress = 3299.0 / 3600.0;
-        assert_eq!(active_minutes(&episode, || None), Some(6));
+        assert_eq!(active_minutes(&episode, None), Some(6));
     }
 
     #[test]
@@ -418,14 +548,20 @@ mod tests {
                 1,
                 Some(5),
                 &HashSet::new(),
-                |_| Some(body.to_string()),
+                |_| {
+                    Some(RssArticle {
+                        content_html: Some(body.to_string()),
+                        ..Default::default()
+                    })
+                },
+                "",
             )
             .remove(0)
         };
         let mut local = to_card(&teaser).unwrap();
         local.id = "obsdoc:short".to_string();
         assert_eq!(
-            active_minutes(&local, || article.content_html.clone()),
+            active_minutes(&local, article.content_html.as_deref()),
             Some(1)
         );
         let sample = pick(article.content_html.as_deref().unwrap());

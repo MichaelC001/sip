@@ -1,15 +1,15 @@
 /**
- * [INPUT]: assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 展示对话、限时选读完整原句、观点对照和生成状态。将原文导航和追问交给页面。朗读与复制带上原句与提问。偏好写入使用原句。
+ * [INPUT]: AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [OUTPUT]: 问题上方保留完整引文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Image, openUrl, signal, Text, View } from "nsh";
-import { activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
+import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
 import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
-import type { AssistantMessage, AssistantPickCard } from "../types";
-import { assistantAnswerText, singlePickQuestionKey } from "../utils/assistantNextStep";
+import type { AssistantPickCard, AssistantStudy } from "../types";
+import { assistantAnswerText, passageStudy, singlePickQuestionKey } from "../utils/assistantNextStep";
 import { localizedPick } from "../utils/assistantPickReason";
 import { isRawFeedUrl } from "../utils/assistantLinks";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
@@ -28,7 +28,7 @@ export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
   onLink: (url: string) => unknown;
   onOpenPick: (card: AssistantPickCard) => unknown;
-  onDiscuss: (prompt: string) => unknown;
+  onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
   onMessageLayout: (id: string, y: number) => void;
 }) {
   const chatScroll = props.chatScroll;
@@ -96,6 +96,19 @@ export function AssistantConversation(props: {
   }
 
   function renderPickCard(card: AssistantPickCard, question: string) {
+    if (card.actionKind === "study_source") {
+      const title = card.titleZh?.trim() || card.title.trim();
+      const label = t("assistant.compareOpen");
+      return (
+        <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, title].filter(Boolean).join(" · ")}
+          onPress={() => void props.onOpenPick(card)} style={{ cursor: "pointer" }}
+          class="flex-row items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 hover:bg-accent active:opacity-75">
+          <View style={{ flexShrink: 0 }}><Ico icon={BookOpen} size={13} class="text-sip-accent" /></View>
+          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">{title}</Text>
+          <Text style={{ flexShrink: 0 }} class="text-[12px] font-medium text-sip-accent">{label}</Text>
+        </View>
+      );
+    }
     if (card.actionKind === "compare_source") {
       return (
         <View testID={`assistant-compare-open-${card.id}`} role="button"
@@ -173,8 +186,7 @@ export function AssistantConversation(props: {
               <SipButton testID={"assistant-pick-discuss-" + card.id}
                 size="xs" variant="ghost" label={() => t("assistant.nextStepDiscuss")}
                 disabled={assistantBusy}
-                onPress={() => props.onDiscuss(assistantAnswerText({ content: "", picks: [card] },
-                  t("assistant.nextStepDiscussPassage", { question })))} />
+                onPress={() => props.onDiscuss(question, passageStudy(card.id, card))} />
             </View>
           </If>
           <View class="flex-row flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/70">
@@ -253,9 +265,9 @@ export function AssistantConversation(props: {
     );
   }
 
-  function renderMessage(msg: AssistantMessage) {
+  function renderMessage(msg: AssistantChatRow) {
     if (msg.role === "user") {
-      return <AiUserMessageBubble content={() => msg.content} />;
+      return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote />;
     }
     const picks = msg.picks?.map(localizedPick);
     const key = singlePickQuestionKey(picks);

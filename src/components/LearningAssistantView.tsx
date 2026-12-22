@@ -1,6 +1,6 @@
 /**
  * [INPUT]: assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。单篇追问和学习建议共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
+ * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -45,6 +45,7 @@ import {
 import { openBookReader, parseBookDeepLink } from "../store/bookStore";
 import type {
   AssistantNextStep,
+  AssistantStudy,
   AssistantPickCard,
   DiscoverPreviewTarget,
 } from "../types";
@@ -274,7 +275,7 @@ export function LearningAssistantView() {
     }
   }
 
-  async function submitPrompt(override?: string, intent?: "five" | "compare") {
+  async function submitPrompt(override?: string, intent?: "five" | "compare" | AssistantStudy) {
     practiceNotice.set("");
     const q = (override ?? draft()).trim();
     if (!q || assistantBusy()) return;

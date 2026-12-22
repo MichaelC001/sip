@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证缺少原词时的推荐理由、旧会话、偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,7 +9,7 @@ import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
-  assistantAnswerText, singlePickQuestionKey, matchesRecall, recallCue, recallTranslationHint, nextStepDiscussion,
+  assistantAnswerText, singlePickQuestionKey, matchesRecall, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
   formatNextStepPrimaryAction,
   formatNextStepQuestion,
@@ -81,7 +81,7 @@ test("助理的复制和朗读保留两段原句和各自的出处", () => {
   expect(assistantAnswerText({ content: "我引用第一段原句。", picks: [card] })).toBe("我引用第一段原句。\n\n一周后 · 甲刊");
 });
 
-test("单篇追问只引用本地原句，复制、朗读和追问保留问题但不重复", () => {
+test("单篇选读和追问回复各有出处，只有选读显示原句和导读问题", () => {
   const pick = {
     id: "a", title: "湿地记录", sourceId: "one", sourceName: "自然观察", kind: "article", summary: "水位上升了 25%。",
     startQuote: "一次观测无法说明整个季节的水位变化。", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
@@ -90,11 +90,21 @@ test("单篇追问只引用本地原句，复制、朗读和追问保留问题�
   expect(singlePickQuestionKey([{ ...pick, isExternal: true }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, startQuote: " " }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, actionKind: "compare_source" }])).toBeNull();
+  const replySource = { ...pick, actionKind: "study_source" };
+  expect(singlePickQuestionKey([replySource])).toBeNull();
   expect(singlePickQuestionKey([pick, pick])).toBeNull();
+  expect(passageStudy(pick.id, { ...pick, titleZh: "译名" })).toEqual({
+    kind: "passage", id: "a", title: "译名", sourceId: "one", sourceName: "自然观察", quote: pick.startQuote,
+  });
+  expect(passageStudy(pick.id, { ...pick, startQuote: "" })).toBeUndefined();
   const question = "哪个条件还需要验证？";
   const source = "湿地记录 · 自然观察\n一次观测无法说明整个季节的水位变化。";
   expect(assistantAnswerText({ content: "", picks: [pick] }, question)).toBe(source + "\n\n" + question);
   expect(assistantAnswerText({ content: question, picks: [pick] }, question)).toBe(question + "\n\n" + source);
+  expect(assistantAnswerText({ content: "需要连续观察。", picks: [replySource] }))
+    .toBe("需要连续观察。\n\n湿地记录 · 自然观察");
+  expect(assistantAnswerText({ content: "出处：湿地记录 · 自然观察", picks: [replySource] }))
+    .toBe("出处：湿地记录 · 自然观察");
 });
 
 test("推荐理由保留主题和书名，旧会话、未知类型和原文不改写", () => {
@@ -117,6 +127,25 @@ test("推荐理由保留主题和书名，旧会话、未知类型和原文不�
     if (reasonCode.startsWith("resume_")) expect(card.reasonDetail).toContain("31");
   }
   expect(pick.reasonTag).toBe("旧标签");
+});
+
+test("示例书试读提一个开篇问题，导入书与续读保留原进度", () => {
+  const base = {
+    id: "book:starter:52323", title: "唐诗三百首", sourceId: "shelf", sourceName: "书架", kind: "book",
+    summary: "EPUB", publishedTs: 1, progress: 0, reasonCode: "shelf",
+    reasonTag: "", reasonDetail: "", isExternal: false, sampleOnly: true,
+  };
+  const prompts = new Set<string>();
+  for (const key of ["7337", "52323", "24047", "2680", "43", "11"]) {
+    const book = localizedPick({ ...base, id: "book:starter:" + key });
+    expect(/[?？]/.test(book.summary)).toBe(true);
+    expect(assistantAnswerText({ content: "", picks: [book] })).toContain(book.summary);
+    prompts.add(book.summary);
+  }
+  expect(prompts.size).toBe(6);
+  for (const patch of [{ id: "book:imported" }, { progress: 0.4 }, { isExternal: true }, { sampleOnly: false }]) {
+    expect(localizedPick({ ...base, ...patch }).summary).toBe(base.summary);
+  }
 });
 
 test("assistant link classifier routes feeds, media, social, books, and articles to in-app preview", () => {
@@ -254,7 +283,7 @@ test("assistantNextStep formatters produce concrete reason, source, and guiding 
   expect(formatNextStepPrimaryAction(bookStep, false, tr)).toBe("assistant.nextStepContinueBook");
 });
 
-test("主动导读随原句变化。追问保留原句与问题，摘要不触发定位", () => {
+test("主动导读随原句变化。追问只发问题，出处使用原句", () => {
   const tr = (key: string, args?: Record<string, string | number>) => key + (args?.question || "");
   const step: AssistantNextStep = {
     key: "article:p", mode: "read", signalKind: "recent_clipping", targetKind: "article", targetId: "p",
@@ -263,6 +292,12 @@ test("主动导读随原句变化。追问保留原句与问题，摘要不触�
   };
   expect(formatNextStepPrimaryAction(step, false, tr)).toBe("assistant.nextStepOpenRead");
   expect(formatNextStepQuestion(step, tr)).toBe("assistant.nextStepQuestionExcerpt");
+  expect(nextStepDiscussion(step, tr)[1]).toBeUndefined();
+  for (const targetKind of ["book", "media"] as const) {
+    const discussion = nextStepDiscussion({ ...step, targetKind, startQuote: "原句。" }, tr);
+    expect(discussion[0]).toContain("assistant.nextStepAskRead");
+    expect(discussion[1]).toBeUndefined();
+  }
   const liked = { ...step, reasonCode: "liked_passage", reasonDetail: "野生酵母", startQuote: "发酵时，野生酵母会消耗面粉里的糖分。" };
   const withTopic = (key: string, args?: Record<string, string | number>) => key + "/" + args?.topic;
   expect(formatNextStepReason(liked, withTopic)).toBe("assistant.nextStepReasonLikedTopic/野生酵母");
@@ -282,12 +317,12 @@ test("主动导读随原句变化。追问保留原句与问题，摘要不触�
     ["只看總數，不能斷定每個讀者都回來了。", "Limit"],
     ["この観測だけでは変化の原因を特定できません。", "Limit"],
   ]) {
-    const daily = { ...step, startQuote: quote, sourceExcerpt: null };
+    const daily = { ...step, titleZh: "观察记录", startQuote: quote };
     expect(formatNextStepQuestion(daily, tr)).toBe("assistant.nextStepRead" + lens);
     expect(formatNextStepPrimaryAction(daily, false, tr)).toBe("assistant.pickStart");
-    const prompt = nextStepDiscussion(daily, tr);
-    expect(prompt).toContain(quote);
-    expect(prompt).toContain("assistant.nextStepRead" + lens);
+    expect(nextStepDiscussion(daily, tr)).toEqual(["assistant.nextStepRead" + lens, {
+      kind: "passage", id: "p", title: "观察记录", sourceId: "obs", sourceName: "阅读组", quote,
+    }]);
   }
 });
 
@@ -356,7 +391,8 @@ test("回忆题只从引文取材，笔记不泄题，追问带上原句和批�
   expect(recallCue(step)?.text).toBe("After one week recall had improved by ____ in the trial.");
   const annotated = { ...step, recallPrompt: "给我的写作练习", recallNote: "给我的写作练习" };
   expect(recallCue(annotated)?.kind).toBe("note");
-  const question = nextStepDiscussion(annotated, tr);
+  const [question, study] = nextStepDiscussion(annotated, tr);
+  expect(study).toEqual({ kind: "practice" });
   expect(question).toContain(quote);
   expect(question).toContain("给我的写作练习");
   expect(question).toContain("Retrieval");

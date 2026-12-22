@@ -1,5 +1,5 @@
 //! [INPUT]: 各用例独立的临时书库、会话和提醒配置。
-//! [OUTPUT]: 从文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
+//! [OUTPUT]: 核验短答出处的保存和推荐去重。验证文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::chat::detect_recommend_intent;
@@ -76,6 +76,35 @@ fn assistant_test_message(id: &str, role: &str, unread: bool) -> AssistantMessag
         "createdAt": chrono::Utc::now().timestamp_millis(), "unread": unread
     }))
     .unwrap()
+}
+
+#[test]
+fn guided_answer_restores_quote_without_marking_a_new_recommendation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let article = json!({"kind":"passage", "title":"Field notes","sourceId":"site",
+        "sourceName":"Research", "id":"survey","quote":"100 students answered."});
+    let turn = guided::prepare(
+        &json!({"language":"en","study":article}),
+        "",
+        "Who replied?",
+    )?
+    .unwrap();
+    let mut answer = assistant_test_message("reply", "assistant", false);
+    answer.model = Some("Tutor".into());
+    answer.picks = turn.sources;
+    save_messages(dir.path(), &[answer])?;
+    let mut history = load_messages(dir.path());
+    let source = &history[0].picks[0];
+    assert_eq!(source.id, "survey");
+    assert!(picks::evidence(source).contains("100 students answered."));
+    assert!(picks::collect_recently_pushed_ids(&history).is_empty());
+
+    // 真正的选读卡仍参与去重。短答不抵消已发生的推荐。
+    let mut recommended = history[0].clone();
+    recommended.picks[0].action_kind = None;
+    history.push(recommended);
+    assert!(picks::collect_recently_pushed_ids(&history).contains("survey"));
+    Ok(())
 }
 
 #[test]
