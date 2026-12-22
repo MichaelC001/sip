@@ -207,6 +207,9 @@ NSH 在根目录的 `target` 编译依赖。Cargo 清单在 `ext/sip-native` 和
 两端保留原生代码的优化等级。runner 关闭跨库全量链接优化，使用 16 个代码生成单元。
 检查和测试仍使用各自的配置。Windows 的类型检查和翻译测试并行执行，两项均须成功。随后运行桌面文件与 WebView2 测试。检查三页 A4 的尺寸、中文文件名、重名保护、系统回收站、动态页面和系统朗读。视频须验证全高清尺寸、四边像素、原音与静音时长、可开关字幕及双语烧录时间。`Sip-A4-sample` 和 `Sip-video-sample` 只保留合成样本，不加入正式包。
 
+Windows 布局任务使用原生窗口校验剪藏窄栏和纯墨深色开关。
+`Sip-Windows-clips` 和 `Sip-Windows-switch` 分别保存截图。两份截图都不进入发布包。
+
 Windows 打包任务在包含中文、空格和井号的目录解压 ZIP。以隔离的 `SIP_DATA_DIR` 和 `SUBCAST_DATA_DIR` 启动 `Sip.exe`。确认进程持续响应，并验证本机剪藏与 X 书签握手。检查和启动均成功后，才能接收候选包。
 另存 NSH 的 describe、runner、Cargo.lock 和 .built 记录。
 缓存键包括原生源码、依赖、Rust 编译器和去除版本号与构建号后的配置。
