@@ -1,6 +1,6 @@
 /**
  * [INPUT]: reading_preferences 归并用户操作。recommend_terms 提供中英分词。三个本机库提供阅读记录。
- * [OUTPUT]: ReadingProfile 计算内容偏好、临时来源降权、主题匹配和理由依据。
+ * [OUTPUT]: 仅打开文章不增加兴趣权重。ReadingProfile 计算内容偏好、临时来源降权、主题匹配和理由依据。
  * [POS]: 订阅流和跨媒体推荐共享同一份偏好解释。每个入口独立决定候选、时效与多样性。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -54,7 +54,6 @@ fn event_strength(action: &str, value: f64) -> f64 {
         "later" => 1.3,
         "tts" => 1.2,
         "dwell" if value >= 15.0 => ((value.min(1200.0) / 30.0).ln_1p() * 0.85).min(2.2),
-        "open" => 0.45,
         // 文章收藏以当前收藏夹为准，取消收藏后不再给旧事件加分。
         _ => 0.0,
     }

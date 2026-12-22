@@ -66,6 +66,8 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 每天打开 Sip，不用在数百个红点里焦虑。「今日细品」会结合你的本机阅读画像与信息流排序引擎，编排 **3 篇必精读 + 10 条事件聚类速览** 与旧知回温，并支持翻阅往期合订本。
 
+- 在速览里点「多看这类」或「少看这类」，下次选文会参考你最后的选择。批量标记已读、快速划过不会让相似内容获得更高权重。取消收藏也会移除这项收藏带来的加分。
+- 简报在本机匹配阅读偏好。开启 AI 编排后，会把候选文章的标题、摘要片段和来源等信息交给你选择的模型，编排请求不再另附近期已读清单。
 - 本期和往期会优先显示已有的中文。仍缺中文的标题和摘要会在后台补译。网络恢复后，点「补译中文」即可重试，已读状态和选文顺序不变。
 - **听早报 · 播客化口播**：一键把当天简报合成为自然口播串讲稿；全局常驻迷你播控条支持切页不断播、声文同步高亮卡片、实时画报模式与一键下载完整早报音频。
 - **视频早报制片**：可把当日早报进一步生成带配音、封面与章节导览的短视频早报。
@@ -325,7 +327,9 @@ Under **Settings → Reading, Bilingual & Export → Reading progress**, choose 
 
 **Article sidebar.** In **Settings → Reading, Bilingual & Export → Article sidebar tabs**, toggle Cards and Notes independently. Press `H` to see hidden notes temporarily.
 
-**Daily Briefing.** Current and past issues show available Chinese text first. Sip translates missing titles and summaries in the background. After a connection error, choose **Translate remaining items into Chinese** to retry without changing the reading order.
+**Daily Briefing.** Use the quick reads to ask for more or fewer stories on a topic. Sip uses your latest choice. Bulk read marks and brief visits do not count as interest. Removing a bookmark removes its boost. Sip ranks candidates locally. Optional AI editing receives candidate titles, excerpts and source details without a separate list of your recent reads.
+
+Current and past issues show available Chinese text first. Sip translates missing titles and summaries in the background. After a connection error, choose **Translate remaining items into Chinese** to retry without changing the reading order.
 
 **Audio captions.** In the side-by-side layout, timed captions appear below the player. Click the current line to replay it or the next line to jump ahead. Narrow windows prioritize the current line. Toggle captions next to playback speed.
 

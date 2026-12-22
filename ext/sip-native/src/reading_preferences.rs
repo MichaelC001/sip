@@ -1,6 +1,6 @@
 /**
  * [INPUT]: rss_db::BehaviorEvent 提供本机操作、毫秒时间与行号。设置页提供阅读记忆 Markdown。
- * [OUTPUT]: 归并同一内容的最新选择。区分主题和来源。分离关注与降权段落。统一发布时间单位。
+ * [OUTPUT]: 归并同一内容的最新选择。区分主题和来源。按层级分离关注、降权与写作偏好。统一发布时间单位。
  * [POS]: 订阅流、跨媒体推荐和今日细品在各自评分前共用偏好语义。此层不读库、不发请求。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -65,8 +65,22 @@ enum Section {
 fn section(heading: &str, inherited: Section) -> Section {
     let text = heading.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    let exact = text.trim_matches('#').trim();
+    let style_word = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| matches!(word, "tone" | "style"));
     if has(&[
         "不想看",
+        "不关注",
+        "不關注",
+        "show less",
+        "see less",
+        "read less",
+        "less of",
+        "興味がない",
+        "読みたくない",
+        "減らしたい",
+        "少なく表示",
         "不感兴趣",
         "不感興趣",
         "少看",
@@ -84,25 +98,54 @@ fn section(heading: &str, inherited: Section) -> Section {
         "興味なし",
     ]) {
         Section::Avoid
-    } else if has(&[
-        "回答风格",
-        "回答風格",
-        "伴读",
-        "伴讀",
-        "翻译",
-        "翻譯",
-        "生词",
-        "生詞",
-        "口吻",
-        "style",
-        "tone",
-        "translation",
-        "vocabulary",
-        "翻訳",
-        "回答形式",
-    ]) {
+    } else if style_word
+        || matches!(exact, "风格" | "風格")
+        || has(&[
+            "回答风格",
+            "写作风格",
+            "寫作風格",
+            "回复风格",
+            "回覆風格",
+            "语言偏好",
+            "語言偏好",
+            "术语偏好",
+            "術語偏好",
+            "スタイル",
+            "語彙",
+            "口調",
+            "回答風格",
+            "伴读",
+            "伴讀",
+            "翻译",
+            "翻譯",
+            "生词",
+            "生詞",
+            "口吻",
+            "translat",
+            "vocab",
+            "翻訳",
+            "回答形式",
+        ])
+    {
         Section::Style
-    } else if has(&["关注领域", "關注領域", "多看", "interests", "興味のある"]) {
+    } else if has(&[
+        "关注领域",
+        "關注領域",
+        "多看",
+        "interest",
+        "興味のある",
+        "感兴趣",
+        "感興趣",
+        "兴趣领域",
+        "興趣領域",
+        "show more",
+        "see more",
+        "read more",
+        "more of",
+        "興味がある",
+        "もっと見たい",
+        "もっと読みたい",
+    ]) {
         Section::Interest
     } else {
         inherited
@@ -116,14 +159,29 @@ pub(crate) fn memory_sections(markdown: &str) -> (String, String) {
     let mut depth = 0;
     let mut in_comment = false;
     for raw in markdown.lines() {
-        let line = raw.trim();
-        if line.starts_with("<!--") || in_comment {
-            in_comment = !line.contains("-->");
-            continue;
+        // 一行可包含多段注释。跨行注释中的标题不改变当前层级。
+        let mut visible = String::new();
+        let mut tail = raw;
+        loop {
+            if in_comment {
+                let Some((_, rest)) = tail.split_once("-->") else {
+                    break;
+                };
+                tail = rest;
+                in_comment = false;
+            } else if let Some((prefix, rest)) = tail.split_once("<!--") {
+                visible.push_str(prefix);
+                tail = rest;
+                in_comment = true;
+            } else {
+                visible.push_str(tail);
+                break;
+            }
         }
+        let line = visible.trim();
         let level = line.bytes().take_while(|&c| c == b'#').count();
         if (1..=6).contains(&level) {
-            let parent = if level <= 2 {
+            let parent = if level == 1 {
                 Section::Interest
             } else {
                 headings[depth.min(level - 1)]
@@ -132,10 +190,15 @@ pub(crate) fn memory_sections(markdown: &str) -> (String, String) {
                 headings[depth + 1..level].fill(parent);
             }
             depth = level;
-            headings[depth] = section(line, parent);
+            headings[depth] = if level == 1
+                && (line.contains("阅读与伴读记忆") || line.contains("閱讀與伴讀記憶"))
+            {
+                Section::Interest
+            } else {
+                section(line, parent)
+            };
             continue;
         }
-        let line = line.split("<!--").next().unwrap_or_default().trim();
         if line.is_empty() || line == "- 暂未限定细分领域，优先高质量深度内容" {
             continue;
         }
@@ -165,6 +228,24 @@ mod tests {
             source_id: "publisher".into(),
             meta_text: "电池".into(),
         }
+    }
+
+    #[test]
+    fn nested_topics_inherit_avoidance_but_not_the_document_title() {
+        let (pos, neg) = memory_sections(
+            "# 我的阅读与伴读记忆（MEMORY.md）\n海洋地理\n# 不想看\n## 示例\n推广营销\n# 翻译\n## 示例\n保留英文",
+        );
+        assert_eq!(pos.trim(), "海洋地理");
+        assert_eq!(neg.trim(), "推广营销");
+    }
+
+    #[test]
+    fn local_preferences_separate_multilingual_sections_and_inline_comments() {
+        let (pos, neg) = memory_sections(
+            "# 読みたくない\n投資勧誘\n## Example\n転売\n# 興趣領域\n## 编程语言\nRust\n### Lifestyle\n陶艺<!-- 示例 -->茶道\n咖啡<!--\n## 回答风格\n不输出\n-->书法\n## Vocabulary\nEnglish\n# See less\nPromotion\n## Show more\nOcean",
+        );
+        assert_eq!(pos.trim(), "Rust\n陶艺茶道\n咖啡\n书法\nOcean");
+        assert_eq!(neg.trim(), "投資勧誘\n転売\nPromotion");
     }
 
     #[test]

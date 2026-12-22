@@ -91,7 +91,7 @@ src/rss_unsubscribe.rs: 单条、批量和同步退订共用事务。保留用�
 src/rss_fts.rs: 打开写库时用事务升级文档号。按文档号维护文章和划线的 trigram 索引。更新非检索字段时跳过分词。
 src/knowledge_search_tests.rs: 验证标点与英文大小写。为记忆闪电提供合成节目。验证正文、译文、字幕、作者和旧标题召回。校验跨连接失效。用两万条合成内容测量检索耗时。
 src/rss_scale_tests.rs: 交替对比 13 篇简报已读查询。验证中英混排、检索字面量、写入列、跨页同步、旧索引升级、替换、软删除和稀疏筛选。一万篇合成文章的计时测试需手动运行。
-src/rss_briefing.rs: 按统一发布时间在两种时间索引范围取候选。反馈缺来源时按文章补齐 ID。按 ID 批量提取导读原料。原版未变时才提交补译。按简报 ID 一次查写 read_state。校验缓存后原子提交换篇与偏好。
+src/rss_briefing.rs: 分页前去掉预览和已退订来源。排除旧收藏事件。按统一发布时间在两种时间索引范围取候选。反馈缺来源时按文章补齐 ID。按 ID 批量提取导读原料。原版未变时才提交补译。按简报 ID 一次查写 read_state。校验缓存后原子提交换篇与偏好。
 src/rss_bookmarks.rs: 收藏变更后刷新推荐画像。在同一事务保存预览原文与收藏。为预览回填标记。只统计存在原文的收藏。
 src/rss_db.rs: 按文章编号取回来源和标题。同毫秒反馈按行号倒排。迁移合并公众号重复文章和用户记录。摘要刷新保留全文。旧设置默认开启音频随听字幕。按收藏时间和行号续页。正式订阅接管同编号预览。将简报批处理交给 rss_briefing。文章与划线保留英文大小写折叠并转义通配符。内容重复时只写抓取时间。最新列表按时间索引和末行 ID 续查。按文章 ID 批量已读。退订交给 rss_unsubscribe。订阅流隐藏已退订的源。配置 SQLite `cache_size`/`mmap_size`/`temp_store=MEMORY` 与 `open_readonly` 只读工厂，启动幂等迁移旧 `rss.t5t6.com` 微信公众号订阅至 BestBlogs 源并清空旧错误，委托 rss_fts 升级全文索引。单源按 ID 聚合、有效划线先筛选后分页、`list_articles_paged` 偏移分页及 `FTS5 + 零分配 INSTR/LIKE 正文与作者短词/混合词融合召回`、批量高亮聚合查询、`upsert_articles` 微博/X Article 已水合长文防降级保护，并持久化 `english_font_family` / `english_font_size_offset`、分组顺序、订阅桶手动排序（`subscription_order`）、侧栏排序与展开记忆（`sidebar_sort_mode`/`sidebar_expanded_folders`）、各频道倍速和精读语速、外文默认双语模式/排印顺序/样式配置，以及 `hn_origin`/`hn_source_mode` 与 `hn_discussions` 讨论缓存表，并聚合 `PersonalFeed` 入库时间与内容活跃度及支持事务级批量退订/恢复/标已读。 Local SQLite persistence for personal RSS feeds, cached Qiaomu/personal/Obsidian articles, unified article_meta (labels/docNote/triage), read/bookmark markers, W3C-extended highlights, local `behavior_events` signals, persisted article AI chat histories (`article_chat:{id}`), article XHS card caches, and SipSettings.
 src/obsidian_db.rs: 保存本地文件夹、划线和笔记。重命名只更新数据库。取消订阅保留笔记。
@@ -120,7 +120,9 @@ src/cards.rs: 复用系统下载目录。清理保留文件名。防止覆盖同
 src/models_catalog.rs: Remote LLM catalog fetcher (`/settings/fetch-models`) querying Google Gemini native `/v1beta/models` (with `models/` normalization, pagination, filtering & Gemini 4 newest-first ranking), OpenRouter, OpenAI-compatible gateways, Anthropic, and Ollama `/api/tags`.
 src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/WeChat/2,010 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books rankings) backing infinite "换一批" rotation.
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
-src/daily_briefing.rs: 关注与回避分别排序。来源降权保留 72 小时。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
+src/briefing_catalog.rs: 为公共通讯标注中英主题。每日轮换三席。跳过已降权来源。
+src/briefing_feedback.rs: 区分批量已读、主动停留和当前收藏。按文章核对推荐理由。来源降权保留 72 小时。
+src/daily_briefing.rs: 在本机选择来源和候选。仅发送候选信息供模型编排。保留本机理由。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
 src/transcription.rs: 约束单集任务并发。按阶段上报进度与剩余时间。转发停止和分段暂停。
@@ -130,7 +132,7 @@ src/book_db.rs: 恢复缺失文件时保留书籍 ID、进度和批注。自定�
 src/webdav_client.rs: 统一同步传输层（SyncTransport），封装纯 Rust RFC 4918 WebDAV 客户端（含并发限流与坚果云 429 退避）、零配置本机云盘文件夹驱动（LocalSyncClient 原子写入）与 macOS / Windows 跨平台云盘目录自动探测（iCloud/坚果云本地盘/OneDrive/Dropbox/Google Drive）。
 src/app_sync.rs: 同步音频随听字幕开关。同步退订以本机源 ID 记录远端删除时间。全站多端数据同步引擎（`_sip/sync/*.json`），基于 `SyncTransport` 实现订阅源与分组、播客/视频节目（`subcast-core`）、文章已读/收藏/元数据、跨模态金句划线、生词本 FSRS + 已认识词、AI 阅读记忆（`MEMORY.md`）与白名单安全设置（`settings.json`）的语义级无冲突合并、墓碑防复活与每域 ETag 快路径。
 src/book_webdav.rs: 全站与书籍云同步统一编排引擎（同时支持本机云盘文件夹与 WebDAV 且数据格式 100% 互通），按 `AppSyncScopes` 调度书籍原件/进度/书签/划线/伴读与 `app_sync` 六大域同步，并以 `index.json` 的 `app_revision` 保持闲置态 1 次 `HEAD` 请求零传输快路径；状态查询默认关闭本机云盘目录探测（仅在用户打开云同步设置页时按需探测），避免启动阶段触发 macOS TCC 权限弹窗。
-src/recommendation_tests.rs: 用隔离数据库对照订阅与跨媒体推荐。验证主题选择、来源降权与本地选文比例。
+src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题选择、来源降权与本地选文比例。
 src/test_state.rs: 隔离标题快照。在独立目录初始化运行时、书籍库、订阅库和媒体库。仅供测试。
 src/media_request_tests.rs: 本机模型记录播客请求。核对模型覆盖、个人偏好和长文片段还原。
 src/webdav_tests.rs: 本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
@@ -148,9 +150,9 @@ src/book_import.rs: 统一路径和字节入库。临时文件强制复制。按
 src/book_import_tests.rs: 比对离线脚本、压缩副本与样式摘要。WebView2 回读五种文本正文。验证居中、边缘及滚动范围。隔离验证跨平台地址、格式、回读、重导与书签。
 src/book_discovery.rs: 通过 book_import 保存下载。Three-source book discovery client for personal Hacker Books lists, Project Gutenberg OPDS search & EPUB import, and Qiaomu Ebook Library (`ebook-mcp.qiaomu.ai`) with 0600 refresh token & SHA-256 verification.
 src/book_tools.rs: 将本地书籍导入交给 book_import。按固件标记识别 Kindle。朗读使用当前系统音色，兼容旧 macos 引擎名。Local book/cover importers, native read-only `rusqlite` Calibre `metadata.db` searcher/importer, wireless Kindle delivery (KOReader & Native with USB pairing & offline EPUB→AZW3 conversion), and macOS native `say` + unified TTS synthesis.
-src/reading_profile.rs: 合并阅读记忆、当前收藏、划线和近期操作。匹配主题时保留可核对的推荐理由。
+src/reading_profile.rs: 仅打开不表示喜欢。合并阅读记忆、当前收藏、划线和近期操作。匹配主题时保留可核对的推荐理由。
 src/recommend_terms.rs: 共享中英分词、跨语言概念与余弦相似度。区分原词匹配与概念扩展。
-src/reading_preferences.rs: 按内容种类与编号保留最后一次明确偏好。来源降权单独计时。按记忆段落分离关注与回避。统一发布时间单位。
+src/reading_preferences.rs: 忽略多行注释。子级标题继承所属偏好。按内容种类与编号保留最后一次明确偏好。来源降权单独计时。按记忆段落分离关注与回避。统一发布时间单位。
 src/recommender.rs: 从未读订阅、未播完单集和书架生成跨媒体推荐。合并重复内容。按可用本地内容分配发现位置。反馈落库后刷新订阅流画像。
 src/stream_ranker.rs: 使用本机阅读画像。综合 BM25、余弦相似度、来源分散和曝光衰减。翻页沿用会话快照。
 src/stream_ranker_tests.rs: 隔离验证订阅排序中的曝光、来源、多语主题与共识。

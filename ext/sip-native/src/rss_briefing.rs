@@ -1,6 +1,6 @@
 /**
  * [INPUT]: RssDb 的 SQLite 连接。简报提供本期文章 ID 和换篇前的缓存。
- * [OUTPUT]: 按统一发布时间提取候选。提取近期反馈与来源 ID。批量读取缺译卡片的标题与有限正文。仅在原期未变时回填译文。 按 ID 读取和原子写入已读状态。换篇时校验原版并同时记录偏好。
+ * [OUTPUT]: 先排除预览和退订源，再按统一发布时间取候选。取消收藏后不再使用旧收藏事件。批量读取缺译卡片的标题与有限正文。仅在原期未变时回填译文。 按 ID 读取和原子写入已读状态。换篇时校验原版并同时记录偏好。
  * [POS]: 简报包含未入库的公共通讯。直接查 read_state，避免受文章列表分页影响。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,14 +13,24 @@ impl RssDb {
     pub(crate) fn briefing_articles(&self, limit: i64) -> Result<Vec<RssArticle>> {
         // 两种时间单位各走发布时间索引。再合并取最近文章，防止秒级条目在分页前被挤掉。
         let mut stmt = self.conn.prepare_cached(
-            "WITH seconds AS (
+            "WITH eligible AS NOT MATERIALIZED (
+                 SELECT a.id, a.published_ts, a.fetched_at, a.rowid AS ordinal
+                 FROM articles a
+                 WHERE a.source_id NOT GLOB 'preview[-:]*'
+                   AND (a.origin != 'qiaomu' OR NOT EXISTS (
+                       SELECT 1 FROM qiaomu_sources q WHERE q.id=a.source_id AND q.subscribed=0))
+                   AND (a.origin NOT IN ('personal','social') OR
+                        NOT EXISTS (SELECT 1 FROM rss_sync_tombstones t
+                                    WHERE t.scope='feed' AND t.item_id=a.source_id)
+                        OR EXISTS (SELECT 1 FROM personal_feeds p WHERE p.id=a.source_id))
+             ), seconds AS (
                  SELECT id, published_ts * 1000 AS time_ms, fetched_at
-                 FROM articles WHERE published_ts < 10000000000
-                 ORDER BY published_ts DESC, fetched_at DESC, rowid LIMIT ?1
+                 FROM eligible WHERE published_ts < 10000000000
+                 ORDER BY published_ts DESC, fetched_at DESC, ordinal LIMIT ?1
              ), millis AS (
                  SELECT id, published_ts AS time_ms, fetched_at
-                 FROM articles WHERE published_ts >= 10000000000
-                 ORDER BY published_ts DESC, fetched_at DESC, rowid LIMIT ?1
+                 FROM eligible WHERE published_ts >= 10000000000
+                 ORDER BY published_ts DESC, fetched_at DESC, ordinal LIMIT ?1
              ), candidates AS (
                  SELECT * FROM seconds UNION ALL SELECT * FROM millis
                  ORDER BY time_ms DESC, fetched_at DESC, id LIMIT ?1
@@ -77,7 +87,9 @@ impl RssDb {
                        AS created_at_ms
              FROM behavior_events e
              LEFT JOIN articles a ON e.item_kind='article' AND a.id=e.item_id
-             WHERE e.created_at >= ?1 OR (e.created_at >= ?2 AND e.created_at < 10000000000)
+             WHERE (e.created_at >= ?1 OR (e.created_at >= ?2 AND e.created_at < 10000000000))
+               AND (e.event_type != 'bookmark' OR e.item_kind != 'article'
+                    OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.article_id=e.item_id))
              ORDER BY e.event_type IN ('not_interested', 'more_like') DESC, created_at_ms DESC, e.id DESC
              LIMIT 750",
         )?;
@@ -200,6 +212,42 @@ impl RssDb {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn inactive_sources_cannot_displace_subscriptions_before_the_limit() -> Result<()> {
+        let mut db = RssDb::open(Path::new(":memory:"))?;
+        let articles = [
+            ("preview-1", 1_800_000_005),
+            ("preview:2", 1_800_000_004_000),
+            ("removed", 1_800_000_003_000),
+            ("valid", 1_800_000_001),
+        ].map(|(id, published_ts)| RssArticle {
+            id: id.into(), published_ts, title: id.into(), source_id: id.into(),
+            source_name: id.into(), origin: "personal".into(), ..RssArticle::default()
+        });
+        db.upsert_articles(&articles)?;
+        db.set_bookmark("removed", true)?;
+        db.conn.execute("INSERT INTO rss_sync_tombstones VALUES ('feed','removed',1234)", [])?;
+        assert_eq!(db.briefing_articles(1)?[0].id, "valid");
+        assert!(db.get_article("removed")?.unwrap().is_bookmarked);
+        Ok(())
+    }
+
+    #[test]
+    fn undo_bookmark_removes_only_the_bookmark_signal() -> Result<()> {
+        let db = RssDb::open(Path::new(":memory:"))?;
+        let now = chrono::Utc::now().timestamp_millis();
+        db.set_bookmark("item", true)?;
+        for action in ["bookmark", "more_like"] {
+            db.record_behavior_event("item", "article", "feed", action, 1., "阅读体验")?;
+        }
+        assert_eq!(db.briefing_events(now)?.len(), 2);
+        db.set_bookmark("item", false)?;
+        let events = db.briefing_events(now)?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "more_like");
+        Ok(())
+    }
 
     #[test]
     fn mixed_article_clocks_share_the_limit_and_preserve_read_state() -> Result<()> {

@@ -1,11 +1,15 @@
 /**
- * [INPUT]: reading_preferences 区分内容偏好和来源降权。rss_briefing 按统一时间返回候选与反馈。briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
- * [OUTPUT]: 选文采用近期关注、明确反馈和去重主题。只在当期展示时隐藏已拒绝的卡片。首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
+ * [INPUT]: briefing_catalog 选择双语标注的公共来源。briefing_feedback 从有效行为选文并生成推荐理由。rss_briefing 按统一时间返回候选与反馈。briefing_translation 先查本地中文，再按缺失字段补译。 depends on state::SipState, rss_db::RssArticle, rss_api::parse_feed_xml, http_client::client, book_server::allowed_proxy_referer, subcast_core::{llm, ops, settings}, chrono, regex, serde, serde_json, tokio
+ * [OUTPUT]: 只把已排序的候选交给模型。保留本机推荐依据。只在当期展示时隐藏已拒绝的卡片。首屏支持 deferTranslation。missingTranslations 只统计未补齐的字段。 提供每日简报、往期、换篇与批量已读。按本期 ID 补齐已读记录。换篇沿用同一批文章的补译版本。
  * [POS]: Backend engine for the "今日细品" (Daily Briefing) magazine experience inside ForYouView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-use crate::reading_preferences::{SOURCE_MUTE_MS, effective_events, is_source_mute, memory_sections, normalize_ts_ms};
-use crate::rss_db::{BehaviorEvent, RssArticle};
+use crate::reading_preferences::{effective_events, normalize_ts_ms};
+#[cfg(test)]
+use crate::reading_preferences::SOURCE_MUTE_MS;
+use crate::rss_db::RssArticle;
+#[cfg(test)]
+use crate::rss_db::BehaviorEvent;
 use crate::state::SipState;
 use anyhow::Result;
 use chrono::Local;
@@ -15,6 +19,20 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use subcast_core::{llm, ops, settings};
+
+use crate::recommend_terms::{cosine_sim as cosine, tokenize};
+
+#[path = "briefing_catalog.rs"]
+mod catalog;
+use catalog::select_profile_public_sources;
+#[cfg(test)]
+use catalog::PUBLIC_NEWSLETTERS;
+
+#[path = "briefing_feedback.rs"]
+mod feedback;
+use feedback::{BriefingFeedback, DAY_MS, SAME_TOPIC, Topics, add_topics, article_copy_key, article_topics, briefing_events, hidden_articles, source_key};
+#[cfg(test)]
+use feedback::briefing_behavior_strength;
 
 #[path = "briefing_translation.rs"]
 mod translation;
@@ -123,177 +141,8 @@ pub struct DailyBriefingPayload {
     pub available_dates: Vec<String>,
 }
 
-/// Curated high-signal public sources (no subscription required), tagged by domain so the
-/// engine dynamically routes the best-matching core + serendipity sources per user profile & day.
-struct PublicSource {
-    id: &'static str,
-    name: &'static str,
-    url: &'static str,
-    tags: &'static str,
-}
-
-const PUBLIC_NEWSLETTERS: &[PublicSource] = &[
-    // ── 1. AI Frontier & Models (8) ────────────────────────────────────────
-    PublicSource { id: "nl:ainews", name: "AINews (smol.ai)", url: "https://news.smol.ai/rss.xml", tags: "ai llm model agent benchmark research paper" },
-    PublicSource { id: "nl:ahead-of-ai", name: "Ahead of AI", url: "https://magazine.sebastianraschka.com/feed", tags: "ai llm architecture training deep learning python" },
-    PublicSource { id: "nl:interconnects", name: "Interconnects", url: "https://www.interconnects.ai/feed", tags: "ai llm rlhf post-training open weights openai anthropic" },
-    PublicSource { id: "nl:latent-space", name: "Latent Space", url: "https://www.latent.space/feed", tags: "ai engineer agent coding llm devtools" },
-    PublicSource { id: "nl:one-useful-thing", name: "One Useful Thing", url: "https://www.oneusefulthing.org/feed", tags: "ai productivity work education strategy human" },
-    PublicSource { id: "nl:import-ai", name: "Import AI", url: "https://importai.substack.com/feed", tags: "ai policy safety compute research" },
-    PublicSource { id: "nl:the-batch", name: "The Batch", url: "https://www.deeplearning.ai/the-batch/feed/", tags: "ai deep learning industry weekly" },
-    PublicSource { id: "nl:lilian-weng", name: "Lil'Log", url: "https://lilianweng.github.io/index.xml", tags: "ai llm agent diffusion math research deep dive" },
-    // ── 2. Product, Business, Wealth & Startup Strategy (8) ────────────────
-    PublicSource { id: "nl:lenny", name: "Lenny's Newsletter", url: "https://www.lennysnewsletter.com/feed", tags: "product growth startup pm design strategy" },
-    PublicSource { id: "nl:stratechery", name: "Stratechery", url: "https://stratechery.com/feed/", tags: "strategy business tech platform apple google meta" },
-    PublicSource { id: "nl:every", name: "Every", url: "https://every.to/feeds.xml", tags: "ai product writing startup indie creator" },
-    PublicSource { id: "nl:paul-graham", name: "Paul Graham", url: "http://www.aaronsw.com/2002/feeds/pgessays.rss", tags: "startup founder essay thinking indie wealth" },
-    PublicSource { id: "nl:not-boring", name: "Not Boring", url: "https://www.notboring.co/feed", tags: "startup venture business tech strategy optimism" },
-    PublicSource { id: "nl:ben-evans", name: "Benedict Evans", url: "https://www.ben-evans.com/benedictevans?format=rss", tags: "tech macro mobile ai strategy" },
-    PublicSource { id: "nl:collab-fund", name: "Collaborative Fund", url: "https://collabfund.com/blog/feed/", tags: "wealth psychology investing human behavior money history morgan housel" },
-    PublicSource { id: "nl:a16z", name: "a16z", url: "https://a16z.com/feed/", tags: "venture startup ai consumer enterprise future" },
-    // ── 3. Software Engineering & Craft (7) ────────────────────────────────
-    PublicSource { id: "nl:pragmatic", name: "The Pragmatic Engineer", url: "https://newsletter.pragmaticengineer.com/feed", tags: "engineering software architecture career team" },
-    PublicSource { id: "nl:bytebytego", name: "ByteByteGo", url: "https://blog.bytebytego.com/feed", tags: "system design architecture distributed engineering" },
-    PublicSource { id: "nl:martin-fowler", name: "Martin Fowler", url: "https://martinfowler.com/feed.atom", tags: "architecture refactoring software engineering" },
-    PublicSource { id: "nl:overreacted", name: "Overreacted", url: "https://overreacted.io/rss.xml", tags: "frontend react javascript web craft" },
-    PublicSource { id: "nl:jvns", name: "Julia Evans", url: "https://jvns.ca/atom.xml", tags: "systems linux networking debugging coding" },
-    PublicSource { id: "nl:mitchellh", name: "Mitchell Hashimoto", url: "https://mitchellh.com/feed.xml", tags: "systems rust zig ghostty craft indie developer" },
-    PublicSource { id: "nl:antirez", name: "antirez", url: "http://antirez.com/rss", tags: "systems c redis programming craft essay" },
-    // ── 4. Design, Aesthetics & Visual Craft (5) ───────────────────────────
-    PublicSource { id: "nl:itsnicethat", name: "It's Nice That", url: "https://www.itsnicethat.com/rss", tags: "design art photography illustration visual aesthetics creative" },
-    PublicSource { id: "nl:colossal", name: "Colossal", url: "https://www.thisiscolossal.com/feed/", tags: "art photography craft visual wonder design nature" },
-    PublicSource { id: "nl:ux-collective", name: "UX Collective", url: "https://uxdesign.cc/feed", tags: "ux ui product design typography interface craft" },
-    PublicSource { id: "nl:smashing", name: "Smashing Magazine", url: "https://www.smashingmagazine.com/feed/", tags: "design css frontend typography web ux" },
-    PublicSource { id: "nl:abduzeedo", name: "Abduzeedo", url: "https://abduzeedo.com/rss.xml", tags: "design branding visual typography editorial art" },
-    // ── 5. Human Nature, Philosophy, History & Psychology (7) ──────────────
-    PublicSource { id: "nl:fs-blog", name: "Farnam Street", url: "https://fs.blog/feed/", tags: "thinking mental models decision philosophy reading wisdom" },
-    PublicSource { id: "nl:works-in-progress", name: "Works in Progress", url: "https://worksinprogress.co/feed/", tags: "science history progress economics technology society" },
-    PublicSource { id: "nl:exp-history", name: "Experimental History", url: "https://www.experimental-history.com/feed", tags: "psychology science culture human nature essay wit" },
-    PublicSource { id: "nl:construction-physics", name: "Construction Physics", url: "https://www.construction-physics.com/feed", tags: "engineering hardware manufacturing industry science" },
-    PublicSource { id: "nl:aeon", name: "Aeon Essays", url: "https://aeon.co/feed.rss", tags: "philosophy culture psychology science human story essay" },
-    PublicSource { id: "nl:marginalian", name: "The Marginalian", url: "https://www.themarginalian.org/feed/", tags: "literature art philosophy science beauty human emotion books" },
-    PublicSource { id: "nl:waitbutwhy", name: "Wait But Why", url: "https://waitbutwhy.com/feed", tags: "essay curiosity humanity future humor storytelling" },
-    // ── 6. Science, Discovery & Wonder (4) ─────────────────────────────────
-    PublicSource { id: "nl:quanta", name: "Quanta Magazine", url: "https://api.quantamagazine.org/feed/", tags: "science physics math biology cs discovery wonder" },
-    PublicSource { id: "nl:nautilus", name: "Nautilus", url: "https://nautil.us/feed/", tags: "science culture philosophy storytelling human wonder" },
-    PublicSource { id: "nl:acx", name: "Astral Codex Ten", url: "https://www.astralcodexten.com/feed", tags: "rationality science medicine society book review essay" },
-    PublicSource { id: "nl:arstechnica", name: "Ars Technica", url: "https://feeds.arstechnica.com/arstechnica/index", tags: "tech science space hardware gaming culture" },
-    // ── 7. Culture, Food, Cinema & Human Curated Serendipity (4) ───────────
-    PublicSource { id: "nl:kottke", name: "Kottke.org", url: "https://feeds.kottke.org/main", tags: "culture film music design science curiosity human surprise" },
-    PublicSource { id: "nl:eater", name: "Eater", url: "https://www.eater.com/rss/index.xml", tags: "food restaurant cooking culture travel lifestyle" },
-    PublicSource { id: "nl:pitchfork", name: "Pitchfork", url: "https://pitchfork.com/feed/feed-news/rss", tags: "music rock indie album review culture" },
-    PublicSource { id: "nl:rogerebert", name: "Roger Ebert", url: "https://www.rogerebert.com/feed", tags: "film cinema movie review storytelling culture" },
-    // ── 8. High-Signal Chinese Editorial Sources (5) ───────────────────────
-    PublicSource { id: "nl:ruanyifeng", name: "阮一峰的网络日志", url: "https://www.ruanyifeng.com/blog/atom.xml", tags: "编程 前端 开源 技术 独立开发 科技" },
-    PublicSource { id: "nl:sspai", name: "少数派", url: "https://sspai.com/feed", tags: "效率 工具 产品 设计 macos app 生活方式 审美" },
-    PublicSource { id: "nl:baoyu", name: "宝玉的分享", url: "https://baoyu.io/feed.xml", tags: "ai 大模型 翻译 工程 产品 prompt" },
-    PublicSource { id: "nl:yystv", name: "游研社", url: "https://www.yystv.cn/rss/feed", tags: "游戏 格斗 电影 流行文化 故事 怀旧 动漫" },
-    PublicSource { id: "nl:geekpark", name: "极客公园", url: "https://www.geekpark.net/rss", tags: "科技 产品 商业 创业 ai 人物 深度" },
-];
-
-const STOP_EN: &[&str] = &[
-    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "have", "has",
-    "had", "not", "but", "you", "your", "our", "out", "about", "into", "more", "will", "can",
-    "how", "why", "what", "when", "where", "who", "all", "new", "one", "two", "use", "using",
-    "via", "its", "they", "their", "them", "been", "being", "also", "just", "than", "then",
-    "over", "some", "most", "very", "here", "there", "http", "https", "www", "com", "org",
-];
-
-const STOP_ZH: &[&str] = &[
-    "我们", "你们", "他们", "这个", "那个", "这些", "那些", "一个", "一种", "可以", "可能",
-    "如何", "为什么", "什么", "怎么", "就是", "不是", "已经", "没有", "进行", "通过", "关于",
-    "以及", "或者", "因为", "所以", "如果", "但是", "还是", "需要", "开始", "使用", "非常",
-    "文章", "内容", "今天", "分享", "阅读", "精选", "更新", "更多", "查看", "全文", "原文",
-];
-
-fn is_cjk(c: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&c)
-}
-
 fn has_cjk(s: &str) -> bool {
-    s.chars().any(is_cjk)
-}
-
-fn tokenize(text: &str) -> HashMap<String, f64> {
-    let mut counts: HashMap<String, f64> = HashMap::new();
-    let stop_en: HashSet<&str> = STOP_EN.iter().copied().collect();
-    let stop_zh: HashSet<&str> = STOP_ZH.iter().copied().collect();
-
-    let mut ascii_buf = String::new();
-    let mut cjk_run: Vec<char> = Vec::new();
-
-    let flush_ascii = |buf: &mut String, map: &mut HashMap<String, f64>| {
-        if buf.len() >= 2
-            && !buf.chars().all(|c| c.is_ascii_digit())
-            && !stop_en.contains(buf.as_str())
-        {
-            *map.entry(buf.clone()).or_insert(0.0) += 1.0;
-        }
-        buf.clear();
-    };
-
-    let flush_cjk = |run: &mut Vec<char>, map: &mut HashMap<String, f64>| {
-        if run.len() >= 2 {
-            for w in run.windows(2) {
-                let gram: String = w.iter().collect();
-                if !stop_zh.contains(gram.as_str()) {
-                    *map.entry(gram).or_insert(0.0) += 1.0;
-                }
-            }
-        }
-        run.clear();
-    };
-
-    for ch in text.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if !cjk_run.is_empty() {
-                flush_cjk(&mut cjk_run, &mut counts);
-            }
-            ascii_buf.push(ch.to_ascii_lowercase());
-        } else if is_cjk(ch) {
-            if !ascii_buf.is_empty() {
-                flush_ascii(&mut ascii_buf, &mut counts);
-            }
-            cjk_run.push(ch);
-        } else {
-            if !ascii_buf.is_empty() {
-                flush_ascii(&mut ascii_buf, &mut counts);
-            }
-            if !cjk_run.is_empty() {
-                flush_cjk(&mut cjk_run, &mut counts);
-            }
-        }
-    }
-    if !ascii_buf.is_empty() {
-        flush_ascii(&mut ascii_buf, &mut counts);
-    }
-    if !cjk_run.is_empty() {
-        flush_cjk(&mut cjk_run, &mut counts);
-    }
-    counts
-}
-
-fn cosine(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> f64 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let mut dot = 0.0;
-    let mut na = 0.0;
-    let mut nb = 0.0;
-    for (k, v) in a {
-        na += v * v;
-        if let Some(bv) = b.get(k) {
-            dot += v * bv;
-        }
-    }
-    for v in b.values() {
-        nb += v * v;
-    }
-    if na <= 0.0 || nb <= 0.0 {
-        0.0
-    } else {
-        dot / (na.sqrt() * nb.sqrt())
-    }
+    s.chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
 }
 
 fn strip_html_compact(raw: &str, max_chars: usize) -> String {
@@ -525,53 +374,6 @@ fn resolve_briefing_provider(state: &SipState) -> Option<settings::ResolvedProvi
     })
 }
 
-/// Selects 9 profile-matched core sources (80% exploit) + 3 daily-rotated cross-domain
-/// exploration sources (20% explore) from the 48-source curated pool, penalizing ignored sources.
-fn select_profile_public_sources(
-    profile: &BriefingFeedback,
-    ignored_sources: &HashMap<String, usize>,
-    today: &str,
-) -> Vec<&'static PublicSource> {
-    let day_seed: usize = today
-        .bytes()
-        .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
-
-    let mut scored: Vec<(f64, usize, &'static PublicSource)> = PUBLIC_NEWSLETTERS
-        .iter()
-        .enumerate()
-        .map(|(i, src)| {
-            let tag_vec = tokenize(&format!("{} {}", src.name, src.tags));
-            let ignored = ignored_sources.get(src.name).copied().unwrap_or(0);
-            let ignore_pen = if ignored >= 2 {
-                ((ignored as f64) * 0.08).min(0.28)
-            } else {
-                0.0
-            };
-            let jitter = (((i.wrapping_mul(11).wrapping_add(day_seed)) % 13) as f64) * 0.012;
-            let source_mute = if profile.muted.contains(src.id) { 0.65 } else { 0.0 };
-            let total = profile.affinity(&tag_vec) - source_mute - ignore_pen + jitter;
-            (total, i, src)
-        })
-        .collect();
-
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-
-    // 80% Exploit: top 9 sources matching user's live short-term + long-term taste
-    let mut chosen: Vec<&'static PublicSource> = scored.iter().take(9).map(|(_, _, s)| *s).collect();
-    // 20% Explore: 3 daily-rotated cross-domain sources from the rest to spark delight & serendipity
-    let rest: Vec<&'static PublicSource> = scored.iter().skip(9).map(|(_, _, s)| *s).collect();
-    if !rest.is_empty() {
-        for k in 0..3.min(rest.len()) {
-            let idx = (day_seed + k * 7) % rest.len();
-            let cand = rest[idx];
-            if !chosen.iter().any(|c| c.id == cand.id) {
-                chosen.push(cand);
-            }
-        }
-    }
-    chosen
-}
-
 /// Fetches the profile-routed public Newsletter RSS pool concurrently (2h SQLite KV cache; <= 3.5s per feed).
 async fn load_public_newsletter_pool(
     state: &SipState,
@@ -735,170 +537,6 @@ fn collect_recently_published(
         }
     }
     (seen_ids, seen_titles, ignored_sources)
-}
-
-/// 6-tier TikTok/Toutiao-inspired implicit & explicit reading behavior strength.
-fn briefing_behavior_strength(event_type: &str, value: f64) -> f64 {
-    match event_type {
-        "highlight" => 4.5,
-        "more_like" => 5.0,
-        "bookmark" => 4.0,
-        "complete" => 3.0,
-        "dwell" => {
-            let secs = value.clamp(0.0, 1200.0);
-            if secs < 15.0 {
-                0.0
-            } else {
-                ((secs / 25.0).ln_1p() * 1.15).min(3.4)
-            }
-        }
-        "later" => 1.8,
-        "tts" => 1.6,
-        "open" => 0.7,
-        "not_interested" => -4.2,
-        _ => 0.0,
-    }
-}
-
-const DAY_MS: i64 = 86_400_000;
-const SAME_TOPIC: f64 = 0.56;
-type Topics = HashMap<String, f64>;
-
-fn source_key(article: &RssArticle) -> &str {
-    if article.source_id.is_empty() { &article.source_name } else { &article.source_id }
-}
-
-fn article_copy_key(article: &RssArticle) -> Option<(&str, &str)> {
-    let title = article.title.trim();
-    let excerpt = article.summary.trim();
-    (!title.is_empty() && excerpt.chars().take(24).count() == 24).then_some((title, excerpt))
-}
-
-fn article_topics(article: &RssArticle) -> Topics {
-    tokenize(&format!("{} {} {}", article.title, display_title(article), best_snippet(article, 200)))
-}
-
-fn add_topics(target: &mut Topics, items: &Topics, weight: f64) {
-    let scale = weight / items.values().map(|count| count * count).sum::<f64>().sqrt().max(1.0);
-    for (topic, count) in items {
-        *target.entry(topic.clone()).or_default() += count * scale;
-    }
-}
-
-#[derive(Default)]
-struct BriefingFeedback {
-    long: Topics,
-    short: Topics,
-    negative: Topics,
-    explicit: Vec<(Topics, f64)>,
-    source_pos: HashMap<String, f64>,
-    hidden: HashSet<String>,
-    muted: HashSet<String>,
-}
-
-fn hidden_articles(events: &[&BehaviorEvent]) -> HashSet<String> {
-    events.iter()
-        .filter(|ev| ev.item_kind == "article" && ev.event_type == "not_interested" && !is_source_mute(ev))
-        .map(|ev| ev.item_id.clone())
-        .collect()
-}
-
-impl BriefingFeedback {
-    fn from_local(events: &[BehaviorEvent], articles: &[RssArticle], memory: &str, now_ms: i64) -> Self {
-        let events = effective_events(events);
-        let hidden = hidden_articles(&events);
-        let mut profile = Self { hidden, ..Self::default() };
-        let (interest, avoid) = memory_sections(memory);
-        let interest = tokenize(&interest);
-        add_topics(&mut profile.long, &interest, 2.8);
-        add_topics(&mut profile.short, &interest, 1.2);
-        add_topics(&mut profile.negative, &tokenize(&avoid), 2.8);
-        let by_id: HashMap<&str, &RssArticle> = articles.iter().map(|a| (a.id.as_str(), a)).collect();
-        let bookmarked: HashSet<&str> = events.iter()
-            .filter(|ev| ev.item_kind == "article" && ev.event_type == "bookmark")
-            .map(|ev| ev.item_id.as_str()).collect();
-
-        for article in articles.iter()
-            .filter(|a| a.is_read && !profile.hidden.contains(&a.id)).take(80)
-        {
-            add_topics(&mut profile.long, &article_topics(article), 1.2);
-            *profile.source_pos.entry(source_key(article).into()).or_default() += 1.0;
-        }
-        for article in articles.iter().filter(|a| {
-            a.is_bookmarked && !profile.hidden.contains(&a.id) && !bookmarked.contains(a.id.as_str())
-        }).take(25) {
-            let topics = article_topics(article);
-            add_topics(&mut profile.long, &topics, 2.0);
-            profile.explicit.push((topics, 0.50));
-        }
-        for ev in events {
-            let elapsed = now_ms.saturating_sub(normalize_ts_ms(ev.created_at)).max(0);
-            let age_days = elapsed as f64 / DAY_MS as f64;
-            if is_source_mute(ev) {
-                if elapsed < SOURCE_MUTE_MS && !ev.source_id.is_empty() {
-                    profile.muted.insert(ev.source_id.clone());
-                }
-                continue;
-            }
-            let strength = briefing_behavior_strength(&ev.event_type, ev.value);
-            if strength == 0.0 {
-                continue;
-            }
-            let mut topics = tokenize(&ev.meta_text);
-            if ev.item_kind == "article" && topics.is_empty() {
-                if let Some(article) = by_id.get(ev.item_id.as_str()) {
-                    topics = article_topics(article);
-                }
-            }
-            if strength < 0.0 {
-                add_topics(&mut profile.negative, &topics, strength.abs() * (-age_days / 10.0).exp().max(0.2));
-                continue;
-            }
-            let short_decay = (-age_days / 4.0).exp();
-            add_topics(&mut profile.short, &topics, strength * short_decay);
-            add_topics(&mut profile.long, &topics, strength * 0.5 * (-age_days / 45.0).exp().max(0.2));
-
-            if matches!(ev.event_type.as_str(), "more_like" | "bookmark") && !topics.is_empty() {
-                profile.explicit.push((topics, (-age_days / 21.0).exp()));
-            }
-            if ev.item_kind == "article" && !ev.source_id.is_empty() && strength >= 2.0 {
-                *profile.source_pos.entry(ev.source_id.clone()).or_default() += strength * short_decay;
-            }
-        }
-        profile
-    }
-
-    fn affinity(&self, topics: &Topics) -> f64 {
-        (cosine(topics, &self.short) * 0.55
-            + cosine(topics, &self.long) * 0.45
-            - cosine(topics, &self.negative) * 0.68).max(-0.55)
-    }
-
-    fn preference_score(&self, article: &RssArticle, topics: &Topics) -> f64 {
-        let explicit = self.explicit.iter()
-            .map(|(liked, weight)| cosine(topics, liked) * weight)
-            .fold(0.0, f64::max);
-        let source = self.source_pos.get(source_key(article)).copied().unwrap_or(0.0);
-        let source_mute = if self.muted.contains(source_key(article)) { 0.65 } else { 0.0 };
-        self.affinity(topics) * 0.66 + explicit * 0.34 + (source / 18.0).min(0.22) - source_mute
-    }
-}
-
-fn briefing_events(state: &SipState, now_ms: i64) -> Result<Vec<BehaviorEvent>> {
-    let mut events = state.rss_read().briefing_events(now_ms)?;
-    for ev in events.iter_mut().filter(|ev| {
-        ev.item_kind == "article" && (ev.source_id.is_empty() || ev.meta_text.trim().is_empty())
-    }) {
-        if let Some(article) = state.get_preview_article(&ev.item_id) {
-            if ev.meta_text.trim().is_empty() {
-                ev.meta_text = display_title(&article);
-            }
-            if ev.source_id.is_empty() {
-                ev.source_id = article.source_id;
-            }
-        }
-    }
-    Ok(events)
 }
 
 fn decode_basic_html_url(raw: &str) -> String {
@@ -1337,7 +975,12 @@ struct ScoredCandidate<'a> {
 
 fn classify_group(a: &RssArticle) -> &'static str {
     let text = format!("{} {} {}", display_title(a), a.source_name, best_snippet(a, 180)).to_lowercase();
-    if text.contains("github")
+    let contains = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if contains(&["生态", "生物", "气候", "物理", "考古", "天文", "自然科学", "climate", "biology", "astronomy"]) {
+        "科学与自然"
+    } else if contains(&["文学", "书评", "影评", "摄影", "诗歌", "小说", "音乐", "电影", "绘画", "photography", "cinema", "literature"]) {
+        "人文与艺术"
+    } else if text.contains("github")
         || text.contains("rust")
         || text.contains("webgpu")
         || text.contains("开源")
@@ -1360,11 +1003,12 @@ fn classify_group(a: &RssArticle) -> &'static str {
         || text.contains("算力")
         || text.contains("token")
         || text.contains("模型")
-        || text.contains("skydive")
     {
         "模型与算力"
-    } else {
+    } else if contains(&["创业", "产品", "商业", "思考", "product", "strategy", "startup"]) {
         "产品与思考"
+    } else {
+        "今日动态"
     }
 }
 
@@ -1413,8 +1057,6 @@ struct LlmDeepPick {
     slot_note: String,
     #[serde(default)]
     hook: String,
-    #[serde(default)]
-    why: String,
 }
 
 #[derive(Deserialize)]
@@ -1456,7 +1098,7 @@ fn build_offline_briefing(
     newsletter_count: usize,
     profile_summary: String,
     scored: &[ScoredCandidate<'_>],
-    top_read_sources: &[String],
+    profile: &BriefingFeedback,
 ) -> DailyBriefingPayload {
     let mut deep_reads: Vec<BriefingDeepItem> = Vec::new();
     let mut used_ids: HashSet<String> = HashSet::new();
@@ -1482,13 +1124,7 @@ fn build_offline_briefing(
         } else {
             snippet
         };
-        let why = if !c.consensus_peers.is_empty() {
-            format!("与 {} 等多份通讯交叉印证的热点深度解读。", c.consensus_peers.join("、"))
-        } else if !top_read_sources.is_empty() {
-            format!("与你近期高频阅读的 {} 等主题高度契合。", top_read_sources.iter().take(2).cloned().collect::<Vec<_>>().join("、"))
-        } else {
-            "精选高信噪比 Newsletter 深度长文。".to_string()
-        };
+        let why = profile.reason(c.article, &c.tokens, &c.consensus_peers);
         let primary_title = display_title(c.article);
         let title_orig = original_foreign_title(c.article).filter(|o| o != &primary_title);
         deep_reads.push(BriefingDeepItem {
@@ -1542,7 +1178,7 @@ fn build_offline_briefing(
                 } else {
                     snippet
                 },
-                why: "为你预留的跨界惊喜位，在熟悉主题之外补充一个新视角。".to_string(),
+                why: profile.reason(c.article, &c.tokens, &c.consensus_peers),
                 image: extract_editorial_image(c.article),
                 is_read: c.article.is_read,
                 is_external: c.is_external,
@@ -1835,13 +1471,11 @@ pub(crate) async fn load_briefing(
     }
 
     let mut profile = BriefingFeedback::from_local(&events, &local_articles, &memory_md, now_ms);
-    let read_articles: Vec<_> = local_articles.iter()
-        .filter(|a| a.is_read && !profile.hidden.contains(&a.id)).collect();
-    let read_count = read_articles.len();
-    let hl_count = highlights.len();
-
+    let mut hl_count = 0;
     if let Ok(shelf_books) = state.book_db.lock().list_books() {
-        for book in shelf_books.iter().take(40) {
+        for book in shelf_books.iter().filter(|book| {
+            book.reading_seconds >= 30 || book.progress_fraction > 0.05
+        }).take(40) {
             let topics = tokenize(&format!("{} {} {}", book.title, book.author, book.tags));
             add_topics(&mut profile.long, &topics, if book.progress_fraction > 0.05 { 1.8 } else { 0.9 });
         }
@@ -1850,6 +1484,7 @@ pub(crate) async fn load_briefing(
         if hl.source_kind == "article" && profile.hidden.contains(&hl.source_id) {
             continue;
         }
+        hl_count += 1;
         let age_days = now_ms.saturating_sub(normalize_ts_ms(hl.created_at)).max(0) as f64 / DAY_MS as f64;
         let topics = tokenize(&format!("{} {} {}", hl.source_title, hl.quote_orig, hl.note));
         add_topics(&mut profile.long, &topics, 2.6 * (-age_days / 45.0).exp().max(0.25));
@@ -1865,13 +1500,6 @@ pub(crate) async fn load_briefing(
     let public_ids: Vec<_> = public_nl_articles.iter().map(|a| a.id.as_str()).collect();
     let public_read = state.rss_read().briefing_read_ids(&public_ids)?;
     public_nl_articles.retain(|a| !public_read.contains(&a.id));
-
-    let mut top_read_sources: Vec<_> = local_articles.iter().chain(&public_nl_articles)
-        .filter_map(|a| Some((a.source_name.clone(), *profile.source_pos.get(source_key(a))?)))
-        .collect();
-    top_read_sources.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    top_read_sources.dedup_by(|a, b| a.0 == b.0);
-    let top_read_sources: Vec<String> = top_read_sources.into_iter().take(6).map(|(name, _)| name).collect();
 
     // 3. Merge high-signal local unread + profile-routed public sources, strictly deduplicating
     // against articles already published in the last 7 past issues so every issue feels genuinely new.
@@ -1942,8 +1570,8 @@ pub(crate) async fn load_briefing(
     let newsletter_count = newsletter_sources.len();
 
     let profile_summary = format!(
-        "多源通讯交叉验证 · {} 份精选通讯 + {} 个个人订阅 · {} 篇已读 · {} 条划线",
-        newsletter_count, feed_count, read_count, hl_count
+        "{} 个通讯来源 · {} 个个人订阅 · {} 条近期划线",
+        newsletter_count, feed_count, hl_count
     );
 
     // 4. Tokenize & compute cross-source consensus peers + final score
@@ -2012,7 +1640,7 @@ pub(crate) async fn load_briefing(
         newsletter_count,
         profile_summary.clone(),
         &scored,
-        &top_read_sources,
+        &profile,
     );
 
     // 5. AI Cross-Newsletter Editorial Synthesis + Bilingual Chinese Translation
@@ -2044,20 +1672,13 @@ pub(crate) async fn load_briefing(
             .take(20)
             .collect();
 
-        let recent_reads_str: String = read_articles
-            .iter()
-            .take(6)
-            .map(|a| format!("[{}] {}", a.source_name, display_title(a)))
-            .collect::<Vec<_>>()
-            .join("\n");
-
         let deep_list_str: String = deep_cands
             .iter()
             .map(|c| {
                 let peers = if c.consensus_peers.is_empty() {
                     String::new()
                 } else {
-                    format!(" | 交叉:{}", c.consensus_peers.join(","))
+                    format!(" | 同主题来源:{}", c.consensus_peers.join(","))
                 };
                 format!(
                     "- id:{} | src:{} | nl:{} | mins:{}{} | title:{} | snip:{}",
@@ -2079,7 +1700,7 @@ pub(crate) async fn load_briefing(
                 let peers = if c.consensus_peers.is_empty() {
                     String::new()
                 } else {
-                    format!(" | 交叉:{}", c.consensus_peers.join(","))
+                    format!(" | 同主题来源:{}", c.consensus_peers.join(","))
                 };
                 format!(
                     "- id:{} | src:{}{} | title:{} | snip:{}",
@@ -2096,22 +1717,17 @@ pub(crate) async fn load_briefing(
         let deep_system = "你是 Sip（细品）私人晨报主编——你懂技术与产品，更懂人性、审美与好故事。请从【必精读候选池】挑 3 篇不同源、真正让读者忍不住点开细读的深度长文，并拟定头版主题。\n\
 编辑品味与要求：\n\
 1. 只能用给定 id，绝不编造；title 必须精编为有画面感、自然克制的中文好标题（拒绝翻译腔与公关稿味，英文原题系统自动保留）。\n\
-2. 遵循「熟悉 + 意外 = 惊喜」：前 2 篇贴合用户近期深度兴趣与高共识（slotNote 用「今日头条」「核心深度」或「一手实测」），优先挑有真实人物、反常识洞察或硬核实测的好文；第 3 篇为「跨界惊喜」位，打破信息茧房，带来耳目一新的视野或审美愉悦。\n\
-3. 每篇含 2-4 字 tag、2 句内直击好奇心的中文 hook、1 句真诚克制且贴合用户画像的 why。\n\
+2. 遵循「熟悉 + 意外 = 惊喜」：候选已在本机按相关性排序，前 2 篇优先从靠前的不同主题中选择（slotNote 用「今日头条」「核心深度」或「一手实测」），优先挑有真实人物、反常识洞察或硬核实测的好文；第 3 篇为「跨界惊喜」位，打破信息茧房，带来耳目一新的视野或审美愉悦。\n\
+3. 每篇含 2-4 字 tag、2 句内概括具体事实与阅读价值的中文 hook。不得推断用户特征或暗示多方证实。\n\
 4. headline 为 14-22 字杂志感头版主题，subhead 为 1 句有温度的编辑导语。\n\
-5. 只输出合法 JSON：{\"headline\":\"\",\"subhead\":\"\",\"deepReads\":[{\"id\":\"\",\"title\":\"\",\"tag\":\"\",\"slotNote\":\"\",\"hook\":\"\",\"why\":\"\"}]}";
+5. 只输出合法 JSON：{\"headline\":\"\",\"subhead\":\"\",\"deepReads\":[{\"id\":\"\",\"title\":\"\",\"tag\":\"\",\"slotNote\":\"\",\"hook\":\"\"}]}";
 
-        let deep_prompt = format!(
-            "【高频源】{}\n【近期已读】\n{}\n\n【必精读候选池】\n{}",
-            top_read_sources.join("、"),
-            recent_reads_str,
-            deep_list_str
-        );
+        let deep_prompt = format!("【必精读候选池】\n{}", deep_list_str);
 
-        let briefs_system = "你是 Sip（细品）私人晨报编辑。从【速览候选池】挑最多 10 条高价值行业动态并合并同类事件。\n\
+        let briefs_system = "你是 Sip（细品）私人晨报编辑。从【速览候选池】挑最多 10 条有事实和新意的内容并合并同类事件。\n\
 要求：\n\
 1. 只能用给定 id，绝不编造；同一事件合并为 1 条并将所有相关 id 放入 articleIds。\n\
-2. group 严格归入「模型与算力」「工程与评测」「产品与思考」3 组之一。\n\
+2. group 根据内容归纳为 2 至 6 个汉字的主题名。相同主题沿用同一组名。\n\
 3. headline 为一句直给核心事实的中文标题，summary 为 2 句高密度中文摘要。\n\
 4. 只输出合法 JSON：{\"briefs\":[{\"articleIds\":[\"\"],\"group\":\"\",\"headline\":\"\",\"summary\":\"\"}]}";
 
@@ -2276,11 +1892,7 @@ pub(crate) async fn load_briefing(
                             } else {
                                 pick.hook.trim().to_string()
                             },
-                            why: if pick.why.trim().is_empty() {
-                                "基于多源通讯交叉验证与你的阅读画像为你挑出。".to_string()
-                            } else {
-                                pick.why.trim().to_string()
-                            },
+                            why: profile.reason(a, &candidate.tokens, &candidate.consensus_peers),
                             image: extract_editorial_image(a),
                             is_read: a.is_read,
                             is_external: candidate.is_external,
@@ -2356,7 +1968,7 @@ pub(crate) async fn load_briefing(
                         briefs.push(BriefingQuickItem {
                             id: a.id.clone(),
                             article_ids: valid_ids,
-                            group: if pick.group.trim().is_empty() {
+                            group: if !(2..=6).contains(&pick.group.trim().chars().count()) || pick.group.trim().contains(char::is_control) {
                                 classify_group(a).to_string()
                             } else {
                                 pick.group.trim().to_string()
@@ -2626,13 +2238,13 @@ async fn replace_briefing_deep_item_with_polish(
         let title_orig = original_foreign_title(art);
         let mut new_tag = infer_tag(art);
         let mut new_hook = best_snippet(art, 150);
-        let mut new_why = "已为你换入一篇高匹配深度长文，并降低了刚才主题的推荐权重。".to_string();
+        let new_why = profile.reason(art, &article_topics(art), &[]);
 
         // Fast single-article AI polish & Chinese title translation using briefing scenario provider (12s cap)
         let resolved_provider = online.then(|| resolve_briefing_provider(state)).flatten();
 
         if let Some(resolved) = resolved_provider {
-            let system = "你是 Sip（细品）晨报编辑。请把这篇候选长文精编为中文推荐卡，严格输出 JSON：{\"title\":\"自然精炼的中文标题\",\"tag\":\"2-4字标签\",\"hook\":\"2句以内中文读前钩子\",\"why\":\"1句推荐理由\"}，不要输出其他内容。";
+            let system = "你是 Sip（细品）晨报编辑。请把这篇候选长文精编为中文推荐卡，严格输出 JSON：{\"title\":\"自然精炼的中文标题\",\"tag\":\"2-4字标签\",\"hook\":\"2句以内中文读前钩子\"}，不要输出其他内容。";
             let prompt = format!(
                 "来源：{}\n原标题：{}\n摘要：{}",
                 art.source_name,
@@ -2669,9 +2281,6 @@ async fn replace_briefing_deep_item_with_polish(
                     }
                     if let Some(h) = v.get("hook").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
                         new_hook = h.trim().to_string();
-                    }
-                    if let Some(w) = v.get("why").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                        new_why = w.trim().to_string();
                     }
                 }
             }
@@ -2757,6 +2366,44 @@ mod tests {
             source_id: article.source_id.clone(), event_type: event_type.into(),
             meta_text: article.title.clone(), value, created_at: time,
         }
+    }
+
+    #[test]
+    fn selection_reason_needs_an_actual_match_and_never_claims_verification() {
+        let now = 1_800_000_000_000;
+        let story = sample_article("request", "first", "深海珊瑚生态修复", now);
+        let related = sample_article("related", "second", "深海珊瑚生态修复", now);
+        let unrelated = sample_article("unrelated", "first", "陶瓷工艺与瓷窑考古", now);
+        for (action, label) in [("more_like", "多看这类"), ("bookmark", "收藏")] {
+            let events = [feedback(1, &story, action, 1., now)];
+            let profile = BriefingFeedback::from_local(&events, &[], "", now);
+            assert!(profile.reason(&related, &article_topics(&related), &[]).contains(label));
+            let other = article_topics(&unrelated);
+            assert!(profile.reason(&unrelated, &other, &[]).is_empty());
+            assert_eq!(profile.reason(&unrelated, &other, &["艺术周刊".into()]), "「艺术周刊」也在关注这个话题。");
+            if action == "more_like" {
+                assert_eq!(profile.preference_score(&unrelated, &other), 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_flag_or_a_glance_alone_is_not_an_interest() {
+        let now = 1_800_000_000_000;
+        let mut story = sample_article("item", "same", "深海珊瑚生态修复", now);
+        let sibling = sample_article("related", "same", "深海珊瑚生态修复", now);
+        let topics = article_topics(&sibling);
+        story.is_read = true;
+        for events in [vec![], vec![
+            feedback(1, &story, "open", 1., now),
+            feedback(2, &story, "skip", 1., now),
+        ]] {
+            let profile = BriefingFeedback::from_local(&events, std::slice::from_ref(&story), "", now);
+            assert_eq!(profile.preference_score(&sibling, &topics), 0.);
+        }
+        let events = [feedback(3, &story, "dwell", 90., now)];
+        let profile = BriefingFeedback::from_local(&events, &[story], "", now);
+        assert!(profile.preference_score(&sibling, &topics) > 0.25);
     }
 
     #[test]
@@ -2978,17 +2625,42 @@ mod tests {
     }
 
     #[test]
+    fn offline_sections_follow_the_subject_of_the_article() {
+        let section = |title| classify_group(&sample_article("item", "read", title, 0));
+        assert_eq!(section("深海珊瑚生态修复"), "科学与自然");
+        assert_eq!(section("摄影与电影中的留白"), "人文与艺术");
+        assert_eq!(section("编写 Rust 命令行工具"), "工程与评测");
+        assert_eq!(section("城市漫步地图"), "今日动态");
+    }
+
+    #[test]
+    fn chinese_interests_select_english_sources_and_exploration_skips_muted_sources() {
+        let mut profile = BriefingFeedback::from_local(&[], &[], "## 关注领域\n电影影评 摄影插画 天文物理", 0);
+        for date in ["2026-12-18", "2026-12-19", "2026-12-20"] {
+            let picked = select_profile_public_sources(&profile, &HashMap::new(), date);
+            for desired in ["nl:rogerebert", "nl:itsnicethat", "nl:quanta"] {
+                assert!(picked.iter().take(9).any(|s| s.id == desired), "{date}: {desired}");
+            }
+        }
+        profile.muted.insert("nl:rogerebert".into());
+        for day in 1..=31 {
+            let date = format!("2026-12-{day:02}");
+            let picked = select_profile_public_sources(&profile, &HashMap::new(), &date);
+            assert_eq!(picked.len(), 12);
+            assert!(picked.iter().all(|s| s.id != "nl:rogerebert"));
+        }
+    }
+
+    #[test]
     fn profile_router_picks_12_unique_sources_and_respects_behavior_strength() {
         assert!(PUBLIC_NEWSLETTERS.len() >= 48);
         assert!(briefing_behavior_strength("highlight", 1.0) > briefing_behavior_strength("open", 1.0));
         assert!(briefing_behavior_strength("dwell", 300.0) > briefing_behavior_strength("dwell", 20.0));
         assert_eq!(briefing_behavior_strength("skip", 1.0), 0.0);
 
-        let profile = BriefingFeedback {
-            short: tokenize("design typography photography cinema music culture"),
-            long: tokenize("ai product indie startup psychology wealth"),
-            ..BriefingFeedback::default()
-        };
+        let mut profile = BriefingFeedback::default();
+        profile.short = tokenize("design typography photography cinema music culture");
+        profile.long = tokenize("ai product indie startup psychology wealth");
         let picked = select_profile_public_sources(&profile, &HashMap::new(), "2026-12-17");
         assert_eq!(picked.len(), 12);
         let unique: HashSet<&str> = picked.iter().map(|s| s.id).collect();

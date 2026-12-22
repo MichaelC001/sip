@@ -1,5 +1,5 @@
 //! [INPUT]: test_state 的三个临时库和合成文章，固定排序种子。
-//! [OUTPUT]: 对照订阅推荐与跨媒体推荐的分数、理由、分组及再次反馈。
+//! [OUTPUT]: 验证短暂打开不改变权重。对照订阅推荐与跨媒体推荐的分数、理由、分组及再次反馈。
 //! [POS]: 从真实 SQLite 反馈写入走到推荐结果。测试完全离线。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -120,8 +120,10 @@ fn switching_windows_is_neutral_and_source_choice_does_not_target_a_topic() {
     let state = make_test_state(dir.path());
     sample(&state);
     let first = [stream(&state), feed(&state)];
+    choose(&state, "open", 1.);
     choose(&state, "skip", 3.);
     for (before, after) in first.iter().zip([stream(&state), feed(&state)]) {
+        assert!((score(before, "related") - score(&after, "related")).abs() < 0.02);
         assert!((score(before, "different") - score(&after, "different")).abs() < 0.02);
     }
     choose(&state, "not_interested", 2.);
