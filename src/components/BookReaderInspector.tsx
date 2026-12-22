@@ -1,6 +1,6 @@
 /**
  * [INPUT]: desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
- * [OUTPUT]: 区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
+ * [OUTPUT]: 保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 悬浮回底胶囊」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,6 +23,7 @@ import {
   openPosterForQuote,
   requestChatFocus,
   saveHighlight,
+  saveIndividualChatNotes,
   sipSettings,
   startAiStreamPoll,
   openAiProviderSettings,
@@ -176,8 +177,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   const promptManagerOpen = signal(false);
   const morePromptsOpen = signal(false);
   const editPrompts = signal<BookQuickPrompt[]>([]);
-  const savedBookNoteKeys = signal<Record<string, boolean>>({});
-  const bookNoteSelection = createChatNoteSelectionState();
+  const bookNoteSelection = createChatNoteSelectionState(bookNoteScope, buildBookSelectableTurns);
   const confirmDeleteChatId = signal<string | null>(null);
   const aiChatMode = signal<AiComposerMode>("ask");
   const aiDrawingTurnIdx = signal<number | null>(null);
@@ -775,22 +775,10 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
     }));
   }
 
-  function bookNoteKey(idx: number): string {
-    return `${props.book().id}:${activeSession()?.id ?? ""}:${idx}`;
+  function bookNoteScope() {
+    return JSON.stringify([props.book().id, activeSession()?.id ?? ""]);
   }
 
-  function markBookNoteSaved(keys: string[]) {
-    savedBookNoteKeys.update((prev) => {
-      const next = { ...prev };
-      for (const k of keys) next[k] = true;
-      return next;
-    });
-  }
-
-  function getSelectedBookTurns(): AiSelectableTurn[] {
-    const picked = new Set(bookNoteSelection.selectedIndices());
-    return buildBookSelectableTurns().filter((t) => picked.has(t.index));
-  }
 
   function resolveBookDeepLink(turns: readonly AiSelectableTurn[]) {
     const anchor = turns.find((t) => t.sourceCfi || t.sourcePage);
@@ -806,6 +794,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   }
 
   async function saveBookSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = bookNoteScope();
     const b = props.book();
     const turns = buildBookSelectableTurns();
     const cur = turns[idx];
@@ -829,9 +818,9 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           color: "sky",
           timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
         },
-        "已存到本书笔记"
+        `已存到「${b.title}」的笔记`
       );
-      if (created) markBookNoteSaved([bookNoteKey(idx)]);
+      if (created) bookNoteSelection.markSaved(scope, [cur]);
       return;
     }
 
@@ -849,19 +838,20 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
         color: "sky",
         timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
       },
-      mode === "answer_only" ? "已存回答到本书笔记" : "已存本轮问答到本书笔记"
+      mode === "answer_only" ? `已存回答到「${b.title}」的笔记` : `已存本轮问答到「${b.title}」的笔记`
     );
-    if (created) markBookNoteSaved([bookNoteKey(idx)]);
+    if (created) bookNoteSelection.markSaved(scope, [cur]);
   }
 
   async function saveBookTurnsMerged() {
     const b = props.book();
-    const selected = getSelectedBookTurns();
-    if (selected.length === 0) return;
-    bookNoteSelection.savingMode.set("merge");
-    try {
+    await bookNoteSelection.save("merge", async (selected) => {
       const link = resolveBookDeepLink(selected);
       const merged = formatMergedChatNote(selected, b.title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
       const created = await saveHighlight(
         {
           sourceKind: "book",
@@ -875,74 +865,60 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
           color: "sky",
           timeLabel: `${link.chapterLabel} · ${merged.countLabel}`,
         },
-        `已合并 ${selected.length} 条对话存到本书笔记`
+        `已合并 ${selected.length} 条对话到「${b.title}」的笔记`
       );
-      if (created) {
-        markBookNoteSaved(selected.map((t) => bookNoteKey(t.index)));
-        bookNoteSelection.exit();
-      }
-    } finally {
-      bookNoteSelection.savingMode.set(null);
-    }
+      return created ? selected : [];
+    });
   }
 
   async function saveBookTurnsRefined() {
     const b = props.book();
-    const selected = getSelectedBookTurns();
-    if (selected.length === 0) return;
-    bookNoteSelection.savingMode.set("refine");
-    try {
-      const link = resolveBookDeepLink(selected);
-      const refined = await sipApi.refineChatNote({
-        sourceTitle: b.title,
-        kindLabel: "电子书",
-        messages: selected.map((t) => ({
-          role: t.role,
-          content: t.content,
-          sourceQuote: t.sourceQuote ?? undefined,
-        })),
-        providerId: activeChatProviderId() || undefined,
-        model: activeChatModel() || undefined,
-      });
-      const created = await saveHighlight(
-        {
-          sourceKind: "book",
-          sourceId: b.id,
+    await bookNoteSelection.save("refine", async (selected) => {
+      try {
+        const link = resolveBookDeepLink(selected);
+        const refined = await sipApi.refineChatNote({
           sourceTitle: b.title,
-          sourceAuthor: b.author || "电子书",
-          sourceUrl: link.deepLink,
-          quoteOrig: refined.title,
-          quoteZh: "",
-          note: refined.markdown,
-          color: "sky",
-          timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG} · AI 提炼`,
-        },
-        "已提炼并存到本书笔记"
-      );
-      if (created) {
-        markBookNoteSaved(selected.map((t) => bookNoteKey(t.index)));
-        bookNoteSelection.exit();
+          kindLabel: "电子书",
+          messages: selected.map((t) => ({
+            role: t.role,
+            content: t.content,
+            sourceQuote: t.sourceQuote ?? undefined,
+          })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
+        const created = await saveHighlight(
+          {
+            sourceKind: "book",
+            sourceId: b.id,
+            sourceTitle: b.title,
+            sourceAuthor: b.author || "电子书",
+            sourceUrl: link.deepLink,
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG} · AI 提炼`,
+          },
+          `已提炼并存到「${b.title}」的笔记`
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
       }
-    } catch (e) {
-      notify(`AI 提炼失败：${String(e)}`, "error");
-    } finally {
-      bookNoteSelection.savingMode.set(null);
-    }
+    });
   }
 
   async function saveBookTurnsEach() {
     const b = props.book();
-    const selected = getSelectedBookTurns();
-    if (selected.length === 0) return;
-    bookNoteSelection.savingMode.set("each");
-    try {
-      const payloads = formatIndividualNotePayloads(selected, b.title);
-      const savedIds: string[] = [];
-      for (const p of payloads) {
+    await bookNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, b.title).map((p) => {
         const link = resolveBookDeepLink([p.turn]);
-        const created = await saveHighlight(
-          {
-            sourceKind: "book",
+        return {
+          turn: p.turn,
+          highlight: {
+            sourceKind: "book" as const,
             sourceId: b.id,
             sourceTitle: b.title,
             sourceAuthor: b.author || "电子书",
@@ -953,25 +929,13 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             color: "sky",
             timeLabel: `${link.chapterLabel} · ${AI_NOTE_TAG}`,
           },
-          ""
-        );
-        if (created) savedIds.push(bookNoteKey(p.turn.index));
-      }
-      if (savedIds.length > 0) {
-        markBookNoteSaved(savedIds);
-        notify(`已逐条保存 ${savedIds.length} 条笔记`);
-        bookNoteSelection.exit();
-      }
-    } finally {
-      bookNoteSelection.savingMode.set(null);
-    }
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
   }
 
-  effect(() => {
-    void props.book().id;
-    void activeSessionId();
-    bookNoteSelection.exit();
-  });
+  effect(bookNoteSelection.validate);
 
   let lastEscBookMs = escapeDismissTick();
   effect(() => {
@@ -1309,7 +1273,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           videoGenerating={() => bookVideoGen.busy()}
                           suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                           onGenerateVideo={() => bookVideoGen.popoverOpen.set(true)}
-                          saved={() => Boolean(savedBookNoteKeys()[bookNoteKey(idx())])}
+                          saved={() => bookNoteSelection.wasSaved({ ...turn(), index: idx() })}
                           onSaveNote={() => void saveBookSingleTurn(idx(), "pair")}
                           onSaveAnswerOnly={() => void saveBookSingleTurn(idx(), "answer_only")}
                           onEnterMultiSelect={() => bookNoteSelection.enter([idx()])}

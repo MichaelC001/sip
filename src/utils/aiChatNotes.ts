@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on signal from "nsh", splitThinkingAndBody from "../components/AiChatPrimitives", summarizeBuiltInPrompt from "../components/AiUserMessageBubble"
  * [OUTPUT]: exports AiSelectableTurn, AiNoteSaveMode, AI_NOTE_TAG, isAiCompanionNoteHighlight, cleanAiTurnContent, extractFirstTimestampSec, deriveNoteTitle, formatSingleTurnPayload, formatMergedChatNote, formatIndividualNotePayloads, createChatNoteSelectionState
- * [POS]: Shared pure formatting and multi-select state utility powering WeChat-style multi-select & instant save-to-note across ArticleReader, BookReaderInspector, and MediaCompanionPanel
+ * [POS]: 跨文章、电子书与音视频校验勾选消息身份。保存回执绑定发起的内容和会话。逐条保存后保留失败项
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal } from "nsh";
@@ -39,7 +39,7 @@ export function cleanAiTurnContent(turn: Pick<AiSelectableTurn, "role" | "conten
   if (!raw) return "";
   if (turn.role === "assistant") {
     const split = splitThinkingAndBody(raw);
-    return (split.body || raw).trim();
+    return split.body.trim();
   }
   const preset = summarizeBuiltInPrompt(raw);
   if (preset) return preset.label.trim();
@@ -184,7 +184,7 @@ export function formatMergedChatNote(
       if (clean) parts.push(`### ${formatQuestionHeading(clean)}`);
       if (quote) parts.push(`> ${quote.replace(/\s+/g, " ")}`);
 
-      if (next && next.role === "assistant") {
+      if (next && next.index === cur.index + 1 && next.role === "assistant") {
         const ansClean = cleanAiTurnContent(next);
         if (!timestamp) timestamp = extractFirstTimestampSec(ansClean);
         if (ansClean) parts.push(ansClean);
@@ -232,12 +232,10 @@ export function formatIndividualNotePayloads(
         turn.role === "user"
           ? turn.sourceQuote?.trim() || formatQuestionHeading(clean) || title
           : turn.sourceQuote?.trim() || title;
-      const noteMarkdown =
-        turn.role === "user" && turn.sourceQuote?.trim() ? clean : clean;
       return {
         title,
         quoteOrig,
-        noteMarkdown,
+        noteMarkdown: clean,
         turn,
         timestamp: turn.role === "assistant" ? extractFirstTimestampSec(clean) : null,
       };
@@ -245,32 +243,116 @@ export function formatIndividualNotePayloads(
     .filter((x): x is NonNullable<typeof x> => x !== null);
 }
 
-/** Reactive WeChat-style per-message multi-select state shared by all 3 AI companion surfaces. */
-export function createChatNoteSelectionState() {
+function turnIdentity(turn: AiSelectableTurn): string {
+  return JSON.stringify([
+    turn.role,
+    turn.content,
+    turn.model ?? null,
+    turn.sourceQuote ?? null,
+    turn.sourceCfi ?? null,
+    turn.sourcePage ?? null,
+  ]);
+}
+
+export function createChatNoteSelectionState(
+  readScope: () => string,
+  readTurns: () => readonly AiSelectableTurn[]
+) {
   const active = signal(false);
   const selectedIndices = signal<number[]>([]);
   const savingMode = signal<AiNoteSaveMode | null>(null);
+  const receipts = signal<Record<string, string>>({});
   let lastClickedIndex: number | null = null;
+  let selectionScope = "";
+  let selectionTurns: ReadonlyArray<string> = [];
+  let savingOperation: symbol | null = null;
 
   function sortUnique(list: number[]): number[] {
     return Array.from(new Set(list)).sort((a, b) => a - b);
+  }
+
+  function exit() {
+    savingOperation = null;
+    active.set(false);
+    selectedIndices.set([]);
+    savingMode.set(null);
+    lastClickedIndex = null;
+  }
+
+  function validate() {
+    if (!active()) return;
+    const turns = readTurns();
+    // 新回答可以追加在末尾。已有消息移位或替换时，原下标作废。
+    if (readScope() !== selectionScope ||
+        selectionTurns.some((identity, index) => !turns[index] || turnIdentity(turns[index]!) !== identity)) {
+      exit();
+    } else if (turns.length > selectionTurns.length) {
+      selectionTurns = turns.map(turnIdentity);
+    }
+  }
+
+  function markSaved(scope: string, turns: readonly AiSelectableTurn[]) {
+    if (turns.length === 0) return;
+    receipts.update((prev) => {
+      const next = { ...prev };
+      for (const turn of turns) next[JSON.stringify([scope, turn.index])] = turnIdentity(turn);
+      return next;
+    });
+  }
+
+  async function save(
+    mode: AiNoteSaveMode,
+    write: (turns: readonly AiSelectableTurn[]) => Promise<readonly AiSelectableTurn[]>,
+    overrideTurns?: readonly AiSelectableTurn[]
+  ) {
+    if (savingMode()) return;
+    validate();
+    const scope = readScope();
+    const picked = new Set(selectedIndices());
+    const selected = overrideTurns ?? readTurns().filter((turn) => picked.has(turn.index));
+    if (selected.length === 0) return;
+    const operation = Symbol();
+    savingOperation = operation;
+    savingMode.set(mode);
+    try {
+      const saved = await write(selected);
+      markSaved(scope, saved);
+      validate();
+      if (savingOperation !== operation || readScope() !== scope || overrideTurns) return;
+      if (saved.length === selected.length) {
+        exit();
+      } else if (saved.length > 0) {
+        const savedIndices = new Set(saved.map((turn) => turn.index));
+        selectedIndices.update((indices) => indices.filter((index) => !savedIndices.has(index)));
+      }
+    } finally {
+      if (savingOperation === operation) {
+        savingOperation = null;
+        savingMode.set(null);
+      }
+    }
   }
 
   return {
     active,
     selectedIndices,
     savingMode,
+    exit,
+    validate,
+    save,
+    markSaved,
+    wasSaved(turn: AiSelectableTurn) {
+      const saved = receipts()[JSON.stringify([readScope(), turn.index])];
+      return saved !== undefined && saved === turnIdentity(turn);
+    },
     enter(initialIndices: number[] = []) {
+      if (savingMode()) return;
+      selectionScope = readScope();
+      selectionTurns = readTurns().map(turnIdentity);
       const next = sortUnique(initialIndices);
       selectedIndices.set(next);
       lastClickedIndex = next.length > 0 ? next[next.length - 1]! : null;
       active.set(true);
-    },
-    exit() {
-      active.set(false);
-      selectedIndices.set([]);
-      savingMode.set(null);
-      lastClickedIndex = null;
     },
     isSelected(index: number) {
       return selectedIndices().includes(index);

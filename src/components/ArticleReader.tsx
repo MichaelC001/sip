@@ -1,6 +1,6 @@
 /**
  * [INPUT]: companionPrefs.articleTabs 决定文章伴读栏的可选标签。inspectorTab 接收快捷键与笔记跳转。ReadingProgress 提供页脚与右侧位置。导出 PDF 取当前中文与英文阅读字体。articleImages 依据阅读主题调整原文字色。activity 记录 A4 导出与文件位置。globalShortcuts 显示本机组合键。desktopFiles 提供本机路径或文件操作文案。exportPdfHtml 生成 A4 排版和导出提示。外链正文统一通过 applyHydratedArticle 回填，保留阅读器收藏状态。空划线列表直接复用正文。ArticleFlow 提供标题、阅读估时和相邻文章。navigation 按文章 ID 接收当前阅读偏移。Scroll 与正文上报布局。SipShell 提供专注状态及切换操作。workspaceLayout 提供正文最小宽度。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。Popup 在根层显示菜单。SelectionBar 传递原始文章、上下文和选区起点。MarkdownNoteView 渲染多行 Markdown 批注。WordCard 提供选词与语境收藏。WalkView 提供漫步返回按钮。SipTooltip 提供自定义图标悬停提示。SIP_ACCENT 提供品牌橙。bilingual 分批翻译长文。articlePrefetch 按文章缓存成功译文，articleImages 提供文档内联图片归一化与全屏灯箱入口，AdaptiveMediaGrid 提供自适应自然比例画廊，SocialVideoPlayer 提供行内视频播放，HnReaderPane 提供 Hacker News 原文×速读×评论双核阅读。depends on nsh primitives (AudioPlayer, Clipboard, openUrl, Overlay), TextView/Input from "nsh/base", appStore, fonts, socialMeta (incl. formatDisplaySocialHandle), textHighlights, Icons, MediaCardDeckPanel, SipPixelFriend, ReadingType
- * [OUTPUT]: 文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
+ * [OUTPUT]: 文章伴读保存锁定来源和消息。追加笔记写入按文章串行。过期回执不改当前草稿。文章伴读栏对齐音视频 `bg-background` 底色并统一为方案 A 纯文字轻胶囊标签与齐平右侧工具栏，支持 `articlePanelLeft` 左右互换与专注模式平滑动效。网页剪藏 / 本地 Markdown 外文文章通过 `format="markdown"` 接入逐段双语对照。AI 对话常驻，移除顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置 + 屏外静默生成 + 悬浮回底胶囊」，支持微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼/追加本篇笔记并排除 AI 伴读笔记于正文孤立检测外。卡片和笔记独立显示。隐藏笔记时，明确跳转只临时打开本篇笔记。只在正文、解析方式或基准网址变化时重建文档。长文从进度回顶后可返回原处。正文宽度变化时保留阅读位置。专注模式为系统窗口控件保留空间。按实际正文宽度换行语言选项、调整页边距和限制伴读栏。按文章 ID 区分问答忙碌状态。防止重复保存和导出。用收藏夹保存文章，非中文文章、动态与引用分批显示译文。重试只补缺段（失败或空返回时就近展示行内重试/AI 设置/仅看原文恢复条，零静默吞错），支持微博截断长文与引用按需展开（`/social/weibo-hydrate`）、行内视频播放、外链抓全文与 Hacker News 双核精读，正文/外链/问答图片点击直达全局 MediaLightbox。 exports ArticleReader with Readwise-style header, custom toolbar tooltips, persistent in-article TextView highlights, anchored selection pill, and configurable article inspector
  * [POS]: 信息流或正文加载时先显示骨架。加载结束仍未选文时显示阅读提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -107,8 +107,11 @@ import {
   resetTypographyScope,
   requestDeleteArticle,
   returnFromPreview,
+  articleDocNoteForEdit,
+  saveArticleDocNote,
   saveArticleMeta,
   saveHighlight,
+  saveIndividualChatNotes,
   updateHighlightNoteById,
   sidebarVisible,
   sipSettings,
@@ -424,6 +427,7 @@ export function ArticleReader(props: {
   const selectionAnchor = signal<Bounds | null>(null);
   const selectionNoteOpen = signal(false);
   const savingSelection = signal(false);
+  const articleNoteSelection = createChatNoteSelectionState(articleNoteScope, buildArticleSelectableTurns);
   const docNoteDraft = signal("");
   const docNoteEditing = signal(false);
   const docNoteSavedAt = signal<number>(0);
@@ -439,6 +443,7 @@ export function ArticleReader(props: {
   let docNoteAutoTimer: ReturnType<typeof setTimeout> | null = null;
   let docNoteDirtyArticleId: string | null = null;
   let docNoteDirtyText = "";
+  let docNoteScopeEpoch = 0;
 
   function clearDocNoteTimer() {
     if (docNoteAutoTimer) {
@@ -457,7 +462,7 @@ export function ArticleReader(props: {
       const targetId = docNoteDirtyArticleId;
       const payload = docNoteDirtyText.trim();
       if (!targetId) return;
-      void saveArticleMeta(targetId, { docNote: payload }).then((res) => {
+      void saveArticleDocNote(targetId, payload).then((res) => {
         if (res && docNoteDirtyArticleId === targetId && docNoteDirtyText.trim() === payload) {
           docNoteDirtyArticleId = null;
           docNoteAutoState.set("saved");
@@ -485,7 +490,7 @@ export function ArticleReader(props: {
       const targetId = docNoteDirtyArticleId;
       const payload = docNoteDirtyText.trim();
       docNoteDirtyArticleId = null;
-      void saveArticleMeta(targetId, { docNote: payload });
+      void saveArticleDocNote(targetId, payload);
     }
   });
   const mediaBridgeBusy = signal(false);
@@ -703,7 +708,7 @@ export function ArticleReader(props: {
       const flushId = docNoteDirtyArticleId;
       const flushText = docNoteDirtyText.trim();
       docNoteDirtyArticleId = null;
-      void saveArticleMeta(flushId, { docNote: flushText });
+      void saveArticleDocNote(flushId, flushText);
     }
     lastResetArticleId = nextId;
     articleBox = null;
@@ -722,8 +727,10 @@ export function ArticleReader(props: {
     selectionAnchor.set(null);
     selectionNoteOpen.set(false);
     savingSelection.set(false);
-    docNoteDraft.set(art?.docNote ?? "");
+    docNoteScopeEpoch += 1;
+    docNoteDraft.set(art ? articleDocNoteForEdit(art) : "");
     docNoteEditing.set(false);
+    savingDocNote.set(false);
     docNoteSavedAt.set(0);
     docNoteAutoState.set("idle");
     articleNoteSelection.exit();
@@ -1366,8 +1373,6 @@ export function ArticleReader(props: {
   }
 
   const aiChatMode = signal<AiComposerMode>("ask");
-  const articleNoteSelection = createChatNoteSelectionState();
-  const savedArticleNoteKeys = signal<Record<string, boolean>>({});
   const articleChatScroll = createChatAutoScroll({
     isStreaming: () => isThisArticleChatBusy(),
   });
@@ -1395,24 +1400,13 @@ export function ArticleReader(props: {
     return art.origin === "obsidian" ? "obsidian" : "article";
   }
 
-  function articleNoteKey(idx: number): string {
-    return `${activeArticle()?.id ?? ""}:${idx}`;
+  function articleNoteScope() {
+    return activeArticle()?.id ?? "";
   }
 
-  function markArticleNoteSaved(keys: string[]) {
-    savedArticleNoteKeys.update((prev) => {
-      const next = { ...prev };
-      for (const k of keys) next[k] = true;
-      return next;
-    });
-  }
-
-  function getSelectedArticleTurns(): AiSelectableTurn[] {
-    const picked = new Set(articleNoteSelection.selectedIndices());
-    return buildArticleSelectableTurns().filter((t) => picked.has(t.index));
-  }
 
   async function saveArticleSingleTurn(idx: number, mode: "pair" | "answer_only") {
+    const scope = articleNoteScope();
     const art = activeArticle();
     if (!art) return;
     const turns = buildArticleSelectableTurns();
@@ -1435,7 +1429,7 @@ export function ArticleReader(props: {
         },
         "已存为笔记"
       );
-      if (created) markArticleNoteSaved([articleNoteKey(idx)]);
+      if (created) articleNoteSelection.markSaved(scope, [cur]);
       return;
     }
     const prevUser = idx > 0 && turns[idx - 1]?.role === "user" ? turns[idx - 1] : null;
@@ -1455,21 +1449,24 @@ export function ArticleReader(props: {
       },
       mode === "answer_only" ? "已存回答为笔记" : "已存本轮问答为笔记"
     );
-    if (created) markArticleNoteSaved([articleNoteKey(idx)]);
+    if (created) articleNoteSelection.markSaved(scope, [cur]);
   }
 
   async function saveArticleTurnsMerged() {
     const art = activeArticle();
-    const selected = getSelectedArticleTurns();
-    if (!art || selected.length === 0) return;
-    articleNoteSelection.savingMode.set("merge");
-    try {
-      const merged = formatMergedChatNote(selected, displayTitle());
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("merge", async (selected) => {
+      const merged = formatMergedChatNote(selected, title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
+      }
       const created = await saveHighlight(
         {
           sourceKind: articleSourceKind(art),
           sourceId: art.id,
-          sourceTitle: displayTitle(),
+          sourceTitle: title,
           sourceAuthor: art.sourceName || "文章",
           sourceUrl: art.link || "",
           quoteOrig: merged.quoteOrig,
@@ -1480,68 +1477,58 @@ export function ArticleReader(props: {
         },
         `已合并 ${selected.length} 条对话存为笔记`
       );
-      if (created) {
-        markArticleNoteSaved(selected.map((t) => articleNoteKey(t.index)));
-        articleNoteSelection.exit();
-      }
-    } finally {
-      articleNoteSelection.savingMode.set(null);
-    }
+      return created ? selected : [];
+    });
   }
 
   async function saveArticleTurnsRefined() {
     const art = activeArticle();
-    const selected = getSelectedArticleTurns();
-    if (!art || selected.length === 0) return;
-    articleNoteSelection.savingMode.set("refine");
-    try {
-      const refined = await sipApi.refineChatNote({
-        sourceTitle: displayTitle(),
-        kindLabel: "文章",
-        messages: selected.map((t) => ({ role: t.role, content: t.content })),
-        providerId: activeChatProviderId() || undefined,
-        model: activeChatModel() || undefined,
-      });
-      const created = await saveHighlight(
-        {
-          sourceKind: articleSourceKind(art),
-          sourceId: art.id,
-          sourceTitle: displayTitle(),
-          sourceAuthor: art.sourceName || "文章",
-          sourceUrl: art.link || "",
-          quoteOrig: refined.title,
-          quoteZh: "",
-          note: refined.markdown,
-          color: "sky",
-          timeLabel: `${AI_NOTE_TAG} · AI 提炼`,
-        },
-        "已提炼并存为笔记"
-      );
-      if (created) {
-        markArticleNoteSaved(selected.map((t) => articleNoteKey(t.index)));
-        articleNoteSelection.exit();
-      }
-    } catch (e) {
-      notify(`AI 提炼失败：${String(e)}`, "error");
-    } finally {
-      articleNoteSelection.savingMode.set(null);
-    }
-  }
-
-  async function saveArticleTurnsEach() {
-    const art = activeArticle();
-    const selected = getSelectedArticleTurns();
-    if (!art || selected.length === 0) return;
-    articleNoteSelection.savingMode.set("each");
-    try {
-      const payloads = formatIndividualNotePayloads(selected, displayTitle());
-      const savedIds: string[] = [];
-      for (const p of payloads) {
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("refine", async (selected) => {
+      try {
+        const refined = await sipApi.refineChatNote({
+          sourceTitle: title,
+          kindLabel: "文章",
+          messages: selected.map((t) => ({ role: t.role, content: t.content })),
+          providerId: activeChatProviderId() || undefined,
+          model: activeChatModel() || undefined,
+        });
         const created = await saveHighlight(
           {
             sourceKind: articleSourceKind(art),
             sourceId: art.id,
-            sourceTitle: displayTitle(),
+            sourceTitle: title,
+            sourceAuthor: art.sourceName || "文章",
+            sourceUrl: art.link || "",
+            quoteOrig: refined.title,
+            quoteZh: "",
+            note: refined.markdown,
+            color: "sky",
+            timeLabel: `${AI_NOTE_TAG} · AI 提炼`,
+          },
+          "已提炼并存为笔记"
+        );
+        return created ? selected : [];
+      } catch (e) {
+        notify(`AI 提炼失败：${String(e)}`, "error");
+        return [];
+      }
+    });
+  }
+
+  async function saveArticleTurnsEach() {
+    const art = activeArticle();
+    if (!art) return;
+    const title = displayTitle();
+    await articleNoteSelection.save("each", async (selected) => {
+      const payloads = formatIndividualNotePayloads(selected, title).map((p) => {
+        return {
+          turn: p.turn,
+          highlight: {
+            sourceKind: articleSourceKind(art),
+            sourceId: art.id,
+            sourceTitle: title,
             sourceAuthor: art.sourceName || "文章",
             sourceUrl: art.link || "",
             quoteOrig: p.quoteOrig,
@@ -1550,41 +1537,51 @@ export function ArticleReader(props: {
             color: "sky",
             timeLabel: AI_NOTE_TAG,
           },
-          ""
-        );
-        if (created) savedIds.push(articleNoteKey(p.turn.index));
-      }
-      if (savedIds.length > 0) {
-        markArticleNoteSaved(savedIds);
-        notify(`已逐条保存 ${savedIds.length} 条笔记`);
-        articleNoteSelection.exit();
-      }
-    } finally {
-      articleNoteSelection.savingMode.set(null);
-    }
+        };
+      });
+      return saveIndividualChatNotes(selected.length, payloads);
+    });
   }
 
   async function appendArticleTurnsToDocNote(overrideTurns?: AiSelectableTurn[]) {
     const art = activeArticle();
-    const selected = overrideTurns ?? getSelectedArticleTurns();
-    if (!art || selected.length === 0) return;
-    articleNoteSelection.savingMode.set("append");
-    try {
-      const merged = formatMergedChatNote(selected, displayTitle());
-      const prev = (art.docNote ?? "").trim();
-      const nextNote = prev ? `${prev}\n\n---\n\n${merged.noteMarkdown}` : merged.noteMarkdown;
-      const saved = await saveArticleMeta(art.id, { docNote: nextNote });
-      if (saved) {
-        docNoteDraft.set(nextNote);
-        docNoteSavedAt.set(Date.now());
-        markArticleNoteSaved(selected.map((t) => articleNoteKey(t.index)));
-        notify("已追加到本篇笔记");
-        if (!overrideTurns) articleNoteSelection.exit();
+    if (!art) return;
+    const title = displayTitle();
+    const scopeEpoch = docNoteScopeEpoch;
+    await articleNoteSelection.save("append", async (selected) => {
+      const merged = formatMergedChatNote(selected, title);
+      if (!merged.noteMarkdown) {
+        notify("所选消息没有可保存的正文", "error");
+        return [];
       }
-    } finally {
-      articleNoteSelection.savingMode.set(null);
-    }
+
+      const dirty = docNoteDirtyArticleId === art.id;
+      const before = dirty ? docNoteDirtyText.trim() : articleDocNoteForEdit(art).trim();
+      if (dirty) {
+        clearDocNoteTimer();
+        docNoteDirtyArticleId = null;
+        // 独立保存已有草稿，追加失败时仍可恢复用户编辑。
+        void saveArticleDocNote(art.id, before);
+      }
+      const next = before ? `${before}\n\n---\n\n${merged.noteMarkdown}` : merged.noteMarkdown;
+      docNoteDraft.set(next);
+      const saved = await saveArticleDocNote(art.id, next);
+      if (docNoteScopeEpoch === scopeEpoch && activeArticle()?.id === art.id && docNoteDraft() === next) {
+        if (saved) {
+          docNoteSavedAt.set(Date.now());
+          docNoteAutoState.set("saved");
+        } else {
+          docNoteDraft.set(before);
+          docNoteAutoState.set("idle");
+        }
+      }
+      if (!saved) return [];
+      notify(`已追加到「${title}」的笔记`);
+      return selected;
+    }, overrideTurns);
   }
+
+  effect(articleNoteSelection.validate);
 
   let lastEscArticleMs = escapeDismissTick();
   effect(() => {
@@ -4603,7 +4600,7 @@ export function ArticleReader(props: {
                                     videoGenerating={() => articleVideoGen.busy()}
                                     suggestVideo={() => shouldSuggestVideoForAnswer(turn().content)}
                                     onGenerateVideo={() => articleVideoGen.popoverOpen.set(true)}
-                                    saved={() => Boolean(savedArticleNoteKeys()[articleNoteKey(idx())])}
+                                    saved={() => articleNoteSelection.wasSaved({ ...turn(), index: idx() })}
                                     onSaveNote={() => void saveArticleSingleTurn(idx(), "pair")}
                                     onSaveAnswerOnly={() => void saveArticleSingleTurn(idx(), "answer_only")}
                                     onAppendDocNote={() => {
@@ -4902,7 +4899,7 @@ export function ArticleReader(props: {
                                 <View class="flex-row items-center justify-between gap-2">
                                   <View
                                     onPress={() => {
-                                      docNoteDraft.set("");
+                                      docNoteDraft.set(articleDocNoteForEdit(art()));
                                       docNoteAutoState.set("idle");
                                       docNoteEditing.set(true);
                                     }}
@@ -4980,7 +4977,7 @@ export function ArticleReader(props: {
                                       onPress={() => {
                                         clearDocNoteTimer();
                                         docNoteDirtyArticleId = null;
-                                        docNoteDraft.set(art().docNote ?? "");
+                                        docNoteDraft.set(articleDocNoteForEdit(art()));
                                         docNoteAutoState.set("idle");
                                         docNoteEditing.set(false);
                                       }}
@@ -5002,10 +4999,14 @@ export function ArticleReader(props: {
                                       onPress={async () => {
                                         clearDocNoteTimer();
                                         docNoteDirtyArticleId = null;
-                                        const trimmed = docNoteDraft().trim();
+                                        const articleId = art().id;
+                                        const epoch = docNoteScopeEpoch;
+                                        const draft = docNoteDraft();
+                                        const trimmed = draft.trim();
                                         savingDocNote.set(true);
                                         try {
-                                          await saveArticleMeta(art().id, { docNote: trimmed });
+                                          const saved = await saveArticleDocNote(articleId, trimmed);
+                                          if (!saved || docNoteScopeEpoch !== epoch || docNoteDraft() !== draft) return;
                                           docNoteDraft.set(trimmed);
                                           docNoteAutoState.set("idle");
                                           docNoteEditing.set(false);
@@ -5014,7 +5015,7 @@ export function ArticleReader(props: {
                                             notify("已记入知识本");
                                           }
                                         } finally {
-                                          savingDocNote.set(false);
+                                          if (docNoteScopeEpoch === epoch) savingDocNote.set(false);
                                         }
                                       }}
                                     />
@@ -5080,7 +5081,7 @@ export function ArticleReader(props: {
                                   <View class="flex-row items-center gap-1">
                                     <View
                                       onPress={() => {
-                                        docNoteDraft.set(savedNote());
+                                        docNoteDraft.set(articleDocNoteForEdit(art()));
                                         docNoteAutoState.set("idle");
                                         docNoteEditing.set(true);
                                       }}

@@ -79,7 +79,7 @@ utils/ttsController.ts: 用本机路径往返封装音频地址。协调文章�
 utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
 utils/noteMarkdown.ts: 规范显示时的换行和项目符号，保留代码块及存储原文。
-utils/aiChatNotes.ts: AI 伴读微信式多选状态与笔记排版工具（过滤 `<think>`、压缩内置提示词、抓取 `[mm:ss]` 时间戳、单轮/合并/逐条保存格式）。
+utils/aiChatNotes.ts: 校验勾选消息身份。保存回执绑定原来源与会话。逐条保存保留失败项。AI 伴读微信式多选状态与笔记排版工具（过滤 `<think>`、压缩内置提示词、抓取 `[mm:ss]` 时间戳、单轮/合并/逐条保存格式）。
 utils/quickPrompts.ts: 按伴读场景读取常用提示词，含 `/笔记` 多选对话斜杠操作。
 utils/ttsCatalog.ts: 统一系统音色查询和旧引擎映射。按朗读配置提供模型和声音选项。
 
