@@ -1,5 +1,5 @@
 //! [INPUT]: 下一步选编、临时本机三库与合成的剪藏和阅读动作。
-//! [OUTPUT]: 复验原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
+//! [OUTPUT]: 复验跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
 //! [POS]: next_step 的离线回归。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -412,6 +412,11 @@ fn preference_editor_updates_held_step_and_local_picks_after_real_reading() -> R
     assert_eq!(initial["nextStep"]["reasonCode"], "related_saved");
     let card = pick();
     assert_eq!(card.id, "bread");
+    assert_eq!(card.reason_code.as_deref(), Some("related_saved"));
+    assert_eq!(
+        card.reason_subject.as_deref(),
+        Some("Sourdough starter fermentation")
+    );
     assert!(
         card.reason_detail
             .contains("Sourdough starter fermentation")
@@ -422,6 +427,11 @@ fn preference_editor_updates_held_step_and_local_picks_after_real_reading() -> R
     let updated = super::super::update_config(&state, &json!({"memoryMarkdown": memory}))?;
     let card = pick();
     assert_eq!(card.id, "water");
+    assert_eq!(card.reason_code.as_deref(), Some("interest"));
+    assert_eq!(
+        card.reason_subject.as_deref(),
+        Some("River restoration ecology")
+    );
     assert!(card.reason_detail.contains("关注领域"));
     assert_eq!(updated["nextStep"]["targetId"], "water");
     assert_eq!(updated["nextStep"]["reasonCode"], "recent_learning_topic");

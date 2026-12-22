@@ -389,15 +389,7 @@ fn explain_article_topic(step: &mut AssistantNextStep, topics: &str, events: &[B
     let Some(quote) = step.start_quote.as_deref() else {
         return;
     };
-    let liked = effective_events(events)
-        .into_iter()
-        .filter(|event| {
-            event.event_type == "more_like"
-                && event.item_kind == "article"
-                && event.item_id != step.target_id
-        })
-        .map(|event| event.meta_text.as_str());
-    if let Some(phrase) = super::passages::shared_topic(quote, liked) {
+    if let Some(phrase) = super::passages::liked_topic(quote, &step.target_id, events) {
         step.reason_code = "liked_passage".into();
         step.reason_detail = Some(phrase.to_string());
     }

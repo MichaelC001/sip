@@ -1,4 +1,4 @@
-//! [INPUT]: 文章原文与用户关注的主题。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
+//! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
 //! [OUTPUT]: 为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -29,11 +29,22 @@ fn invitation(quote: &str) -> bool {
     .any(|prefix| lower.starts_with(prefix))
 }
 
-// 只在两边都能逐字找到短语时解释偏好。按词界取英文，按连续汉字取中文。
-pub(super) fn shared_topic<'a>(
+pub(super) fn liked_topic<'a>(
     quote: &'a str,
-    liked: impl Iterator<Item = &'a str>,
+    id: &str,
+    events: &[crate::rss_db::BehaviorEvent],
 ) -> Option<&'a str> {
+    let liked = crate::reading_preferences::effective_events(events)
+        .into_iter()
+        .filter(|event| {
+            event.event_type == "more_like" && event.item_kind == "article" && event.item_id != id
+        })
+        .map(|event| event.meta_text.as_str());
+    shared_topic(quote, liked)
+}
+
+// 只在两边都能逐字找到短语时解释偏好。按词界取英文，按连续汉字取中文。
+fn shared_topic<'a, 'b>(quote: &'a str, liked: impl Iterator<Item = &'b str>) -> Option<&'a str> {
     let history = liked
         .filter(|s| !s.is_empty())
         .take(16)

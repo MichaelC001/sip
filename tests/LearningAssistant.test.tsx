@@ -1,10 +1,11 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证比例、因果、限制与对比导读。验证四语理由与旧会话、偏好短语、单篇追问、跨来源定位、译文防泄题、作答核对和引文复制。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
@@ -94,6 +95,28 @@ test("单篇追问只引用本地原句，复制、朗读和追问保留问题�
   const source = "湿地记录 · 自然观察\n一次观测无法说明整个季节的水位变化。";
   expect(assistantAnswerText({ content: "", picks: [pick] }, question)).toBe(source + "\n\n" + question);
   expect(assistantAnswerText({ content: question, picks: [pick] }, question)).toBe(question + "\n\n" + source);
+});
+
+test("推荐理由保留主题和书名，旧会话、未知类型和原文不改写", () => {
+  const pick = {
+    id: "a", title: "Notes", sourceId: "one", sourceName: "Field Lab", kind: "article", summary: "",
+    publishedTs: 1, progress: 0, reasonTag: "旧标签", reasonDetail: "旧说明", isExternal: false,
+  };
+  expect(localizedPick(pick)).toBe(pick);
+  expect(localizedPick({ ...pick, reasonCode: "future" }).reasonDetail).toBe("旧说明");
+  for (const reasonCode of ["liked", "interest", "related_saved", "related_book"]) {
+    const card = localizedPick({ ...pick, reasonCode, reasonSubject: "Wild yeast" });
+    expect(card.reasonDetail).toContain("Wild yeast");
+    expect(assistantAnswerText({ content: "", picks: [card] })).toContain("Wild yeast");
+    expect(card.title).toBe("Notes");
+  }
+  for (const reasonCode of ["fresh", "unread", "highlighted", "unplayed", "resume_book", "resume_media", "transcript", "guide", "recent_topic", "shelf"]) {
+    const card = localizedPick({ ...pick, reasonCode, progress: 0.31 });
+    expect(card.reasonTag).not.toBe("旧标签");
+    expect(card.reasonDetail).not.toBe("旧说明");
+    if (reasonCode.startsWith("resume_")) expect(card.reasonDetail).toContain("31");
+  }
+  expect(pick.reasonTag).toBe("旧标签");
 });
 
 test("assistant link classifier routes feeds, media, social, books, and articles to in-app preview", () => {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [OUTPUT]: 验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -259,6 +259,10 @@ for (const locale of ["zh-TW", "en", "ja"]) {
     await app.waitFor("id:assistant-pick-discuss-a1");
     await app.waitUntil(() => Boolean(visible(app, "assistant-pick-open-a1")));
     for (const name of ["pick-text-a1", "pick-discuss-a1", "pick-open-a1"]) fits(app, name, width);
+    const texts = app.texts().join(" ");
+    expect(texts).toContain(locale === "ja" ? "関心のある話題" : locale === "en" ? "Your interests" : "關注領域");
+    expect(texts).toContain("Reading notes");
+    expect(texts).not.toContain("你想多看关于阅读笔记的内容");
     await shot(app, "five-narrow-" + locale);
     await app.press("id:assistant-pick-discuss-a1");
     await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
@@ -373,6 +377,21 @@ test("只有一道划线时可重抽，同题不沿用上次揭晓与草稿", as
   await app.press(button);
   await app.waitFor(revealed);
   expect(app.shows(answer)).toBe(false);
+});
+
+test("用卡片上显示的主题能找到选读，不匹配被替换的旧理由", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 720, height: 760,
+    storage: { "assistant.scenario": "timed" }, reducedMotion: true });
+  await app.press("id:assistant-quick-five");
+  await app.waitFor("id:assistant-pick-open-a1");
+  await app.press("id:ai-composer-tools");
+  await app.press("text:搜索对话内容（⌘⇧F）");
+  await app.waitFor("id:assistant-find-bar");
+  await app.type("id:assistant-find-bar", "Reading notes");
+  await app.waitFor("text:1/1");
+  await app.clear("id:assistant-find-bar");
+  await app.type("id:assistant-find-bar", "你想多看关于阅读笔记的内容");
+  await app.waitFor("text:无匹配");
 });
 
 test("搜索对话跳至首个真实命中，回车与上下按钮循环定位", async () => {

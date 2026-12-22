@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟反馈失败与重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -101,7 +101,7 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
     picks: quickRead ? [{
       kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
       summary: "这是整篇摘要。", startQuote: timedQuote,
-      reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
+      reasonCode: "interest", reasonSubject: "Reading notes", reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
       publishedTs: 10, progress: 0, isExternal: false,
     }] : compareRead ? [
       {

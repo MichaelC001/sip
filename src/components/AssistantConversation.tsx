@@ -1,5 +1,5 @@
 /**
- * [INPUT]: assistantNextStep 选择原句追问，合成复制与朗读文本。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
+ * [INPUT]: assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
  * [OUTPUT]: 展示对话、限时选读完整原句、观点对照和生成状态。将原文导航和追问交给页面。朗读与复制带上原句与提问。偏好写入使用原句。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,6 +10,7 @@ import { notify, sipSettings } from "../store/appStore";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
 import type { AssistantMessage, AssistantPickCard } from "../types";
 import { assistantAnswerText, singlePickQuestionKey } from "../utils/assistantNextStep";
+import { localizedPick } from "../utils/assistantPickReason";
 import { isRawFeedUrl } from "../utils/assistantLinks";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { resolveFontFamily } from "../utils/fonts";
@@ -256,7 +257,8 @@ export function AssistantConversation(props: {
     if (msg.role === "user") {
       return <AiUserMessageBubble content={() => msg.content} />;
     }
-    const key = singlePickQuestionKey(msg.picks);
+    const picks = msg.picks?.map(localizedPick);
+    const key = singlePickQuestionKey(picks);
     const question = key ? t(key) : "";
     const avatarSrc = resolveAssistantAvatarSource(
       msg.personaAvatar || activeAssistantPersona().avatar
@@ -326,15 +328,15 @@ export function AssistantConversation(props: {
             class="text-foreground"
           />
 
-          <If when={Boolean(msg.picks && msg.picks.length > 0)}>
+          <If when={Boolean(picks?.length)}>
             <View class="gap-2 pt-0.5">
-              {(msg.picks ?? []).map((card) => renderPickCard(card, question))}
+              {(picks ?? []).map((card) => renderPickCard(card, question))}
             </View>
           </If>
 
           <AiAnswerActionBar
             modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
-            content={() => assistantAnswerText(msg, question)}
+            content={() => assistantAnswerText({ content: msg.content, picks }, question)}
             readAloudOwnerId={() => `assistant:${msg.id}`}
           />
         </View>
