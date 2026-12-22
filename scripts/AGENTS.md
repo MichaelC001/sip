@@ -13,13 +13,13 @@ verify-linux-appimage.py: 启动最终 AppImage。核对实际程序、清单、
 check-build-cache.py: 从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
 check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
 test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
-ci_dispatch.py: 从主干 Git 树确定下个补丁。记录两端任务编号。只取消过时的自动候选。
+ci_dispatch.py: 从主干 Git 树确定下个补丁。记录两端任务编号。初次查询缺字段时只重读原编号。只取消过时的自动候选。
 ci_runner.py: 本机客户端只接收所有者的主干回执。隔离测试与打包副本。备包与人工公开互斥。
 ci_candidate.py: 同一提交并行测试和打包。按四语离线说明生成候选。通过验收后才委托 release.sh 预传。
 ci_verify.py: 核验三端任务、版本、架构、签名、公证和文件清单。复验签名缓存与已分发基准。
 verify-update.rs: 用客户端实际依赖选择并还原差分。ci_verify.py 比对完整签名归档。
 ci_draft.py: 记录私有草稿编号与摘要。只刷新自有的同版草稿。明确发版后才改指向版本提交。
-test-ci-dispatch.py: 覆盖派发身份、提交变化、版本递增、跳过和取消范围。
+test-ci-dispatch.py: 覆盖延迟填充的任务标题、派发身份、提交变化、版本递增、跳过和取消范围。
 test-ci-runner.py: 合成主干与压缩回执。验证来源、过时任务、复验、互斥与中断保护。
 test-ci-candidate.py: 验证测试与打包并行、失败隔离、四语文案与候选一致。
 test-ci-draft.py: 模拟预传、同版刷新、拒绝手工改动和最终清单上传顺序。全程离线。

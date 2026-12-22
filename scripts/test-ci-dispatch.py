@@ -69,6 +69,16 @@ class DispatchTest(unittest.TestCase):
                     ci.dispatch("build-linux.yml", "1" * 40, "0.5.2+33")
                 api.assert_called_once()
 
+    def test_initial_title_is_pending_and_later_populated(self):
+        workflow = "build-windows.yml"
+        source = "1" * 40
+        row = run_row(workflow, source, status="queued")
+        with patch.object(ci, "api", side_effect=[row | {"display_title": "Build Windows Release"},
+                                                  row | {"path": None}, row]) as api, \
+                patch.object(ci.time, "sleep"):
+            ci.check_run(workflow, source, row["id"])
+        self.assertEqual(api.call_args_list, 3 * [call("actions/runs/210")])
+
     def test_checks_exact_source_and_bot_and_retries_a_new_run_read(self):
         workflow = "build-linux.yml"
         source = "1" * 40
@@ -82,7 +92,8 @@ class DispatchTest(unittest.TestCase):
             {"event": "push"}, {"head_repository": {"full_name": "fork/sip"}},
             {"path": ".github/workflows/build-windows.yml"}, {"status": "completed", "conclusion": "cancelled"},
         ):
-            with self.subTest(invalid=invalid), patch.object(ci, "api", return_value=row | invalid):
+            with self.subTest(invalid=invalid), patch.object(ci, "api", return_value=row | invalid), \
+                    patch.object(ci.time, "sleep"):
                 with self.assertRaises(ValueError):
                     ci.check_run(workflow, source, row["id"])
 
