@@ -1197,7 +1197,6 @@
     "nextStepReadLimit": "What limit does this describe? When would you run into it?",
     "nextStepReadContrast": "What is the author comparing? Are both sides measured the same way?",
     "nextStepReadSaved": "What does this passage add to the piece you saved?",
-    "nextStepDiscussPassage": "%{question}\nUse this passage as evidence and tell me what I still need to check.",
     "jumpLatest": "Jump to latest",
     "jumpStreaming": "Replying · Jump to latest",
     "jumpUnread": "New replies (%{count})",

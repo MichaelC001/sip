@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 根据原句的比例、因果、限制或对比提出导读问题。主动推荐用偏好短语解释选读理由。缺少完整短语时只说明理由。与单篇选读共用问题。回忆题支持挖空与译文提示。核对挖空答案或完整原句。复制和朗读保留出处。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习会带上本次作答。回忆题支持挖空、译文提示和核对。复制和朗读保留出处。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { AssistantMessage, AssistantNextStep } from "../types";
+import type { AssistantMessage, AssistantNextStep, AssistantStudy } from "../types";
 
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -15,7 +15,9 @@ export function assistantAnswerText(message: Pick<AssistantMessage, "content" | 
     const quote = card.startQuote?.trim();
     const title = card.titleZh?.trim() || card.title.trim();
     const source = [title, card.sourceName?.trim()].filter(Boolean).join(" · ");
-    if (quote) {
+    if (card.actionKind === "study_source") {
+      if (source && !message.content.includes(source)) parts.push(source);
+    } else if (quote) {
       if (!message.content.includes(quote)) parts.push([source, quote].filter(Boolean).join("\n"));
       else if (title && !message.content.includes(title)) parts.push(source);
     } else if (title && !message.content.includes(title)) {
@@ -169,7 +171,24 @@ export function matchesRecall(step: AssistantNextStep, response: string): boolea
   return Boolean(actual && [recallCue(step)?.missing, step.recallAnswer].some((expected) => expected && clean(expected) === actual));
 }
 
-export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslate, response = ""): string {
+export function passageStudy(id: string, material: Pick<AssistantNextStep, "title" | "titleZh" | "sourceId" | "sourceName" | "startQuote">): AssistantStudy | undefined {
+  const quote = material.startQuote?.trim();
+  if (!id.trim() || !quote) return undefined;
+  return {
+    kind: "passage", id, title: material.titleZh?.trim() || material.title.trim(),
+    sourceId: material.sourceId, sourceName: material.sourceName, quote,
+  };
+}
+
+export function nextStepDiscussion(
+  step: AssistantNextStep,
+  tr: NextStepTranslate,
+  response = "",
+): [prompt: string, study?: AssistantStudy] {
+  if (step.mode === "read" && step.targetKind === "article") {
+    const study = passageStudy(step.targetId, step);
+    if (study) return [formatNextStepQuestion(step, tr), study];
+  }
   const title = formatNextStepTitle(step, tr);
   const source = formatNextStepSource(step, tr);
   const body = (step.recallAnswer || step.startQuote || step.sourceExcerpt || "").trim();
@@ -180,9 +199,8 @@ export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslat
   const question = attempt ? tr("assistant.nextStepAskCoach")
     : kind === "due_vocab" ? tr("assistant.nextStepAskVocab", { word: title })
     : kind === "highlight_review" ? tr("assistant.nextStepAskQuote")
-    : step.startQuote ? tr("assistant.nextStepDiscussPassage", { question: formatNextStepQuestion(step, tr) })
     : body ? tr("assistant.nextStepAskRead") : tr("assistant.nextStepAskPreview");
-  return [
+  const prompt = [
     title === source ? title : tr("assistant.nextStepDiscussionSource", { title, source }),
     body ? "“" + (body.length > 600 ? body.slice(0, 599) + "…" : body) + "”" : "",
     note && note !== body ? tr(kind === "due_vocab" ? "assistant.nextStepContext" : "assistant.nextStepMyNote", { text: note.slice(0, 240) }) : "",
@@ -190,6 +208,7 @@ export function nextStepDiscussion(step: AssistantNextStep, tr: NextStepTranslat
     attempt ? tr("assistant.nextStepAnswerCompare", { text: attempt }) : "",
     question,
   ].filter(Boolean).join("\n");
+  return step.mode === "review" ? [prompt, { kind: "practice" }] : [prompt];
 }
 
 // 只问原句能引出的具体问题。没有明显线索时沿用收藏和阅读经历。
@@ -209,11 +228,12 @@ function passageQuestionKey(quote: string) {
   return null;
 }
 
-// 只给单篇本地原句配一个追问。对照阅读已有自己的问题。
+// 只给单篇本地选读配追问。出处卡用于跳回已有原句。
 export function singlePickQuestionKey(picks?: AssistantMessage["picks"]) {
   const card = picks?.length === 1 ? picks[0] : null;
   const quote = card?.startQuote?.trim();
-  if (!quote || !card || card.isExternal || card.kind !== "article" || card.actionKind === "compare_source") return null;
+  if (!quote || !card || card.isExternal || card.kind !== "article") return null;
+  if (card.actionKind === "compare_source" || card.actionKind === "study_source") return null;
   return passageQuestionKey(quote) ?? "assistant.nextStepApplyQuote" as const;
 }
 

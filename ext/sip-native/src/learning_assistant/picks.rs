@@ -1,5 +1,5 @@
 //! [INPUT]: recommender 返回按阅读价值排序的候选。书库提供正文和播放进度。profile 提供关注主题。passages 提供正文原句。
-//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句和原始关注词。观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
+//! [OUTPUT]: 为主动推荐和限时选读提供可定位的原句和原始关注词。导读出处和观点对照不占推荐名额。长文只推荐切入段，带回唯一可定位的原句。
 //! [POS]: 保留首选，补足不同来源。时间有限时优先能读完的条目。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantMessage, AssistantPickCard, SipState, best_markdown_link};
@@ -186,7 +186,12 @@ pub(super) fn collect_recently_pushed_ids(messages: &[AssistantMessage]) -> Hash
         .rev()
         .take(24)
         .flat_map(|m| &m.picks)
-        .filter(|p| p.action_kind.as_deref() != Some("compare_source"))
+        .filter(|p| {
+            !matches!(
+                p.action_kind.as_deref(),
+                Some("compare_source" | super::guided::SOURCE)
+            )
+        })
         .map(|p| p.id.clone())
         .collect()
 }

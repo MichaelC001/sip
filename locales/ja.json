@@ -1197,7 +1197,6 @@
     "nextStepReadLimit": "どんな制約があり、どんな場面で困りますか？",
     "nextStepReadContrast": "何と何を比べていますか？どちらにも同じ基準を使っていますか？",
     "nextStepReadSaved": "保存した記事と比べて、ここにはどんな新しい手がかりがありますか？",
-    "nextStepDiscussPassage": "%{question}\nこの文章を根拠に答えて、次に確認すべき点を教えてください。",
     "jumpLatest": "末尾に移動",
     "jumpStreaming": "回答中 · 末尾へ",
     "jumpUnread": "新しい回答 %{count} 件",

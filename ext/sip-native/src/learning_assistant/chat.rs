@@ -1,5 +1,5 @@
-//! [INPUT]: 用户提问、近期日志、知识库命中与离线推荐卡。
-//! [OUTPUT]: 五分钟选读和观点对照直接从本机选材。与流式问答共用会话写入与取消。
+//! [INPUT]: guided 提供原句和练习。普通问答使用近期日志、知识库命中与离线推荐卡。
+//! [OUTPUT]: 原句和练习走单轮短答，保留回看入口。五分钟选读和观点对照直接从本机选材。与流式问答共用会话写入与取消。
 //! [POS]: 只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -9,6 +9,7 @@ use super::{
     truncate_chars, unwrap_json_reply, user_md_path,
 };
 use super::{
+    guided,
     heartbeat::read_recent_daily_logs,
     profile::{
         append_markdown_section, ensure_user_md, extract_memory_update, merge_user_md,
@@ -302,6 +303,173 @@ fn short_read_intro(card: Option<&super::AssistantPickCard>, language: &str) -> 
     }]
 }
 
+pub(super) struct ModelTurn {
+    pub system: String,
+    pub messages: Vec<llm::Message>,
+    pub sources: Vec<super::AssistantPickCard>,
+}
+
+// 只在普通对话中检索全库。卡片里的原句和练习已经带齐本轮材料。
+fn conversation(
+    state: &SipState,
+    request: &super::AssistantRequest<'_>,
+    voice: &str,
+    language: &str,
+    question: &str,
+) -> Result<ModelTurn> {
+    let (messages, memory_md, heartbeat_md, user_md) = {
+        let _guard = request.activity.lock();
+        request.require_active()?;
+        let memory_md = state.rss_db.lock().get_sip_settings().ai_memory_markdown;
+        (
+            load_messages(&state.data_dir),
+            memory_md,
+            ensure_heartbeat_md(&state.data_dir),
+            ensure_user_md(state),
+        )
+    };
+    let recent_logs = read_recent_daily_logs(&state.data_dir, 3);
+    let brain_ctx = format_brain_context(state, question);
+
+    let picks = if let Some(kind_filter) = detect_recommend_intent(question) {
+        let seed = chrono::Utc::now().timestamp() as u64;
+        let budget = picks::time_budget(question);
+        let count = if [
+            "一篇",
+            "一条",
+            "一本",
+            "一个",
+            "一期",
+            "一則",
+            "一つ",
+            "one thing",
+        ]
+        .iter()
+        .any(|word| question.contains(word))
+        {
+            1
+        } else {
+            3
+        };
+        picks::recommend(state, &messages, kind_filter, count, budget, seed)
+    } else {
+        Vec::new()
+    };
+
+    let mut sys_parts = vec![
+        voice.to_owned(),
+        SIP_PRODUCT_AND_TOOLS_GUIDE.to_string(),
+        format!("默认用{}答复。读者指定回复语言时依其要求。保留原文引语、专名和链接。", language),
+        "输出格式硬性要求：\n1. 若需要调用工具，仅输出 [SIP_TOOL] 行；无需调用工具时直接输出自然的 Markdown 正文，严禁把回复包在 JSON 对象（如 {\"reply\": ...}）或代码块中，不使用 emoji。\n2. 凡是推荐或提及任何具体文章、播客、视频或电子书时，必须把标题写成可点击的 Markdown 链接（直接使用上下文提供的 sip://open/... 或 https://... 链接），不要只写纯文本书名号；绝不要编造上下文里不存在的链接。\n3. 若用户明确要求记住长期偏好，请在最终回复最后单独起一行写：[SIP_MEMORY_ADD] 一句话偏好\n4. 若用户明确要求修改心跳或总结规则，请在最终回复最后单独起一行写：[SIP_HEARTBEAT_ADD] 一句话规则\n5. 若用户透露了关于自己身份/行业/长期兴趣的新信息，请在最终回复最后单独起一行写：[SIP_USER_ADD] 一句话档案".to_string(),
+        format!("【读者档案与已连接账号 USER.md】\n{}", truncate_chars(&user_md, 2200)),
+    ];
+    if !memory_md.trim().is_empty() {
+        sys_parts.push(format!(
+            "【长期记忆 MEMORY.md】\n{}",
+            truncate_chars(&memory_md, 1400)
+        ));
+    }
+    sys_parts.push(format!(
+        "【心跳规则 HEARTBEAT.md】\n{}",
+        truncate_chars(&heartbeat_md, 800)
+    ));
+    if !recent_logs.is_empty() {
+        let logs_str = recent_logs
+            .iter()
+            .map(|(d, body)| format!("--- {d} ---\n{}", truncate_chars(body, 550)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sys_parts.push(format!("【近几日阅读日志】\n{logs_str}"));
+    }
+    if !brain_ctx.is_empty() {
+        sys_parts.push(format!("【本机知识库相关命中】\n{brain_ctx}"));
+    }
+    if !picks.is_empty() {
+        let pick_lines = picks
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let title = p.title_zh.as_deref().unwrap_or(&p.title);
+                let primary_link = best_markdown_link(
+                    &p.kind,
+                    &p.id,
+                    p.url.as_deref().or(p.action_url.as_deref()),
+                    p.is_external,
+                    p.action_kind.as_deref(),
+                    title,
+                );
+                let web = if p.is_external && p.action_kind.as_deref() == Some("preview_rss") {
+                    String::new()
+                } else {
+                    p.url
+                        .as_deref()
+                        .or(p.action_url.as_deref())
+                        .filter(|u| {
+                            (u.starts_with("http://") || u.starts_with("https://"))
+                                && *u != primary_link
+                        })
+                        .map(|u| format!(" | 原链: {u}"))
+                        .unwrap_or_default()
+                };
+                format!(
+                    "{}. [{}] [{}]({})（{}）{} — {}",
+                    i + 1,
+                    p.kind,
+                    title,
+                    primary_link,
+                    p.source_name,
+                    web,
+                    picks::evidence(p)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        sys_parts.push(format!(
+        "【阅读候选】优先讲清一个具体收获和它与读者的关联。限定时间时，按预计剩余时间推荐；只适合试读时指出可以先看的部分。摘要只提供线索，不虚构段落、页码、时间点或原话。保留候选的 Markdown 链接。\n{pick_lines}"
+    ));
+    }
+    let system = sys_parts.join("\n\n");
+
+    // 仅附带最近十六条对话。
+    let mut llm_msgs: Vec<llm::Message> = messages
+        .iter()
+        .rev()
+        .take(16)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|m| llm::Message {
+            role: m.role.clone(),
+            // 手动追问时保留上轮实际读到的原句。
+            content: if m.role == "assistant"
+                && ((m.model.is_none() && m.picks.len() == 1)
+                    || m.picks.iter().any(|p| {
+                        matches!(
+                            p.action_kind.as_deref(),
+                            Some("compare_source" | guided::SOURCE)
+                        )
+                    })) {
+                let mut context = m.content.clone();
+                for card in m.picks.iter().take(2) {
+                    context.push_str(&format!("\n{}\n{}", card.title, picks::evidence(card)));
+                }
+                context
+            } else {
+                m.content.clone()
+            },
+        })
+        .collect();
+    llm_msgs.push(llm::Message {
+        role: "user".to_string(),
+        content: question.to_string(),
+    });
+    Ok(ModelTurn {
+        sources: picks,
+        system,
+        messages: llm_msgs,
+    })
+}
+
 pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Value> {
     let question = payload
         .get("question")
@@ -368,151 +536,27 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     }
 
     let request = begin_assistant_chat(state, stream_key);
-    let (persona, messages, memory_md, heartbeat_md, user_md) = {
+    let persona = {
         let _guard = request.activity.lock();
         request.require_active()?;
-        let memory_md = state.rss_db.lock().get_sip_settings().ai_memory_markdown;
-        (
-            resolve_persona(&load_config(&state.data_dir), requested_persona),
-            load_messages(&state.data_dir),
-            memory_md,
-            ensure_heartbeat_md(&state.data_dir),
-            ensure_user_md(state),
-        )
+        resolve_persona(&load_config(&state.data_dir), requested_persona)
     };
-    let recent_logs = read_recent_daily_logs(&state.data_dir, 3);
-    let brain_ctx = format_brain_context(state, question);
-
-    let picks = if let Some(kind_filter) = detect_recommend_intent(question) {
-        let seed = chrono::Utc::now().timestamp() as u64;
-        let budget = picks::time_budget(question);
-        let count = if [
-            "一篇",
-            "一条",
-            "一本",
-            "一个",
-            "一期",
-            "一則",
-            "一つ",
-            "one thing",
-        ]
-        .iter()
-        .any(|word| question.contains(word))
-        {
-            1
-        } else {
-            3
-        };
-        picks::recommend(state, &messages, kind_filter, count, budget, seed)
-    } else {
-        Vec::new()
+    let study = guided::prepare(payload, &persona.voice_prompt, question)?;
+    let studying = study.is_some();
+    let ModelTurn {
+        sources: picks,
+        system,
+        messages: mut llm_msgs,
+    } = match study {
+        Some(turn) => turn,
+        None => conversation(
+            state,
+            &request,
+            &persona.voice_prompt,
+            guided::language(payload),
+            question,
+        )?,
     };
-
-    let mut sys_parts = vec![
-        persona.voice_prompt.clone(),
-        SIP_PRODUCT_AND_TOOLS_GUIDE.to_string(),
-        "输出格式硬性要求：\n1. 若需要调用工具，仅输出 [SIP_TOOL] 行；无需调用工具时直接输出自然中文 Markdown 正文，严禁把回复包在 JSON 对象（如 {\"reply\": ...}）或代码块中，不使用 emoji。\n2. 凡是推荐或提及任何具体文章、播客、视频或电子书时，必须把标题写成可点击的 Markdown 链接（直接使用上下文提供的 sip://open/... 或 https://... 链接），不要只写纯文本书名号；绝不要编造上下文里不存在的链接。\n3. 若用户明确要求记住长期偏好，请在最终回复最后单独起一行写：[SIP_MEMORY_ADD] 一句话偏好\n4. 若用户明确要求修改心跳或总结规则，请在最终回复最后单独起一行写：[SIP_HEARTBEAT_ADD] 一句话规则\n5. 若用户透露了关于自己身份/行业/长期兴趣的新信息，请在最终回复最后单独起一行写：[SIP_USER_ADD] 一句话档案".to_string(),
-        format!("【读者档案与已连接账号 USER.md】\n{}", truncate_chars(&user_md, 2200)),
-    ];
-    if !memory_md.trim().is_empty() {
-        sys_parts.push(format!(
-            "【长期记忆 MEMORY.md】\n{}",
-            truncate_chars(&memory_md, 1400)
-        ));
-    }
-    sys_parts.push(format!(
-        "【心跳规则 HEARTBEAT.md】\n{}",
-        truncate_chars(&heartbeat_md, 800)
-    ));
-    if !recent_logs.is_empty() {
-        let logs_str = recent_logs
-            .iter()
-            .map(|(d, body)| format!("--- {d} ---\n{}", truncate_chars(body, 550)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        sys_parts.push(format!("【近几日阅读日志】\n{logs_str}"));
-    }
-    if !brain_ctx.is_empty() {
-        sys_parts.push(format!("【本机知识库相关命中】\n{brain_ctx}"));
-    }
-    if !picks.is_empty() {
-        let pick_lines = picks
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let title = p.title_zh.as_deref().unwrap_or(&p.title);
-                let primary_link = best_markdown_link(
-                    &p.kind,
-                    &p.id,
-                    p.url.as_deref().or(p.action_url.as_deref()),
-                    p.is_external,
-                    p.action_kind.as_deref(),
-                    title,
-                );
-                let web = if p.is_external && p.action_kind.as_deref() == Some("preview_rss") {
-                    String::new()
-                } else {
-                    p.url
-                        .as_deref()
-                        .or(p.action_url.as_deref())
-                        .filter(|u| {
-                            (u.starts_with("http://") || u.starts_with("https://"))
-                                && *u != primary_link
-                        })
-                        .map(|u| format!(" | 原链: {u}"))
-                        .unwrap_or_default()
-                };
-                format!(
-                    "{}. [{}] [{}]({})（{}）{} — {}",
-                    i + 1,
-                    p.kind,
-                    title,
-                    primary_link,
-                    p.source_name,
-                    web,
-                    picks::evidence(p)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        sys_parts.push(format!(
-            "【阅读候选】优先讲清一个具体收获和它与读者的关联。限定时间时，按预计剩余时间推荐；只适合试读时指出可以先看的部分。摘要只提供线索，不虚构段落、页码、时间点或原话。保留候选的 Markdown 链接。\n{pick_lines}"
-        ));
-    }
-    let system = sys_parts.join("\n\n");
-
-    // 仅附带最近十六条对话。
-    let mut llm_msgs: Vec<llm::Message> = messages
-        .iter()
-        .rev()
-        .take(16)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .map(|m| llm::Message {
-            role: m.role.clone(),
-            // 围绕刚才的限时选读追问时，保留实际读到的段落。
-            content: if m.role == "assistant"
-                && m.model.is_none()
-                && (m.picks.len() == 1
-                    || m.picks
-                        .iter()
-                        .any(|p| p.action_kind.as_deref() == Some("compare_source")))
-            {
-                let mut context = m.content.clone();
-                for card in m.picks.iter().take(2) {
-                    context.push_str(&format!("\n{}\n{}", card.title, picks::evidence(card)));
-                }
-                context
-            } else {
-                m.content.clone()
-            },
-        })
-        .collect();
-    llm_msgs.push(llm::Message {
-        role: "user".to_string(),
-        content: question.to_string(),
-    });
 
     let mut executed_tools: Vec<AssistantToolCall> = Vec::new();
     let mut settings_patch_accum = serde_json::Map::new();
@@ -544,7 +588,11 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
             state.clear_stream(k);
         }
         let round_text = unwrap_json_reply(&answer_res?);
-        let calls = extract_tool_calls(&round_text);
+        let calls = if studying {
+            Vec::new()
+        } else {
+            extract_tool_calls(&round_text)
+        };
         if calls.is_empty() || round == 2 {
             raw_final = round_text;
             break;
@@ -599,7 +647,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         llm_msgs.push(llm::Message {
             role: "user".to_string(),
             content: format!(
-                "{}\n\n请基于以上真实工具结果，用自然真人的中文 Markdown 口吻直接回复用户（禁止再输出 [SIP_TOOL] 除非确实还需要下一步操作，禁止包在 JSON 里）。",
+                "{}\n\n请基于以上真实工具结果，按对话要求的语言自然地回复用户（禁止再输出 [SIP_TOOL] 除非确实还需要下一步操作，禁止包在 JSON 里）。",
                 tool_results_text.join("\n\n")
             ),
         });
@@ -617,6 +665,9 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let stripped_final = cleaned_lines.join("\n").trim().to_string();
     let (mut clean_answer, mem_append, hb_append, user_append) =
         extract_memory_update(&stripped_final);
+    if studying && clean_answer.is_empty() {
+        return Err(anyhow!("本次导读没有返回内容"));
+    }
     if clean_answer.is_empty() && !executed_tools.is_empty() {
         let summaries: Vec<String> = executed_tools
             .iter()
@@ -628,6 +679,12 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let activity = request.activity.lock();
     request.require_active()?;
     let mut messages = load_messages(&state.data_dir);
+    // 短答只解读卡片。读者在普通对话里主动要求保存偏好。
+    let (mem_append, hb_append, user_append) = if studying {
+        (None, None, None)
+    } else {
+        (mem_append, hb_append, user_append)
+    };
     let mut diff_parts = Vec::new();
     let latest_mem = if let Some(addition) = mem_append {
         let (memory, changed) = super::profile::edit_memory(state, |existing| {
@@ -641,7 +698,8 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         state.rss_read().get_sip_settings().ai_memory_markdown
     };
     let mut latest_hb = ensure_heartbeat_md(&state.data_dir);
-    let mut latest_user = fs::read_to_string(user_md_path(&state.data_dir)).unwrap_or(user_md);
+    let mut latest_user =
+        fs::read_to_string(user_md_path(&state.data_dir)).unwrap_or_else(|_| ensure_user_md(state));
     if let Some(addition) = hb_append {
         let next = append_markdown_section(&latest_hb, "对话新增规则", &addition);
         if next != latest_hb {

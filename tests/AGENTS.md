@@ -104,8 +104,8 @@ AiChatUx.test.tsx: 回归回底动画与手动上翻、问答队列、引用与�
 AssistantLifecycle.test.ts: 校验原句反馈、停止、偏好重排、换题和清空后的响应顺序。
 AssistantPreferences.tsx: 用内存档案模拟保存前出现的另一处编辑。
 AssistantPreferences.test.tsx: 校验偏好合并、编辑冲突和跨午夜安静时段。
-AssistantStudy.tsx: 模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
-AssistantStudy.test.tsx: 验证四语推荐理由、主题检索、原句反馈与失败重试。验证主动导读、窄窗长句、携出处追问、草稿保留和 Markdown 原句定位。验证划线重练、译文提示、聊天搜索、长对话往返和四语窄窗操作。
+AssistantStudy.tsx: 短答带文章出处。模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
+AssistantStudy.test.tsx: 追问只显示问题。验证短答回到 Markdown 原段。验证四语推荐理由、主题检索、原句反馈与失败重试。验证主动导读、窄窗长句、携出处追问、草稿保留和 Markdown 原句定位。验证划线重练、译文提示、聊天搜索、长对话往返和四语窄窗操作。
 FolderTree.test.tsx: 验证父子目录、路径和分组顺序。
 LearningAssistant.test.tsx: 校验无原词理由、多语理由和旧会话兼容、偏好短语、单篇追问、四类导读问题、回忆题防泄题、全半角和整句核对。验证跨来源链接与复制朗读的原句。
 PassageFocus.test.tsx: 让浏览器打开百段长文。核对第 76 段的重复引文落在视口内。

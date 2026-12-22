@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SipState 提供本地资料、模型和流式取消。推荐引擎提供候选与理由。passages 从 HTML 或 Markdown 提取原句。
- * [OUTPUT]: 选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、带原句的主动和限时推荐、观点对照和角色，对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
+ * [OUTPUT]: 导读回答保留原句和文章编号。选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、带原句的主动和限时推荐、观点对照和角色，对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
  * [POS]: 统一会话取消与本地文件写入。对话和主动提醒复用同一套消息协议。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use subcast_core::{agents, settings};
 
 mod chat;
+mod guided;
 mod heartbeat;
 mod next_step;
 mod passages;

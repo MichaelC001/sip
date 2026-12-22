@@ -1197,7 +1197,6 @@
     "nextStepReadLimit": "限制在哪裡？你什麼時候會遇到它？",
     "nextStepReadContrast": "作者在比較什麼？兩邊用的標準一樣嗎？",
     "nextStepReadSaved": "和你收藏的那篇對照著看，這裡多了什麼線索？",
-    "nextStepDiscussPassage": "%{question}\n先從這段話找依據，再告訴我接下來還要核對什麼。",
     "jumpLatest": "回到底部",
     "jumpStreaming": "產生中 · 回到底部",
     "jumpUnread": "有 %{count} 則新回覆",

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -83,22 +83,32 @@ sipApi.actAssistantNextStep = async (input) => {
   await Storage.setItem("assistant.lastAction", `${input.key}/${input.action}/${input.snoozeHours ?? 0}`);
   return { ok: true, nextStep: input.key === highlight.key ? article : null };
 };
-sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model }) => {
+sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model, study }) => {
   if (quickRead) {
     await Storage.setItem("assistant.quickRead", [language, providerId, model].join("/"));
   }
   if (compareRead) await Storage.setItem("assistant.compareRead", "true");
   const old = Number(await Storage.getItem("assistant.questionCount")) || 0;
-  await Storage.setItem("assistant.questionCount", String(old + 1));
+  await Storage.setItem("assistant.language", language ?? "");
+  await Storage.setItem("assistant.study", JSON.stringify(study ?? null));
   await Storage.setItem("assistant.question", question);
+  await Storage.setItem("assistant.questionCount", String(old + 1));
   if (question.includes("active recall") && question.includes("主动复述")) {
     await Storage.setItem("assistant.usedSource", "yes");
   }
   const answer = compareRead ? "这两处谈到相近的问题，目前还看不出分歧。两位作者各自用了什么证据？"
-    : "你能举一个自己上周用过的例子吗？";
+    : study?.kind === "passage" && language === "zh-CN"
+      ? study.quote.includes("62%")
+        ? "62% 指的是能举出例子的学生比例。先看有多少人参加了四周后的测试。缺席的学生也算在内吗？"
+        : "刚读完时觉得熟悉，可能只是认得书里的词。隔天合上书，能不能换个例子把道理讲清楚？"
+      : "你能举一个自己上周用过的例子吗？";
   const message: AssistantMessage = {
-    id: `a-${old}`, content: quickRead ? "先读下面这段就好，全文留到下次。" : answer, role: "assistant", createdAt: Date.now(),
-    picks: quickRead ? [{
+    id: `a-${old}`, model: study ? "Study fixture" : null, content: quickRead ? "先读下面这段就好，全文留到下次。" : answer, role: "assistant", createdAt: Date.now(),
+    picks: study?.kind === "passage" ? [{
+      kind: "article", id: study.id, title: study.title, sourceId: study.sourceId, sourceName: study.sourceName,
+      summary: "", startQuote: study.quote, actionKind: "study_source",
+      publishedTs: 0, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+    }] : quickRead ? [{
       kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
       summary: "这是整篇摘要。", startQuote: timedQuote,
       reasonCode: "interest", reasonSubject: "Reading notes", reasonTag: "关注领域", reasonDetail: "你想多看关于阅读笔记的内容", sampleOnly: true,
