@@ -45,7 +45,7 @@ utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
 utils/whatsNew.ts: 收录 0.4.7 的启动、书架拖入与文本解析、深色原文、CLI 手动更新、Windows 修复、目录扩充、MCP 服务、视频拍法和双语下载、0.4.6 的媒体与转写升级、0.4.5（sip CLI / 40+ MCP / 全局快捷键与 HUD / 文章右键菜单与安全移废纸篓 / 记忆闪现返回 / 设置去除数字角标）、0.4.4 的 YouTube 历史/HN 双核精读/侧栏自定义/本机 Agent 更新/AI 登录过期引导与 0.4.3/0.4.2 更新日志。保留 0.4.1 的扩展版本要求。内置更新日志（`CHANGELOG_ITEMS`）与更新完成后右下角浮窗决策纯函数（首次安装静默基线、`version#build` 双轨判定、OTA Release Notes 缓存优先与内置日志兜底、无说明降级 Toast）。
-store/walk.ts: 随机漫步抽取四类内容。书摘先选书再选句。保留会话历史与双向游标。
+store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
 store/mediaReading.ts: 分开解析文章和音视频的可选标签。区分专注阅读与小画面。
@@ -66,7 +66,7 @@ store/updater.ts: 全局单例自动更新状态机（后台不中断下载、�
 utils/tagSuggestions.ts: 为标注提供标签候选和笔记投影。
 utils/aiArtifacts.ts: 解析对话中的图表。生成离线画布页面。
 utils/hnSummaryStream.ts: 提取流式 JSON 中已就绪的讨论摘要。
-utils/aiMemoryPrompt.ts: 为对话上下文生成记忆文本。
+utils/aiMemoryPrompt.ts: 生成伴读提示与记忆模板。表单回读与主题评分共用四语分段和标题继承。
 utils/floatingPlayerPos.ts: 为悬浮播放器计算位置。
 utils/storeSelectors.ts: 按条目标识订阅状态，避免整列字幕刷新。
 utils/mediaContextMenu.ts: 图片与音频直接保存。视频统一打开下载窗口。随单集传入播放时间、字幕模式与上下顺序。
