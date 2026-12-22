@@ -4,6 +4,83 @@ Sip 的正式发布、抢先体验（Beta）发布与 Apple 公证（Notarizatio
 
 ---
 
+## 全平台稳定版的默认路径
+
+以用户说“发版”为公开指令。平时把测试、编译、公证、差分和大文件上传前移。
+主干刚更新或机器休眠时，先看当前提交的进度。五分钟是热候选的公开目标。
+不得把主干推送、备包成功或草稿可见当成公开授权。
+
+### 日常合并
+
+- 提交下个补丁版的离线说明。更新 `src/utils/whatsNew.ts` 的首项和四份 `locales/*.json`。
+  按条目顺序使用三至五项 `t("release052.键名")`。版本改变时更新组名。
+  例如当前 `0.5.1+32` 自动计算出 `0.5.2+33`。正式发版前保持 `nsh.json` 不变。
+- 所有者向 main 推送后，`prepare-main.yml` 并行派发 Windows 和 Linux。
+  回执写入准确的提交、版本和任务号。仅 README 或版本号变化时跳过，避免发布循环。
+  自动任务只取消旧提交的自动候选，保留手动构建。
+- 登录中的 Mac 每 45 秒向 GitHub 核对主干事件。无入站端口。
+  客户端只接受固定仓库和所有者的成功主干回执，包括重跑人、摘要和所属提交。
+  公开仓库的 PR、分支工作流和任意远程命令没有本机执行入口。
+- 两个独立 main 副本分别跑回归、`release.sh app … --prepare`。
+  每次使用独立数据目录。Rust 测试串行执行，避免干扰检索耗时断言。
+  从上一正式版还原两种架构的差分，比对完整归档。保留全量回退。
+- 全部通过后，`release.sh` 的内部 `--stage-ci` 步骤预传未公开草稿。
+  当前四语双差分配置上传 18 件。清单和签名留在本机。
+  草稿对有写权限的协作者可见。没有正式标签。不会更新官网或替换日用应用。
+  同版新提交仅更新本机登记过的草稿，按编号和原摘要核对。未知附件、人工编辑、同版标签都会阻断。
+
+### 安装和发布
+
+首次配置或更新运行客户端时，在已同步到 main 的干净源码中执行以下命令。
+需要文末的签名凭证、完整书目、Rust 1.99.1、NSH、Python 3.9+、Node、FFmpeg 和已登录的 gh。
+仅在受信的 Mac 用户下安装。所有者需评审将要合入的源码和工作流。
+
+```sh
+git fetch origin main
+python3 -B scripts/assets-manifest.py --verify
+python3 -B scripts/ci_runner.py install
+sip-ci status
+```
+
+服务名为 `ai.qiaomu.sip.ci`。启动配置位于 `~/Library/LaunchAgents`。
+程序、双副本、官网副本、回执和日志在 `~/.local/share/sip-ci`。
+`sip-ci uninstall` 卸载登录服务，保留候选和日志。运行客户端不自动替换自身。
+本机休眠、离线或注销时云端仍可打包。恢复登录和网络后只处理最新主干。
+
+```sh
+# status 中 source 必须等于当前远端主干，且 phase 为 ready
+sip-ci status
+SHA="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+# 可选的只读检查。正式发版已内置同一复验，无需跑两次。
+sip-ci verify "$SHA"
+# 仅在用户明确要求公开后执行
+sip-ci publish "$SHA"
+```
+
+公开时，客户端复核回执、平台任务、文件、公证、签名与草稿。
+它调用 `release.sh` 的内部 `--from-ci` 路径。仅提交 `nsh.json` 并推送。
+随后调整同一草稿的目标，最后上传 `latest.json` 和 `latest.json.sig`。
+核对全部附件的大小和摘要后公开。线上验包通过后，并行同步官网、README 和 Homebrew。
+只派发 `joeseesun/homebrew-tap` 的 `app=sip`，复验两种架构的摘要。
+
+### 状态与恢复
+
+| 状态 | 操作 |
+| --- | --- |
+| `syncing` / `testing_and_packaging` / `uploading` | 在 status 中找到日志。测试另存为 `logs/<提交>-test.log`。等当前任务结束。 |
+| `ready` | 可复验。发布命令绑定完整的主干提交和草稿编号。 |
+| `notes_required` | 已预传，禁止公开。补齐四语离线说明后合入 main。 |
+| `skipped` | 此次推送跳过备包。只认可与当前 main 一致的验收记录。 |
+| `blocked` / `failed` | 查看派发和本机日志。临时故障排除后执行 `sip-ci retry`。失效的产物须重跑该提交的主干派发。 |
+| `publishing` / `publish_interrupted` | 保留输出和草稿记录。先检查远端版本提交、标签、草稿与公开状态。禁止再次备包覆盖现场。 |
+
+已公开但渠道同步失败时，从独立 `package` 副本运行 `python3 scripts/sync-release.py v版本 --with-cask`。
+追加 `--check` 仅检查。中断后运行 `sip-ci recover <原候选完整提交>` 复核已公开的同一草稿及所有渠道。
+复核通过才解除本机保护锁。该命令不会上传或公开草稿。
+正式草稿续传要求已有数字编号的正式记录，见第五节。
+`candidate-v版本.json` 只记录预传，不能直接续传为正式版。
+已有候选时不要另起同版发布。下文的单独备包和完整构建命令适用于没有预传草稿的情形。
+
 ## 一、2×2 发版决策矩阵（Agent 必看）
 
 Sip 拥有两条正交发布轴：**打包载体（`ota` vs `app`）** × **触达频道（`stable` vs `beta`）**。
