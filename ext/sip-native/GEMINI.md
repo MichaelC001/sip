@@ -91,7 +91,7 @@ src/rss_unsubscribe.rs: 单条、批量和同步退订共用事务。保留用�
 src/rss_fts.rs: 打开写库时用事务升级文档号。按文档号维护文章和划线的 trigram 索引。更新非检索字段时跳过分词。
 src/knowledge_search_tests.rs: 验证标点与英文大小写。为记忆闪电提供合成节目。验证正文、译文、字幕、作者和旧标题召回。校验跨连接失效。用两万条合成内容测量检索耗时。
 src/rss_scale_tests.rs: 交替对比 13 篇简报已读查询。验证中英混排、检索字面量、写入列、跨页同步、旧索引升级、替换、软删除和稀疏筛选。一万篇合成文章的计时测试需手动运行。
-src/rss_briefing.rs: 按 ID 批量提取导读原料。原版未变时才提交补译。按简报 ID 一次查写 read_state。校验缓存后原子提交换篇与偏好。
+src/rss_briefing.rs: 按统一发布时间在两种时间索引范围取候选。反馈缺来源时按文章补齐 ID。按 ID 批量提取导读原料。原版未变时才提交补译。按简报 ID 一次查写 read_state。校验缓存后原子提交换篇与偏好。
 src/rss_bookmarks.rs: 在同一事务保存预览原文与收藏。为预览回填标记。只统计存在原文的收藏。
 src/rss_db.rs: 同毫秒反馈按行号倒排。迁移合并公众号重复文章和用户记录。摘要刷新保留全文。旧设置默认开启音频随听字幕。按收藏时间和行号续页。正式订阅接管同编号预览。将简报批处理交给 rss_briefing。文章与划线保留英文大小写折叠并转义通配符。内容重复时只写抓取时间。最新列表按时间索引和末行 ID 续查。按文章 ID 批量已读。退订交给 rss_unsubscribe。订阅流隐藏已退订的源。配置 SQLite `cache_size`/`mmap_size`/`temp_store=MEMORY` 与 `open_readonly` 只读工厂，启动幂等迁移旧 `rss.t5t6.com` 微信公众号订阅至 BestBlogs 源并清空旧错误，委托 rss_fts 升级全文索引。单源按 ID 聚合、有效划线先筛选后分页、`list_articles_paged` 偏移分页及 `FTS5 + 零分配 INSTR/LIKE 正文与作者短词/混合词融合召回`、批量高亮聚合查询、`upsert_articles` 微博/X Article 已水合长文防降级保护，并持久化 `english_font_family` / `english_font_size_offset`、分组顺序、订阅桶手动排序（`subscription_order`）、侧栏排序与展开记忆（`sidebar_sort_mode`/`sidebar_expanded_folders`）、各频道倍速和精读语速、外文默认双语模式/排印顺序/样式配置，以及 `hn_origin`/`hn_source_mode` 与 `hn_discussions` 讨论缓存表，并聚合 `PersonalFeed` 入库时间与内容活跃度及支持事务级批量退订/恢复/标已读。 Local SQLite persistence for personal RSS feeds, cached Qiaomu/personal/Obsidian articles, unified article_meta (labels/docNote/triage), read/bookmark markers, W3C-extended highlights, local `behavior_events` signals, persisted article AI chat histories (`article_chat:{id}`), article XHS card caches, and SipSettings.
 src/obsidian_db.rs: 保存本地文件夹、划线和笔记。重命名只更新数据库。取消订阅保留笔记。
@@ -120,7 +120,7 @@ src/cards.rs: 复用系统下载目录。清理保留文件名。防止覆盖同
 src/models_catalog.rs: Remote LLM catalog fetcher (`/settings/fetch-models`) querying Google Gemini native `/v1beta/models` (with `models/` normalization, pagination, filtering & Gemini 4 newest-first ranking), OpenRouter, OpenAI-compatible gateways, Anthropic, and Ollama `/api/tags`.
 src/recommend_pool.rs: External discovery candidate pool (unsubscribed Featured/WeChat/2,010 Independent Blogs & Newsletters, 184 SubCast Video/Podcast picks, and embedded Hacker Books rankings) backing infinite "换一批" rotation.
 src/briefing_translation.rs: 核对期次、分组和选文。先读本机译文和文章。按原文去重，分批补译，按原版校验结果回填。
-src/daily_briefing.rs: 首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
+src/daily_briefing.rs: 关注与回避分别排序。来源降权保留 72 小时。精读、速览和热点去重同主题。当期回读只投影隐藏已拒绝内容。换篇沿用同一套反馈。首屏只读本机译文。模型不可用时保留当前选文。维护去重刊头与当期进度。换篇继承本期新译文。过期换篇保留原文。合并离线与生成结果后再补译标题。「今日细品」每日 3 篇必精读 + 10 条事件聚类速览引擎（`/recommend/daily-briefing`、`/recommend/briefing/mark-read`），结合本机阅读画像、短讯/版本日志前置过滤、多源事件合并与按日 SQLite KV 缓存，支持 AI 编排与离线引擎优雅降级。
 src/reading_cache.rs: 按账号和书籍隔离资料、目录与热门划线。汇总并清理原生缓存。
 src/transcript_history.rs: 保存字幕来源选择、时间映射和手动偏移。 字幕覆盖前保存每集上一版。事务交换字幕、译文、导读与精读。随单集删除快照。
 src/transcription.rs: 约束单集任务并发。按阶段上报进度与剩余时间。转发停止和分段暂停。
