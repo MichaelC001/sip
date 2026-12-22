@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: NSH、gh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
-# [OUTPUT]: SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
+# [OUTPUT]: 全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。预备只保存通过验证的包。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -703,7 +703,7 @@ RELEASE_BODY_FILE="$OUT_DIR/RELEASE_NOTES.md"
 cp "$NOTES_FILE" "$RELEASE_BODY_FILE"
 {
   printf "\n### SHA-256\n\n\`\`\`text\n"
-  for asset in "$OUT_DIR"/Sip-*-macos-*.dmg "$OUT_DIR"/Sip-*-macos-*.tar.gz "$OUT_DIR"/Sip-*-macos-*.patch "$OUT_DIR"/*.nshpkg "$OUT_DIR"/Sip-*-windows-*.zip "$OUT_DIR"/Sip-*-linux-*.tar.gz; do
+  for asset in "$OUT_DIR"/Sip-*-macos-*.dmg "$OUT_DIR"/Sip-*-macos-*.tar.gz "$OUT_DIR"/Sip-*-macos-*.patch "$OUT_DIR"/*.nshpkg "$OUT_DIR"/Sip-*-windows-*.zip "$OUT_DIR"/Sip-*-linux-*.tar.gz "$OUT_DIR"/Sip-*-linux-*.AppImage; do
     if [[ -f "$asset" ]]; then
       shasum -a 256 "$asset" | awk -v name="$(basename "$asset")" '{print $1 "  " name}'
     fi
@@ -827,7 +827,12 @@ fi
 
 echo "==> 执行发版后线上端到端验真 (HTTP 200 + content-length 逐字节校验)..."
 elapsed "产物和签名清单已上传"
-python3 -B scripts/release_api.py "$MODE" "$BETA_CHANNEL" "$REPO" "$DESKTOP_SOURCE"
+ONLINE_OPTIONS=()
+if [[ -n "$DESKTOP_SOURCE" && -z "$RESUME_DRAFT" ]]; then
+  ONLINE_OPTIONS=(--require-appimage)
+fi
+python3 -B scripts/release_api.py "$MODE" "$BETA_CHANNEL" "$REPO" "$DESKTOP_SOURCE" \
+  ${ONLINE_OPTIONS[@]+"${ONLINE_OPTIONS[@]}"}
 # 通过线上验真后才轮换旧版归档。上传失败时可继续使用原来差分基准。
 if [[ "$MODE" == "app" && ${#ARCHIVES[@]} -gt 0 ]]; then
   PREV_DIR="$ARCHIVE_DIR/prev"
