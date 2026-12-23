@@ -1,6 +1,6 @@
 """
 [INPUT]: Chrome MV3 包和带合成网页及划线的临时回环服务。
-[OUTPUT]: 核对用户明确指定的原句、双语摘录与改译。覆盖旧版、断线、重复点击和过期响应。
+[OUTPUT]: 核对用户明确指定的原句、双语摘录与改译。覆盖断线、重复点击、返回原卡重试和过期响应。
 [POS]: 浏览器独立验证练习入口。desktop_e2e 另行连到 Rust 测试实例。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -111,9 +111,29 @@ def check_restored(page, bridge, evidence):
     assert len(bridge["edits"]) == 1 and not bridge["edits"][0].get("note")
     fits(panel)
     page.screenshot(path=evidence / "03-after-revision.png")
+    print("PASS persisted second citation, manual translation, unsaved note, one click and keyboard practice")
+
+    # 离开网页超过连击保护时间，回来继续写，然后在同一张卡片里再练一次。
+    other = page.context.new_page()
+    other.bring_to_front()
+    other.wait_for_timeout(700)
+    page.bring_to_front()
+    other.close()
+    expect(note).to_have_value("修改译文不会提交这句批注")
+    note.fill("练完想到的新问题")
+    bridge["practice"] = "late"
+    bridge["release"].clear()
+    button(panel).click()
+    expect(button(panel)).to_have_attribute("aria-disabled", "true")
+    bridge["release"].set()
+    expect(panel.get_by_text("已发送到 Sip", exact=True)).to_be_visible()
+    expect(note).to_have_value("练完想到的新问题")
+    assert bridge["attempts"] == [{"id": "1"}] * 7, bridge["attempts"]
+    assert len(bridge["edits"]) == 1 and len(bridge["writes"]) == 1
+    page.screenshot(path=evidence / "03b-return-and-repeat.png")
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()
-    print("PASS persisted second citation, manual translation, unsaved note, one click and keyboard practice")
+    print("PASS same card is reusable on return without automatic save or extra requests")
 
 
 def check_stale(page, bridge, evidence):
@@ -136,14 +156,15 @@ def check_stale(page, bridge, evidence):
     card.get_by_role("button", name="保存整段双语").click()
     expect(card.get_by_text("已保存整段双语")).to_be_visible()
     assert bridge["attempts"][-1] == {"id": "2"}
-    bridge["release"].set()
+    with page.context.expect_event("requestfinished", predicate=lambda r: r.url.endswith("/api/ext/highlight/practice")):
+        bridge["release"].set()
     bridge["practice"] = "ready"
-    page.wait_for_timeout(130)
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     expect(card.get_by_text("已发送到 Sip", exact=True)).to_have_count(0)
     fits(card)
     button(card).click()
     expect(card.get_by_text("已发送到 Sip", exact=True)).to_be_visible()
-    assert bridge["attempts"][6:] == [{"id": "2"}, {"id": "3"}]
+    assert bridge["attempts"][7:] == [{"id": "2"}, {"id": "3"}]
     assert len(bridge["writes"]) == 3 and bridge["writes"][-1]["quoteZh"] == PRIMARY
     page.screenshot(path=evidence / "04-bilingual.png")
     print("PASS original-only practice and late response never reaches a different saved bilingual paragraph")

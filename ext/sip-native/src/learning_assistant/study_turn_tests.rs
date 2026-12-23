@@ -1,5 +1,5 @@
 //! [INPUT]: 本机临时资料库和临时会话。通过生产写入路径保存合成短答。
-//! [OUTPUT]: 核对单段、对读和练习的回执。覆盖双出处的证据顺序、材料冲突及历史回退。
+//! [OUTPUT]: 提供双出处预测用例的临时原文。核对单段、对读和练习的回执。覆盖双出处的证据顺序、材料冲突及历史回退。
 //! [POS]: chat 的幂等用例。从本机书库解析原句。使用无法解析的模型配置校验回执早于模型请求。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -54,7 +54,7 @@ const FIRST_AFTER: &str = "The report did not score spontaneous use.";
 const SECOND_BEFORE: &str = "The second group worked with their own examples.";
 const SECOND_AFTER: &str = "Only one class completed the follow-up test.";
 
-fn pair_fixture(state: &SipState) -> Result<Value> {
+pub(super) fn pair_fixture(state: &SipState) -> Result<Value> {
     state.rss_db.lock().upsert_articles(&[
         RssArticle {
             id: "pair-first".into(),

@@ -1,5 +1,5 @@
-//! [INPUT]: 界面提供短问题、语言、对读原句或练习材料。passages 从本地正文提取前后文。
-//! [OUTPUT]: 对读沿用续读的原句去重规则。按顺序保留两个出处。独立核实各段邻句。练习区分原文、笔记、译文和作答。保留旧回执。
+//! [INPUT]: dialogue 提供共同语气。界面提供短问题、语言、对读原句或练习材料。passages 从本地正文提取前后文。
+//! [OUTPUT]: 对读复用续读去重规则。两个出处各自核对邻句并按顺序保存。练习区分原文、译文、批注和作答。新题单独成段。重试兼容旧回执。
 //! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -367,7 +367,7 @@ pub(super) fn prepare(
                 ..Default::default()
             });
             (
-                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。最后给一个可核对的具体问题。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
+                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。回答清楚就停。确有值得一起核对的疑点时，才追问一句。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
                 content,
             )
         }
@@ -377,7 +377,7 @@ pub(super) fn prepare(
             let (second_card, second_excerpt) = pair_passage(state, second);
             sources.extend([first_card, second_card]);
             (
-                "像一起读书的同伴，用自然的短句回答。先用第二段的具体细节说清它给第一段添了什么，或哪一点需要修正。分清研究对象和条件，各段的前后文仅作该段的证据。没有说明是同一对象，就别当成同一个。只指出一处影响结论的缺口，不用评价有无分歧。最后问一个靠眼前原文里的细节就能回答的问题，让读者自己找到证据。别重复原句、标题、来源或链接。".to_owned(),
+                "像一起读书的同伴，用自然的短句回答。先用第二段的具体细节说清它给第一段添了什么，或哪一点需要修正。分清研究对象和条件，各段的前后文仅作该段的证据。没有说明是同一对象，就别当成同一个。有影响结论的缺口才说最重要的一处，别硬找分歧。确有值得一起核对的细节时，才问一个能从眼前原文找到证据的问题。别重复原句、标题、来源或链接。".to_owned(),
                 json!({"两段": [first_excerpt, second_excerpt], "问题": question}),
             )
         }
@@ -402,8 +402,10 @@ pub(super) fn prepare(
     };
     let locale = language(payload);
     let system = format!(
-        "{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。写两三句，中文或日文约 120 字，英文约 65 词。直接开讲，省略标题、寒暄和工具调用。"
+        "{}\n{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。尽量用两三句短句讲清。省略标题、寒暄和工具调用。",
+        super::dialogue::COMPANION
     );
+    let max_picks = sources.len();
     Ok(Some(ModelTurn {
         system,
         sources,
@@ -411,6 +413,7 @@ pub(super) fn prepare(
             role: "user".into(),
             content,
         }],
+        max_picks,
     }))
 }
 

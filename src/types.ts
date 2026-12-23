@@ -2157,18 +2157,31 @@ export type ChannelSelection =
   | { mode: "settings"; section?: SettingsSectionId; subTab?: string; label: string };
 
 // ── Personal Learning Assistant (Personas, Layered Memory & Heartbeat) ───────
+export type AssistantReplyLength = "concise" | "balanced" | "detailed";
+
+export type AssistantStyleTraitId =
+  | "conclusion_first"
+  | "counter_view"
+  | "no_fluff"
+  | "link_notes"
+  | "keep_terms"
+  | "actionable";
+
 export interface AssistantPreset {
   id: string;
   defaultName: string;
   avatar: string;
   tag: string;
   greeting: string;
+  defaultPrompt?: string;
 }
 
 export interface AssistantPersonaOverride {
   name?: string;
   avatar?: string;
   customPrompt?: string;
+  replyLength?: AssistantReplyLength | "";
+  styleTraits?: AssistantStyleTraitId[];
 }
 
 export interface AssistantConfig {

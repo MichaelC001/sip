@@ -1,6 +1,6 @@
 /**
  * [INPUT]: assistant 提供指定划线和当日建议。sipApi 按偏好抽取下一题。
- * [OUTPUT]: createAssistantStudySession 保留作答、提示和复习状态。useHighlightPractice 让指定题优先于尚未返回的抽题。
+ * [OUTPUT]: 识别明确的练习请求。记录题卡前的最后一条消息。连续指定题逐题恢复作答。createAssistantStudySession 保留作答、提示和复习状态。useHighlightPractice 让指定题优先于尚未返回的抽题。
  * [POS]: 卡片按轮次读取草稿。打开原文只卸载视图，结束指定练习才恢复之前的题。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,8 +11,21 @@ import { assistantNextStep, assistantNextStepBusy, requestedPractice } from "../
 import type { AssistantNextStep } from "../types";
 import { t } from "../utils/i18n";
 
+// 只匹配独立请求。「为什么要考考我」等日常问句仍交给助理。
+export function localStudyRequest(text: string) {
+  const clean = (s: string) => s.trim().replace(/[。.!！?？]+$/, "").trim().toLowerCase();
+  const q = clean(text);
+  if (q === clean(t("assistant.quickPractice")) || q === clean(t("highlights.quizMe"))) return "practice";
+  if (q === clean(t("assistant.quickStudy"))) return "today";
+  if (q === clean(t("assistant.quickFive"))) return "five";
+  if (q === clean(t("assistant.quickCompare"))) return "compare";
+  return undefined;
+}
+
 // 练习和对话同寿。看完出处返回时沿用原题，换题时清空上一次的作答。
 export function createAssistantStudySession() {
+  const afterMessage = signal("");
+  const dailyVisible = signal(false);
   const practice = signal<{ step: AssistantNextStep; round: number } | null>(null);
   const revealedAttempt = signal("");
   const translationHintAttempt = signal("");
@@ -33,7 +46,8 @@ export function createAssistantStudySession() {
   }
 
   const hasPrevious = signal(false);
-  let resume: (() => void) | undefined;
+  // 连续从几处原文来练时，返回的是上一道题和当时的作答。
+  const history: Array<() => void> = [];
 
   function showSelected(step: AssistantNextStep) {
     const last = practice();
@@ -42,25 +56,24 @@ export function createAssistantStudySession() {
       practice.set({ ...last, step });
       return;
     }
-    if (!resume && (last || attempt().text || revealedAttempt() || translationHintAttempt())) {
+    if (last || dailyVisible()) {
       const original = attempt(), thought = reflection();
       const revealed = revealedAttempt(), hint = translationHintAttempt();
-      resume = () => {
+      history.push(() => {
         practice.set(last);
         attempt.set(original);
         reflection.set(thought);
         revealedAttempt.set(revealed);
         translationHintAttempt.set(hint);
-      };
+      });
       hasPrevious.set(true);
     }
     draw(step);
   }
 
   function close() {
-    const restore = resume;
-    resume = undefined;
-    hasPrevious.set(false);
+    const restore = history.pop();
+    hasPrevious.set(history.length > 0);
     if (restore) restore();
     else {
       clearAnswer();
@@ -68,12 +81,23 @@ export function createAssistantStudySession() {
     }
   }
 
+  function showDaily() {
+    if (practice()) {
+      const original = dailyVisible() ? history[0] : undefined;
+      reset();
+      original?.();
+    }
+    dailyVisible.set(true);
+  }
+
   function reset() {
-    resume = undefined;
+    history.length = 0;
+    dailyVisible.set(false);
+    afterMessage.set("");
     close();
   }
 
-  return { practice, revealedAttempt, translationHintAttempt, attempt, reflection,
+  return { afterMessage, dailyVisible, showDaily, practice, revealedAttempt, translationHintAttempt, attempt, reflection,
     hasPrevious, clearAnswer, draw, showSelected, close, reset };
 }
 
@@ -83,7 +107,7 @@ export function useHighlightPractice(session: AssistantStudySession, opening: ()
   show: (selected: boolean) => void) {
   const practiceLoading = signal(false);
   const practiceNotice = signal("");
-  const studyStep = () => session.practice()?.step ?? assistantNextStep();
+  const studyStep = () => session.practice()?.step ?? (session.dailyVisible() ? assistantNextStep() : null);
   let revision = 0;
   cleanup(() => { revision++; });
 
@@ -115,12 +139,16 @@ export function useHighlightPractice(session: AssistantStudySession, opening: ()
       if (!current()) return;
       if (!nextStep) {
         practiceNotice.set(t("assistant.practiceEmpty"));
+        show(false);
         return;
       }
       session.draw(nextStep);
       show(false);
     } catch {
-      if (current()) practiceNotice.set(t("assistant.practiceFailed"));
+      if (current()) {
+        practiceNotice.set(t("assistant.practiceFailed"));
+        show(false);
+      }
     } finally {
       if (ticket === revision) practiceLoading.set(false);
     }

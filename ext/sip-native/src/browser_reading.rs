@@ -1,5 +1,5 @@
 //! [INPUT]: 扩展提供网页地址、划线锚点、新旧译文和剪藏后的文章编号。
-//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
+//! [OUTPUT]: 按网址索引预选后核实路径和查询串。把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -101,27 +101,45 @@ pub(crate) fn update_translation(
     Ok(TranslationUpdate::Saved(Box::new(item)))
 }
 
-/// 先划线、后剪藏。只认领该地址下尚未关联文章的浏览器划线，保留颜色、笔记和原编号。
-pub(crate) fn attach_saved_highlights(db: &RssDb, url: &str, article_id: &str) -> Result<usize> {
+// 网址索引只缩小路径范围。完整地址核对保留路径大小写和查询串，忽略片段。
+pub(crate) fn page_highlight_ids(db: &RssDb, url: &str, limit: usize) -> Result<Vec<String>> {
     let target = normalize_match_url(url);
-    if target.is_empty() || article_id.is_empty() {
-        return Ok(0);
+    if target.is_empty() || limit == 0 {
+        return Ok(Vec::new());
     }
-    let mut stmt = db.conn().prepare(
-        "SELECT id,source_url FROM highlights WHERE deleted_at IS NULL AND source_kind='article'
-         AND source_id='' AND external_id GLOB 'ext-hl:*'",
+    let prefix = target.split('?').next().unwrap_or_default();
+    let mut stmt = db.conn().prepare_cached(
+        "SELECT id, source_url FROM highlights
+         WHERE deleted_at IS NULL AND source_url<>''
+           AND ltrim(source_url,char(9,10,11,12,13,32)) COLLATE NOCASE BETWEEN ?1 AND ?2
+         ORDER BY created_at DESC, rowid DESC",
     )?;
-    let mut ids = vec![];
-    for result in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-        let (id, link) = result?;
-        if normalize_match_url(&link) == target {
-            ids.push(id);
+    let mut rows = stmt.query(params![prefix, format!("{prefix}{}", char::MAX)])?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next()? {
+        if normalize_match_url(&row.get::<_, String>(1)?) == target {
+            ids.push(row.get(0)?);
+            if ids.len() == limit {
+                break;
+            }
         }
     }
+    Ok(ids)
+}
+
+/// 先划线、后剪藏。只认领该地址下尚未关联文章的浏览器划线，保留颜色、笔记和原编号。
+pub(crate) fn attach_saved_highlights(db: &RssDb, url: &str, article_id: &str) -> Result<usize> {
+    if article_id.is_empty() {
+        return Ok(0);
+    }
+    // 网页回显有数量上限，剪藏要带上该页的全部划线。
+    let ids = page_highlight_ids(db, url, usize::MAX)?;
     let mut count = 0;
     for id in ids {
         count += db.conn().execute(
-            "UPDATE highlights SET source_id=?1,source_kind='obsidian' WHERE id=?2 AND source_id=''",
+            "UPDATE highlights SET source_id=?1,source_kind='obsidian'
+             WHERE id=?2 AND source_id='' AND source_kind='article'
+             AND deleted_at IS NULL AND external_id GLOB 'ext-hl:*'",
             params![article_id, id],
         )?;
     }
@@ -229,6 +247,13 @@ mod tests {
         assert_eq!(newest.len(), 80);
         assert_eq!(newest[0].id, "page-90");
         assert_eq!(newest[79].id, "page-11");
+
+        // 原网页划线排在第 91 位。剪藏仍需绑定并保留它，跳过其余非扩展摘录。
+        let db = state.rss_db.lock();
+        assert_eq!(attach_saved_highlights(&db, link, "document")?, 1);
+        let old = db.get_highlight(&items[0].id)?.unwrap();
+        assert_eq!(old.source_id, "document");
+        assert_eq!(old.quote_zh, "低潮。");
         Ok(())
     }
 

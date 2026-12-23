@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。depends on open/expect/test from "nsh/test" and App.tsx / tests/Subscriptions.tsx, PixelFriends scene data, Hacker Books 完整或示例快照、相对模块定位的 EPUB、resolveFontFamily
- * [OUTPUT]: 区分 Sip 扩展、连接码和乔木剪藏。验证播客下方字幕与设置。检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/精读/问答/卡片), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
+ * [OUTPUT]: 助理入口兼容已切换的角色。区分 Sip 扩展、连接码和乔木剪藏。验证播客下方字幕与设置。检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/精读/问答/卡片), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
  * [POS]: Automated regression suite run via `nsh test`
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -341,7 +341,9 @@ test("Sip (细品) E2E 3: Ebook Bookshelf (6 Starter Books), BookReader HUD/Insp
   expect(app.shows("text:更多推荐")).toBe(false);
   await app.press("id:sidebar-assistant-btn");
   await app.waitFor("id:learning-assistant-view");
-  expect(app.shows("text:柴主编") || app.shows("text:选一位陪你读书的助理")).toBe(true);
+  // 同一书库可以已经选过其他助理。核对切换入口和会话区，九位角色另有逐项测试。
+  await app.waitFor("id:assistant-header-persona-btn");
+  await app.waitFor("id:assistant-conversation-scroll");
   await app.press("text:电子书架");
   await app.waitFor("text:道德经");
 

@@ -2,7 +2,7 @@
 //! [OUTPUT]: 核验剪藏出处变更后的退回行为。核验前后文与原句的持久化、缺省兼容和推荐去重。验证首次导入本地笔记即可读到原句。喜欢后保留原卡。核对同名文章换主题、原句反馈、正文证据与历史转载。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
-use super::chat::detect_recommend_intent;
+use super::dialogue::detect_recommend_intent;
 use super::heartbeat::{
     begin_heartbeat, finish_heartbeat, heartbeat_kind, read_recent_daily_logs,
     should_heartbeat_speak, write_daily_log,
@@ -703,5 +703,84 @@ fn five_minutes_opens_the_rendered_sentence_from_an_imported_note() -> Result<()
         "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。"
     );
     assert_eq!(card["sampleOnly"], false);
+    Ok(())
+}
+
+#[test]
+fn persona_style_override_replaces_default_tone_and_resets_cleanly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+
+    // Custom name, prompt override, reply length, and deduplicated whitelisted traits.
+    let updated = update_config(
+        &state,
+        &json!({
+            "onboarded": true,
+            "activePersonaId": "shiba-editor",
+            "personaOverride": {
+                "id": "shiba-editor",
+                "name": "老周",
+                "customPrompt": "语气平和耐心，多打生活化的比方。",
+                "replyLength": "concise",
+                "styleTraits": ["counter_view", "unknown_trait", "counter_view", "link_notes"]
+            }
+        }),
+    )?;
+    assert!(
+        updated["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["defaultPrompt"].as_str().is_some_and(|s| !s.is_empty()))
+    );
+
+    let cfg = load_config(&state.data_dir);
+    let resolved = resolve_persona(&cfg, None);
+    assert_eq!(resolved.name, "老周");
+    assert!(resolved.voice_prompt.contains("「老周」"));
+    assert!(!resolved.voice_prompt.contains("柴主编"));
+    assert!(
+        resolved
+            .voice_prompt
+            .contains("语气平和耐心，多打生活化的比方。")
+    );
+    // 自定义语气覆盖默认风格，避免两种相反的口吻同时生效。
+    assert!(!resolved.voice_prompt.contains("偶尔一针见血"));
+    assert!(resolved.voice_prompt.contains("精炼结论"));
+    assert!(resolved.voice_prompt.contains("主动补充反方视角或边界条件"));
+    assert!(resolved.voice_prompt.contains("优先联想并串联用户过往划线"));
+    assert!(resolved.voice_prompt.contains("禁止使用 emoji"));
+
+    let ov = cfg.personas.get("shiba-editor").unwrap();
+    assert_eq!(ov.reply_length.as_deref(), Some("concise"));
+    assert_eq!(
+        ov.style_traits,
+        vec!["counter_view".to_string(), "link_notes".to_string()]
+    );
+
+    let assistant_md = fs::read_to_string(assistant_md_path(&state.data_dir))?;
+    assert!(assistant_md.contains("老周"));
+    assert!(assistant_md.contains("语气平和耐心"));
+
+    // Resetting all fields removes the override entry and restores preset defaults.
+    let default_style = find_preset("shiba-editor").default_style;
+    update_config(
+        &state,
+        &json!({
+            "personaOverride": {
+                "id": "shiba-editor",
+                "name": "",
+                "customPrompt": default_style,
+                "replyLength": "balanced",
+                "styleTraits": []
+            }
+        }),
+    )?;
+    let reset_cfg = load_config(&state.data_dir);
+    assert!(!reset_cfg.personas.contains_key("shiba-editor"));
+    let reset_resolved = resolve_persona(&reset_cfg, None);
+    assert_eq!(reset_resolved.name, "柴主编");
+    assert!(reset_resolved.voice_prompt.contains(default_style));
+    assert!(!reset_resolved.voice_prompt.contains("精炼结论"));
     Ok(())
 }

@@ -1,11 +1,12 @@
 //! [INPUT]: 解析对话里的工具请求，复用 capability 分派与设置白名单。
-//! [OUTPUT]: 返回工具结果、设置差异和订阅或书库刷新标识。
+//! [OUTPUT]: 返回工具结果（附带 sipLink 内部预览/打开链接）、设置差异和订阅或书库刷新标识。
 //! [POS]: 对话与本机功能的边界。单独维护可修改的设置项。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::profile::{append_markdown_section, build_reader_dossier, merge_user_md, split_user_md};
 use super::{
-    SipState, assistant_activity, atomic_write, load_config, save_config, truncate_chars,
-    user_md_path,
+    SipState, assistant_activity, atomic_write, encode_query_value, is_media_url, is_raw_feed_url,
+    is_social_profile_url, load_config, save_config, sip_open_link, sip_preview_link,
+    truncate_chars, user_md_path,
 };
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -206,6 +207,106 @@ fn apply_sip_settings_patch(state: &SipState, args: &Value) -> Result<(Value, Va
         json!({ "ok": true, "applied": patch_val, "heartbeatEnabled": cfg.heartbeat_enabled }),
         patch_val,
     ))
+}
+
+pub(super) fn annotate_tool_output_sip_links(val: &mut Value) {
+    annotate_sip_links_recursive(val, 0);
+}
+
+fn annotate_sip_links_recursive(val: &mut Value, depth: usize) {
+    if depth > 8 {
+        return;
+    }
+    match val {
+        Value::Array(items) => {
+            for item in items {
+                annotate_sip_links_recursive(item, depth + 1);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                annotate_sip_links_recursive(v, depth + 1);
+            }
+            if map.contains_key("sipLink") {
+                return;
+            }
+            let title = ["titleZh", "title", "name"]
+                .iter()
+                .find_map(|k| {
+                    map.get(*k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or("")
+                .to_string();
+            let action_kind = map
+                .get("actionKind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let kind = map
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let is_external = map
+                .get("isExternal")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let url = ["actionUrl", "feedUrl", "url", "inputUrl"]
+                .iter()
+                .find_map(|k| {
+                    map.get(*k)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                })
+                .map(str::to_string);
+
+            let sip_link = if let Some(u) = url.as_deref() {
+                if action_kind == "preview_rss"
+                    || matches!(kind.as_str(), "feed" | "rss")
+                    || is_raw_feed_url(u)
+                {
+                    Some(sip_preview_link("rss", u, &title))
+                } else if action_kind == "preview_media" || is_media_url(u) {
+                    Some(sip_preview_link("media", u, &title))
+                } else if is_social_profile_url(u) {
+                    Some(sip_preview_link("social", u, &title))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                if action_kind == "discover_book" && !title.is_empty() {
+                    Some(format!("sip://preview/book?title={}", encode_query_value(&title)))
+                } else if !is_external
+                    && matches!(
+                        kind.as_str(),
+                        "article" | "media" | "episode" | "book" | "highlight"
+                    )
+                {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|id| sip_open_link(&kind, id))
+                } else {
+                    None
+                }
+            });
+
+            if let Some(link) = sip_link {
+                map.insert("sipLink".to_string(), json!(link));
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(super) fn execute_assistant_tool(

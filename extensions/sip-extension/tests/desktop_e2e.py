@@ -1,7 +1,7 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 在首次保存和重开改译后按编号发送练习。返回文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
-[POS]: 仅显式验收时加载已构建的 MV3 包。只模拟选文译文，禁用自动配对和外部网络。
+[OUTPUT]: 轻按 Shift、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
+[POS]: 仅显式验收时加载已构建的 MV3 包。只模拟段落和选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
 在仓库根目录设置 SIP_EXT_EVIDENCE 为截图输出目录后运行：
@@ -33,6 +33,7 @@ CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
 LIST = "/api/ext/highlights/by-url"
 TRANSLATION = "/api/ext/highlight/translation"
 PRACTICE = "/api/ext/highlight/practice"
+SHIFT_RESULT = "初版报告和独立复核都提到，清晰的记录有助于理解变化。"
 CHOSEN = "清楚的记录让变化更易于理解。"
 ALTERNATIVE = "记录清晰，回看变化就容易了。"
 ALLOWED = {ADD, UPDATE, TRANSLATION, PRACTICE, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
@@ -71,11 +72,15 @@ def isolated_proxy(port, token):
                 if path.startswith("/api/") or url.netloc.endswith(":41937"):
                     denied.append(path)
                 return self.reply(403)
-            if path not in ALLOWED and path != "/api/ext/lookup":
+            if path not in ALLOWED and path not in ("/api/ext/lookup", "/api/ext/translate"):
                 denied.append(path)
                 return self.reply(403)
             raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             body = json.loads(raw) if raw else {}
+            if path == "/api/ext/translate":
+                paragraph, = body["texts"]
+                assert paragraph.count(QUOTE) == 2 and SECOND in paragraph
+                return self.reply(200, json.dumps({"ok": True, "translations": [SHIFT_RESULT]}).encode())
             if path == "/api/ext/lookup":
                 assert body["text"] == QUOTE and SECOND in body["sentence"]
                 return self.reply(200, json.dumps({
@@ -121,11 +126,17 @@ def isolated_proxy(port, token):
 def check_article(page, cdp, url, committed, opened, evidence):
     page.goto(url)
     expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
+    paragraph = page.locator("#quote-block")
+    paragraph.hover()
+    page.keyboard.press("Shift")
+    expect(paragraph.locator(".sip-ext-tr")).to_have_text(SHIFT_RESULT)
+    page.screenshot(path=evidence / "00-shift.png")
     drag_text(page, page.locator("#quote-second"), QUOTE)
     card = page.get_by_role("dialog", name="Sip 语境查词与高亮")
     expect(card.locator(".main-tr")).to_have_text(CHOSEN)
     card.get_by_role("button", name="对比", exact=True).click()
     adopt = card.get_by_role("button", name="用这版", exact=True)
+    page.screenshot(path=evidence / "00b-compare.png")
     adopt.click()
     expect(card.locator(".main-tr")).to_have_text(ALTERNATIVE)
     page.keyboard.press("h")
@@ -148,6 +159,7 @@ def check_article(page, cdp, url, committed, opened, evidence):
         page.screenshot(path=evidence / screenshot)
 
     practice(card, "01b-targeted-practice.png")
+    expect(note).to_have_value(NOTE)
 
     def restored(screenshot):
         page.reload()
@@ -175,17 +187,27 @@ def check_article(page, cdp, url, committed, opened, evidence):
                 expect(dialog.get_by_text("划线译文已更新", exact=True)).to_be_visible()
                 expect(dialog.get_by_text(new_text, exact=True)).to_be_visible()
                 expect(note).to_have_value(draft)
-            practice(dialog, "02b-revised-practice.png")
-            expect(note).to_have_value(draft)
         page.screenshot(path=evidence / screenshot)
+        if screenshot.startswith("02"):
+            practice(dialog, "02b-revised-practice.png")
+            # 切离后再回来，未提交的批注仍然可以修改。
+            other = page.context.new_page()
+            other.bring_to_front()
+            page.bring_to_front()
+            other.close()
+            expect(note).to_have_value(draft)
+            note.fill(draft + "，再读一次")
+            expect(note).to_have_value(draft + "，再读一次")
+        elif screenshot.startswith("03"):
+            practice(dialog, "03b-clipped-practice.png")
+            expect(note).to_have_value(NOTE)
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
 
     restored("02-restored-note.png")
     for attempt in range(2):
         if attempt:
-            page.reload()
-            highlighted_second(page)
+            restored("03-linked-note.png")
         open_menu(page)
         page.get_by_role("button", name="剪藏到 Sip", exact=True).click()
         if not attempt:
@@ -199,7 +221,7 @@ def check_article(page, cdp, url, committed, opened, evidence):
     return [ALTERNATIVE, CHOSEN, "清楚的记录，让变化有迹可循。", CHOSEN]
 
 
-def run(port, token):
+def run(port, token, expected_practices=None):
     extension = Path(os.getenv("SIP_MV3_DIR", Path(__file__).resolve().parents[1] / ".output/chrome-mv3")).resolve()
     manifest = json.loads((extension / "manifest.json").read_text())
     assert manifest["manifest_version"] == 3 and manifest["background"]["service_worker"]
@@ -243,7 +265,12 @@ def run(port, token):
     (updated, _), = exchanges(UPDATE)
     assert updated == {"id": saved["id"], "note": NOTE}
     attempts = exchanges(PRACTICE)
-    assert len(attempts) == 2
+    if expected_practices is not None:
+        assert len(attempts) == expected_practices
+        handshakes = exchanges("/api/ext/handshake")
+        assert len(handshakes) == len(attempts)
+        assert all(reply["protocolVersion"] == 4 and "highlightPractice" in reply["capabilities"]
+                   for _, reply in handshakes)
     for request, receipt in attempts:
         assert request == {"id": saved["id"]} and receipt["highlightId"] == saved["id"]
     anchor = json.loads(payload["anchorJson"])
@@ -274,4 +301,4 @@ def run(port, token):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("请使用启用断言的 Python 运行验收")
-    json.dump(run(**json.load(sys.stdin)), sys.stdout)
+    json.dump(run(**json.load(sys.stdin), expected_practices=3), sys.stdout)

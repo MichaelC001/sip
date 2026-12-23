@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { SIP_ACCENT, SIP_LAYOUT } from "../utils/tokens";
+import { stripWechatOpenTail } from "../utils/wechatLinks";
 import { effect, Image, openUrl, Scroll, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import {
@@ -974,7 +975,7 @@ export function PreviewDrawer(props: {
                         const linkCount = sMeta?.links?.length ?? (sMeta?.linkCard ? 1 : 0);
                         const cleanSummary = sMeta
                           ? extractSocialPlainText(stripLegacyQuotedTail(art().summary || art().contentHtml || "", Boolean(sMeta.quoted)))
-                          : art().summary;
+                          : stripWechatOpenTail(art().summary);
                         return (
                           <View class="flex-1 flex-row items-center gap-3 overflow-hidden">
                             <If when={Boolean(thumb)}>

@@ -1,16 +1,16 @@
 /**
- * [INPUT]: AssistantStudy 装载真实卡片和阅读器。合成书库按反馈顺序回传同主题原句。
+ * [INPUT]: requestStudy 从输入框发起选读。AssistantStudy 装载真实卡片和阅读器。合成书库按反馈顺序回传同主题原句。
  * [OUTPUT]: 检查对读重试、草稿保留和双出处各自展开、回跳与位置恢复。验证主动导读和五分钟选读的请求、原卡保留与跨文定位。覆盖同文跨卡改选、写入失败、迟到和无结果。
  * [POS]: 通过 NSH 操作 macOS 和 Windows 窗口。独立于模型和本机书库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
-import { fits, settled, shot, visible } from "./AssistantStudyChecks";
+import { fits, requestStudy, settled, shot, visible } from "./AssistantStudyChecks";
 
 type App = Awaited<ReturnType<typeof open>>;
 
-async function retryPickLike(app: App, title = "给你读过的文章留一道问题") {
-  await app.press("id:assistant-quick-five");
+async function retryPickLike(app: App, title = "给你读过的文章留一道问题", en = false) {
+  await requestStudy(app, en ? "I have five minutes" : "我只有五分钟");
   await app.waitFor("id:assistant-pick-like-a1");
   await app.press("id:assistant-pick-like-a1");
   await app.waitUntil(() => app.storage()["assistant.feedback"] === "more_like/1");
@@ -53,6 +53,7 @@ test("zh-CN 主动导读喜欢后保留原卡，点同主题原句直达另一�
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 720, height: 890,
     storage: { "assistant.scenario": "daily", "assistant.related": "ready" }, reducedMotion: true });
   await app.setViewport(720, 890);
+  await requestStudy(app);
   await app.waitFor("id:assistant-next-step-like");
   expect(app.storage()["assistant.relatedRequest"]).toBeUndefined();
   await app.press("id:assistant-next-step-like");
@@ -80,7 +81,7 @@ test("en Windows 440px 五分钟选读重试成功才取同主题段，点入另
   using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "en", width: 440, height: 880,
     storage: { "assistant.scenario": "timed", "assistant.related": "ready" }, reducedMotion: true });
   await app.setViewport(440, 880);
-  await retryPickLike(app);
+  await retryPickLike(app, undefined, true);
   const text = await showRelated(app, "pick", 440);
   expect(text).toContain("Keep reading about “生活中的一个例子”");
   expect(text).toContain("请用生活中的一个例子说明这个概念，再换个场景试一次。");
@@ -101,6 +102,7 @@ test("en Windows 440px 五分钟选读重试成功才取同主题段，点入另
 test("同一篇在两张卡上展示不同段落，今日卡少推后聊天不再保留原有续读", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 850, height: 1320,
     storage: { "assistant.scenario": "daily", "assistant.related": "ready" }, reducedMotion: true });
+  await requestStudy(app);
   await app.waitFor("id:assistant-next-step-like");
   await retryPickLike(app, "怎么判断一篇阅读笔记有没有用？");
   await app.waitFor("id:assistant-related-pick-a1");
@@ -131,6 +133,7 @@ test("选读改为少推后，迟到的同主题原句不再出现", async () =>
 test("主动导读没有同主题结果时不占空行，仍能从原段读起", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 500, height: 820,
     storage: { "assistant.scenario": "daily", "assistant.related": "empty" }, reducedMotion: true });
+  await requestStudy(app);
   await settled(app, "assistant-next-step-card");
   const height = app.layout("id:assistant-next-step-card")!.height;
   await app.press("id:assistant-next-step-like");
@@ -179,9 +182,10 @@ test("zh-CN 主动导读对读两段，失败重试仍带双原句，前后文�
     storage: { "assistant.scenario": "daily", "assistant.related": "ready", "assistant.interrupt": "failed" },
     reducedMotion: true });
   await app.setViewport(720, 1020);
+  await requestStudy(app);
   await app.waitFor("id:assistant-next-step-like");
   const draft = "第一次测验有多少人参加？";
-  await app.type("text:这周我读到了哪些相反的观点？", draft);
+  await app.type("id:ai-composer-input", draft);
   await app.press("id:assistant-next-step-like");
   const quotes = await discussPair(app, "daily", 720);
   await app.waitFor("text:重新回答");
@@ -240,7 +244,7 @@ test("en Windows 440px 五分钟选读对读保留第一段末尾和第二段原
   using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "en", width: 440, height: 920,
     storage: { "assistant.scenario": "timed", "assistant.related": "ready" }, reducedMotion: true });
   await app.setViewport(440, 920);
-  await retryPickLike(app);
+  await retryPickLike(app, undefined, true);
   const quotes = await discussPair(app, "pick", 440);
   await settled(app, "assistant-context-a3");
   expect(app.storage()["assistant.language"]).toBe("en");

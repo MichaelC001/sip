@@ -1,10 +1,10 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 指定划线按编号出题，核对后才进入助理。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。
+ * [OUTPUT]: 主动消息沿用界面语言。输入、放弃与历史修改废弃本轮预测。指定划线按编号出题，核对后才进入助理。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, Picker, signal } from "nsh";
+import { computed, Picker, signal, Storage } from "nsh";
 import { bumpSettingsWriteEpoch, sipApi } from "../api/client";
 import type {
   AssistantConfig,
@@ -79,7 +79,7 @@ export const assistantStreamText = signal("");
 export const assistantStatusText = signal("");
 export const assistantHeartbeatBusy = signal(false);
 export const assistantProfileRefreshing = signal(false);
-export const assistantAvatarGenerating = signal(false);
+export const assistantAvatarPicking = signal(false);
 export const assistantMemoryFiles = signal<AssistantMemoryFiles | null>(null);
 export const assistantPersonaModalOpen = signal(false);
 export const assistantMemoryModalOpen = signal(false);
@@ -96,7 +96,47 @@ export const assistantSidebarLabel = computed(() => {
   return cfg.onboarded ? activeAssistantPersona().name : "学习助理";
 });
 
+// -- 输入框只保存显示偏好。预测随本轮失效，永不写进会话。 --
+const predictionKey = "sip.assistant.predictions";
+const predictionEnabled = signal(false);
+export const assistantPredictionsEnabled = () => predictionEnabled();
+const prediction = signal<{ id: string; text: string; persona: string; language: string } | null>(null);
+const hideStarter = signal(false);
+const preferenceReady = Storage.getItem(predictionKey).then(value => {
+  predictionEnabled.set(value !== "off");
+}).catch(() => {});
+
+export async function saveAssistantPredictions(enabled: boolean) {
+  await preferenceReady;
+  try {
+    await Storage.setItem(predictionKey, enabled ? "on" : "off");
+    predictionEnabled.set(enabled);
+    dismissAssistantPrediction();
+    if (enabled) hideStarter.set(false);
+    return true;
+  } catch {
+    notify(t("assistantPreferences.predictionError"), "error");
+    return false;
+  }
+}
+
+export function dismissAssistantPrediction() {
+  if (activeTurn) activeTurn.predict = false;
+  prediction.set(null);
+  hideStarter.set(true);
+}
+
+export const assistantPrediction = computed(() => {
+  if (!predictionEnabled() || assistantBusy() || assistantHeartbeatBusy()) return "";
+  const last = assistantMessages().at(-1);
+  if (!last) return hideStarter() ? "" : t("assistant.placeholder");
+  const next = prediction();
+  return next && next.id === last.id && next.persona === activeAssistantPersona().id
+    && next.language === resolvedUiLocale() ? next.text : "";
+});
+
 interface AssistantTurn {
+  predict: boolean;
   key: string;
   user: AssistantChatRow;
   intent?: AssistantIntent;
@@ -291,6 +331,9 @@ export async function practiceSavedHighlight(highlightId: string) {
       notify(t("assistant.practiceMissing"), "error");
       return;
     }
+    // 初次唤起先同步已有对话，避免新题落在旧消息前面。
+    if (!assistantLoaded() && from.mode !== "assistant") await loadAssistantState();
+    if (!current()) return;
     requestedPractice.set(step);
     if (from.mode !== "assistant") await openLearningAssistant();
   } catch {
@@ -340,7 +383,7 @@ export async function updateAssistantConfig(payload: {
       }
       return true;
     } catch (e) {
-      notify(`保存助理设置失败：${String(e)}`, "error");
+      notify(t("assistant.configFailed", { error: String(e) }), "error");
       return false;
     } finally {
       configWrites--;
@@ -356,7 +399,7 @@ export async function switchAssistantPersona(personaId: string): Promise<boolean
     onboarded: true,
   });
   if (ok) {
-    notify(`已切换到「${activeAssistantPersona().name}」，共享同一套记忆`);
+    notify(t("assistant.partnerOnDuty", { name: activeAssistantPersona().name }));
   }
   return ok;
 }
@@ -437,7 +480,9 @@ async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?:
   const studyTurnId = typeof intent === "object"
     ? previous?.studyTurnId || id + "-" + Math.random().toString(36).slice(2, 10)
     : undefined;
+  prediction.set(null);
   const turn: AssistantTurn = {
+    predict: intent !== "five" && intent !== "compare" && !(typeof intent === "object" && intent.kind === "practice"),
     intent, language: previous?.interruption?.language ?? resolvedUiLocale(),
     previousText: previous?.content,
     key: `assistant:${id}`,
@@ -471,6 +516,7 @@ async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?:
       language: turn.language,
       ...(offline ? (intent === "five" ? { quickRead: true } : { compareRead: true }) : {
         study: intent, studyTurnId,
+        composerPrediction: turn.predict && predictionEnabled(),
         providerId: activeChatProviderId() || undefined,
         model: activeChatModel() || undefined,
       }),
@@ -479,6 +525,12 @@ async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?:
     });
     if (activeTurn !== turn) return;
     mergeMessages(res.messages, turn.user.id);
+    const text = res.prediction?.trim();
+    if (turn.predict && predictionEnabled() && text && res.message?.id === assistantMessages().at(-1)?.id
+      && !res.message.toolCalls?.some(call => !call.ok) && res.message.content.trim()
+      && !assistantMessages().slice(-16).some(row => row.content.trim() === text)) {
+      prediction.set({ id: res.message.id, text, persona: persona.id, language: turn.language });
+    }
     if (memory === memoryRevision) {
       ++memoryRevision;
       applyMemoryPatch({
@@ -510,6 +562,7 @@ export function stopLearningAssistant(): void {
 function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMessage[] }>, errorLabel: string) {
   if (historyEdit) return historyEdit;
   ++historyRevision;
+  dismissAssistantPrediction();
   stopActiveTurn();
   cancelHeartbeatReceipt();
   historyEdit = (async () => {
@@ -519,6 +572,7 @@ function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMe
       // 新问题等待这次操作后发送。旧对话清除时，保留新问题的气泡。
       const pending = activeTurn?.user;
       setMessages(pending ? [...res.messages, pending] : res.messages);
+      if (!pending && !res.messages.length) hideStarter.set(false);
       return true;
     } catch (e) {
       notify(`${errorLabel}：${String(e)}`, "error");
@@ -585,7 +639,7 @@ export async function triggerAssistantHeartbeat(opts?: {
   heartbeat = request;
   if (opts?.force) assistantHeartbeatBusy.set(true);
   try {
-    const res = await sipApi.runAssistantHeartbeat(opts);
+    const res = await sipApi.runAssistantHeartbeat({ ...opts, language: resolvedUiLocale() });
     if (heartbeat !== request) return false;
     if (res.spoke && res.message) mergeMessages([res.message]);
     if (opts?.force && res.spoke) {
@@ -602,32 +656,6 @@ export async function triggerAssistantHeartbeat(opts?: {
   }
 }
 
-export async function generateCustomAssistantAvatar(promptText: string, personaId?: string): Promise<string | null> {
-  const clean = promptText.trim();
-  if (!clean || assistantAvatarGenerating()) return null;
-  assistantAvatarGenerating.set(true);
-  try {
-    const fullPrompt = `${clean}，温暖日式编辑插画风格，居中头像构图，留白适合圆形裁切，纯色柔和背景，无文字，无水印`;
-    const res = await sipApi.generateChatImage({
-      prompt: fullPrompt,
-      aspectRatio: "1:1",
-    });
-    const url = res.fileUrl || res.path;
-    if (!url) throw new Error("未返回图片地址");
-    const targetId = personaId || assistantConfig().activePersonaId;
-    await updateAssistantConfig({
-      personaOverride: { id: targetId, avatar: url },
-    });
-    notify("已生成并换上新头像");
-    return url;
-  } catch (e) {
-    notify(`生成头像失败：${String(e)}`, "error");
-    return null;
-  } finally {
-    assistantAvatarGenerating.set(false);
-  }
-}
-
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
@@ -638,11 +666,13 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export async function pickLocalAssistantAvatar(personaId?: string): Promise<string | null> {
+  if (assistantAvatarPicking()) return null;
+  assistantAvatarPicking.set(true);
   try {
     const picked = await Picker.pickFiles({
       multiple: false,
       maxSize: 8 * 1024 * 1024,
-      filters: [{ name: "头像图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
+      filters: [{ name: t("assistant.avatarImage"), extensions: ["png", "jpg", "jpeg", "webp"] }],
     });
     const item = picked[0];
     if (!item || item.status !== "read" || !item.file) return null;
@@ -653,15 +683,26 @@ export async function pickLocalAssistantAvatar(personaId?: string): Promise<stri
       base64,
     });
     const targetId = personaId || assistantConfig().activePersonaId;
-    await updateAssistantConfig({
+    if (!await updateAssistantConfig({
       personaOverride: { id: targetId, avatar: uploaded.fileUrl },
-    });
-    notify("已更换本地头像");
+    })) return null;
+    notify(t("assistant.avatarChanged"));
     return uploaded.fileUrl;
   } catch (e) {
-    notify(`选择头像失败：${String(e)}`, "error");
+    notify(t("assistant.avatarFailed", { error: String(e) }), "error");
     return null;
+  } finally {
+    assistantAvatarPicking.set(false);
   }
+}
+
+export async function resetLocalAssistantAvatar(personaId?: string): Promise<boolean> {
+  const targetId = personaId || assistantConfig().activePersonaId;
+  const ok = await updateAssistantConfig({
+    personaOverride: { id: targetId, avatar: "" },
+  });
+  if (ok) notify(t("assistant.avatarRestored"));
+  return ok;
 }
 
 export function startAssistantHeartbeatLoop(): () => void {
