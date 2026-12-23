@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。AssistantStudyChecks 提供可见性和定位断言。
- * [OUTPUT]: 核对原句和前后文独立展开。核对答对后带原句练习，重答不改期。核对长摘录可展开，提问材料完整。核对出处不换题或改期。作答追问只展示引文和简短问题。验证中断后恢复原段和作答。普通问题仅回填。验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [OUTPUT]: 核对原句和前后文独立展开。答错或未作答时隐藏新题。核对答对后带原句练习，重答不改期。核对长摘录可展开，提问材料完整。核对出处不换题或改期。作答追问只展示引文和简短问题。验证中断后恢复原段和作答。普通问题仅回填。验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -157,6 +157,7 @@ for (const [locale, topic, text] of [
     await app.waitFor("id:assistant-recall-retry");
     expect(app.texts().join(" ")).toContain("1.5");
     expect(app.shows("id:assistant-reflection")).toBe(false);
+    expect(app.shows("id:assistant-study-question")).toBe(false);
     const insideCard = () => {
       const card = app.layout("id:assistant-next-step-card")!;
       for (const name of ["next-step-next", "next-step-practice", "next-step-primary", "next-step-discuss"]) {
@@ -278,6 +279,7 @@ test("核对后明天练，下一项不泄露上一项的状态", async () => {
   await app.waitFor("id:assistant-next-step-answer");
   expect(app.texts().join(" ")).toContain("active recall");
   expect(app.shows("id:assistant-next-step-reveal")).toBe(false);
+  expect(app.shows("id:assistant-study-question")).toBe(false);
   await shot(app, "answer");
   await app.press("id:assistant-next-step-practice");
   await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/snooze/24");

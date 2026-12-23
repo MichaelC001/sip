@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 对全文唯一命中的原句，各取一段紧邻的前文和后文。与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
+//! [OUTPUT]: 对全文唯一且边界完整的原句，各取一段紧邻的前文和后文。不跨列表、分隔线或标题。与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -133,8 +133,12 @@ impl Paragraphs {
         options.constructs.math_flow = true;
         options.constructs.math_text = true;
         let root = markdown::to_mdast(body, &options).ok()?;
-        let mut stack = vec![&root];
-        while let Some(node) = stack.pop() {
+        let mut stack = vec![Some(&root)];
+        while let Some(entry) = stack.pop() {
+            let Some(node) = entry else {
+                self.text.push('\n');
+                continue;
+            };
             match node {
                 Node::Paragraph(_) => {
                     let mut text = String::new();
@@ -163,28 +167,58 @@ impl Paragraphs {
                     self.add(&text, prose);
                 }
                 Node::Root(_) | Node::Blockquote(_) | Node::List(_) | Node::ListItem(_) => {
+                    if !matches!(node, Node::Root(_)) {
+                        self.text.push('\n');
+                        stack.push(None);
+                    }
                     if let Some(children) = node.children() {
-                        stack.extend(children.iter().rev());
+                        stack.extend(children.iter().rev().map(Some));
                     }
                 }
                 Node::Code(_) | Node::Heading(_) | Node::Table(_) => {
                     self.add(&node.to_string(), false)
                 }
-                _ => {}
+                _ => self.text.push('\n'),
             }
         }
         Some(())
     }
 
-    fn collect_html(&mut self, html: &str) {
+    fn collect_html(&mut self, html: &str, selected: Option<&str>) -> Option<()> {
         let doc = dom_query::Document::from(html);
+        if let Some(quote) = selected {
+            // 被选句排除的列表和图注，也会让正文中的同一句话失去唯一性。
+            let all = doc.text().split_whitespace().collect::<Vec<_>>().join(" ");
+            if all.find(quote) != all.rfind(quote) {
+                return None;
+            }
+        }
+        let mut previous = None;
         for block in doc.select("p, h1, h2, h3, h4, h5, h6, pre").iter() {
+            if selected.is_some() {
+                // 只跨过同一父元素下的空白或注释。列表、分隔线和未收录的正文也会断开邻接。
+                let node = block.nodes().first()?;
+                let mut prev = node.prev_sibling();
+                while let Some(sibling) = prev.as_ref() {
+                    if !sibling.is_comment()
+                        && !(sibling.is_text() && sibling.text().trim().is_empty())
+                    {
+                        break;
+                    }
+                    prev = sibling.prev_sibling();
+                }
+                if prev.map(|p| p.id) != previous {
+                    self.text.push('\n');
+                }
+                previous = Some(node.id);
+            }
             let prose = block.is("p")
                 && block
                     .select("script, style, code, math, svg, img, del, br")
                     .is_empty();
             self.add(&block.text(), prose);
         }
+        Some(())
     }
 
     fn choose(&self, title: &str, topics: &str) -> Option<String> {
@@ -244,7 +278,7 @@ impl Paragraphs {
     }
 }
 
-fn parse_article(article: &RssArticle) -> Option<Paragraphs> {
+fn parse_article(article: &RssArticle, selected: Option<&str>) -> Option<Paragraphs> {
     let body = article.content_html.as_deref()?;
     if body.is_empty() || body.len() > MAX_ARTICLE_BYTES {
         return None;
@@ -253,13 +287,13 @@ fn parse_article(article: &RssArticle) -> Option<Paragraphs> {
     if article.origin == "obsidian" {
         paragraphs.collect_markdown(body)?;
     } else {
-        paragraphs.collect_html(body);
+        paragraphs.collect_html(body, selected)?;
     }
     Some(paragraphs)
 }
 
 pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<String> {
-    parse_article(article)?.choose(&article.title, topics)
+    parse_article(article, None)?.choose(&article.title, topics)
 }
 
 // 每侧只取紧邻的一句。保留划线所在句的余文，不把太长的句子截成半个论据。
@@ -286,7 +320,7 @@ pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::Source
     {
         return None;
     }
-    let Paragraphs { text, ranges } = parse_article(article)?;
+    let Paragraphs { text, ranges } = parse_article(article, Some(&needle))?;
     let start = text.find(&needle)?;
     if start != text.rfind(&needle)? {
         return None;
@@ -295,6 +329,21 @@ pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::Source
     let index = ranges.partition_point(|r| r.end <= start);
     let current = ranges.get(index)?;
     if start < current.start || end > current.end {
+        return None;
+    }
+    // 旧划线中的 60% 在 160% 中也能命中，原句首尾必须仍是完整词界。
+    let paragraph = &text[current.clone()];
+    let boundaries = paragraph
+        .split_word_bound_indices()
+        .map(|(i, _)| current.start + i);
+    if !boundaries.clone().any(|i| i == start)
+        || (end != current.end && !boundaries.into_iter().any(|i| i == end))
+    {
+        return None;
+    }
+    if needle.starts_with(char::is_numeric)
+        && text[current.start..start].ends_with(['.', '．', '-', '−', '－', '+', '＋'])
+    {
         return None;
     }
     // 每段只追加一个换行。跨标题、代码块或其他非正文时停下。
@@ -359,6 +408,77 @@ mod tests {
         assert!(context(&article, quote).is_none());
         article.content_html = Some(format!("{}{}", "长".repeat(MAX_ARTICLE_BYTES / 3), quote));
         assert!(context(&article, quote).is_none());
+    }
+
+    #[test]
+    fn context_rejects_changed_numbers_words_and_skipped_blocks() {
+        let quote = "60% of respondents agreed.";
+        let html = |body: &str, needle: &str| {
+            context(
+                &RssArticle {
+                    origin: "personal".into(),
+                    content_html: Some(body.to_owned()),
+                    ..Default::default()
+                },
+                needle,
+            )
+        };
+        for separator in [
+            "<hr>",
+            "<ul><li>Later, 80 students.</li></ul>",
+            "Later, 80 students.",
+            "<div>New study</div>",
+        ] {
+            let body = format!(
+                "<p>First, 400 retirees.</p>{separator}<p>{quote}</p>{separator}<p>Another study.</p>"
+            );
+            assert!(html(&body, quote).is_none(), "{separator}");
+        }
+        for prefix in ["1", "0.", "−", "+", "−1", "."] {
+            assert!(
+                html(
+                    &format!("<p>First survey.</p><p>{prefix}{quote}</p>"),
+                    quote
+                )
+                .is_none()
+            );
+        }
+        assert!(html("<p>Read the notebook again.</p>", "Read the note").is_none());
+        assert!(
+            html(
+                "<p>Retesting changed our results.</p>",
+                "testing changed our results."
+            )
+            .is_none()
+        );
+        assert!(
+            html(
+                &format!("<p>First survey.</p><p>{quote}</p><ul><li>{quote}</li></ul>"),
+                quote
+            )
+            .is_none()
+        );
+        let safe = html(
+            &format!("<p>Earlier.</p>  <!--note-->\n<p>{quote}</p>"),
+            quote,
+        )
+        .unwrap();
+        assert_eq!(safe.before, "Earlier.");
+        for separator in [
+            "---",
+            "- 另一项调查",
+            "> 另一项调查",
+            "![另一项调查](book.png)",
+        ] {
+            let md = RssArticle {
+                origin: "obsidian".into(),
+                content_html: Some(format!(
+                    "First survey.\n\n{separator}\n\n{quote}\n\n{separator}\n\nLast survey."
+                )),
+                ..Default::default()
+            };
+            assert!(context(&md, quote).is_none(), "{separator}");
+        }
     }
 
     fn select(body: &str, markdown: bool, topic: &str) -> Option<String> {
@@ -447,7 +567,11 @@ mod tests {
                     p.collect_markdown(&format!("**{label}**\n\n{invite}\n\n{claim}"))
                         .unwrap();
                 } else {
-                    p.collect_html(&format!("<p>{invite}</p><p>{label}</p><p>{claim}</p>"));
+                    p.collect_html(
+                        &format!("<p>{invite}</p><p>{label}</p><p>{claim}</p>"),
+                        None,
+                    )
+                    .unwrap();
                 }
                 assert_eq!(p.choose(title, topic).as_deref(), Some(claim));
                 assert_eq!(p.choose(title, "").as_deref(), Some(claim));

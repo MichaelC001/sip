@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -438,12 +438,29 @@ test("百分比与原文一致时先问基数，换场景不重判已核对的�
     expect(fresh?.kind === "practice" && fresh.material?.attempt).toBeUndefined();
     expect(fresh?.kind === "practice" && fresh.material?.cue).toBeUndefined();
   }
+  for (const [source, answer] of [[".5%", "0.5%"], ["．５％", "0.5%"], ["−0.5%", "-.5%"], ["+0.50%", "0.5%"]]) {
+    const sample = { ...step, recallAnswer: "The change was " + source + " over the same period." };
+    expect(recallCue(sample)?.text).toBe("The change was ____ over the same period.");
+    expect(matchesRecall(sample, answer!)).toBe(true);
+    expect(matchesRecall(sample, "5%")).toBe(false);
+    expect(formatNextStepQuestion(sample, tr, true)).toContain(source!);
+  }
+  for (const source of ["1,000.5%", "1.000,5%", "1e-5%"]) {
+    const sample = { ...step, recallAnswer: "A change of " + source + " appeared this year." };
+    expect(recallCue(sample)?.missing).toBe(source);
+    expect(matchesRecall(sample, "5%")).toBe(false);
+    expect(recallComparison(sample, tr, "5%")).toContain("assistant.nextStepAnswerCompare");
+  }
+  expect(recallCue({ ...step, recallAnswer: "The usual range is 10-20% of participants." })).toBeNull();
   const [q, review] = nextStepDiscussion(step, tr, "60%", "  完成研究的人  ");
   expect(q).toContain(prompt);
   expect(review?.kind === "practice" && review.material?.attempt).toBe("完成研究的人");
   expect(review?.kind === "practice" && review.material?.cue).toBe(prompt);
   expect(recallComparison(step, tr, "59.9%")).toBe(tr("assistant.nextStepPointGap", { answer: "59.9%", expected: "60%", gap: 0.1 }));
-  for (const answer of ["约六成", "60", "6,0%", "6.0e1%", "−60%"]) {
+  expect(recallComparison(step, tr, "−60%")).toBe(tr("assistant.nextStepPointGap", { answer: "−60%", expected: "60%", gap: 120 }));
+  const [, signed] = nextStepDiscussion(step, tr, "−60%", "过期回答");
+  expect(signed?.kind === "practice" && signed.material?.attempt).toBe("−60%");
+  for (const answer of ["约六成", "60", "6,0%", "6.0e1%"]) {
     expect(recallComparison(step, tr, answer)).toBe(tr("assistant.nextStepAnswerCompare", { text: answer }));
     const [, feedback] = nextStepDiscussion(step, tr, answer, "过期回答");
     expect(feedback?.kind === "practice" && feedback.material?.attempt).toBe(answer);

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -146,11 +146,20 @@ export function formatNextStepReason(
 
 export type RecallCue = { kind: "note" | "sentence" | "cloze"; text: string; missing?: string };
 
-const recallQuantity = /[\d０-９]+(?:[.,．，][\d０-９]+)?\s*(?:[%％]|倍|个月|分钟|小时|年|天|周|秒|亿|万)/g;
+// 整段保留小数、符号和数位分隔符。把 .5% 挖成 .____ 会把分值放大十倍。
+const recallQuantity = /[+＋−－-]?(?:[.．][\d０-９]+|[\d０-９]+(?:[.,．，][\d０-９]+)*)(?:[eE][+−-]?\d+)?\s*(?:[%％]|倍|个月|分钟|小时|年|天|周|秒|亿|万)/g;
+
+function quantityDetail(answer: string) {
+  const mark = answer.match(recallQuantity)?.[0];
+  if (!mark) return undefined;
+  // 10-20% 的连接号属于区间，不能作为负号读入。区间保留在原句中。
+  if (/^[-−－]/.test(mark) && /[\d０-９]\s*$/.test(answer.slice(0, answer.indexOf(mark)))) return undefined;
+  return mark;
+}
 
 function clozeDetail(answer: string): string | undefined {
   return answer.match(/[“「『"]([^”」』"\n]{2,32})[”」』"]/)?.[1]
-    || answer.match(recallQuantity)?.[0]
+    || quantityDetail(answer)
     || answer.match(/(?:因为|在于|意味着|取决于|关键是|也就是说|because |depends on |means |requires )([^，。？！,.!?]{3,58})[。.!！]?$/i)?.[1];
 }
 
@@ -196,7 +205,8 @@ export function recallTranslationHint(step: AssistantNextStep): string | null {
 
 // 同时带百分号才能比较。只认明确的小数点，不猜千位分隔符或省略的单位。
 function percentValue(raw?: string): number | null {
-  const match = raw?.normalize("NFKC").trim().match(/^(\d{1,6}(?:\.\d{1,4})?)\s*%$/);
+  const match = raw?.normalize("NFKC").replace(/−/g, "-").trim()
+    .match(/^([+-]?(?:\d{1,6}(?:\.\d{1,4})?|\.\d{1,4}))\s*%$/);
   return match ? Number(match[1]) : null;
 }
 
