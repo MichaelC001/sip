@@ -809,7 +809,8 @@
     "retry": "重試",
     "translating": "正在翻譯…",
     "addVocab": "加入生字本",
-    "pickWordSave": "選詞收藏"
+    "pickWordSave": "選詞收藏",
+    "chooseHighlightColor": "選擇劃線顏色"
   },
   "bookNav": {
     "contents": "目錄",

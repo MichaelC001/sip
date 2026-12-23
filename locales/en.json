@@ -809,7 +809,8 @@
     "retry": "Retry",
     "translating": "Translating…",
     "addVocab": "Add to Vocab",
-    "pickWordSave": "Save Word"
+    "pickWordSave": "Save Word",
+    "chooseHighlightColor": "Choose highlight color"
   },
   "bookNav": {
     "contents": "Contents",

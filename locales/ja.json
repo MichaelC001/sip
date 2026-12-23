@@ -809,7 +809,8 @@
     "retry": "再試行",
     "translating": "翻訳中…",
     "addVocab": "単語帳に追加",
-    "pickWordSave": "単語を保存"
+    "pickWordSave": "単語を保存",
+    "chooseHighlightColor": "ハイライトの色を選択"
   },
   "bookNav": {
     "contents": "目次",
