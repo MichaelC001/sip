@@ -35,7 +35,7 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   await app.press("id:sidebar-assistant-btn");
   await app.waitFor("id:learning-assistant-view");
 
-  // Onboarding card shows all 6 named presets including 卡皮巴拉
+  // Onboarding card shows all 9 named presets including 卡皮巴拉 and the 3 new personas
   await app.waitFor("id:assistant-onboarding-card");
   expect(app.shows("text:柴主编")).toBe(true);
   expect(app.shows("text:橘博士")).toBe(true);
@@ -43,6 +43,9 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   expect(app.shows("text:夜航")).toBe(true);
   expect(app.shows("text:卡皮巴拉")).toBe(true);
   expect(app.shows("text:发条")).toBe(true);
+  expect(app.shows("text:熊猫师兄")).toBe(true);
+  expect(app.shows("text:柯基探员")).toBe(true);
+  expect(app.shows("text:海獭钓客")).toBe(true);
 
   // Pick 卡皮巴拉 and confirm onboarding
   await app.press("id:onboard-preset-capybara-zen");
@@ -50,9 +53,13 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   await app.waitUntil(() => !app.shows("id:assistant-onboarding-card"));
   expect(app.shows("text:卡皮巴拉")).toBe(true);
 
-  // Open persona modal and hot-swap to 狐台长
+  // Open persona modal: defaults to 3 visible cards, expand to all 9, then hot-swap to 狐台长
   await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-card-capybara-zen");
+  expect(app.shows("id:persona-card-fox-host")).toBe(false);
+  await app.press("id:persona-toggle-all-btn");
   await app.waitFor("id:persona-card-fox-host");
+  await app.waitFor("id:persona-card-otter-angler");
   await app.press("id:persona-card-fox-host");
   await app.keyboard.press("escape");
   await app.wait(120);

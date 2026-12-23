@@ -1,5 +1,5 @@
 /**
- * [INPUT]: static imports of the 6 compressed 256×256 JPEG avatars in assets/assistant-avatars/
+ * [INPUT]: static imports of the 9 compressed 256×256 JPEG avatars in assets/assistant-avatars/
  * [OUTPUT]: exports ASSISTANT_PRESETS, ASSISTANT_PRESET_AVATARS, resolveAssistantAvatarSource, resolveActivePersonaDisplay
  * [POS]: Shared registry mapping preset IDs (preset:shiba-editor etc.) and custom file/data URLs to NSH Image sources
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -11,6 +11,9 @@ import foxHostImg from "../../assets/assistant-avatars/fox-host.jpg";
 import owlNightImg from "../../assets/assistant-avatars/owl-night.jpg";
 import capybaraZenImg from "../../assets/assistant-avatars/capybara-zen.jpg";
 import clockworkBotImg from "../../assets/assistant-avatars/clockwork-bot.jpg";
+import pandaKungfuImg from "../../assets/assistant-avatars/panda-kungfu.jpg";
+import corgiScoutImg from "../../assets/assistant-avatars/corgi-scout.jpg";
+import otterAnglerImg from "../../assets/assistant-avatars/otter-angler.jpg";
 import type { AssistantConfig, AssistantPreset } from "../types";
 
 export const ASSISTANT_PRESET_AVATARS: Record<string, string | ImageAsset> = {
@@ -20,6 +23,9 @@ export const ASSISTANT_PRESET_AVATARS: Record<string, string | ImageAsset> = {
   "preset:owl-night": owlNightImg,
   "preset:capybara-zen": capybaraZenImg,
   "preset:clockwork-bot": clockworkBotImg,
+  "preset:panda-kungfu": pandaKungfuImg,
+  "preset:corgi-scout": corgiScoutImg,
+  "preset:otter-angler": otterAnglerImg,
 };
 
 export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
@@ -70,6 +76,30 @@ export const ASSISTANT_PRESETS: readonly AssistantPreset[] = [
     tag: "克制精准 · 准点报信",
     greeting:
       "我是发条。我会安静维护你的阅读日志和心跳规则，需要查找、归档或总结时直接交代给我。",
+  },
+  {
+    id: "panda-kungfu",
+    defaultName: "熊猫师兄",
+    avatar: "preset:panda-kungfu",
+    tag: "一招拆解 · 直击要害",
+    greeting:
+      "我是熊猫师兄。碰到厚书、长文或硬核概念别发怵，交给我一招拆成底层的几条心法，边喝茶边理顺。",
+  },
+  {
+    id: "corgi-scout",
+    defaultName: "柯基探员",
+    avatar: "preset:corgi-scout",
+    tag: "顺藤摸瓜 · 挖出彩蛋",
+    greeting:
+      "我是柯基探员。鼻子挺灵的，最喜欢顺着你刚读的内容往外挖延伸信源、隐藏彩蛋和反方观点。",
+  },
+  {
+    id: "otter-angler",
+    defaultName: "海獭钓客",
+    avatar: "preset:otter-angler",
+    tag: "静水深流 · 慢钓好货",
+    greeting:
+      "我是海獭钓客。好内容跟钓鱼一样急不得，浮漂乱跳的热点可以先放放，我陪你慢钓那些耐看耐听的好货。",
   },
 ];
 
