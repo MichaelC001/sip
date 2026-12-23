@@ -1,5 +1,5 @@
 //! [INPUT]: 扩展提供网页地址、划线锚点、新旧译文和剪藏后的文章编号。
-//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。助理回查原句和批注。
+//! [OUTPUT]: 把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -186,6 +186,53 @@ mod tests {
     }
 
     #[test]
+    fn reopens_old_web_highlights_before_limiting_this_page() -> Result<()> {
+        use crate::knowledge::list_highlights_by_url;
+
+        let dir = tempfile::tempdir()?;
+        let state = make_test_state(dir.path());
+        let link = "https://reading.example.invalid/Trail_5%25!?day=Mon&n=2";
+        let saved = add_highlight(
+            &state,
+            &json!({
+                "quoteOrig":"Low tide.", "quoteZh":"低潮。", "note":"清晨还是傍晚？",
+                "sourceUrl":" HTTPS://READING.EXAMPLE.INVALID/Trail_5%25!/?day=Mon&n=2#first ",
+                "externalId":"ext-hl:old"
+            }),
+        )?;
+        let now = saved["highlight"]["createdAt"].as_i64().unwrap();
+        // 同一站点的其他页面、不同查询串和已移除划线都不能挤掉旧网页的练习入口。
+        state.rss_db.lock().conn().execute(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<670)
+             INSERT INTO highlights(id,source_kind,source_url,quote_orig,created_at,deleted_at)
+             SELECT 'other-'||n, 'article',
+                CASE n%5 WHEN 0 THEN lower(?1) WHEN 1 THEN ?1||'0'
+                         WHEN 2 THEN replace(?1,'Trail','trail')
+                         WHEN 3 THEN replace(?1,'Mon','mon') ELSE ?1 END,
+                'other-'||n, ?2+n, CASE WHEN n%5=4 THEN 1 END FROM seq",
+            params![link, now],
+        )?;
+        let items = list_highlights_by_url(&state, &format!("{link}#other"))?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, saved["highlight"]["id"]);
+        assert_eq!(items[0].quote_zh, "低潮。");
+        assert_eq!(items[0].note, "清晨还是傍晚？");
+        assert!(list_highlights_by_url(&state, "#no-page")?.is_empty());
+
+        state.rss_db.lock().conn().execute(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<90)
+             INSERT INTO highlights(id,source_kind,source_url,quote_orig,created_at)
+             SELECT 'page-'||n, 'article', ?1||'#item-'||n, 'item-'||n, ?2+n FROM seq",
+            params![link, now],
+        )?;
+        let newest = list_highlights_by_url(&state, link)?;
+        assert_eq!(newest.len(), 80);
+        assert_eq!(newest[0].id, "page-90");
+        assert_eq!(newest[79].id, "page-11");
+        Ok(())
+    }
+
+    #[test]
     fn saved_passage_follows_clipping_in_both_orders() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let state = make_test_state(dir.path());
@@ -312,6 +359,19 @@ mod integration {
             });
             let one = post("ext/highlight/add", &highlight).await?["highlight"].clone();
             assert_eq!(one["sourceId"], "");
+            // 尚未剪藏时，以划线编号直接出题。网页提交的原句不能替换本地原文。
+            let start = post("ext/highlight/practice", &json!({"id":one["id"],"quoteOrig":"别的句子"})).await?;
+            assert_eq!(start, json!({"ok":true, "highlightId":one["id"]}));
+            let target = web_clipper::take_pending_open().expect("主动练习");
+            assert_eq!(target["practiceHighlightId"], one["id"]);
+            assert!(target["ts"].as_i64().unwrap() > 0);
+            assert_eq!(target.as_object().unwrap().len(), 3);
+            let requested = json!({"highlightId":target["practiceHighlightId"]});
+            let direct = crate::learning_assistant::highlight_practice(&state, &requested)?;
+            assert_eq!(direct["nextStep"]["revisitKind"], "web");
+            assert_eq!(direct["nextStep"]["recallAnswer"], passage);
+            assert!(saved_articles(&state.rss_read(), url)?.is_empty());
+            assert!(web_clipper::take_pending_clip_arrival().is_none());
             let saved = post("clip/ingest", &document).await?;
             let id = saved["articleId"].as_str().expect("HTML 入库后返回文章编号");
             assert_eq!(saved["openedInSip"], false);
@@ -404,6 +464,20 @@ mod integration {
             assert!(fs::read_to_string(&path)?.contains("自己的阅读札记。"));
             let open = post("ext/clip/open", &json!({"articleId":id})).await?;
             assert_eq!(open["articleId"], id);
+            // 普通剪藏留在队列。练习与继续阅读只接受最后一次点击，按编号区分同一句。
+            post("ext/highlight/practice", &json!({"id":two["id"]})).await?;
+            post("ext/highlight/practice", &json!({"id":one["id"]})).await?;
+            let target = web_clipper::take_pending_open().expect("打开第一篇的原划线");
+            assert_eq!(target["practiceHighlightId"], one["id"]);
+            assert!(web_clipper::take_pending_open().is_none());
+            let current = crate::learning_assistant::highlight_practice(&state, &requested)?;
+            assert_eq!(current["nextStep"]["revisitId"], id);
+            assert_eq!(current["nextStep"]["targetId"], one["id"]);
+            assert_eq!(current["nextStep"]["recallAnswerZh"], chosen);
+            assert_eq!(current["nextStep"]["recallNote"], "手动修改的批注");
+
+            post("ext/highlight/practice", &json!({"id":two["id"]})).await?;
+            post("ext/clip/open", &json!({"articleId":id})).await?;
             let arrival = web_clipper::take_pending_clip_arrival().expect("优先继续阅读");
             assert_eq!(arrival["articleId"], id);
             assert_eq!(arrival["openInSip"], true);

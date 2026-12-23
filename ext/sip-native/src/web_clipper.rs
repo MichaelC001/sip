@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: 按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执，主动继续阅读优先。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [OUTPUT]: 按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -39,7 +39,7 @@ fn announce_clip(arrival: Value) {
         queue.retain(|old| old["articleId"] != id);
     }
     if open {
-        // 只执行最后一次点击，避免几秒后旧回执把用户从当前文章带走。
+        // 「在 Sip 中读」与「考考我」共用一个位置，旧回执不能抢走新目标。
         queue.retain(|old| old["openInSip"] != true);
         queue.push_front(arrival);
     } else {
@@ -55,7 +55,7 @@ pub fn take_pending_clip_arrival() -> Option<Value> {
     PENDING_CLIP_ARRIVAL.lock().pop_front()
 }
 
-// 后台窗口只接收用户点过的「在 Sip 中读」，普通保存留到下次前台刷新。
+// 后台窗口只接收点过的阅读和练习请求。普通保存留到下次前台刷新。
 pub fn take_pending_open() -> Option<Value> {
     let mut queue = PENDING_CLIP_ARRIVAL.lock();
     if queue.front().is_some_and(|v| v["openInSip"] == true) {
@@ -64,12 +64,29 @@ pub fn take_pending_open() -> Option<Value> {
     None
 }
 
-pub(crate) fn open_saved_clip(state: &SipState, article_id: &str) -> Result<Value> {
-    let target = crate::browser_reading::reading_target(state, article_id)?;
+fn open_in_sip(target: Value) {
     announce_clip(target);
     #[cfg(all(target_os = "macos", not(test)))]
     let _ = std::process::Command::new("open").args(["-b", "ai.qiaomu.sip"]).spawn();
+}
+
+pub(crate) fn open_saved_clip(state: &SipState, article_id: &str) -> Result<Value> {
+    open_in_sip(crate::browser_reading::reading_target(state, article_id)?);
     Ok(json!({"ok":true, "articleId":article_id}))
+}
+
+// 划线先于剪藏也能练习。只传编号，桌面出题时重查最新译文、批注和出处。
+pub(crate) fn open_highlight_practice(state: &SipState, id: &str) -> Result<bool> {
+    let available = state.rss_read().get_highlight(id)?.is_some_and(|h| {
+        h.external_id.starts_with("ext-hl:") && !h.quote_orig.trim().is_empty()
+    });
+    if !available {
+        return Ok(false);
+    }
+    open_in_sip(json!({
+        "openInSip": true, "practiceHighlightId": id, "ts": chrono::Utc::now().timestamp_millis()
+    }));
+    Ok(true)
 }
 
 pub fn clip_folder_display_name(state: &SipState) -> (PathBuf, String) {
