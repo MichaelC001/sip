@@ -812,6 +812,22 @@
     "pickWordSave": "选词收藏",
     "chooseHighlightColor": "选择划线颜色"
   },
+  "highlight": {
+    "remove": "取消划线",
+    "removed": "已取消划线",
+    "removedWithThought": "已删除划线与想法",
+    "deletedNote": "已删除笔记",
+    "deleteFailed": "删除失败：%{error}",
+    "colorUpdated": "已更改划线颜色",
+    "colorUpdateFailed": "更改划线颜色失败：%{error}",
+    "deleteWithThoughtConfirm": "删除划线会同时删除关联想法？",
+    "deleteWithThoughtShort": "连同想法删除？",
+    "confirmDelete": "确认删除",
+    "changeColor": "更改划线颜色",
+    "addThought": "写想法",
+    "thought": "想法",
+    "viewInNotes": "在笔记栏查看"
+  },
   "bookNav": {
     "contents": "目录",
     "openContents": "打开目录",

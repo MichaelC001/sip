@@ -193,6 +193,8 @@ pub struct HighlightItem {
     pub position_order: f64,
     #[serde(default)]
     pub external_id: String,
+    #[serde(default)]
+    pub color_updated_at: i64,
 }
 
 fn default_true() -> bool { true }
@@ -901,6 +903,7 @@ impl RssDb {
             "ALTER TABLE highlights ADD COLUMN position_order REAL NOT NULL DEFAULT 0",
             "ALTER TABLE highlights ADD COLUMN external_id TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE highlights ADD COLUMN deleted_at INTEGER",
+            "ALTER TABLE highlights ADD COLUMN color_updated_at INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE qiaomu_sources ADD COLUMN custom_name TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE qiaomu_sources ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE qiaomu_sources ADD COLUMN subscribed INTEGER NOT NULL DEFAULT 1",
@@ -3233,8 +3236,8 @@ impl RssDb {
             "INSERT OR REPLACE INTO highlights(
                 id, source_kind, source_id, source_title, source_author, source_url,
                 quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
-                color, tags_json, anchor_json, position_order, external_id, deleted_at
-             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,NULL)",
+                color, tags_json, anchor_json, position_order, external_id, deleted_at, color_updated_at
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,NULL,?18)",
             params![
                 h.id,
                 h.source_kind,
@@ -3252,7 +3255,8 @@ impl RssDb {
                 tags_json,
                 anchor_json,
                 h.position_order,
-                h.external_id
+                h.external_id,
+                h.color_updated_at
             ],
         )?;
         let _ = self.clear_sync_tombstone("highlight", &h.id);
@@ -3273,7 +3277,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights WHERE deleted_at IS NULL",
         );
         let mut bind: Vec<String> = Vec::new();
@@ -3322,6 +3327,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         let mut items: Vec<HighlightItem> = Vec::new();
@@ -3415,6 +3421,7 @@ impl RssDb {
                 anchor_json: r#"{"kind":"doc_note"}"#.to_string(),
                 position_order: 0.0,
                 external_id: String::new(),
+                color_updated_at: 0,
             })
         })?;
         let mut items = Vec::new();
@@ -3461,7 +3468,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights WHERE deleted_at IS NULL
              ORDER BY created_at DESC LIMIT ?1",
         )?;
@@ -3486,6 +3494,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3525,7 +3534,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights
              WHERE deleted_at IS NULL AND (",
         );
@@ -3566,6 +3576,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3595,7 +3606,8 @@ impl RssDb {
             "SELECT h.id, h.source_kind, h.source_id, h.source_title, h.source_author, h.source_url,
                     h.quote_orig, h.quote_zh, h.note, h.time_label, h.timestamp_sec, h.created_at,
                     COALESCE(h.color, 'amber'), COALESCE(h.tags_json, '[]'),
-                    COALESCE(h.anchor_json, '{}'), COALESCE(h.position_order, 0), COALESCE(h.external_id, '')
+                    COALESCE(h.anchor_json, '{}'), COALESCE(h.position_order, 0), COALESCE(h.external_id, ''),
+                    COALESCE(h.color_updated_at, 0)
              FROM highlights h
              JOIN highlights_fts f ON f.highlight_id = h.id
              WHERE highlights_fts MATCH ?1 AND h.deleted_at IS NULL
@@ -3623,6 +3635,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.flatten().collect())
@@ -3996,7 +4009,8 @@ impl RssDb {
                 "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                         quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                         COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                        COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                        COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                        COALESCE(color_updated_at, 0)
                  FROM highlights WHERE id = ?1 AND deleted_at IS NULL",
             )?
             .query_row(
@@ -4022,6 +4036,7 @@ impl RssDb {
                         anchor_json: r.get(14)?,
                         position_order: r.get(15)?,
                         external_id: r.get(16)?,
+                        color_updated_at: r.get(17)?,
                     })
                 },
             )
@@ -4045,6 +4060,23 @@ impl RssDb {
             params![id, clean_note, norm_color],
         )?;
         Ok(())
+    }
+
+    pub fn update_highlight_color(&self, id: &str, color: &str) -> Result<String> {
+        let norm_color = parse_strict_highlight_color(color).ok_or_else(|| {
+            anyhow::anyhow!("无效的划线颜色: {color}（支持 amber/rose/violet/sky/emerald）")
+        })?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let changed = self.conn.execute(
+            "UPDATE highlights
+             SET color = ?2, color_updated_at = MAX(COALESCE(color_updated_at, 0) + 1, ?3)
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![id, norm_color, now],
+        )?;
+        if changed == 0 {
+            return Err(anyhow::anyhow!("未找到划线: {id}"));
+        }
+        Ok(norm_color.to_string())
     }
 
     pub fn delete_highlight(&self, id: &str) -> Result<()> {
@@ -4673,17 +4705,23 @@ pub struct HnDiscussionRow {
     pub fetched_at: i64,
 }
 
+/// Strictly parses any supported color token or Chinese label into Sip's canonical 5-color palette.
+/// Returns `None` for empty or unknown/misspelled values so write endpoints never silently coerce them to `amber`.
+pub fn parse_strict_highlight_color(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "rose" | "red" | "pink" | "coral" | "crimson" | "柔红" | "柔粉" | "红色" | "红" => Some("rose"),
+        "violet" | "purple" | "lavender" | "plum" | "淡紫" | "紫色" | "紫" => Some("violet"),
+        "sky" | "blue" | "cyan" | "indigo" | "晴蓝" | "蓝色" | "蓝" => Some("sky"),
+        "emerald" | "green" | "olive" | "sage" | "mint" | "浅翠" | "绿色" | "绿" => Some("emerald"),
+        "amber" | "yellow" | "orange" | "gold" | "暖黄" | "黄色" | "黄" => Some("amber"),
+        _ => None,
+    }
+}
+
 /// Normalizes any color token or Chinese label into Sip's canonical 5-color palette
 /// matching WeRead 1:1 (`amber` 黄, `rose` 红, `violet` 紫, `sky` 蓝, `emerald` 绿).
 pub fn normalize_highlight_color(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "rose" | "red" | "pink" | "coral" | "crimson" | "柔红" | "柔粉" | "红色" | "红" => "rose",
-        "violet" | "purple" | "lavender" | "plum" | "淡紫" | "紫色" | "紫" => "violet",
-        "sky" | "blue" | "cyan" | "indigo" | "晴蓝" | "蓝色" | "蓝" => "sky",
-        "emerald" | "green" | "olive" | "sage" | "mint" | "浅翠" | "绿色" | "绿" => "emerald",
-        "amber" | "yellow" | "orange" | "gold" | "暖黄" | "黄色" | "黄" | "" => "amber",
-        _ => "amber",
-    }
+    parse_strict_highlight_color(raw).unwrap_or("amber")
 }
 
 fn parse_note_color_prefix(s: &str) -> Option<(&'static str, &str)> {
@@ -5142,6 +5180,7 @@ fn fts5_trigram_search_readonly_pool_and_batch_highlights() -> Result<()> {
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
     db.insert_highlight(&HighlightItem {
         id: "hl-book".into(),
@@ -5161,6 +5200,7 @@ fn fts5_trigram_search_readonly_pool_and_batch_highlights() -> Result<()> {
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
 
     let ro = RssDb::open_readonly(&path)?;
@@ -5291,6 +5331,7 @@ fn two_char_cjk_ascii_and_mixed_queries_recall_body_and_use_fts_narrowing() -> R
         anchor_json: "{}".into(),
         position_order: 1.0,
         external_id: String::new(),
+        color_updated_at: 0,
     })?;
 
     // 1. 2-char CJK body-only recall ("路亚" is ONLY in content_html, not title/summary)
@@ -5966,4 +6007,66 @@ fn sip_settings_defaults_ui_typography_and_audio_subtitles_next() {
     assert_eq!(serialized["uiFontMono"], "JetBrains Mono");
     assert_eq!(serialized["uiFontScale"], 1.05);
     assert_eq!(serialized["audioSubtitlesShowNext"], false);
+}
+
+#[test]
+fn update_highlight_color_normalizes_preserves_note_and_rejects_missing_id() -> Result<()> {
+    let db = RssDb::open(Path::new(":memory:"))?;
+    let hl = HighlightItem {
+        id: "hl-color-1".into(),
+        source_kind: "article".into(),
+        source_id: "art-1".into(),
+        source_title: "Title".into(),
+        source_author: "Author".into(),
+        source_url: "https://example.invalid/a".into(),
+        quote_orig: "Original quote".into(),
+        quote_zh: String::new(),
+        note: "Keep this thought untouched".into(),
+        time_label: String::new(),
+        timestamp_sec: None,
+        created_at: 1000,
+        color: "amber".into(),
+        tags: Vec::new(),
+        anchor_json: String::new(),
+        position_order: 0.0,
+        external_id: String::new(),
+        color_updated_at: 0,
+    };
+    db.insert_highlight(&hl)?;
+
+    for color in ["amber", "rose", "violet", "sky", "emerald"] {
+        let updated = db.update_highlight_color(&hl.id, color)?;
+        assert_eq!(updated, color);
+        let row = db.get_highlight(&hl.id)?.expect("highlight exists");
+        assert_eq!(row.color, color);
+        assert_eq!(row.note, "Keep this thought untouched");
+    }
+
+    assert_eq!(db.update_highlight_color(&hl.id, "blue")?, "sky");
+    assert_eq!(db.update_highlight_color(&hl.id, "绿色")?, "emerald");
+    assert_eq!(db.update_highlight_color(&hl.id, "RED")?, "rose");
+    assert_eq!(db.update_highlight_color(&hl.id, "purple")?, "violet");
+    let after_violet = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(after_violet.color, "violet");
+    assert!(after_violet.color_updated_at > 0);
+    assert_eq!(after_violet.note, "Keep this thought untouched");
+
+    // Strict validation: empty or unknown/misspelled colors must fail without mutating color
+    assert!(db.update_highlight_color(&hl.id, "").is_err());
+    assert!(db.update_highlight_color(&hl.id, "   ").is_err());
+    assert!(db.update_highlight_color(&hl.id, "bleu").is_err());
+    assert!(db.update_highlight_color(&hl.id, "invalid-color").is_err());
+    let still_violet = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(still_violet.color, "violet");
+    assert_eq!(still_violet.color_updated_at, after_violet.color_updated_at);
+
+    // Monotonic color_updated_at on subsequent recolor
+    assert_eq!(db.update_highlight_color(&hl.id, "amber")?, "amber");
+    let final_row = db.get_highlight(&hl.id)?.expect("highlight exists");
+    assert_eq!(final_row.color, "amber");
+    assert!(final_row.color_updated_at > after_violet.color_updated_at);
+    assert_eq!(final_row.note, "Keep this thought untouched");
+
+    assert!(db.update_highlight_color("hl-missing", "sky").is_err());
+    Ok(())
 }

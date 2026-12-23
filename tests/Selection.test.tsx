@@ -273,17 +273,93 @@ test("真实字幕组件在行内与浮层模式下划线成功后均收起选�
   await app.waitFor("id:subtitle-0-bar");
   expect(app.shows("id:loop-0")).toBe(true);
 
-  // 2. 浮层 Overlay 模式：拖选字幕触发浮动工具条，换色划线后浮层与行内工具条均不残留、行焦点保留
+  // 2. 浮层 Overlay 模式：拖选已划字幕自动识别已有划线，换色直接改色而不重复 addHighlight，随后可一键取消划线并收起工具条
   await app.press("id:subtitle-select-overlay");
   await app.waitFor("id:subtitle-0-color-picker");
   expect(app.shows("id:subtitle-whole-0")).toBe(true);
   await app.press("id:subtitle-0-color-picker");
   await app.waitFor("id:subtitle-0-rose");
   await app.press("id:subtitle-0-rose");
-  await app.waitFor("text:rose|||2");
+  await app.waitFor("text:rose|||1");
+  expect(app.shows("text:ops:add=1|color=1|note=0|del=0|count=1")).toBe(true);
+
+  // 取消已划字幕后浮层与行内工具条均不残留、行焦点保留
+  await app.press("id:subtitle-0-color");
+  await app.waitFor("text:ops:add=1|color=1|note=0|del=1|count=0");
   expect(app.shows("id:subtitle-0-bar")).toBe(false);
   expect(app.shows("id:subtitle-whole-0")).toBe(false);
   expect(app.shows("id:loop-0")).toBe(true);
+});
+
+test("命中已有纯划线时切为取消划线与原地 5 色改色（不重复 addHighlight），无想法一键直删",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:seed-article-hl");
+  await app.press("id:article");
+  await app.waitFor("id:sample-color");
+  expect(app.accessibility("id:sample-color")?.label).toBe("取消划线");
+
+  // 打开 5 色板改色 -> 走 updateHighlightColor，不重复 addHighlight，并记住新默认色
+  await app.press("id:sample-color-picker");
+  await app.waitFor("id:sample-emerald");
+  await app.press("id:sample-emerald");
+  await app.waitFor("text:emerald|||1");
+  expect(app.shows("text:ops:add=0|color=1|note=0|del=0|count=1")).toBe(true);
+  await app.waitUntil(()=>app.storage()[highlightColorKey]==="emerald");
+
+  // 无想法一键取消划线 -> 直接删除并关闭工具条
+  await app.press("id:sample-color");
+  await app.waitFor("text:ops:add=0|color=1|note=0|del=1|count=0");
+  expect(app.shows("id:sample-bar")).toBe(false);
+});
+
+test("命中带想法划线时删除需原地二次确认，记笔记预填原想法并走更新",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:seed-article-thought");
+  await app.press("id:article");
+  await app.waitFor("id:sample-color");
+
+  // 1. 记笔记预填原想法（剥离 [color:sky]）并走 updateHighlightNote，不重复 addHighlight，且保留原色 sky
+  await app.press("id:sample-more");
+  await app.waitFor("id:sample-note");
+  await app.press("id:sample-note");
+  await app.waitFor("id:sample-draft");
+  expect(app.value("id:sample-draft")).toBe("原有想法");
+  await app.type("id:sample-draft","补充内容");
+  await app.press("id:sample-save");
+  await app.waitFor("text:ops:add=0|color=0|note=1|del=0|count=1");
+  expect(app.shows("text:noteBody:原有想法补充内容")).toBe(true);
+  expect(app.shows("text:sky|原有想法补充内容||1")).toBe(true);
+  expect(app.shows("id:sample-bar")).toBe(false);
+
+  // 2. 重开后点取消划线 -> 展开二次确认条，点取消保留划线，再点确认才删除
+  await app.press("id:article");
+  await app.waitFor("id:sample-color");
+  await app.press("id:sample-color");
+  await app.waitFor("id:sample-delete-confirm");
+  expect(app.shows("text:ops:add=0|color=0|note=1|del=0|count=1")).toBe(true);
+  await app.press("id:sample-delete-cancel");
+  expect(app.shows("id:sample-delete-confirm")).toBe(false);
+
+  await app.press("id:sample-color");
+  await app.waitFor("id:sample-delete-confirm");
+  await app.press("id:sample-delete-confirm-btn");
+  await app.waitFor("text:ops:add=0|color=0|note=1|del=1|count=0");
+  expect(app.shows("id:sample-bar")).toBe(false);
+});
+
+test("取消划线写入挂起期间按钮禁用防重复提交",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:seed-article-hl");
+  await app.press("id:defer-save");
+  await app.press("id:article");
+  await app.waitFor("id:sample-color");
+  await app.press("id:sample-color");
+  await app.waitFor("text:ops:add=0|color=0|note=0|del=1|count=1");
+  expect(app.accessibility("id:sample-color")?.disabled).toBe(true);
+  expect(app.accessibility("id:sample-color-picker")?.disabled).toBe(true);
+  await app.press("id:resolve-save");
+  await app.waitFor("text:ops:add=0|color=0|note=0|del=1|count=0");
+  expect(app.shows("id:sample-bar")).toBe(false);
 });
 
 test("旧选文浮条卸载后的迟到回执不会解除新浮条的 hold 锁",async()=>{
@@ -337,4 +413,49 @@ test("翻译弹窗点卡片不关、点外部遮罩和关闭图标可关，支�
   await app.press("id:translation-close");
   await app.wait(250);
   expect(app.shows("id:selection-translation")).toBe(false);
+});
+
+test("双语模糊样式下第二段独立 TextView 选中重复短语（局部 start=0）绝不误命中第一段划线",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:show-bilingual-blur");
+  await app.waitFor("id:bilingual-blur-orig-1");
+  await app.press("id:blur-select-p2");
+  await app.waitFor("id:sample-color");
+  expect(app.shows("text:blurMatch:none")).toBe(true);
+  expect(app.accessibility("id:sample-color")?.label).toBe("划线");
+
+  // 选中第一段同短语则精确命中第一段划线
+  await app.press("id:blur-select-p1");
+  await app.waitFor("text:blurMatch:hl-blur-p1");
+});
+
+test("知识本隐藏微信读书只读摘录的删除入口，保留本地划线删除入口",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:seed-weread-kv");
+  await app.waitFor("text:微信读书只读摘录");
+  expect(app.shows("id:kv-hl-del-hl-wr-kv-btn")).toBe(false);
+  expect(app.shows("id:kv-hl-del-hl-local-kv-btn")).toBe(true);
+});
+
+test("重叠并发删除同一划线仅发一次 RPC 且 highlightCount 只扣减一次",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:test-concurrent-delete");
+  await app.waitFor("text:ops:add=0|color=0|note=0|del=1|count=2");
+  await app.press("id:resolve-save");
+  await app.waitFor("text:ops:add=0|color=0|note=0|del=1|count=1");
+  expect(app.shows("text:dupBookCount:1")).toBe(true);
+});
+
+test("选文管理态改色失败不会污染下次默认记忆色",async()=>{
+  using app=await open("./Selection.tsx",{platform:"macos",locale:"zh-CN"});
+  await app.press("id:seed-article-hl");
+  await app.press("id:article");
+  await app.waitFor("id:sample-color-picker");
+  await app.press("id:fail-next-recolor");
+  await app.press("id:sample-color-picker");
+  await app.waitFor("id:sample-violet");
+  await app.press("id:sample-violet");
+  await app.waitFor("text:ops:add=0|color=1|note=0|del=0|count=1");
+  expect(app.shows("text:memColor:amber")).toBe(true);
+  expect(app.shows("text:amber|||1")).toBe(true);
 });

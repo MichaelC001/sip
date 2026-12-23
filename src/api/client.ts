@@ -1279,6 +1279,9 @@ export const sipApi = {
   updateHighlightNote: (id: string, note: string) =>
     rpc<{ ok: boolean }>("/knowledge/highlight/note", { id, note }),
 
+  updateHighlightColor: (id: string, color: string) =>
+    rpc<{ ok: boolean; color: string }>("/knowledge/highlight/color", { id, color }),
+
   deleteHighlight: (id: string) =>
     rpc<{ ok: boolean }>("/knowledge/highlight/delete", { id }),
 

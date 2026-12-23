@@ -5,7 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {signal,Storage} from "nsh";
-import type {BookItem,EpisodeDetail,RssArticle} from "../types";
+import type {BookItem,EpisodeDetail,HighlightItem,RssArticle} from "../types";
 import type {sipApi} from "../api/client";
 import {formatClock} from "../utils/format";
 import {t} from "../utils/i18n";
@@ -131,7 +131,7 @@ export type Passage={
   end?:number;
   engine?: "auto" | "bilibili" | "microsoft" | "google" | "google2" | "yandex" | "deepl" | "ai";
   target?:string;
-  onSaved?:()=>void;
+  onSaved?:(saved?: HighlightItem)=>void;
 };
 function stripHtmlTags(raw:string):string{
   return normalizeText(raw.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ").replace(/<[^>]+>/g," "));

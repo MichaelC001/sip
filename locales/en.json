@@ -812,6 +812,22 @@
     "pickWordSave": "Save Word",
     "chooseHighlightColor": "Choose highlight color"
   },
+  "highlight": {
+    "remove": "Remove Highlight",
+    "removed": "Highlight removed",
+    "removedWithThought": "Highlight and thought deleted",
+    "deletedNote": "Note deleted",
+    "deleteFailed": "Failed to delete: %{error}",
+    "colorUpdated": "Highlight color updated",
+    "colorUpdateFailed": "Failed to update highlight color: %{error}",
+    "deleteWithThoughtConfirm": "Removing this highlight will also delete its thought?",
+    "deleteWithThoughtShort": "Delete with thought?",
+    "confirmDelete": "Delete",
+    "changeColor": "Change highlight color",
+    "addThought": "Add Thought",
+    "thought": "Thought",
+    "viewInNotes": "View in notes"
+  },
   "bookNav": {
     "contents": "Contents",
     "openContents": "Open table of contents",

@@ -126,7 +126,7 @@ import {
   syncCustomFontsToNative,
 } from "../utils/fonts";
 import { inferSocialAuthPlatform, parseSocialMeta } from "../utils/socialMeta";
-import { hydrateBooksFromBootstrap } from "./bookStore";
+import { books, hydrateBooksFromBootstrap } from "./bookStore";
 import {
   refreshXStatus,
   startXBookmarksWatcher,
@@ -5535,24 +5535,89 @@ export async function updateHighlightNoteById(id: string, note: string): Promise
   }
 }
 
-export async function deleteHighlightById(id: string) {
+export async function updateHighlightColorById(id: string, color: string): Promise<boolean> {
   try {
-    await sipApi.deleteHighlight(id);
-    highlights.update((list) => list.filter((h) => h.id !== id));
-    if (id.startsWith("docnote:")) {
-      const articleId = id.slice("docnote:".length);
-      const cur = activeArticle();
-      if (cur && cur.id === articleId) {
-        activeArticle.set({ ...cur, docNote: null });
-      }
-      articles.update((list) =>
-        list.map((a) => (a.id === articleId ? { ...a, docNote: null } : a))
-      );
-    }
-    notify("已删除笔记");
+    const res = await sipApi.updateHighlightColor(id, color);
+    const nextColor = res?.color || color;
+    highlights.update((list) =>
+      list.map((h) => (h.id === id ? { ...h, color: nextColor } : h))
+    );
+    notify(t("highlight.colorUpdated"));
+    return true;
   } catch (e) {
-    notify(`删除失败：${String(e)}`, "error");
+    notify(t("highlight.colorUpdateFailed", { error: String(e) }), "error");
+    return false;
   }
+}
+
+const inFlightHighlightDeletes = new Map<string, Promise<boolean>>();
+
+export async function deleteHighlightById(id: string, message?: string): Promise<boolean> {
+  const existing = inFlightHighlightDeletes.get(id);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      await sipApi.deleteHighlight(id);
+      let removed: HighlightItem | undefined;
+      highlights.update((list) => {
+        const next: HighlightItem[] = [];
+        for (const h of list) {
+          if (h.id === id) {
+            removed = h;
+          } else {
+            next.push(h);
+          }
+        }
+        return removed ? next : list;
+      });
+      if (id.startsWith("docnote:")) {
+        const articleId = id.slice("docnote:".length);
+        const cur = activeArticle();
+        if (cur && cur.id === articleId) {
+          activeArticle.set({ ...cur, docNote: null });
+        }
+        articles.update((list) =>
+          list.map((a) => (a.id === articleId ? { ...a, docNote: null } : a))
+        );
+      } else if (removed) {
+        if ((removed.sourceKind === "article" || removed.sourceKind === "obsidian") && removed.sourceId) {
+          articles.update((list) =>
+            list.map((a) =>
+              a.id === removed!.sourceId
+                ? { ...a, highlightCount: Math.max(0, (a.highlightCount ?? 0) - 1) }
+                : a
+            )
+          );
+          const cur = activeArticle();
+          if (cur && cur.id === removed.sourceId) {
+            activeArticle.set({
+              ...cur,
+              highlightCount: Math.max(0, (cur.highlightCount ?? 0) - 1),
+            });
+          }
+        } else if (removed.sourceKind === "book" && removed.sourceId) {
+          books.update((list) =>
+            list.map((b) =>
+              b.id === removed!.sourceId
+                ? { ...b, highlightCount: Math.max(0, (b.highlightCount ?? 0) - 1) }
+                : b
+            )
+          );
+        }
+      }
+      notify(message ?? t("highlight.deletedNote"));
+      return true;
+    } catch (e) {
+      notify(t("highlight.deleteFailed", { error: String(e) }), "error");
+      return false;
+    } finally {
+      inFlightHighlightDeletes.delete(id);
+    }
+  })();
+
+  inFlightHighlightDeletes.set(id, task);
+  return task;
 }
 
 export function openPosterForQuote(draft: PosterDraft) {

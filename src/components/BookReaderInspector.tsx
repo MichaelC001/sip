@@ -125,6 +125,7 @@ import { ImageGenSetupDialog } from "./ImageGenSetupDialog";
 import type { VideoAspectRatio } from "../utils/videoArtifacts";
 import { ImageGenErrorCard, ImageGenProgressBar } from "./AiImageArtifactCard";
 import { MarkdownNoteView } from "./MarkdownNoteView";
+import { HighlightColorDotPicker, HighlightDeleteAction } from "./HighlightManageControls";
 import { openMarkdownImageLightbox } from "../utils/articleImages";
 import {
   Bookmark,
@@ -2534,7 +2535,11 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   <View class="rounded-xl border border-border bg-card p-3.5 gap-2">
                     <View class="flex-row items-center justify-between">
                       <View class="flex-row items-center gap-1.5">
-                        <View class="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: pal().dot }} />
+                        <HighlightColorDotPicker
+                          highlight={hl}
+                          size={10}
+                          testIDPrefix={`book-note-color-${hl().id}`}
+                        />
                         <Text class="text-[11px] text-muted-foreground">{hl().timeLabel || "书内摘录"}</Text>
                       </View>
                       <View class="flex-row items-center gap-1.5">
@@ -2591,15 +2596,14 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                         >
                           <Ico icon={ImageIcon} size={11.5} class="text-muted-foreground" />
                         </View>
-                        <If when={hl().sourceKind==="book"}><View
-                          onPress={() => void deleteHighlightById(hl().id)}
-                          role="button"
-                          activeStyle={sipIconPressStyle(false)}
-                          style={{ cursor: "pointer", ...sipButtonTransition() }}
-                          class="p-1 rounded hover:bg-accent"
-                        >
-                          <Ico icon={Trash2} size={11.5} class="text-muted-foreground" />
-                        </View></If>
+                        <If when={hl().sourceKind==="book"}>
+                          <HighlightDeleteAction
+                            highlight={hl}
+                            iconSize={11.5}
+                            buttonClass="p-1 rounded hover:bg-accent"
+                            testIDPrefix={`book-note-del-${hl().id}`}
+                          />
+                        </If>
                       </View>
                     </View>
 

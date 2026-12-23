@@ -7,19 +7,21 @@
 import {Clipboard,cleanup,computed,effect,Scroll,signal,Text,View} from "nsh";
 import {Input} from "nsh/base";
 import {sipApi} from "../api/client";
-import {hasAiReady,highlights,notify,openPosterForQuote,saveHighlight,unifiedSettings,vocabBook} from "../store/appStore";
+import {deleteHighlightById,hasAiReady,highlights,notify,openPosterForQuote,saveHighlight,unifiedSettings,updateHighlightColorById,updateHighlightNoteById,vocabBook} from "../store/appStore";
 import {configuringTools,highlightColor,names,prefs,resetTools,resolveHighlightColor,setHighlightColor,toolLabel,tools,wordSource,type HighlightColorId,type Passage,type Place,type Tool} from "../store/selection";
-import type {BookLookupResponse,SentenceAnalysisResult} from "../types";
+import type {BookLookupResponse,HighlightItem,SentenceAnalysisResult} from "../types";
+import {findOverlappingHighlight,hasHighlightThought} from "../utils/highlightOverlap";
 import {t} from "../utils/i18n";
 import {englishTerm,openWordCard,PronounceButton} from "./WordCard";
 import {isAnalyzableEnglishSentence,openSentenceAnalysis} from "./SentenceAnalysisDialog";
+import {HighlightDeleteConfirmStrip} from "./HighlightManageControls";
 import {SipButton} from "./SipButton";
 import {SipDialog} from "./SipDialog";
 import {SipSpinner} from "./SipArt";
 import {sipButtonTransition,sipColorTransition,sipEnterMotion,sipIconPressStyle,sipPressStyle} from "../utils/motion";
 import {SIP_ACCENT} from "../utils/tokens";
-import {HIGHLIGHT_PALETTE} from "../utils/textHighlights";
-import {BookOpen,Bookmark,ChevronDown,Copy,Ellipsis,Feather,GitBranch,Highlighter,Ico,ImageIcon,Languages,PenLine,RefreshCw,Settings,Volume2} from "./Icons";
+import {HIGHLIGHT_PALETTE,parseHighlightColor,stripHighlightColorTag} from "../utils/textHighlights";
+import {BookOpen,Bookmark,ChevronDown,Copy,Ellipsis,Feather,GitBranch,Highlighter,Ico,ImageIcon,Languages,PenLine,RefreshCw,Settings,Trash2,Volume2} from "./Icons";
 
 const ink="text-[#322F2B] dark:text-[#F1EDE7]";
 const accent="text-[#AC4708] dark:text-[#FFAA68]";
@@ -84,7 +86,7 @@ export function SelectionSettings(props:{embedded?:boolean}={}){
   </View>;
 }
 
-type Panel="more"|"color"|"note"|null;
+type Panel="more"|"color"|"note"|"confirmDelete"|null;
 type Actions={passage:()=>Passage;close:()=>void;ask?:()=>void;read?:()=>void;afterNote?:()=>void;onTranslate?:()=>void;onLookup?:()=>void};
 const current=signal<Passage|null>(null);
 const translation=signal(""),pending=signal(false),engine=signal<"auto"|"bilibili"|"microsoft"|"google"|"google2"|"yandex"|"deepl"|"ai">("auto"),target=signal("zh-CN");
@@ -174,7 +176,7 @@ async function collect(p:Passage,kind:"quote"|"note"|"color",color="amber",note=
   try{
     const item=await saveHighlight({...q,color,note,tags:kind==="quote"?["金句"]:[]},
       kind==="quote"?"已收入笔记":kind==="note"?"已保存想法":"已保存划线");
-    if(item)p.onSaved?.();
+    if(item)p.onSaved?.(item);
     return !!item;
   }finally{saving.delete(key);}
 }
@@ -228,7 +230,7 @@ export function selectionAction(id:Tool,a:Actions){
 const activeHoldOwner=new Map<string,number>();
 let nextHoldOwner=0;
 
-export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:boolean;noteOpen?:()=>boolean;hold?:(v:boolean)=>void}){
+export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:boolean;noteOpen?:()=>boolean;hold?:(v:boolean)=>void;matchedHighlight?:()=>HighlightItem|null}){
   const ownerId=++nextHoldOwner;
   let alive=true;
   function setHold(next:boolean){
@@ -243,24 +245,82 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
     }
   }
   cleanup(()=>{alive=false;setHold(false);});
+  const matched=computed<HighlightItem|null>(()=>p.matchedHighlight?p.matchedHighlight():findOverlappingHighlight(p.passage(),highlights()));
   const panel=signal<Panel>(p.noteOpen?.()?"note":null),draft=signal(""),draftHeight=signal(72),busy=signal(false);
-  effect(()=>{if(p.noteOpen?.()){draftHeight.set(72);panel.set("note");}});
+  effect(()=>{
+    if(p.noteOpen?.()){
+      const m=matched();
+      draft.set(m?stripHighlightColorTag(m.note||""):"");
+      draftHeight.set(72);
+      panel.set("note");
+    }
+  });
+  effect(()=>{
+    if(!matched()&&panel()==="confirmDelete"){
+      panel.set(null);
+      setHold(false);
+    }
+  });
   const visible=(id:Tool)=>id==="ask"?!!p.ask:id==="read"?!!p.read:id==="lookup"?p.canLookup:id==="analyze"?isAnalyzableEnglishSentence(p.passage().quote.quoteOrig):true;
   const group=(place:Place)=>tools.filter(id=>visible(id)&&prefs[id].place()===place);
   const primary=computed(()=>group("bar")),extra=computed(()=>group("more"));
-  function show(v:Panel){if(v!=="note")draftHeight.set(72);panel.set(v);setHold(v!==null);}
+  function show(v:Panel){
+    if(v==="note"){
+      const m=matched();
+      draft.set(m?stripHighlightColorTag(m.note||""):"");
+    }else{
+      draftHeight.set(72);
+    }
+    panel.set(v);
+    setHold(v!==null);
+  }
   async function save(kind:"color"|"quote"|"note",color?:HighlightColorId){
     if(busy())return;
-    const a=p.passage(),startedKey=passageIdentity(a),done=p.close,after=p.afterNote;
+    const a=p.passage(),startedKey=passageIdentity(a),done=p.close,after=p.afterNote,m=matched();
     busy.set(true);setHold(true);
     try{
+      if(kind==="note"&&m){
+        const ok=await updateHighlightNoteById(m.id,draft().trim());
+        if(ok&&alive&&passageIdentity(p.passage())===startedKey){
+          done();after?.();
+        }
+        return;
+      }
       const targetColor=color??(kind==="color"?await resolveHighlightColor():"amber");
       if(await collect(a,kind,targetColor,kind==="note"?draft().trim():"")&&alive&&passageIdentity(p.passage())===startedKey){
         done();if(kind==="note")after?.();
       }
     }finally{if(alive){busy.set(false);setHold(panel()!==null);}else{setHold(false);}}
   }
-  const activeSwatch=()=>HIGHLIGHT_PALETTE.find(c=>c.id===highlightColor())??HIGHLIGHT_PALETTE[0];
+  async function recolorMatched(color:HighlightColorId){
+    const m=matched();
+    if(busy()||!m)return;
+    const currentId=parseHighlightColor(m.color,m.note||"").id;
+    if(currentId===color){setHighlightColor(color);show(null);return;}
+    busy.set(true);setHold(true);
+    try{
+      const ok=await updateHighlightColorById(m.id,color);
+      if(ok){
+        setHighlightColor(color);
+        if(alive)show(null);
+      }
+    }finally{if(alive){busy.set(false);setHold(panel()!==null);}else{setHold(false);}}
+  }
+  async function removeMatched(withThought:boolean){
+    const m=matched();
+    if(busy()||!m)return;
+    const startedKey=passageIdentity(p.passage()),done=p.close;
+    busy.set(true);setHold(true);
+    try{
+      const ok=await deleteHighlightById(m.id,withThought?t("highlight.removedWithThought"):t("highlight.removed"));
+      if(ok&&alive&&passageIdentity(p.passage())===startedKey){
+        panel.set(null);
+        done();
+      }
+    }finally{if(alive){busy.set(false);setHold(panel()!==null);}else{setHold(false);}}
+  }
+  const activeColorId=()=>matched()?parseHighlightColor(matched()!.color,matched()!.note||"").id:highlightColor();
+  const activeSwatch=()=>HIGHLIGHT_PALETTE.find(c=>c.id===activeColorId())??HIGHLIGHT_PALETTE[0];
   function run(id:Tool){
     if(busy())return;
     if(id==="color"||id==="note"){show(panel()===id?null:id);return;}
@@ -273,26 +333,39 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
       style={{width:6,height:6,backgroundColor:activeSwatch().dot,flexShrink:0}}/>;
   }
   function item(id:Tool,more=false){
-    const active=()=>panel()===id;
+    const active=()=>panel()===id||(id==="color"&&panel()==="confirmDelete");
     const tint=()=>id==="quote"||active()?accent:ink;
     if(id==="color"&&!more){
+      const isMatched=()=>Boolean(matched());
       return <View class={"flex-row items-center rounded-lg"+(active()?" bg-sip-dot/12":"")}>
-        <View role="button" accessibilityLabel={toolLabel("color")} accessibilityState={{disabled:busy()}} testID={p.prefix+"-color"}
+        <View role="button" accessibilityLabel={isMatched()?t("highlight.remove"):toolLabel("color")} accessibilityState={{disabled:busy()}} testID={p.prefix+"-color"}
           activeStyle={busy()?undefined:sipPressStyle(false, 0.96)}
           style={{cursor:busy()?"default":"pointer",minHeight:32,opacity:busy()?0.55:1,...sipButtonTransition()}}
           class={"flex-row items-center gap-1.5 pl-2 pr-1.5 rounded-l-lg"+(busy()?"":" hover:bg-black/[0.05] dark:hover:bg-white/[0.09]")}
-          onPress={()=>{if(!busy())void save("color");}}>
-          <Ico icon={icons.color} size={15} class={tint()}/>
+          onPress={()=>{
+            if(busy())return;
+            const m=matched();
+            if(m){
+              if(hasHighlightThought(m)){
+                show(panel()==="confirmDelete"?null:"confirmDelete");
+              }else{
+                void removeMatched(false);
+              }
+              return;
+            }
+            void save("color");
+          }}>
+          <Ico icon={isMatched()?Trash2:icons.color} size={15} class={tint()}/>
           {colorDot(p.prefix+"-color-dot")}
-          <Text class={"font-medium text-[12.5px] "+tint()}>{toolLabel("color")}</Text>
+          <Text class={"font-medium text-[12.5px] "+tint()}>{isMatched()?t("highlight.remove"):toolLabel("color")}</Text>
         </View>
         <View role="button" accessibilityLabel={t("selection.chooseHighlightColor")}
-          accessibilityState={{expanded:active(),disabled:busy()}} testID={p.prefix+"-color-picker"}
+          accessibilityState={{expanded:panel()==="color",disabled:busy()}} testID={p.prefix+"-color-picker"}
           activeStyle={busy()?undefined:sipIconPressStyle(false)}
           style={{cursor:busy()?"default":"pointer",minHeight:32,width:18,opacity:busy()?0.55:1,...sipButtonTransition()}}
           class={"items-center justify-center rounded-r-lg"+(busy()?"":" hover:bg-black/[0.05] dark:hover:bg-white/[0.09]")}
           onPress={()=>{if(!busy())show(panel()==="color"?null:"color");}}>
-          <Ico icon={ChevronDown} size={12} class={active()?accent:muted}/>
+          <Ico icon={ChevronDown} size={12} class={panel()==="color"?accent:muted}/>
         </View>
       </View>;
     }
@@ -337,12 +410,16 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
         <If when={panel()==="color"}>
           <View class="flex-row items-center justify-around px-1">
             <Each of={HIGHLIGHT_PALETTE}>{c=>{
-              const selected=()=>highlightColor()===c().id;
+              const selected=()=>activeColorId()===c().id;
               return <View class={"items-center gap-1 px-2 py-1.5 "+(busy()?"rounded-lg":hover)+(selected()?" bg-sip-dot/12":"")}
                 role="button" accessibilityLabel={c().label} accessibilityState={{selected:selected(),disabled:busy()}}
                 activeStyle={busy()?undefined:sipPressStyle(false, 0.94)}
                 style={{cursor:busy()?"default":"pointer",opacity:busy()?0.55:1,...sipButtonTransition()}} testID={p.prefix+"-"+c().id}
-                onPress={()=>{if(busy())return;setHighlightColor(c().id);void save("color",c().id);}}>
+                onPress={()=>{
+                  if(busy())return;
+                  if(matched()){void recolorMatched(c().id);return;}
+                  setHighlightColor(c().id);void save("color",c().id);
+                }}>
                 <View class={"p-0.5 rounded-full border-2 "+(selected()?"border-sip-dot":"border-transparent")}>
                   <View class="w-4 h-4 rounded-full border border-border" style={{backgroundColor:c().bg}}/>
                 </View>
@@ -350,6 +427,16 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
               </View>;
             }}
             </Each>
+          </View>
+        </If>
+        <If when={panel()==="confirmDelete"&&Boolean(matched())}>
+          <View class="p-1">
+            <HighlightDeleteConfirmStrip
+              busy={busy}
+              testIDPrefix={p.prefix}
+              onConfirm={()=>void removeMatched(true)}
+              onCancel={()=>{if(!busy())show(null);}}
+            />
           </View>
         </If>
         <If when={panel()==="note"}>
@@ -367,7 +454,7 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
             />
             <View class="flex-row items-center justify-between gap-2">
               <Text class="text-[10.5px] text-muted-foreground">支持 Markdown · 回车换行</Text>
-              <SipButton label="保存" size="xs" variant="primary" testID={p.prefix+"-save"} loading={busy} disabled={()=>!draft().trim()} onPress={()=>save("note")}/>
+              <SipButton label="保存" size="xs" variant="primary" testID={p.prefix+"-save"} loading={busy} disabled={()=>!matched()&&!draft().trim()} onPress={()=>save("note")}/>
             </View>
           </View>
         </If>

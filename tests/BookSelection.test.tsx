@@ -221,3 +221,121 @@ test("翻页提示淡出后仍可打开目录，无目录的书只保留翻页",
   await app.press("id:book-open-toc");
   await app.waitFor("text:测试章节");
 });
+
+test("电子书单击已有划线弹原地浮条：5 色改色、无/有想法删除确认、weread 只读、改色失败不改记忆色与 120ms focusMode tapZone 防抖", async () => {
+  using app = await launch();
+  await app.press("id:fixture-seed-hl");
+  await app.waitFor("text:hlState:count=3|bookCount=2|memColor=amber|ops=");
+
+  // 1. 开启专注模式并隐藏 HUD，验证 highlightClick 后 120ms 内 tapZone 不切换 HUD，超过 120ms 才切换 HUD
+  await app.press("id:book-more-options");
+  await app.waitFor("text:专注阅读模式（点中央唤出 HUD）");
+  await app.press("text:专注阅读模式（点中央唤出 HUD）");
+  expect(app.shows("text:电子书架")).toBe(false);
+
+  // 同一点击内先发 highlightClick 再冒泡 tapZone（< 120ms）：HUD 必须保持隐藏
+  await app.nativeEvent("id:book-reader-canvas", "message", {
+    data: JSON.stringify([
+      {
+        type: "highlightClick",
+        id: "hl-plain",
+        rect: { x: 420, y: 260, width: 120, height: 22 },
+      },
+      { type: "tapZone", zone: "center" },
+    ]),
+  });
+  expect(app.shows("text:电子书架")).toBe(false);
+  await app.waitFor("id:book-highlight-popover");
+
+  // 超过 120ms (160ms) 后再次 tapZone：HUD 恢复显示
+  await app.wait(160);
+  await canvasMessage(app, "tapZone", { zone: "center" });
+  expect(app.shows("text:电子书架")).toBe(true);
+
+  // 2. 改色失败不污染记忆色（先点外部 fixture 按钮再重开浮条）
+  await app.press("id:fixture-fail-recolor");
+  await canvasMessage(app, "highlightClick", {
+    id: "hl-plain",
+    rect: { x: 420, y: 260, width: 120, height: 22 },
+  });
+  await app.waitFor("id:book-hl-color-rose");
+  await app.press("id:book-hl-color-rose");
+  await app.waitFor("text:hlState:count=3|bookCount=2|memColor=amber|ops=color:hl-plain:rose");
+
+  // 3. 改色成功为 violet 并更新记忆色，随后一键直接删除
+  await app.press("id:book-hl-color-violet");
+  await app.waitFor("text:hlState:count=3|bookCount=2|memColor=violet|ops=color:hl-plain:rose,color:hl-plain:violet");
+  expect(app.shows("id:book-highlight-popover")).toBe(true);
+
+  await app.press("id:book-hl-delete");
+  await app.waitFor("text:hlState:count=2|bookCount=1|memColor=violet|ops=color:hl-plain:rose,color:hl-plain:violet,del:hl-plain");
+  expect(app.shows("id:book-highlight-popover")).toBe(false);
+
+  // 4. 单击带想法划线 -> 删除触发原地二次确认，确认后才删除并更新 bookCount
+  await canvasMessage(app, "highlightClick", {
+    id: "hl-thought",
+    rect: { x: 420, y: 260, width: 120, height: 22 },
+  });
+  await app.waitFor("id:book-highlight-popover");
+  await app.press("id:book-hl-delete");
+  await app.waitFor("id:book-hl-delete-confirm");
+  await app.press("id:book-hl-delete-confirm-btn");
+  await app.waitFor("text:hlState:count=1|bookCount=0|memColor=violet|ops=color:hl-plain:rose,color:hl-plain:violet,del:hl-plain,del:hl-thought");
+  expect(app.shows("id:book-highlight-popover")).toBe(false);
+
+  // 5. 单击 weread 只读划线 -> 隐藏改色与删除，保留只读想法预览、复制与笔记栏入口
+  await canvasMessage(app, "highlightClick", {
+    id: "hl-weread",
+    rect: { x: 420, y: 260, width: 120, height: 22 },
+  });
+  await app.waitFor("id:book-highlight-popover");
+  expect(app.shows("id:book-hl-color-amber")).toBe(false);
+  expect(app.shows("id:book-hl-delete")).toBe(false);
+  expect(app.shows("id:book-hl-readonly-note")).toBe(true);
+  expect(app.shows("id:book-hl-copy")).toBe(true);
+  expect(app.shows("id:book-hl-inspector")).toBe(true);
+});
+
+test("电子书撤销栈：手动删 B 后 Cmd+Z 直接撤销 A、RPC 失败保留重试、切书不串栈", async () => {
+  using app = await launch();
+  // 依次新增 A (sample-1) 和 B (sample-2)
+  await select(app, "river A", "drag", "epubcfi(/6/10!/4/2/1:0,/1:7)");
+  await app.waitFor("id:book-color");
+  await app.press("id:book-color");
+  await app.waitFor("text:hlState:count=1|bookCount=1|memColor=amber|ops=add:amber");
+
+  await select(app, "river B", "drag", "epubcfi(/6/10!/4/4/1:0,/1:7)");
+  await app.waitFor("id:book-color");
+  await app.press("id:book-color");
+  await app.waitFor("text:hlState:count=2|bookCount=2|memColor=amber|ops=add:amber,add:amber");
+
+  // 原地单击手动删除 B (sample-2)
+  await canvasMessage(app, "highlightClick", {
+    id: "sample-2",
+    rect: { x: 420, y: 260, width: 120, height: 22 },
+  });
+  await app.waitFor("id:book-hl-delete");
+  await app.press("id:book-hl-delete");
+  await app.waitFor("text:hlState:count=1|bookCount=1|memColor=amber|ops=add:amber,add:amber,del:sample-2");
+
+  // 撤销失败时保留栈顶 A，不误删栈；随后重试成功撤销 A（而不是重复删 B）
+  await app.press("id:fixture-fail-delete");
+  await canvasMessage(app, "undoHighlight", {});
+  await app.waitFor("text:hlState:count=1|bookCount=1|memColor=amber|ops=add:amber,add:amber,del:sample-2,del:sample-1");
+
+  await canvasMessage(app, "undoHighlight", {});
+  await app.waitFor("text:hlState:count=0|bookCount=0|memColor=amber|ops=add:amber,add:amber,del:sample-2,del:sample-1,del:sample-1");
+
+  // 新增 C (sample-3) 后切到 PDF 书，在 PDF 书里按 undoHighlight 绝不能误删上一本书的 sample-3
+  await select(app, "river C", "drag", "epubcfi(/6/10!/4/6/1:0,/1:7)");
+  await app.waitFor("id:book-color");
+  await app.press("id:book-color");
+  await app.waitFor("text:hlState:count=1|bookCount=1|memColor=amber|ops=add:amber,add:amber,del:sample-2,del:sample-1,del:sample-1,add:amber");
+
+  await app.press("id:fixture-pdf");
+  await canvasMessage(app, "bookLoaded", { bookId: "pdf", isPdf: true, pageCount: 2, toc: [] });
+  await canvasMessage(app, "undoHighlight", {});
+  await app.wait(60);
+  // sample-3 仍在 highlights 中且未发出新的 del:sample-3
+  expect(app.shows("text:hlState:count=1|bookCount=0|memColor=amber|ops=add:amber,add:amber,del:sample-2,del:sample-1,del:sample-1,add:amber")).toBe(true);
+});

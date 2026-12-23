@@ -812,6 +812,22 @@
     "pickWordSave": "選詞收藏",
     "chooseHighlightColor": "選擇劃線顏色"
   },
+  "highlight": {
+    "remove": "取消劃線",
+    "removed": "已取消劃線",
+    "removedWithThought": "已刪除劃線與想法",
+    "deletedNote": "已刪除筆記",
+    "deleteFailed": "刪除失敗：%{error}",
+    "colorUpdated": "已更改劃線顏色",
+    "colorUpdateFailed": "更改劃線顏色失敗：%{error}",
+    "deleteWithThoughtConfirm": "刪除劃線會同時刪除關聯想法？",
+    "deleteWithThoughtShort": "連同想法刪除？",
+    "confirmDelete": "確認刪除",
+    "changeColor": "更改劃線顏色",
+    "addThought": "寫想法",
+    "thought": "想法",
+    "viewInNotes": "在筆記欄查看"
+  },
   "bookNav": {
     "contents": "目錄",
     "openContents": "開啟目錄",

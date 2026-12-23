@@ -1973,6 +1973,19 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let note = payload.get("note").and_then(Value::as_str).unwrap_or("");
             knowledge::update_highlight_note(&state, id, note)?
         }
+        "/knowledge/highlight/color" => {
+            let id = payload
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 id"))?;
+            let color = payload
+                .get("color")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| anyhow!("缺少有效的 color 参数（支持 amber/rose/violet/sky/emerald）"))?;
+            knowledge::update_highlight_color(&state, id, color)?
+        }
         "/knowledge/highlight/delete" => {
             let id = payload
                 .get("id")

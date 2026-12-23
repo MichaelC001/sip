@@ -151,7 +151,7 @@ export function BookSelectionPopover(props: BookSelectionPopoverProps) {
         t("bookSelection.highlightSaved"),
       );
       if (item) {
-        p.onSaved?.();
+        p.onSaved?.(item);
         if (!disposed && requestKey() === key) props.onClose();
       }
     } finally {

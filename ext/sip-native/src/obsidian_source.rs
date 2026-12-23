@@ -706,6 +706,7 @@ fn extract_inline_highlights(
             anchor_json,
             position_order: m.start() as f64,
             external_id: ext_id,
+            color_updated_at: 0,
         });
     }
     out
@@ -1533,6 +1534,7 @@ mod tests {
             anchor_json: "{}".into(),
             position_order: 10.0,
             external_id: String::new(),
+            color_updated_at: 0,
         };
         let out = apply_non_destructive_writeback(raw, &art, &[hl]);
         assert!(out.contains("custom_field: keep_me"));

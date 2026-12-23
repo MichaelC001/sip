@@ -812,6 +812,22 @@
     "pickWordSave": "単語を保存",
     "chooseHighlightColor": "ハイライトの色を選択"
   },
+  "highlight": {
+    "remove": "ハイライト解除",
+    "removed": "ハイライトを解除しました",
+    "removedWithThought": "ハイライトとメモを削除しました",
+    "deletedNote": "メモを削除しました",
+    "deleteFailed": "削除に失敗しました：%{error}",
+    "colorUpdated": "ハイライトの色を変更しました",
+    "colorUpdateFailed": "色の変更に失敗しました：%{error}",
+    "deleteWithThoughtConfirm": "ハイライトを解除すると関連するメモも削除されますか？",
+    "deleteWithThoughtShort": "メモも削除？",
+    "confirmDelete": "削除する",
+    "changeColor": "ハイライトの色を変更",
+    "addThought": "メモを書く",
+    "thought": "メモ",
+    "viewInNotes": "メモ欄で表示"
+  },
   "bookNav": {
     "contents": "目次",
     "openContents": "目次を開く",

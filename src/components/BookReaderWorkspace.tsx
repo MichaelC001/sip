@@ -8,6 +8,8 @@ import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressSty
 import { backTarget } from "../store/navigation";
 import { Popup, popupAnchor } from "./Popup";
 import { SelectionBar, selectionAction } from "./SelectionTools";
+import { BookHighlightPopover } from "./HighlightManageControls";
+import { findOverlappingHighlight } from "../utils/highlightOverlap";
 import { BookSelectionPopover } from "./BookSelectionPopover";
 import { TtsTransportBar } from "./TtsTransportBar";
 import { createReadingPulse, ReadingProgressText } from "./ReadingProgress";
@@ -194,7 +196,21 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const pdfViewMode = signal<"original" | "split" | "reflow" | "translation">("original");
   const layoutModelBusy = signal(false);
   const exportingAnnotatedPdf = signal(false);
-  const highlightUndoStack = signal<string[]>([]);
+  const highlightUndoStack = signal<Array<{ id: string; bookId: string }>>([]);
+  let undoingHighlight = false;
+  const currentBookUndoStack = computed(() => {
+    const bid = activeBookDetail()?.book?.id;
+    if (!bid) return [];
+    const liveIds = new Set(highlights().map((h) => h.id));
+    return highlightUndoStack().filter((entry) => entry.bookId === bid && liveIds.has(entry.id));
+  });
+  effect(() => {
+    const liveIds = new Set(highlights().map((h) => h.id));
+    highlightUndoStack.update((stack) => {
+      const pruned = stack.filter((entry) => liveIds.has(entry.id));
+      return pruned.length === stack.length ? stack : pruned;
+    });
+  });
 
   function switchPdfViewMode(mode: "original" | "split" | "reflow" | "translation") {
     pdfViewMode.set(mode);
@@ -232,26 +248,22 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   }
 
   async function undoLastHighlight() {
-    const stack = highlightUndoStack();
-    if (!stack.length) {
+    if (undoingHighlight) return;
+    const bid = book()?.id;
+    const liveStack = currentBookUndoStack();
+    if (!bid || !liveStack.length) {
       notify("暂无可撤销的批注操作");
       return;
     }
-    const targetId = stack[stack.length - 1]!;
-    highlightUndoStack.set(stack.slice(0, -1));
+    const target = liveStack[liveStack.length - 1]!;
+    undoingHighlight = true;
     try {
-      await deleteHighlightById(targetId);
-      const b = book();
-      if (b) {
-        books.update((list) =>
-          list.map((x) =>
-            x.id === b.id ? { ...x, highlightCount: Math.max(0, x.highlightCount - 1) } : x
-          )
-        );
+      const ok = await deleteHighlightById(target.id, "已撤销最近一次批注");
+      if (ok) {
+        highlightUndoStack.update((stack) => stack.filter((entry) => entry.id !== target.id));
       }
-      notify("已撤销最近一次批注");
-    } catch (e) {
-      notify(`撤销失败：${String(e)}`, "error");
+    } finally {
+      undoingHighlight = false;
     }
   }
 
@@ -339,6 +351,33 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   const bilingualBusy = signal(false);
   const bilingualCache = new Map<string, Array<{ idx: number; zh: string }>>();
   let canvas:ViewRef|undefined;
+  const activeHighlight = signal<{ id: string; rect: SelectionPayload["rect"] } | null>(null);
+  const activeHighlightBounds = signal<Bounds | null>(null);
+  let suppressTapZone = false;
+  let suppressTapZoneTimer: ReturnType<typeof setTimeout> | null = null;
+  function armTapZoneSuppression() {
+    suppressTapZone = true;
+    if (suppressTapZoneTimer) clearTimeout(suppressTapZoneTimer);
+    suppressTapZoneTimer = setTimeout(() => {
+      suppressTapZone = false;
+      suppressTapZoneTimer = null;
+    }, 120);
+  }
+  cleanup(() => {
+    if (suppressTapZoneTimer) {
+      clearTimeout(suppressTapZoneTimer);
+      suppressTapZoneTimer = null;
+    }
+  });
+  const activeHighlightItem = computed(() => {
+    const ah = activeHighlight();
+    if (!ah) return null;
+    return highlights().find((h) => h.id === ah.id) ?? null;
+  });
+  function clearActiveHighlight() {
+    activeHighlight.set(null);
+    activeHighlightBounds.set(null);
+  }
   function clearSelection(){
     held.set(false);selection.set(null);selectionBounds.set(null);
     inlinePopoverMode.set(null);selectionNoteOpen.set(false);
@@ -517,6 +556,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     currentFraction.set(d.book.progressFraction || 0);
     currentChapter.set(d.book.currentChapter || "");
     sessionSeconds.set(0);
+    clearActiveHighlight();
+    highlightUndoStack.update((stack) => stack.filter((entry) => entry.bookId === d.book.id));
     selection.set(null);
     held.set(false);
     returnPoint.set(null);
@@ -629,6 +670,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       aaPopoverOpen.set(false);
       timerPopoverOpen.set(false);
       overflowOpen.set(false);
+      clearActiveHighlight();
       selection.set(null);
       held.set(false);
       postToCanvas({ type: "clearSelection" });
@@ -759,6 +801,9 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       const reason = String(msg.reason || "");
       // 首次定位、重排和朗读跟随仍保存位置，不唤出滚动提示。
       const moved = pg !== currentPage() || frac !== currentFraction() || cfi !== currentCfi();
+      if (pg !== currentPage() || cfi !== currentCfi()) {
+        clearActiveHighlight();
+      }
       if (moved && loadedBookId() === book()?.id && hudVisible() &&
           reason !== "init" && reason !== "resize" && reason !== "tts-follow") {
         readingPulse.show();
@@ -923,6 +968,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         rect: (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 120, height: 24 },
       };
       if (!sel.text) return;
+      clearActiveHighlight();
       const isDblClick = msg.trigger === "dblclick";
       selection.set(sel);
       selectionNoteOpen.set(false);
@@ -951,6 +997,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     if (type === "vocabClick") {
       const word = String(msg.word || "").trim();
       if (!word) return;
+      clearActiveHighlight();
       const sel: SelectionPayload = {
         text: word,
         sentence: String(msg.sentence || word),
@@ -1082,8 +1129,26 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       return;
     }
     if (type === "highlightClick") {
-      inspectorTab.set("notes");
-      inspectorVisible.set(true);
+      armTapZoneSuppression();
+      const id = String(msg.id || "").trim();
+      const hit = id ? highlights().find((h) => h.id === id) : undefined;
+      if (!hit) {
+        inspectorTab.set("notes");
+        inspectorVisible.set(true);
+        return;
+      }
+      clearSelection();
+      const rect = (msg.rect as SelectionPayload["rect"]) || { x: 240, y: 180, width: 120, height: 24 };
+      const target = { id: hit.id, rect };
+      activeHighlight.set(target);
+      activeHighlightBounds.set(null);
+      void canvas?.measure().then((bounds) => {
+        if (activeHighlight() !== target || !bounds) return;
+        activeHighlightBounds.set({
+          origin: { x: bounds.pagePosition.x + rect.x, y: bounds.pagePosition.y + rect.y },
+          size: { width: rect.width, height: rect.height },
+        });
+      });
       return;
     }
     if (type === "searchResults") {
@@ -1152,6 +1217,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
       return;
     }
     if (type === "tapZone") {
+      if (suppressTapZone) return;
       if (focusMode()) hudVisible.update((v) => !v);
       return;
     }
@@ -1196,12 +1262,20 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
     else if (rp.page) postToCanvas({ type: "navigate", action: "gotoPage", target: rp.page });
   }
 
+  const matchedBookHighlight = computed(() => {
+    if (!selection() || !book()) return null;
+    return findOverlappingHighlight(selectedPassage(), highlights());
+  });
+
   function selectedPassage(){
     const b=book()!,sel=selection()!,prefs=bookAppearance();
     return {...bookPassage(b,sel,currentChapter()),engine:prefs.translateEngine,target:prefs.translateTo,
       onSaved:(saved?: { id?: string })=>{
         if (saved?.id) {
-          highlightUndoStack.update((s) => [...s.slice(-99), saved.id!]);
+          highlightUndoStack.update((s) => [
+            ...s.filter((entry) => entry.id !== saved.id!).slice(-99),
+            { id: saved.id!, bookId: b.id },
+          ]);
         }
         books.update(list=>list.map(x=>x.id===b.id?{...x,highlightCount:x.highlightCount+1}:x));
       }};
@@ -1615,6 +1689,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
               {/* Reader Overflow */}
               <View ref={overflowOpenAnchor.ref}
+                testID="book-more-options"
                 onPress={() => {
                   overflowOpen.update((v) => !v);
                   aaPopoverOpen.set(false);
@@ -1693,6 +1768,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   <SelectionBar
                     prefix="book"
                     passage={selectedPassage}
+                    matchedHighlight={matchedBookHighlight}
                     close={clearSelection}
                     hold={(v) => held.set(v)}
                     noteOpen={selectionNoteOpen}
@@ -1717,6 +1793,28 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   />
                 </If>
               </If>
+            </Overlay>
+          </If>
+
+          <If when={activeHighlightItem() && activeHighlightBounds()}>
+            <Overlay
+              anchor={activeHighlightBounds()}
+              placement="top"
+              align="center"
+              offset={8}
+              margin={12}
+              onPressOutside={clearActiveHighlight}
+              onCancel={clearActiveHighlight}
+            >
+              <BookHighlightPopover
+                highlight={() => activeHighlightItem()!}
+                onClose={clearActiveHighlight}
+                onViewInInspector={() => {
+                  inspectorTab.set("notes");
+                  inspectorVisible.set(true);
+                  clearActiveHighlight();
+                }}
+              />
             </Overlay>
           </If>
 
@@ -2013,7 +2111,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   </Text>
                 </View>
               </If>
-              <If when={highlightUndoStack().length > 0}>
+              <If when={currentBookUndoStack().length > 0}>
                 <View
                   onPress={() => {
                     overflowOpen.set(false);
@@ -2024,7 +2122,7 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
                   class="rounded-lg px-3 py-2 hover:bg-accent active:opacity-75"
                 >
                   <Text class="text-[12.5px] text-foreground">
-                    撤销最近批注（{highlightUndoStack().length}）
+                    撤销最近批注（{currentBookUndoStack().length}）
                   </Text>
                 </View>
               </If>
