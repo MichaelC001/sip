@@ -1,11 +1,12 @@
 /**
- * [INPUT]: AiAnswerActionBar 渲染回答操作。sipTts 提供真实启动和停止。
+ * [INPUT]: 预载助理，避免原生分包回引入口。AiAnswerActionBar 渲染回答操作。sipTts 提供真实启动和停止。
  * [OUTPUT]: 模拟慢合成与两句音频。用测试按钮模拟换句和另一条回答接管。
  * [POS]: AnswerSpeech.test.tsx 在独立窗口量取朗读和更多按钮的位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
+import "../src/store/assistant";
 import { locale, mount, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { sipApi } from "../src/api/client";
