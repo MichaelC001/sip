@@ -1,15 +1,19 @@
 /**
  * [INPUT]: 助理状态仓库与可控制完成顺序的本地 RPC 替身。
- * [OUTPUT]: 验证停止、清空、重试、原句偏好、偏好重排与跨请求回执。
+ * [OUTPUT]: 验证中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
  * [POS]: 助理状态的并发回归。无需模型或真实用户数据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, test } from "nsh/test";
+import { assistantReplyPreview } from "../src/utils/assistantNextStep";
 import { sipApi } from "../src/api/client";
 import {
   actOnAssistantNextStep,
   activeAssistantPersona,
   askLearningAssistant,
+  assistantStreamText,
+  loadAssistantState,
+  retryAssistantStudy,
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
@@ -232,7 +236,11 @@ test("助理回答和未读标记失败时均可重试", isolated(async () => {
 
   sipApi.askAssistant = async () => { throw new Error("暂时不可用"); };
   await askLearningAssistant("可重试的问题");
-  expect(assistantMessages().at(-1)?.content.includes("暂时不可用")).toBe(true);
+  const failed = assistantMessages().at(-1)!;
+  expect(failed.content).toBe("");
+  expect(failed.interruption?.reason).toBe("failed");
+  expect(failed.interruption?.detail).toBe("暂时不可用");
+  expect(failed.interruption?.question).toBe("可重试的问题");
   sipApi.askAssistant = async () => answer("可重试的问题", "重试完成");
   await askLearningAssistant("可重试的问题");
   expect(assistantMessages().map((m) => m.id)).toEqual(["尚未查看", "可重试的问题", "重试完成"]);
@@ -265,4 +273,94 @@ test("保存偏好的同时换一条，保留新建议", isolated(async () => {
   save.finish({ ...state(true), nextStep: step("黑洞") });
   await writing;
   expect(assistantNextStep()?.key).toBe("星际尘埃");
+}));
+
+test("学习中断保留可读文字，隐藏未完成的转义和工具参数", () => {
+  expect(assistantReplyPreview('{"rep')).toBe("");
+  expect(assistantReplyPreview('{"reply":"第 1 行\\n第 2 行\\u4e')).toBe("第 1 行\n第 2 行");
+  expect(assistantReplyPreview('{"reply":"他说\\"再读\\"","next":')).toBe('他说"再读"');
+  expect(assistantReplyPreview('{"answer":"一段话"}')).toBe("一段话");
+  expect(assistantReplyPreview("已读到这里。\n[SIP_TOOL] sip_save_url {}")).toBe("已读到这里。\n");
+  expect(assistantReplyPreview("没有包装的回答")).toBe("没有包装的回答");
+});
+
+const original = {
+  kind: "passage" as const, id: "a1", sourceId: "s1", title: "读书笔记", sourceName: "观察", quote: "完成调查的学生中有 62% 用记忆卡。",
+};
+
+test("学习中断后两篇文章用同一句问题，点哪条就重试哪条", isolated(async () => {
+  const calls: Parameters<typeof sipApi.askAssistant>[0][] = [];
+  const resumed = pending<AskReply>();
+  sipApi.askAssistant = async data => {
+    calls.push(data);
+    if (calls.length > 2) return resumed.done;
+    assistantStreamText.set("先看分母。");
+    throw new Error("网络不稳定");
+  };
+  const next = { ...original, id: "a2", quote: "受邀者中有 31% 表示用过记忆卡。" };
+  await askLearningAssistant("分母是什么？", original);
+  const first = assistantMessages()[1]!;
+  await askLearningAssistant("分母是什么？", next);
+  expect(assistantMessages().length).toBe(4);
+  expect(first.content).toBe("先看分母。");
+  expect(first.picks?.[0]?.id).toBe("a1");
+  const trying = retryAssistantStudy(first.id);
+  await retryAssistantStudy(first.id);
+  expect(calls.length).toBe(3);
+  expect(calls[2]!.study).toEqual(original);
+  expect(calls[2]!.studyTurnId).toBeTruthy();
+  expect(calls[2]!.studyTurnId).toBe(calls[0]!.studyTurnId);
+  expect(calls[2]!.streamKey === calls[0]!.streamKey).toBe(false);
+  expect(calls[1]!.studyTurnId === calls[0]!.studyTurnId).toBe(false);
+  expect(assistantMessages().at(-1)?.studyQuote).toBe(original.quote);
+  resumed.finish(answer("已记下问题", "分母是答卷人。"));
+  await trying;
+  expect(assistantMessages().some(m => m.id === first.id)).toBe(false);
+  expect(assistantMessages().some(m => m.studyQuote === next.quote)).toBe(true);
+  await retryAssistantStudy(first.id);
+  expect(calls.length).toBe(3);
+}));
+
+test("学习中断后再次失败仍保留片段，迟到的完整历史替换临时消息", isolated(async () => {
+  const incoming = pending<AskReply>();
+  let calls = 0;
+  sipApi.askAssistant = async () => {
+    if (++calls === 1) return incoming.done;
+    throw new Error("暂时离线");
+  };
+  const asking = askLearningAssistant("能再举个例子吗？", original);
+  assistantStreamText.set("可以先从这份调查说起。");
+  stopLearningAssistant();
+  const stopped = assistantMessages()[1]!;
+  expect(stopped.interruption?.reason).toBe("stopped");
+  await retryAssistantStudy(stopped.id);
+  const newer = assistantMessages()[1]!;
+  expect(newer.content).toBe("可以先从这份调查说起。");
+  expect(newer.interruption?.reason).toBe("failed");
+  expect(newer.studyTurnId).toBe(stopped.studyTurnId);
+  incoming.finish(answer("迟到的问", "迟到的答"));
+  await asking;
+  expect(assistantMessages().length).toBe(2);
+  const suffix = "-study-" + stopped.studyTurnId + ":saved";
+  const full = [msg("u" + suffix, "user"), msg("a" + suffix)];
+  sipApi.getAssistantState = async () => ({ ...state(false), messages: full });
+  await loadAssistantState();
+  expect(assistantMessages().map(m => m.id)).toEqual(full.map(m => m.id));
+  await retryAssistantStudy(newer.id);
+  expect(calls).toBe(2);
+}));
+
+test("学习中断恢复不会重放普通对话，清空后旧入口失效", isolated(async () => {
+  let calls = 0;
+  sipApi.askAssistant = async () => { ++calls; throw new Error("暂时离线"); };
+  sipApi.clearAssistantChat = async () => ({ ok: true, messages: [] });
+  await askLearningAssistant("帮我订阅这个来源");
+  await retryAssistantStudy(assistantMessages()[1]!.id);
+  expect(calls).toBe(1);
+  await askLearningAssistant("主动复述", { kind: "practice" });
+  const old = assistantMessages().at(-1)!;
+  await clearLearningAssistant();
+  await retryAssistantStudy(old.id);
+  expect(calls).toBe(2);
+  expect(assistantMessages()).toEqual([]);
 }));

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 用书库原文核对练习后返回题卡。提供长双语划线。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -83,7 +83,17 @@ sipApi.actAssistantNextStep = async (input) => {
   await Storage.setItem("assistant.lastAction", `${input.key}/${input.action}/${input.snoozeHours ?? 0}`);
   return { ok: true, nextStep: input.key === highlight.key ? article : null };
 };
-sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model, study }) => {
+let releaseStream: (() => void) | undefined;
+sipApi.readAiStream = async (_key, offset) => {
+  const delta = releaseStream && !offset ? '{"reply":"先看答卷人数，再判断这个比例的含义。' : "";
+  return { delta, offset: (offset ?? 0) + delta.length };
+};
+sipApi.cancelAiJob = async () => {
+  releaseStream?.();
+  releaseStream = undefined;
+  return { ok: true };
+};
+sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model, study, studyTurnId, streamKey }) => {
   if (quickRead) {
     await Storage.setItem("assistant.quickRead", [language, providerId, model].join("/"));
   }
@@ -92,8 +102,19 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
   await Storage.setItem("assistant.language", language ?? "");
   await Storage.setItem("assistant.study", JSON.stringify(study ?? null));
   await Storage.setItem("assistant.question", question);
+  const interrupt = await Storage.getItem("assistant.interrupt");
+  if (interrupt) {
+    await Storage.setItem("assistant.request." + old, JSON.stringify({ question, study, studyTurnId, streamKey }));
+  }
   await Storage.setItem("assistant.questionCount", String(old + 1));
-  if (question.includes("active recall") && question.includes("主动复述")) {
+  if (!old && interrupt === "stop") {
+    await new Promise<void>(resolve => { releaseStream = resolve; });
+    throw new Error("旧请求的取消回执");
+  }
+  if (!old && interrupt === "failed") throw new Error("上游响应超时");
+  if (!old && interrupt === "setup") throw new Error("当前模型尚未就绪");
+  const sourceCard = study?.kind === "passage" ? { ...study, kind: "article" } : study?.material;
+  if (study?.kind === "practice" && study.material?.quote.includes("active recall") && study.material.attempt === "主动复述") {
     await Storage.setItem("assistant.usedSource", "yes");
   }
   const answer = compareRead ? "这两处谈到相近的问题，目前还看不出分歧。两位作者各自用了什么证据？"
@@ -104,9 +125,9 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
       : "你能举一个自己上周用过的例子吗？";
   const message: AssistantMessage = {
     id: `a-${old}`, model: study ? "Study fixture" : null, content: quickRead ? "先读下面这段就好，全文留到下次。" : answer, role: "assistant", createdAt: Date.now(),
-    picks: study?.kind === "passage" ? [{
-      kind: "article", id: study.id, title: study.title, sourceId: study.sourceId, sourceName: study.sourceName,
-      summary: "", startQuote: study.quote, actionKind: "study_source",
+    picks: sourceCard ? [{
+      kind: sourceCard.kind, id: sourceCard.id, title: sourceCard.title, sourceId: sourceCard.sourceId, sourceName: sourceCard.sourceName,
+      summary: "", startQuote: sourceCard.quote, actionKind: "study_source",
       publishedTs: 0, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
     }] : quickRead ? [{
       kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
@@ -127,7 +148,7 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
     ] : undefined,
   };
   // 与持久化会话一致，服务端问题不携带临时引文。
-  const history = assistantMessages().map(({ studyQuote: _, ...row }) => row);
+  const history = assistantMessages().map(({ studyQuote: _, studyTurnId: __, ...row }) => row);
   return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...history, message], memoryMarkdown: "", heartbeatMarkdown: "" };
 };
 sipApi.previewWebArticle = async () => { throw new Error("offline"); };
@@ -167,6 +188,22 @@ async function start() {
       : "第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。").join("\n\n");
   }
   if (scenario === "feedback") assistantNextStep.set({ ...article, startQuote: timedQuote });
+  if (scenario === "review-source" || scenario === "practice-source") {
+    highlight.revisitKind = "article";
+    highlight.revisitId = source.id;
+    source.contentHtml = "<p>原文中的练习方法</p><p>" + highlight.recallAnswer + "</p>";
+    assistantNextStep.set(scenario === "review-source" ? highlight : article);
+  }
+  if (scenario === "long-review") {
+    assistantNextStep.set({
+      ...highlight, recallNote: "先想想昨天读到的三个要点。",
+      recallAnswer: "Close the book and restate an idea in your own words. " +
+        "The next morning, write down the steps that you remember before looking back at the page. ".repeat(9) +
+        "Compare your explanation with the author's words and check for gaps.",
+      recallAnswerZh: "合上书，用自己的话说出一个观点。" +
+        "第二天早上，先记下自己还记得的步骤，再回去翻看书页。".repeat(12) + "对照原句，最后再检查遗漏。",
+    });
+  }
   if (scenario === "review") assistantNextStep.set(highlight);
   if (scenario === "history" || scenario === "search") {
     assistantNextStep.set(article);

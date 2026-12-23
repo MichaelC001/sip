@@ -44,10 +44,12 @@
 - **读懂这一段**。鼠标指向正文，轻按 `Shift`。选中原文可以批注，选中译文可以把整段双语一起存好。用键盘选字后按 `Alt/Option + Enter` 打开选区卡。
 - **留下自己认可的译文**。点「对比」看另一种译法。点「用这版」后，按 `C` 复制或按 `H` 把它和原文一起存下。打开已保存的划线，点「改译」也能自己写。下次抽到这条划线时，助理会用你保存的译文作提示。
 - **回到这一句**。按 `Alt/Option + S` 保存网页，在回执上点「在 Sip 中读」。有划线的网页会定位到保存的原句。重复剪藏会保留已写的笔记。
-- **抽一道题**。打开「学习助理」，点「拿划线考考我」。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。可以安排明天再练，也可以带着作答追问。
+- **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，抽题时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
+- **抽一道题**。打开「学习助理」，点「拿划线考考我」。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。你可以安排明天再练，也可以点「帮我看看」。助理会对照原句和你的回答，再换个场景出一道题。
 - **带着问题读**。助理从文章、剪藏和 Markdown 笔记中挑一句原文。遇到百分比、因果或比较，会给一个具体问题。点「从这段读起」直达高亮处。只有摘要时可以打开全文。
 - **有五分钟就读一段**。点「我只有五分钟」，从书库选一条内容。时间不够读完时，优先挑有原句、可续读或符合兴趣的内容。点「从这段读起」直接看到上下文。试读六本内置书时，助理也会给出开篇问题。限时选读和划线抽题都不要求配置模型。
 - **顺着原句追问**。已连接模型时，点「顺着聊聊」。提问时原句会留在问题上方。助理用界面语言简短回答，再留一个值得核对的问题。点回答下方的「回到原文」查看上下文。输入框里没发出的草稿会保留。
+- **中断后接着问**。停止回答或网络中断后，已显示的文字留在当前会话里。点「重新回答」带上原句或作答再问一次。普通问题可以放回输入框编辑。如果框里已有草稿，可直接复制原问题。
 - **对照两段原文**。点「找个不同观点」，从划线和读过的文章中挑两段讨论同一问题的原文。点任意一段回到出处，比较研究对象、条件和结果。材料不足时，助理会告诉你。
 - **记住查词方式**。在设置里搜「双击查词」，选离线查词、极速翻译或 AI 语境。下次双击电子书里的单词就用这个选项。浮卡里的切换也会同步到设置。
 - **慢慢读长回答**。电子书伴读里上翻可暂停跟随。点会话栏右边的向上箭头看问题，向下箭头回到最新回答。
@@ -342,11 +344,15 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Read long answers at your pace.** Scroll back in a book conversation to pause automatic scrolling. Use the up arrow to revisit the question and the down arrow to follow new text again.
 
+**Take your highlights with you.** With write-back enabled for the clip folder, Sip saves the passage, your note and your translation in Markdown. Open the file in a fresh library to review it with the same hint. Older clips gain saved translations on their next write-back.
+
 **Start with a question.** A suggested article, web clip or Markdown note can open at the highlighted sentence. The assistant prompts you to check a percentage, explanation or comparison. Continue the conversation with the passage and question together.
 
-**Try a short study session.** In Learning Assistant, practise with a saved highlight, get one reading suggestion for the next five minutes, or compare two passages from different sources. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original after answering, choose when to revisit it, or ask for feedback on your answer. Adjust topics and quiet hours in Preferences & reminders.
+**Try a short study session.** In Learning Assistant, practise with a saved highlight, get one reading suggestion for the next five minutes, or compare two passages from different sources. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
 
 **Follow a passage.** With a model connected, choose **Talk It Through** to ask the question on the card. The assistant uses that passage, replies in the interface language and suggests one thing to check. Select **See in context** under the reply to reopen the passage. Your draft stays in the composer.
+
+**Pick up an interrupted answer.** If you stop a reply or lose the connection, the text you saw stays in the current session. Choose **Try again** to ask about the same passage or practice answer. For an ordinary question, edit it before sending again, or copy it if the composer already holds a draft.
 
 **Guide the next pick.** Use **More like this** or **Less like this** on a reading card. The assistant uses the passage you saw to distinguish articles with similar titles.
 

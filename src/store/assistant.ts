@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 本轮提问保留可见原句。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止、清空和回退废弃旧的对话结果。
+ * [OUTPUT]: 本轮提问保留可见引文和作答。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -32,6 +32,7 @@ import {
   startAiStreamPoll,
   unifiedSettings,
 } from "./appStore";
+import { assistantReplyPreview } from "../utils/assistantNextStep";
 import { resolvedUiLocale, t } from "../utils/i18n";
 import { reloadBooks } from "./bookStore";
 
@@ -55,7 +56,20 @@ const DEFAULT_CONFIG: AssistantConfig = {
 export const assistantConfig = signal<AssistantConfig>(DEFAULT_CONFIG);
 export const assistantPresets = signal<readonly AssistantPreset[]>(ASSISTANT_PRESETS);
 // 聊天视图专用。原句保存在短答的出处卡里，不拼进问题。
-export type AssistantChatRow = AssistantMessage & { studyQuote?: string };
+type AssistantIntent = "five" | "compare" | AssistantStudy;
+interface InterruptedTurn {
+  userId: string;
+  question: string;
+  language: string;
+  intent?: AssistantIntent;
+  reason: "stopped" | "failed";
+  detail?: string;
+}
+export type AssistantChatRow = AssistantMessage & {
+  studyQuote?: string;
+  studyTurnId?: string;
+  interruption?: InterruptedTurn;
+};
 export const assistantMessages = signal<AssistantChatRow[]>([]);
 export const assistantUnreadCount = signal(0);
 export const assistantLoaded = signal(false);
@@ -84,12 +98,14 @@ export const assistantSidebarLabel = computed(() => {
 interface AssistantTurn {
   key: string;
   user: AssistantChatRow;
+  intent?: AssistantIntent;
+  language: string;
+  previousText?: string;
   stopPoll?: () => void;
 }
 
 let activeTurn: AssistantTurn | undefined;
 let turnSequence = 0;
-let retryTurn: { question: string; ids: string[] } | undefined;
 let historyRevision = 0;
 let historyEdit: Promise<boolean> | undefined;
 let configRevision = 0;
@@ -105,6 +121,13 @@ let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 
 function setMessages(messages: AssistantChatRow[]) {
+  // 落盘和停止碰巧同时发生时，完整历史替换临时的提问与片段。
+  const saved = new Set<string>();
+  for (const m of messages) {
+    const match = /^a-study-([^:]+):/.exec(m.id);
+    if (match) saved.add(match[1]!);
+  }
+  if (saved.size) messages = messages.filter(m => !m.studyTurnId || !saved.has(m.studyTurnId));
   assistantMessages.set(messages.map((row, i) => {
     if (row.role !== "user" || row.studyQuote) return row;
     const answer = messages[i + 1];
@@ -321,36 +344,80 @@ function clearTurn(turn: AssistantTurn) {
   assistantBusy.set(false);
 }
 
-function stopActiveTurn() {
-  const turn = activeTurn;
-  if (!turn) return false;
-  retryTurn = { question: turn.user.content, ids: [turn.user.id] };
-  clearTurn(turn);
-  void sipApi.cancelAiJob({ requestId: turn.key }).catch(() => {});
-  return true;
+function studySource(intent?: AssistantIntent) {
+  if (typeof intent !== "object") return;
+  return intent.kind === "passage" ? { ...intent, kind: "article" as const } : intent.material;
 }
 
-export async function askLearningAssistant(question: string, intent?: "five" | "compare" | AssistantStudy): Promise<void> {
+function keepInterruptedTurn(turn: AssistantTurn, reason: InterruptedTurn["reason"], detail?: string) {
+  const persona = activeAssistantPersona();
+  const { intent, language, user } = turn;
+  if (!assistantMessages().some(m => m.id === user.id)) return;
+  const row: AssistantChatRow = {
+    id: "a-err-" + turn.key, role: "assistant", createdAt: Date.now(), kind: "chat",
+    content: assistantStreamText().trim() || turn.previousText || "",
+    personaId: persona.id, personaName: persona.name, personaAvatar: persona.avatar,
+    studyTurnId: user.studyTurnId,
+    interruption: { userId: user.id, question: user.content, intent, language, reason, detail },
+  };
+  const source = studySource(intent);
+  if (source) {
+    row.picks = [{
+      kind: source.kind, id: source.id, title: source.title, sourceName: source.sourceName,
+      sourceId: source.sourceId, startQuote: source.quote, actionKind: "study_source",
+      summary: "", publishedTs: 0, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
+    }];
+  }
+  setMessages([...assistantMessages(), row]);
+}
+
+function stopActiveTurn() {
+  const turn = activeTurn;
+  if (!turn) return;
+  keepInterruptedTurn(turn, "stopped");
+  clearTurn(turn);
+  void sipApi.cancelAiJob({ requestId: turn.key }).catch(() => {});
+}
+
+// 普通问答能执行工具，保留问题供读者重新编辑。学习动作只重发选中的那一轮。
+export async function retryAssistantStudy(id: string): Promise<void> {
+  const row = assistantMessages().find(m => m.id === id);
+  const request = row?.interruption;
+  if (!request?.intent || historyEdit || activeTurn) return;
+  await sendAssistantTurn(request.question, request.intent, row);
+}
+
+export async function askLearningAssistant(question: string, intent?: AssistantIntent): Promise<void> {
   const q = question.trim();
   if (!q || activeTurn) return;
-  cancelHeartbeatReceipt();
+  const last = assistantMessages().at(-1);
+  const sameChat = !intent && !last?.interruption?.intent && last?.interruption?.question === q;
+  await sendAssistantTurn(q, intent, sameChat ? last : undefined);
+}
 
+async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?: AssistantChatRow) {
+  cancelHeartbeatReceipt();
   const now = Date.now();
   const id = `${now}-${++turnSequence}`;
+  const studyTurnId = typeof intent === "object"
+    ? previous?.studyTurnId || id + "-" + Math.random().toString(36).slice(2, 10)
+    : undefined;
   const turn: AssistantTurn = {
+    intent, language: previous?.interruption?.language ?? resolvedUiLocale(),
+    previousText: previous?.content,
     key: `assistant:${id}`,
     user: {
       id: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat",
-      studyQuote: typeof intent === "object" && intent.kind === "passage" ? intent.quote : undefined,
+      studyTurnId,
+      studyQuote: studySource(intent)?.quote,
     },
   };
   activeTurn = turn;
   assistantBusy.set(true);
   assistantStreamText.set("");
   assistantStatusText.set("");
-  const discarded = retryTurn?.question === q ? new Set(retryTurn.ids) : undefined;
-  retryTurn = undefined;
-  setMessages([...assistantMessages().filter((m) => !discarded?.has(m.id)), turn.user]);
+  const rows = assistantMessages().filter(m => m.id !== previous?.id && m.id !== previous?.interruption?.userId);
+  setMessages([...rows, turn.user]);
 
   try {
     if (historyEdit) await historyEdit;
@@ -359,16 +426,16 @@ export async function askLearningAssistant(question: string, intent?: "five" | "
     const persona = activeAssistantPersona();
     const offline = intent === "five" || intent === "compare";
     if (!offline) turn.stopPoll = startAiStreamPoll(turn.key, (text) => {
-      if (activeTurn === turn) assistantStreamText.set(text);
+      if (activeTurn === turn) assistantStreamText.set(assistantReplyPreview(text));
     }, (status) => {
       if (activeTurn === turn) assistantStatusText.set(status);
     });
 
     const res = await sipApi.askAssistant({
       question: q,
-      language: resolvedUiLocale(),
+      language: turn.language,
       ...(offline ? (intent === "five" ? { quickRead: true } : { compareRead: true }) : {
-        study: intent,
+        study: intent, studyTurnId,
         providerId: activeChatProviderId() || undefined,
         model: activeChatModel() || undefined,
       }),
@@ -395,28 +462,14 @@ export async function askLearningAssistant(question: string, intent?: "five" | "
     if (res.message?.memoryDiff) notify(res.message.memoryDiff);
   } catch (e) {
     if (activeTurn !== turn) return;
-    const msg = String(e);
-    const persona = activeAssistantPersona();
-    const error: AssistantMessage = {
-      id: `a-err-${id}`,
-      role: "assistant",
-      content: `抱歉，这次没连上：${msg}`,
-      createdAt: Date.now(),
-      personaId: persona.id,
-      personaName: persona.name,
-      personaAvatar: persona.avatar,
-      kind: "chat",
-    };
-    retryTurn = { question: q, ids: [turn.user.id, error.id] };
-    setMessages([...assistantMessages(), error]);
-    notify(msg, "error");
+    keepInterruptedTurn(turn, "failed", e instanceof Error ? e.message : String(e));
   } finally {
     clearTurn(turn);
   }
 }
 
 export function stopLearningAssistant(): void {
-  if (stopActiveTurn()) notify("已停止生成");
+  stopActiveTurn();
 }
 
 function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMessage[] }>, errorLabel: string) {
@@ -430,7 +483,6 @@ function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMe
       if (!res.ok) throw new Error("历史记录未写入");
       // 新问题等待这次操作后发送。旧对话清除时，保留新问题的气泡。
       const pending = activeTurn?.user;
-      retryTurn = undefined;
       setMessages(pending ? [...res.messages, pending] : res.messages);
       return true;
     } catch (e) {

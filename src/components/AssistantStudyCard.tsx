@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 页面提供临时练习轮次。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题每轮独立作答，译文按需展开。
+ * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。页面提供会话内的练习状态。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
+ * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,28 +18,53 @@ import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
 import { EyeOff, Heart, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
+import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
 import { SipTooltip } from "./SipTooltip";
 
 const tr: NextStepTranslate = (key, params) =>
   params ? t(key as Parameters<typeof t>[0], params as never) : t(key as Parameters<typeof t>[0]);
 
+// 练习和对话同寿。看完出处返回时沿用原题，换题时清空上一次的作答。
+export function createAssistantStudySession() {
+  const practice = signal<{ step: AssistantNextStep; round: number } | null>(null);
+  const revealedAttempt = signal("");
+  const translationHintAttempt = signal("");
+  const attempt = signal({ id: "", text: "" });
+  let round = 0;
+
+  function clearAnswer() {
+    revealedAttempt.set("");
+    translationHintAttempt.set("");
+    attempt.set({ id: "", text: "" });
+  }
+
+  function draw(step: AssistantNextStep) {
+    clearAnswer();
+    practice.set({ step, round: ++round });
+  }
+
+  function close() {
+    clearAnswer();
+    practice.set(null);
+  }
+
+  return { practice, revealedAttempt, translationHintAttempt, attempt, draw, close };
+}
+
 export function AssistantStudyCard(props: {
   getStep: () => AssistantNextStep;
   opening: () => boolean;
-  practiceRound: () => number | undefined;
+  session: ReturnType<typeof createAssistantStudySession>;
   practiceLoading: () => boolean;
-  endPractice: () => void;
   changePractice: () => void;
   onOpen: (step: AssistantNextStep) => unknown;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
 }) {
-  const revealedAttempt = signal("");
-  const translationHintAttempt = signal("");
+  const { practice, revealedAttempt, translationHintAttempt, attempt } = props.session;
   const likedKey = signal("");
-  const attempt = signal({ id: "", text: "" });
   const step = props.getStep;
-  const practicing = () => props.practiceRound() !== undefined;
-  const attemptId = () => practicing() ? `practice:${props.practiceRound()}:${step().key}` : `daily:${step().key}`;
+  const practicing = () => Boolean(practice());
+  const attemptId = () => practicing() ? `practice:${practice()?.round}:${step().key}` : `daily:${step().key}`;
   const ownAnswer = () => attempt().id === attemptId() ? attempt().text : "";
   const isReview = () => step().mode === "review";
   const revealed = () => isReview() && revealedAttempt() === attemptId();
@@ -52,18 +77,16 @@ export function AssistantStudyCard(props: {
   const hint = computed(() => recallCue(step()));
   const translationHint = computed(() => recallTranslationHint(step()));
   const translationHintOpen = () => translationHintAttempt() === attemptId();
+  const review = createStudyExcerpt(() => [
+    ownAnswer(), step().recallAnswer, step().recallAnswerZh, step().recallNote,
+  ].filter(Boolean).join("\n"), attemptId);
+  const noteHint = createStudyExcerpt(() => hint()?.kind === "note" ? hint()!.text : "", attemptId);
+  const translated = createStudyExcerpt(() => translationHint() || "", attemptId);
   const primaryLabel = () => formatNextStepPrimaryAction(step(), revealed(), tr);
   const title = () => formatNextStepTitle(step(), tr);
   const source = () => formatNextStepSource(step(), tr);
   const excerpt = () => !isReview() ? (step().startQuote || step().sourceExcerpt)?.trim() : "";
   const likeLabel = () => liked() ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike");
-
-  function endPractice() {
-    revealedAttempt.set("");
-    translationHintAttempt.set("");
-    attempt.set({ id: "", text: "" });
-    props.endPractice();
-  }
 
   async function respond(action: "snooze" | "skip" | "recalled" | "more_like" | "not_interested") {
     if (busy() || (action === "more_like" && liked())) return;
@@ -71,13 +94,9 @@ export function AssistantStudyCard(props: {
     if (!await actOnAssistantNextStep(target, action, action === "snooze" ? 24 : undefined)) return;
     if (action === "more_like") likedKey.set(target.key);
     else {
-      revealedAttempt.set("");
-      translationHintAttempt.set("");
-      attempt.set({ id: "", text: "" });
-    }
-    if (practicing() && action !== "more_like") {
-      props.endPractice();
-      if (action === "skip") props.changePractice();
+      const drawAnother = practicing() && action === "skip";
+      props.session.close();
+      if (drawAnother) props.changePractice();
     }
     const messages = {
       more_like: t("assistant.nextStepMoreLikeDone"), not_interested: t("assistant.nextStepLessLikeDone"),
@@ -97,7 +116,7 @@ export function AssistantStudyCard(props: {
           </View>
           <If when={practicing()}>
             <SipButton testID="assistant-practice-close" label={() => t("assistant.practiceClose")}
-              size="xs" variant="ghost" disabled={busy} onPress={endPractice} />
+              size="xs" variant="ghost" disabled={busy} onPress={props.session.close} />
           </If>
           <If when={!revealed() && !practicing()}>
             <View role="button" testID="assistant-next-step-like"
@@ -132,24 +151,32 @@ export function AssistantStudyCard(props: {
                   : step().startQuote ? t("assistant.nextStepExcerpt") : t("assistant.nextStepPreview")}
               </Text>
             </If>
-            <Text class="text-[13.5px] leading-[21px] text-foreground">{excerpt() || hint()?.text || ""}</Text>
+            <StudyExcerptToggle excerpt={noteHint} testID="assistant-note-expand" />
+            <Text class={noteHint.collapsed() ? "line-clamp-3 text-[13.5px] leading-[21px] text-foreground"
+              : "text-[13.5px] leading-[21px] text-foreground"}>{excerpt() || hint()?.text || ""}</Text>
           </View>
         </If>
         <If when={revealed()}>
           <View testID="assistant-next-step-answer" class="rounded-xl bg-secondary/45 px-3 py-2.5 gap-1.5">
+            <StudyExcerptToggle excerpt={review} testID="assistant-review-expand" />
             <If when={Boolean(ownAnswer().trim())}>
-              <Text testID="assistant-next-step-attempt" class="text-[12px] leading-[18px] text-muted-foreground">
+              <Text testID="assistant-next-step-attempt" class={review.collapsed()
+                ? "line-clamp-2 text-[12px] leading-[18px] text-muted-foreground"
+                : "text-[12px] leading-[18px] text-muted-foreground"}>
                 {matchesRecall(step(), ownAnswer())
                   ? t("assistant.nextStepAnswerMatch")
                   : t("assistant.nextStepAnswerCompare", { text: ownAnswer().trim() })}
               </Text>
             </If>
-            <Text class="text-[14px] leading-[22px] text-foreground">{step().recallAnswer || ""}</Text>
+            <Text class={review.collapsed() ? "line-clamp-4 text-[14px] leading-[22px] text-foreground"
+              : "text-[14px] leading-[22px] text-foreground"}>{step().recallAnswer || ""}</Text>
             <If when={Boolean(step().recallAnswerZh) && step().recallAnswerZh !== step().recallAnswer}>
-              <Text class="text-[13px] leading-[20px] text-muted-foreground">{step().recallAnswerZh}</Text>
+              <Text class={review.collapsed() ? "line-clamp-3 text-[13px] leading-[20px] text-muted-foreground"
+                : "text-[13px] leading-[20px] text-muted-foreground"}>{step().recallAnswerZh}</Text>
             </If>
             <If when={Boolean(step().recallNote) && step().recallNote !== step().recallAnswer}>
-              <Text class="text-[12px] leading-[18px] text-muted-foreground pt-1 border-t border-border/50">
+              <Text class={review.collapsed() ? "line-clamp-2 text-[12px] leading-[18px] text-muted-foreground pt-1 border-t border-border/50"
+                : "text-[12px] leading-[18px] text-muted-foreground pt-1 border-t border-border/50"}>
                 {t("assistant.nextStepMyNote", { text: step().recallNote || "" })}
               </Text>
             </If>
@@ -175,8 +202,10 @@ export function AssistantStudyCard(props: {
                 size="xs" variant="ghost" disabled={busy}
                 onPress={() => translationHintAttempt.set(translationHintOpen() ? "" : attemptId())} />
               <If when={translationHintOpen()}>
-                <Text testID="assistant-next-step-translation-hint"
-                  class="self-stretch rounded-lg bg-secondary/45 px-3 py-2 text-[13px] leading-[20px] text-muted-foreground">
+                <StudyExcerptToggle excerpt={translated} testID="assistant-hint-expand" />
+                <Text testID="assistant-next-step-translation-hint" class={translated.collapsed()
+                  ? "line-clamp-4 self-stretch rounded-lg bg-secondary/45 px-3 py-2 text-[13px] leading-[20px] text-muted-foreground"
+                  : "self-stretch rounded-lg bg-secondary/45 px-3 py-2 text-[13px] leading-[20px] text-muted-foreground"}>
                   {translationHint()}
                 </Text>
               </If>

@@ -1,12 +1,42 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习会带上本次作答。回忆题支持挖空、译文提示和核对。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { AssistantMessage, AssistantNextStep, AssistantStudy } from "../types";
+import type { AssistantMessage, AssistantNextStep, AssistantPracticeMaterial, AssistantStudy } from "../types";
 
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
+
+// 流式与中断时展示同一段正文。未收全的转义字符等下一片，工具指令不算回答。
+export function assistantReplyPreview(input: string): string {
+  const text = input.split(/^\s*\[SIP_TOOL\]/m, 1)[0] ?? "";
+  const raw = text.trimStart();
+  if (!raw.startsWith("{")) return text;
+  const keys = ["reply", "answer", "response", "content", "message", "text"];
+  if (raw.trimEnd().endsWith("}")) {
+    try {
+      const value = JSON.parse(raw) as Record<string, unknown>;
+      for (const key of keys) {
+        const answer = value[key];
+        if (typeof answer === "string") return answer;
+      }
+      return text;
+    } catch {
+      // 最后一个右括号也可能是正文的一部分。
+    }
+  }
+  const prefix = raw.match(/^\{\s*"([^"]*)"\s*:\s*"/);
+  if (!prefix) return /^\{\s*"?\w*"?\s*:?\s*$/.test(raw) ? "" : text;
+  if (!keys.includes(prefix[1]!)) return text;
+  const tail = raw.slice(prefix[0].length);
+  const complete = tail.match(/^(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*/)?.[0] ?? "";
+  try {
+    return JSON.parse('"' + complete + '"') as string;
+  } catch {
+    return complete;
+  }
+}
 
 // 复制和朗读不能只留下“先看这一段”。同一段已经出现在回复正文时不重复念。
 export function assistantAnswerText(message: Pick<AssistantMessage, "content" | "picks">, question = ""): string {
@@ -193,23 +223,34 @@ export function nextStepDiscussion(
   const title = formatNextStepTitle(step, tr);
   const source = formatNextStepSource(step, tr);
   const body = (step.recallAnswer || step.startQuote || step.sourceExcerpt || "").trim();
+  if (step.mode === "review" && (step.targetKind === "highlight" || step.targetKind === "vocab")) {
+    const vocab = step.targetKind === "vocab";
+    const quote = vocab ? step.recallPrompt?.trim() || title : body;
+    const attempt = response.trim().slice(0, 500);
+    const note = (vocab ? body : step.recallNote || step.recallPrompt)?.trim();
+    const translation = step.recallAnswerZh?.trim();
+    const cue = recallCue(step);
+    const material: AssistantPracticeMaterial = {
+      kind: vocab ? "vocab" : "highlight", id: step.targetId, title,
+      sourceId: step.sourceId, sourceName: source, quote,
+      ...(note && note !== quote ? { note } : {}),
+      ...(translation && translation !== quote ? { translation } : {}),
+      ...(cue?.kind === "cloze" ? { cue: cue.text } : {}),
+      ...(attempt ? { attempt } : {}),
+    };
+    const question = attempt
+      ? [tr("assistant.nextStepAnswerCompare", { text: attempt }), tr("assistant.nextStepAskCoach")].join("\n")
+      : vocab ? tr("assistant.nextStepAskVocab", { word: title }) : tr("assistant.nextStepAskQuote");
+    return [question, { kind: "practice", material }];
+  }
   const note = (step.recallNote || step.recallPrompt || "").trim();
-  const kind = step.signalKind;
-  const attempt = response.trim().slice(0, 500);
-  const cue = recallCue(step);
-  const question = attempt ? tr("assistant.nextStepAskCoach")
-    : kind === "due_vocab" ? tr("assistant.nextStepAskVocab", { word: title })
-    : kind === "highlight_review" ? tr("assistant.nextStepAskQuote")
-    : body ? tr("assistant.nextStepAskRead") : tr("assistant.nextStepAskPreview");
   const prompt = [
     title === source ? title : tr("assistant.nextStepDiscussionSource", { title, source }),
     body ? "“" + (body.length > 600 ? body.slice(0, 599) + "…" : body) + "”" : "",
-    note && note !== body ? tr(kind === "due_vocab" ? "assistant.nextStepContext" : "assistant.nextStepMyNote", { text: note.slice(0, 240) }) : "",
-    attempt && cue?.kind === "cloze" ? tr("assistant.nextStepPracticeQuestion", { text: cue.text }) : "",
-    attempt ? tr("assistant.nextStepAnswerCompare", { text: attempt }) : "",
-    question,
+    note && note !== body ? tr("assistant.nextStepMyNote", { text: note.slice(0, 240) }) : "",
+    tr(body ? "assistant.nextStepAskRead" : "assistant.nextStepAskPreview"),
   ].filter(Boolean).join("\n");
-  return step.mode === "review" ? [prompt, { kind: "practice" }] : [prompt];
+  return [prompt];
 }
 
 // 只问原句能引出的具体问题。没有明显线索时沿用收藏和阅读经历。

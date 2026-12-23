@@ -1,15 +1,17 @@
 /**
  * [INPUT]: assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。打开出处时重查划线目标。恢复聊天位置及草稿。
+ * [OUTPUT]: 核对出处后恢复题卡和作答。快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, computed, effect, Image, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
 import { sipApi } from "../api/client";
 import {
   activeAssistantPersona,
   actOnAssistantNextStep,
   askLearningAssistant,
+  type AssistantChatRow,
+  retryAssistantStudy,
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
@@ -53,7 +55,7 @@ import { localizedPick } from "../utils/assistantPickReason";
 import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantOnboarding } from "./AssistantOnboarding";
-import { AssistantStudyCard } from "./AssistantStudyCard";
+import { AssistantStudyCard, createAssistantStudySession } from "./AssistantStudyCard";
 import {
   resolveAssistantAvatarSource,
 } from "../utils/assistantPersonas";
@@ -91,6 +93,7 @@ const quickPrompts = () => [
 type StudyPosition = { messageId: string; offset: number };
 let pendingStudyPosition: StudyPosition | null = null;
 let retainedDraft = "";
+const studySession = createAssistantStudySession();
 
 let singletonAssistantScroll: ChatAutoScrollController | null = null;
 
@@ -109,6 +112,7 @@ export function resetAssistantChatScrollForTest(): void {
   singletonAssistantScroll = null;
   pendingStudyPosition = null;
   retainedDraft = "";
+  studySession.close();
 }
 
 export function LearningAssistantView() {
@@ -116,8 +120,7 @@ export function LearningAssistantView() {
   const available = signal(680);
   const compact = () => available() < 630;
   const tiny = () => available() < 395;
-  const practice = signal<{ step: AssistantNextStep; round: number } | null>(null);
-  let nextPracticeRound = 0;
+  const { practice } = studySession;
   const practiceLoading = signal(false);
   const practiceNotice = signal("");
   const studyStep = () => practice()?.step ?? assistantNextStep();
@@ -267,7 +270,7 @@ export function LearningAssistantView() {
         return;
       }
       jumpToStudy();
-      practice.set({ step: nextStep, round: ++nextPracticeRound });
+      studySession.draw(nextStep);
     } catch {
       if (mounted) practiceNotice.set(t("assistant.practiceFailed"));
     } finally {
@@ -283,6 +286,25 @@ export function LearningAssistantView() {
     studyOrigin = null;
     chatScroll.anchorNewTurn();
     await askLearningAssistant(q, intent);
+  }
+
+  async function recoverReply(row: AssistantChatRow) {
+    const pending = row.interruption;
+    if (!pending || assistantBusy()) return;
+    if (pending.intent) {
+      studyOrigin = null;
+      chatScroll.anchorNewTurn();
+      await retryAssistantStudy(row.id);
+    } else if (draft()) {
+      try {
+        await Clipboard.write({ text: pending.question });
+        notify(t("common.copied"));
+      } catch {
+        notify(t("common.copyFailed"), "error");
+      }
+    } else {
+      draft.set(pending.question);
+    }
   }
 
   async function handlePickNow() {
@@ -366,7 +388,13 @@ export function LearningAssistantView() {
   }
 
   async function openPickCard(card: AssistantPickCard) {
-    if (card.actionKind === "compare_source" && card.kind === "highlight") {
+    if (card.actionKind === "study_source" && card.kind === "vocab") {
+      pendingStudyPosition = conversationPosition();
+      pushAssistantReturn();
+      await selectChannel({ mode: "vocab", wordId: card.id, label: t("nav.vocabFull") }, { keepReturnStack: true });
+      return;
+    }
+    if ((card.actionKind === "compare_source" || card.actionKind === "study_source") && card.kind === "highlight") {
       await openNextStepTarget(card.id);
       return;
     }
@@ -421,7 +449,10 @@ export function LearningAssistantView() {
     const origin = activeChannel();
     const current = () => mounted && activeChannel() === origin && (typeof target === "string" || studyStep()?.key === target.key);
     const keep = { keepReturnStack: true };
-    const leaveStudy = () => { pendingStudyPosition = typeof target === "string" ? conversationPosition() : studyOrigin; };
+    const leaveStudy = () => {
+      pendingStudyPosition = typeof target === "string" ? conversationPosition()
+        : target.mode === "review" ? null : studyOrigin;
+    };
     openingStep.set(typeof target === "string" ? "highlight:" + target : target.key);
     try {
       const lookup = typeof target === "string" ? await sipApi.getHighlightSource(target) : null;
@@ -494,7 +525,8 @@ export function LearningAssistantView() {
           }
         }
       }
-      if (typeof target !== "string") void actOnAssistantNextStep(step, "open");
+      // 核对出处不算一次复习。回到题卡后由读者选择下一次练习时间。
+      if (typeof target !== "string" && step.mode !== "review") void actOnAssistantNextStep(step, "open");
     } catch (error) {
       if (current()) notify(String(error), "error");
     } finally {
@@ -652,9 +684,8 @@ export function LearningAssistantView() {
           <If when={!needsOnboarding() && Boolean(studyStep())}>
             <AssistantStudyCard
               getStep={() => studyStep()!}
-              practiceRound={() => practice()?.round}
+              session={studySession}
               practiceLoading={practiceLoading}
-              endPractice={() => practice.set(null)}
               changePractice={() => void practiceHighlight()}
               opening={() => Boolean(openingStep())}
               onOpen={openNextStepTarget}
@@ -687,6 +718,7 @@ export function LearningAssistantView() {
           </If>
 
           <AssistantConversation chatScroll={chatScroll} onLink={handleAssistantLinkPress}
+            hasDraft={() => Boolean(draft())} onRecover={recoverReply}
             onOpenPick={openPickCard} onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
 
           <View

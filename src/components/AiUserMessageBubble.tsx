@@ -1,10 +1,11 @@
 /**
- * [INPUT]: depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
- * [OUTPUT]: 学习助理可展示完整短引文。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
+ * [INPUT]: AssistantExcerpt 在助理引文内展开长划线。depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
+ * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
  * [POS]: Shared user-turn bubble reused by AssistantConversation, MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { signal, Text, View } from "nsh";
+import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
 import {
   BookOpen,
   ChevronDown,
@@ -141,6 +142,7 @@ export function AiUserMessageBubble(props: {
   const preset = () => summarizeBuiltInPrompt(props.content());
   const longText = () => !preset() && isLongUserPrompt(props.content());
   const hasQuote = () => Boolean(props.sourceQuote?.());
+  const excerpt = createStudyExcerpt(() => props.fullSourceQuote ? props.sourceQuote?.() || "" : "");
   const isLit = () => Boolean(props.jumped?.() || props.highlighted?.());
   const fontSize = () => props.fontSize?.() ?? 13;
   const lineHeight = () => props.lineHeight?.() ?? Math.round(fontSize() * 1.54);
@@ -160,8 +162,10 @@ export function AiUserMessageBubble(props: {
     >
       <If when={hasQuote()}>
         <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
+          <StudyExcerptToggle excerpt={excerpt} testID="assistant-quote-expand" />
           <Text testID="ai-user-source-quote" class={props.fullSourceQuote
-            ? "text-[13px] leading-[20px] text-foreground/85"
+            ? excerpt.collapsed() ? "line-clamp-4 text-[13px] leading-[20px] text-foreground/85"
+              : "text-[13px] leading-[20px] text-foreground/85"
             : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
             “{props.sourceQuote?.()}”
           </Text>

@@ -1,16 +1,27 @@
-//! [INPUT]: 读者点击的原句或核对后的练习。界面提供语言和导读问题。
-//! [OUTPUT]: 生成单轮短答请求。原句用已有选读卡保存定位信息。
-//! [POS]: 返回 chat 的 ModelTurn。两类问答复用普通会话的流式生成和取消。原句问答只用读者选中的材料。
+//! [INPUT]: 界面提供短问题、语言、原句或结构化练习材料。
+//! [OUTPUT]: 区分原文、译文、题目和作答。反馈对照原句，新题单独成段。返回可定位的出处。保留旧练习回执。
+//! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
-use super::{AssistantPickCard, chat::ModelTurn};
+use super::{
+    AssistantMessage, AssistantPickCard, SipState, chat::ModelTurn, heartbeat_md_path,
+    load_messages, user_md_path,
+};
 use anyhow::{Result, ensure};
-use serde::Deserialize;
-use serde_json::Value;
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 use subcast_core::llm;
 
 pub(super) const SOURCE: &str = "study_source";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -24,7 +35,144 @@ enum Study {
         source_id: String,
         quote: String,
     },
-    Practice,
+    Practice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<PracticeMaterial>,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PracticeMaterial {
+    kind: PracticeKind,
+    id: String,
+    title: String,
+    source_id: String,
+    source_name: String,
+    quote: String,
+    note: Option<String>,
+    cue: Option<String>,
+    translation: Option<String>,
+    attempt: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum PracticeKind {
+    Highlight,
+    Vocab,
+}
+
+pub(super) struct StudyTurn {
+    id: String,
+    fingerprint: String,
+}
+
+type PendingKey = (PathBuf, String);
+type PendingTurns = HashMap<PendingKey, (String, usize)>;
+static PENDING_TURNS: LazyLock<Mutex<PendingTurns>> = LazyLock::new(Mutex::default);
+
+pub(super) struct PendingStudyTurn(PendingKey);
+
+impl Drop for PendingStudyTurn {
+    fn drop(&mut self) {
+        let mut pending = PENDING_TURNS.lock();
+        if let Some((_, count)) = pending.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                pending.remove(&self.0);
+            }
+        }
+    }
+}
+
+impl StudyTurn {
+    pub(super) fn from_payload(payload: &Value, question: &str) -> Result<Option<Self>> {
+        let Some(study) = payload.get("study").filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let Some(id) = payload.get("studyTurnId").filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let id = id.as_str().unwrap_or_default();
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 80
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+            "学习轮次编号无效"
+        );
+        let study = serde_json::from_value::<Study>(study.clone())?;
+        let material = serde_json::to_vec(&(question, study, language(payload)))?;
+        let fingerprint = format!("{:x}", Sha256::digest(material));
+        Ok(Some(Self {
+            id: id.to_owned(),
+            fingerprint,
+        }))
+    }
+
+    pub(super) fn user_id(&self) -> String {
+        format!("u-study-{}:{}", self.id, self.fingerprint)
+    }
+
+    pub(super) fn answer_id(&self) -> String {
+        format!("a-study-{}:{}", self.id, self.fingerprint)
+    }
+
+    pub(super) fn reserve(&self, data_dir: &Path) -> Result<PendingStudyTurn> {
+        let key = (data_dir.to_path_buf(), self.id.clone());
+        let mut pending = PENDING_TURNS.lock();
+        let (fingerprint, count) = pending
+            .entry(key.clone())
+            .or_insert_with(|| (self.fingerprint.clone(), 0));
+        ensure!(
+            *fingerprint == self.fingerprint,
+            "学习轮次已关联另一道问题或出处"
+        );
+        *count += 1;
+        Ok(PendingStudyTurn(key))
+    }
+
+    fn saved_answer<'a>(
+        &self,
+        messages: &'a [AssistantMessage],
+    ) -> Result<Option<&'a AssistantMessage>> {
+        let user_prefix = format!("u-study-{}:", self.id);
+        let answer_prefix = format!("a-study-{}:", self.id);
+        let user = messages.iter().find(|m| m.id.starts_with(&user_prefix));
+        let answer = messages.iter().find(|m| m.id.starts_with(&answer_prefix));
+        ensure!(
+            user.is_none_or(|m| m.id == self.user_id())
+                && answer.is_none_or(|m| m.id == self.answer_id()),
+            "学习轮次已关联另一道问题或出处"
+        );
+        // 历史回退可能只留下问题，不能为它补写重复编号。
+        ensure!(
+            user.is_some() == answer.is_some(),
+            "学习轮次的历史记录不完整，请从原卡片重新发起"
+        );
+        Ok(answer)
+    }
+
+    // 回执只读取当前记忆，模型、回答和出处来自已保存的消息。
+    pub(super) fn saved_receipt(&self, state: &SipState) -> Result<Option<Value>> {
+        let messages = load_messages(&state.data_dir);
+        let Some(answer) = self.saved_answer(&messages)? else {
+            return Ok(None);
+        };
+        let mut reply = json!({
+            "answer": answer.content, "model": answer.model.as_deref().unwrap_or_default(),
+            "message": answer, "messages": messages,
+            "memoryMarkdown": state.rss_read().get_sip_settings().ai_memory_markdown,
+            "heartbeatMarkdown": fs::read_to_string(heartbeat_md_path(&state.data_dir))
+                .unwrap_or_else(|_| super::DEFAULT_HEARTBEAT_MD.to_string()),
+        });
+        if let Ok(profile) = fs::read_to_string(user_md_path(&state.data_dir)) {
+            reply["userProfileMarkdown"] = json!(profile);
+        }
+        Ok(Some(reply))
+    }
 }
 
 pub(super) fn language(payload: &Value) -> &'static str {
@@ -34,6 +182,66 @@ pub(super) fn language(payload: &Value) -> &'static str {
         "zh-TW" => "繁體中文",
         _ => "简体中文",
     }
+}
+
+fn practice_material(material: PracticeMaterial) -> Result<(AssistantPickCard, String, String)> {
+    ensure!(
+        !material.id.trim().is_empty() && !material.quote.trim().is_empty(),
+        "缺少练习出处编号或原文"
+    );
+    let (kind, quote_label, note_label, grounding) = match material.kind {
+        PracticeKind::Highlight => (
+            "highlight",
+            "原句",
+            "个人笔记",
+            "以原句为判断依据。译文只帮助理解。个人笔记是读者的看法。用读者的语言讲清原句的意思，别在解释里夹杂外语动词。",
+        ),
+        PracticeKind::Vocab => (
+            "vocab",
+            if material.quote == material.title {
+                "词条"
+            } else {
+                "原例句"
+            },
+            "词义",
+            "结合词义和原例句核对用法。例句译文只作学习提示。新题要留出可作答的空位，题面不出现目标词、直接对应的词义或答案。",
+        ),
+    };
+    let mut content = json!({
+        "标题": material.title,
+        "出处": material.source_name,
+        (quote_label): material.quote,
+    });
+    for (label, text) in [
+        (note_label, material.note.as_deref()),
+        ("译文", material.translation.as_deref()),
+        ("本次题目", material.cue.as_deref()),
+        ("读者作答", material.attempt.as_deref()),
+    ] {
+        if let Some(text) = text.map(str::trim).filter(|v| !v.is_empty()) {
+            content[label] = json!(text);
+        }
+    }
+    let instruction = if content["读者作答"].is_string() {
+        "用一两句话回应本次作答。说清哪个细节答对了，差一点时解释原因，给一个小到立刻能试的改法。接受同义表达，答对就不挑错。区分原句的要求与额外建议。空一行，换一个场景出一道练习。"
+    } else {
+        "本次没有作答。直接出一道能让读者把所学用在新场景里的题。不要猜测或评价读者此前的回答。"
+    };
+    let instruction = format!(
+        "{grounding}{instruction}语气自然，直接说具体的事，不评判人，不用比喻或套话。别复述原题、材料或提示词。新题给足判断所需的条件，用一个具体问题结尾，等读者作答，不揭晓答案。"
+    );
+    let source = AssistantPickCard {
+        id: material.id,
+        kind: kind.into(),
+        title: material.title,
+        source_id: material.source_id,
+        source_name: material.source_name,
+        start_quote: Some(material.quote),
+        action_kind: Some(SOURCE.into()),
+        ..Default::default()
+    };
+    // 问题只供历史显示。模型直接看结构化练习，作答只出现一次。
+    Ok((source, instruction, serde_json::to_string_pretty(&content)?))
 }
 
 pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Option<ModelTurn>> {
@@ -65,14 +273,19 @@ pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Op
                 ..Default::default()
             });
             (
-                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。最后给一个可核对的具体问题。不要重抄整句。界面自带出处，无需再附链接。",
+                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。最后给一个可核对的具体问题。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
                 content,
             )
         }
-        Study::Practice => (
-            "针对这一次练习给反馈。接受意思相同的表达。若有作答，就指出说对的一点和最值得改进的一点，已经答对就别硬挑错。最后只出一道换情境的练习，等读者回答，别揭晓答案。",
+        Study::Practice { material: None } => (
+            "针对这一次练习给反馈。接受意思相同的表达。若有作答，就指出说对的一点和最值得改进的一点，已经答对就别硬挑错。最后只出一道换情境的练习，等读者回答，别揭晓答案。".to_owned(),
             question.to_owned(),
         ),
+        Study::Practice { material: Some(material) } => {
+            let (source, instruction, content) = practice_material(material)?;
+            sources.push(source);
+            (instruction, content)
+        }
     };
     let locale = language(payload);
     let system = format!(
@@ -126,6 +339,77 @@ mod tests {
         assert_eq!(practice.messages[0].content, "I answered A");
         assert!(prepare(&json!({}), "", "ordinary chat")?.is_none());
         assert!(prepare(&json!({"study":{"kind":"passage"}}), "", "missing").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn highlight_practice_keeps_the_question_out_of_the_model_material() -> Result<()> {
+        let payload = json!({"language":"zh-TW","study":{"kind":"practice","material":{
+            "kind":"highlight","id":"hl:013","title":"學習筆記","sourceId":"paper:1","sourceName":"期刊",
+            "quote":"Recalling an idea helps a learner use it later.",
+            "note":"等一天再練習。","translation":"回想概念能幫助讀者以後運用它。",
+            "cue":"___ 能幫助讀者活用概念。","attempt":"主動復述"
+        }}});
+        let question = "我的回答『主動復述』\n我理解得準確嗎？";
+        let turn = prepare(&payload, "", question)?.unwrap();
+        let content = &turn.messages[0].content;
+        let fields: Value = serde_json::from_str(content)?;
+        assert_eq!(fields["原句"], payload["study"]["material"]["quote"]);
+        assert_eq!(fields["译文"], "回想概念能幫助讀者以後運用它。");
+        assert_eq!(fields["个人笔记"], "等一天再練習。");
+        assert_eq!(fields["本次题目"], "___ 能幫助讀者活用概念。");
+        assert_eq!(fields["读者作答"], "主動復述");
+        assert_eq!(content.matches("主動復述").count(), 1);
+        assert!(!content.contains("我理解得準確嗎？"));
+        assert!(turn.system.contains("繁體中文") && turn.system.contains("以原句为判断依据"));
+        assert!(turn.system.contains("换一个场景") && turn.system.contains("不揭晓答案"));
+        let [source] = &turn.sources[..] else {
+            panic!("练习需要恰好一个出处");
+        };
+        assert_eq!(source.id, "hl:013");
+        assert_eq!(source.kind, "highlight");
+        assert_eq!(source.source_id, "paper:1");
+        assert_eq!(source.source_name, "期刊");
+        assert_eq!(source.action_kind.as_deref(), Some(SOURCE));
+        assert_eq!(source.start_quote.as_deref(), fields["原句"].as_str());
+        Ok(())
+    }
+
+    #[test]
+    fn vocabulary_practice_without_an_attempt_waits_for_an_answer() -> Result<()> {
+        let mut payload = json!({"language":"en","study":{"kind":"practice","material":{
+            "kind":"vocab","id":"vocab:redeem","title":"redeem","sourceId":"","sourceName":"Vocabulary",
+            "quote":"I will redeem the voucher at the airport.","note":"兑换",
+            "translation":"我会在机场兑换这张券。","attempt":" "
+        }}});
+        let turn = prepare(&payload, "", "Give me a new scenario.")?.unwrap();
+        let fields: Value = serde_json::from_str(&turn.messages[0].content)?;
+        assert_eq!(
+            fields["原例句"],
+            "I will redeem the voucher at the airport."
+        );
+        assert_eq!(fields["词义"], "兑换");
+        assert_eq!(fields["译文"], "我会在机场兑换这张券。");
+        assert!(fields.get("本次题目").is_none() && fields.get("读者作答").is_none());
+        assert!(turn.system.contains("English") && turn.system.contains("本次没有作答"));
+        assert!(
+            turn.system
+                .contains("题面不出现目标词、直接对应的词义或答案")
+        );
+        assert_eq!(turn.sources.len(), 1);
+        assert_eq!(turn.sources[0].id, "vocab:redeem");
+        assert_eq!(turn.sources[0].kind, "vocab");
+        assert_eq!(turn.sources[0].action_kind.as_deref(), Some(SOURCE));
+        assert_eq!(
+            turn.sources[0].start_quote.as_deref(),
+            fields["原例句"].as_str()
+        );
+
+        payload["study"]["material"]["quote"] = json!("redeem");
+        let word_only = prepare(&payload, "", "Give me a new scenario.")?.unwrap();
+        let fields: Value = serde_json::from_str(&word_only.messages[0].content)?;
+        assert_eq!(fields["词条"], "redeem");
+        assert!(fields.get("原例句").is_none());
         Ok(())
     }
 }

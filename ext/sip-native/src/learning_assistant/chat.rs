@@ -1,12 +1,12 @@
 //! [INPUT]: guided 提供原句和练习。普通问答使用近期日志、知识库命中与离线推荐卡。
-//! [OUTPUT]: 原句和练习走单轮短答，保留回看入口。五分钟选读和观点对照直接从本机选材。与流式问答共用会话写入与取消。
+//! [OUTPUT]: 原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
 //! [POS]: 只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
-    AssistantMessage, AssistantToolCall, SipState, atomic_write, begin_assistant_chat,
-    best_markdown_link, display_model_name, ensure_heartbeat_md, heartbeat_md_path, load_config,
-    load_messages, picks, resolve_persona, save_config, save_messages, sip_open_link,
-    truncate_chars, unwrap_json_reply, user_md_path,
+    AssistantMessage, AssistantToolCall, SipState, assistant_activity, atomic_write,
+    begin_assistant_chat, best_markdown_link, display_model_name, ensure_heartbeat_md,
+    heartbeat_md_path, load_config, load_messages, picks, resolve_persona, save_config,
+    save_messages, sip_open_link, truncate_chars, unwrap_json_reply, user_md_path,
 };
 use super::{
     guided,
@@ -197,6 +197,7 @@ fn save_turn(
     messages: &mut Vec<AssistantMessage>,
     question: &str,
     result: CompletedTurn,
+    study_turn: Option<&guided::StudyTurn>,
 ) -> Result<AssistantMessage> {
     // 同一毫秒的连续点击也要有不同的消息编号。
     let now_ms = chrono::Utc::now().timestamp_millis().max(
@@ -215,7 +216,7 @@ fn save_turn(
     } = result;
 
     messages.push(AssistantMessage {
-        id: format!("u-{now_ms}"),
+        id: study_turn.map_or_else(|| format!("u-{now_ms}"), guided::StudyTurn::user_id),
         role: "user".to_string(),
         content: question.to_string(),
         created_at: now_ms,
@@ -230,7 +231,7 @@ fn save_turn(
         unread: false,
     });
     let assistant_msg = AssistantMessage {
-        id: format!("a-{}", now_ms + 1),
+        id: study_turn.map_or_else(|| format!("a-{}", now_ms + 1), guided::StudyTurn::answer_id),
         role: "assistant".to_string(),
         content: clean_answer,
         created_at: now_ms + 1,
@@ -520,12 +521,26 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
                 executed_tools: vec![],
                 diff_parts: vec![],
             },
+            None,
         )?;
         return Ok(json!({
             "answer": reply, "model": "", "message": message, "messages": messages,
             "memoryMarkdown": state.rss_read().get_sip_settings().ai_memory_markdown,
             "heartbeatMarkdown": ensure_heartbeat_md(&state.data_dir),
         }));
+    }
+
+    let study_turn = guided::StudyTurn::from_payload(payload, question)?;
+    let _pending = study_turn
+        .as_ref()
+        .map(|turn| turn.reserve(&state.data_dir))
+        .transpose()?;
+    if let Some(turn) = &study_turn {
+        let activity = assistant_activity(&state.data_dir);
+        let _guard = activity.lock();
+        if let Some(reply) = turn.saved_receipt(state)? {
+            return Ok(reply);
+        }
     }
 
     let resolved = settings::resolve_chat_provider(&state.subcast, provider_id, model)?;
@@ -539,6 +554,11 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let persona = {
         let _guard = request.activity.lock();
         request.require_active()?;
+        if let Some(turn) = &study_turn
+            && let Some(reply) = turn.saved_receipt(state)?
+        {
+            return Ok(reply);
+        }
         resolve_persona(&load_config(&state.data_dir), requested_persona)
     };
     let study = guided::prepare(payload, &persona.voice_prompt, question)?;
@@ -732,6 +752,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
             executed_tools,
             diff_parts,
         },
+        study_turn.as_ref(),
     )?;
     drop(activity);
 
@@ -757,3 +778,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         }
     }))
 }
+
+#[cfg(test)]
+#[path = "study_turn_tests.rs"]
+mod study_turn_tests;

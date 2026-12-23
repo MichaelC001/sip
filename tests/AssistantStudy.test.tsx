@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [OUTPUT]: 核对长摘录可展开，提问材料完整。核对出处不换题或改期。作答追问只展示引文和简短问题。验证中断后恢复原段和作答。普通问题仅回填。验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,6 +21,174 @@ function fits(app: App, name: string, width: number) {
   expect(frame.x).toBeGreaterThanOrEqual(-0.5);
   expect(frame.x + frame.width).toBeLessThanOrEqual(width + 0.5);
 }
+
+test("zh-CN 学习中断后带着原段重试，保留读到的半段和输入框草稿", async () => {
+  const width = 440;
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 820,
+    storage: { "assistant.scenario": "daily", "assistant.interrupt": "stop" }, reducedMotion: true });
+  await app.setViewport(width, 820);
+  await app.waitFor("id:assistant-next-step-discuss");
+  await app.type("text:这周我读到了哪些相反的观点？", "我还想问的问题");
+  await app.press("id:assistant-next-step-discuss");
+  const partial = "先看答卷人数，再判断这个比例的含义。";
+  await app.waitUntil(() => app.texts().join("").includes(partial));
+  await app.press("id:ai-composer-stop");
+  await app.waitFor("text:已停止回答");
+  await app.waitFor("text:重新回答");
+  expect(app.texts().join("")).toContain(partial);
+  expect(app.texts().join("")).not.toContain('"reply"');
+  expect(app.texts().join("")).not.toContain("旧请求的取消回执");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-a1")));
+  fits(app, "study-open-a1", width);
+  await shot(app, "study-interrupted");
+  await app.press("id:assistant-study-open-a1");
+  await app.waitFor("id:article-document");
+  await app.waitFor("id:reader-return-btn");
+  await app.press("id:reader-return-btn");
+  await app.waitFor("text:重新回答");
+  expect(app.texts().join("")).toContain(partial);
+  await app.press("text:重新回答");
+  await app.waitFor("text:Study fixture");
+  const first = JSON.parse(app.storage()["assistant.request.0"]!);
+  const next = JSON.parse(app.storage()["assistant.request.1"]!);
+  expect(first.studyTurnId).toBeTruthy();
+  expect(next.studyTurnId).toBe(first.studyTurnId);
+  expect(next.streamKey === first.streamKey).toBe(false);
+  expect(next.study.quote).toContain("学生占 62%");
+  expect(next.study).toEqual(first.study);
+  expect(next.question).toBe(first.question);
+  expect(app.texts().join("")).not.toContain(partial);
+  expect(app.shows("text:重新回答")).toBe(false);
+  // 今日建议保留一份问题，对话中只有一条同名提问。
+  expect(app.texts().filter(s => s.includes(first.question)).length).toBe(2);
+  expect(app.texts().filter(s => s.includes("“" + first.study.quote + "”")).length).toBe(1);
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.question"] === "我还想问的问题");
+});
+
+test("学习中断后重试带原答案，核对和复习时间不重复写入", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 530, height: 820,
+    storage: { "assistant.scenario": "review", "assistant.interrupt": "failed" }, reducedMotion: true });
+  await app.setViewport(530, 820);
+  await app.waitFor("id:assistant-next-step-write");
+  await app.type("id:assistant-next-step-write", "主动复述");
+  await app.press("id:assistant-next-step-reveal");
+  await app.press("id:assistant-next-step-discuss");
+  await app.waitFor("text:暂时没收到回答");
+  expect(app.shows("text:上游响应超时")).toBe(false);
+  await app.press("text:查看原因");
+  await app.waitFor("text:上游响应超时");
+  await app.press("text:收起原因");
+  await app.waitFor("id:assistant-study-open-h-demo");
+  expect(app.shows("id:ai-user-source-quote")).toBe(true);
+  expect(app.storage()["assistant.question"]).toBe("我的回答「主动复述」\n我理解得准确吗？");
+  await shot(app, "practice-interrupted");
+  await app.press("text:重新回答");
+  await app.waitFor("text:Study fixture");
+  const first = JSON.parse(app.storage()["assistant.request.0"]!);
+  const next = JSON.parse(app.storage()["assistant.request.1"]!);
+  expect(next.study.kind).toBe("practice");
+  expect(next.study.material).toEqual(first.study.material);
+  expect(next.study.material.quote).toContain("active recall");
+  expect(next.study.material.cue).toContain("____");
+  expect(next.study.material.attempt).toBe("主动复述");
+  expect(next.study.material.translation).toContain("主动回忆");
+  expect(next.question).not.toContain("active recall");
+  expect(next.question).toContain("主动复述");
+  expect(next.question).toBe(first.question);
+  expect(next.studyTurnId).toBeTruthy();
+  expect(next.studyTurnId).toBe(first.studyTurnId);
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+});
+
+test("学习中断时普通问题先放回输入框，配置错误能打开设置", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 470, height: 800,
+    storage: { "assistant.interrupt": "setup" }, reducedMotion: true });
+  const question = "帮我找到上周读的一篇文章";
+  await app.waitFor("id:learning-assistant-view");
+  await app.type("text:这周我读到了哪些相反的观点？", question);
+  await app.press("id:ai-composer-send");
+  await app.waitFor("text:编辑问题");
+  expect(app.shows("text:配置模型")).toBe(true);
+  expect(app.shows("text:重新回答")).toBe(false);
+  await app.press("text:编辑问题");
+  await app.waitFor("text:复制问题");
+  expect(app.storage()["assistant.questionCount"]).toBe("1");
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.questionCount"] === "2");
+  expect(app.storage()["assistant.question"]).toBe(question);
+});
+
+for (const kind of ["review-source", "practice-source"]) {
+  test("复习看完出处仍能带着原作答追问，再由自己安排复习 " + kind, async () => {
+    const manual = kind === "practice-source";
+    using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 525, height: 860,
+      storage: { "assistant.scenario": kind }, reducedMotion: true });
+    await app.setViewport(525, 860);
+    if (manual) {
+      await app.waitFor("id:assistant-quick-practice");
+      await app.press("id:assistant-quick-practice");
+    }
+    await app.waitFor("id:assistant-next-step-write");
+    await app.type("id:assistant-next-step-write", "主动复述");
+    await app.press("id:assistant-next-step-reveal");
+    await app.waitFor("id:assistant-next-step-attempt");
+    await app.press("id:assistant-next-step-primary");
+    await app.waitFor("id:article-document");
+    await app.waitFor("id:reader-return-btn");
+    await app.press("id:reader-return-btn");
+    await app.waitFor("id:learning-assistant-view");
+    expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+    await app.waitFor("id:assistant-next-step-answer");
+    await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-attempt")));
+    expect(app.texts().join(" ")).toContain("我的回答「主动复述」");
+    expect(app.shows("id:assistant-practice-close")).toBe(manual);
+    expect(app.storage()["assistant.practiceRequests"]).toBe(manual ? "1" : undefined);
+    if (manual) await shot(app, "practice-return");
+    await app.press("id:assistant-next-step-discuss");
+    await app.waitUntil(() => app.storage()["assistant.usedSource"] === "yes");
+    if (!visible(app, "assistant-next-step-answer")) await app.press("id:assistant-jump-study");
+    await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-practice")));
+    await app.press("id:assistant-next-step-practice");
+    await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/snooze/24");
+    await app.waitUntil(() => !app.shows("id:assistant-next-step-answer"));
+  });
+}
+
+test("zh-CN 长划线在核对和追问时可按需展开，保留末尾和完整作答", async () => {
+  const width = 440;
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 844,
+    storage: { "assistant.scenario": "long-review" }, reducedMotion: true });
+  await app.setViewport(width, 844);
+  await app.waitFor("id:assistant-next-step-write");
+  await app.type("id:assistant-next-step-write", "先回想，再对照");
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("id:assistant-next-step-answer");
+  await shot(app, "long-review");
+  const compact = app.layout("id:assistant-next-step-answer")!;
+  expect(compact.height).toBeLessThan(288);
+  fits(app, "next-step-discuss", width);
+  await app.press("id:assistant-review-expand");
+  await app.waitUntil(() => app.layout("id:assistant-next-step-answer")!.height > compact.height + 180);
+  expect(app.texts().join(" ")).toContain("最后再检查遗漏。");
+  await app.press("id:assistant-review-expand");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-discuss")));
+  await app.press("id:assistant-next-step-discuss");
+  await app.waitFor("id:assistant-study-open-h-demo");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-h-demo")));
+  const material = JSON.parse(app.storage()["assistant.study"]!).material;
+  expect(material.quote.length).toBeGreaterThan(600);
+  expect(material.quote.endsWith("check for gaps.")).toBe(true);
+  expect(material.translation.endsWith("最后再检查遗漏。")).toBe(true);
+  expect(material.attempt).toBe("先回想，再对照");
+  const small = app.layout("id:ai-user-source-quote")!.height;
+  expect(small).toBeLessThan(115);
+  await shot(app, "long-reply");
+  await app.press("id:assistant-quote-expand");
+  await app.waitUntil(() => app.layout("id:ai-user-source-quote")!.height > small + 160);
+  await app.press("id:assistant-quote-expand");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-h-demo")));
+});
 
 test("空书库没有伪造内容", async () => {
   using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 860, height: 740 });
@@ -77,6 +245,15 @@ test("追问接着原句和本次作答练习", async () => {
   await app.waitUntil(() => app.storage()["assistant.usedSource"] === "yes");
   expect(JSON.parse(app.storage()["assistant.study"]!).kind).toBe("practice");
   expect(app.storage()["assistant.language"]).toBe("zh-CN");
+  await app.waitFor("id:assistant-study-open-h-demo");
+  expect(app.shows("id:assistant-pick-discuss-h-demo")).toBe(false);
+  await app.press("id:assistant-study-open-h-demo");
+  await app.waitFor("id:article-document");
+  expect(app.storage()["assistant.sourceId"]).toBe("h-demo");
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+  await app.press("id:reader-return-btn");
+  await app.waitFor("id:assistant-study-open-h-demo");
+  expect(app.texts().join(" ")).toContain("我的回答「主动复述」");
 });
 
 for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
