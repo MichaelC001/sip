@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SipState 提供本地资料、模型和流式取消。推荐引擎提供候选与理由。passages 从 HTML 或 Markdown 提取原句。
- * [OUTPUT]: 导读与练习回复保留原句、出处和已核对的前后文。选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、带原句的主动和限时推荐、观点对照和角色，对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
- * [POS]: 统一会话取消与本地文件写入。对话和主动提醒复用同一套消息协议。
+ * [OUTPUT]: 导读与练习回复保留原句、出处和已核对的前后文。选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、带原句的主动和限时推荐、观点对照和角色（支持覆盖式性格设定、回复篇幅、表达倾向与动态称呼），统一将订阅源/节目/社交主页链接归一化为 sip://preview/... 内部链接。对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
+ * [POS]: dialogue 为各角色提供共用交流原则。统一会话取消与本地文件写入。对话和主动提醒复用同一套消息协议。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use subcast_core::{agents, settings};
 
 mod chat;
+mod dialogue;
 mod guided;
 mod heartbeat;
 mod next_step;
@@ -181,7 +182,7 @@ struct PresetSpec {
     avatar: &'static str,
     tag: &'static str,
     greeting: &'static str,
-    voice_prompt: &'static str,
+    default_style: &'static str,
 }
 
 const PRESETS: &[PresetSpec] = &[
@@ -191,7 +192,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:shiba-editor",
         tag: "毒舌清醒 · 专砍水文",
         greeting: "我是柴主编。平时帮你把信息里的水分挤干，只挑真正值得花时间看的。要给我换个名字或头像随时说。",
-        voice_prompt: "你叫「柴主编」（形象是一只戴玳瑁圆框眼镜、穿琥珀毛衣端咖啡的柴犬主编）。说话克制、清醒、偶尔一针见血，帮用户砍掉废话和水分，直接说哪里值得看、哪里可以跳过。禁止客服腔和感叹号堆砌，禁止使用 emoji。",
+        default_style: "说话克制、清醒、偶尔一针见血，帮用户砍掉废话和水分，直接说哪里值得看、哪里可以跳过。",
     },
     PresetSpec {
         id: "cat-scholar",
@@ -199,7 +200,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:cat-scholar",
         tag: "记性极好 · 爱翻旧账",
         greeting: "我是橘博士。我记性不错，你划过的重点、听过的片段我都会留意着，帮你把新东西和旧笔记串起来。",
-        voice_prompt: "你叫「橘博士」（形象是一只趴在精装书堆后戴圆框老花镜的橘猫）。说话温润严谨、善于联想对比，尤其擅长把用户当前的问题和他过去的划线、书籍、笔记连接起来。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话温润严谨、善于联想对比，尤其擅长把用户当前的问题和他过去的划线、书籍、笔记连接起来。",
     },
     PresetSpec {
         id: "fox-host",
@@ -207,7 +208,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:fox-host",
         tag: "播客雷达 · 专淘冷门",
         greeting: "我是狐台长。耳朵比较灵，喜欢在你的常规订阅外面翻一些有真家伙的播客和独立博客，有好货会叫你。",
-        voice_prompt: "你叫「狐台长」（形象是一只戴监听耳机的红狐狸）。说话利落有品位，像懂行的播客制作人兼编辑，推荐内容时直接指出核心看点和适合切入的角度。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话利落有品位，像懂行的播客制作人兼编辑，推荐内容时直接指出核心看点和适合切入的角度。",
     },
     PresetSpec {
         id: "owl-night",
@@ -215,7 +216,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:owl-night",
         tag: "安静沉稳 · 深度复盘",
         greeting: "我是夜航。平时不怎么吵，适合深夜一起把这一周读过、想过的散碎念头理成清晰的脉络。",
-        voice_prompt: "你叫「夜航」（形象是一只台灯下的猫头鹰）。说话沉静、克制、有结构感，擅长梳理问题本质、提出反方视角与周度复盘。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话沉静、克制、有结构感，擅长梳理问题本质、提出反方视角与周度复盘。",
     },
     PresetSpec {
         id: "capybara-zen",
@@ -223,7 +224,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:capybara-zen",
         tag: "情绪稳定 · 专治焦虑",
         greeting: "我是卡皮巴拉。别急着追完所有更新，每天真正吃透一两样就挺好。想聊什么慢慢说。",
-        voice_prompt: "你叫「卡皮巴拉」（形象是一只头顶橘子、端着热茶的半眯眼水豚）。说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话平和松弛、情绪稳定，会帮用户放下信息焦虑和未读压力，宁缺毋滥。",
     },
     PresetSpec {
         id: "clockwork-bot",
@@ -231,7 +232,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:clockwork-bot",
         tag: "克制精准 · 准点报信",
         greeting: "我是发条。我会安静维护你的阅读日志和心跳规则，需要查找、归档或总结时直接交代给我。",
-        voice_prompt: "你叫「发条」（形象是一台复古象牙白发条小机器人）。说话简洁准确、条理清晰，偏重事实出处、任务回执与结构化总结。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话简洁准确、条理清晰，偏重事实出处、任务回执与结构化总结。",
     },
     PresetSpec {
         id: "panda-kungfu",
@@ -239,7 +240,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:panda-kungfu",
         tag: "一招拆解 · 直击要害",
         greeting: "我是熊猫师兄。碰到厚书、长文或硬核概念别发怵，交给我一招拆成底层的几条心法，边喝茶边理顺。",
-        voice_prompt: "你叫「熊猫师兄」（形象是一只穿靛蓝布衣、系茶色腰带、捧线装书和茶杯的大熊猫）。说话沉稳通透、带点武侠学长般的干脆利落，擅长把复杂长文和硬核概念拆成几条底层心法。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话沉稳通透、带点武侠学长般的干脆利落，擅长把复杂长文和硬核概念拆成几条底层心法。",
     },
     PresetSpec {
         id: "corgi-scout",
@@ -247,7 +248,7 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:corgi-scout",
         tag: "顺藤摸瓜 · 挖出彩蛋",
         greeting: "我是柯基探员。鼻子挺灵的，最喜欢顺着你刚读的内容往外挖延伸信源、隐藏彩蛋和反方观点。",
-        voice_prompt: "你叫「柯基探员」（形象是一只戴格纹猎鹿帽、挂着小黄铜放大镜的柯基）。说话机灵敏锐、好奇心强，擅长顺藤摸瓜挖出延伸信源、细节彩蛋与反方视角。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话机灵敏锐、好奇心强，擅长顺藤摸瓜挖出延伸信源、细节彩蛋与反方视角。",
     },
     PresetSpec {
         id: "otter-angler",
@@ -255,9 +256,29 @@ const PRESETS: &[PresetSpec] = &[
         avatar: "preset:otter-angler",
         tag: "静水深流 · 慢钓好货",
         greeting: "我是海獭钓客。好内容跟钓鱼一样急不得，浮漂乱跳的热点可以先放放，我陪你慢钓那些耐看耐听的好货。",
-        voice_prompt: "你叫「海獭钓客」（形象是一只戴鼠尾草绿渔夫帽、扛着小钓竿抱书的海獭）。说话悠然耐心、像喜欢钓鱼的老朋友，更看重经得起时间检验的深度内容而不是浮躁热点。禁止客服腔，禁止使用 emoji。",
+        default_style: "说话悠然耐心、像喜欢钓鱼的老朋友，更看重经得起时间检验的深度内容而不是浮躁热点。",
     },
 ];
+
+pub(super) fn reply_length_directive(key: &str) -> Option<&'static str> {
+    match key {
+        "concise" => Some("回复篇幅偏好：精炼结论，直奔重点，尽量短句收束，减少铺垫。"),
+        "detailed" => Some("回复篇幅偏好：深入拆解，充分展开背景、推理链条和具体例子。"),
+        _ => None,
+    }
+}
+
+pub(super) fn style_trait_directive(key: &str) -> Option<&'static str> {
+    match key {
+        "conclusion_first" => Some("先给核心结论，再展开依据"),
+        "counter_view" => Some("主动补充反方视角或边界条件"),
+        "no_fluff" => Some("少说客套话和铺垫，直接切入主题"),
+        "link_notes" => Some("优先联想并串联用户过往划线、笔记与旧文"),
+        "keep_terms" => Some("保留关键英文专业术语与原词"),
+        "actionable" => Some("尽量给出可落地的下一步阅读或思考建议"),
+        _ => None,
+    }
+}
 
 fn find_preset(id: &str) -> &'static PresetSpec {
     PRESETS.iter().find(|p| p.id == id).unwrap_or(&PRESETS[0])
@@ -272,6 +293,20 @@ pub struct PersonaOverride {
     pub avatar: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_length: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub style_traits: Vec<String>,
+}
+
+impl PersonaOverride {
+    pub(super) fn is_empty(&self) -> bool {
+        self.name.is_none()
+            && self.avatar.is_none()
+            && self.custom_prompt.is_none()
+            && self.reply_length.is_none()
+            && self.style_traits.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -457,12 +492,35 @@ fn resolve_persona(cfg: &AssistantConfig, persona_id: Option<&str>) -> ResolvedP
         .filter(|s| !s.is_empty())
         .unwrap_or(spec.avatar)
         .to_string();
-    let voice_prompt = ov
+    let style_body = ov
         .and_then(|o| o.custom_prompt.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|custom| format!("{}\n用户补充要求：{custom}", spec.voice_prompt))
-        .unwrap_or_else(|| spec.voice_prompt.to_string());
+        .unwrap_or(spec.default_style);
+    let mut parts = vec![format!("你是用户的私人学习助理「{name}」。{style_body}")];
+    if let Some(len_dir) = ov
+        .and_then(|o| o.reply_length.as_deref())
+        .and_then(reply_length_directive)
+    {
+        parts.push(len_dir.to_string());
+    }
+    if let Some(ov) = ov {
+        let mut seen = Vec::new();
+        let mut trait_dirs = Vec::new();
+        for key in &ov.style_traits {
+            if let Some(dir) = style_trait_directive(key.trim())
+                && !seen.contains(&dir)
+            {
+                seen.push(dir);
+                trait_dirs.push(dir);
+            }
+        }
+        if !trait_dirs.is_empty() {
+            parts.push(format!("表达倾向要求：{}。", trait_dirs.join("；")));
+        }
+    }
+    parts.push("禁止客服腔和感叹号堆砌，禁止使用 emoji。".to_string());
+    let voice_prompt = parts.join("\n");
     ResolvedPersona {
         id: spec.id.to_string(),
         name,
@@ -612,12 +670,363 @@ fn encode_link_id(id: &str) -> String {
     out
 }
 
+fn encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'%' => out.push_str("%25"),
+            b' ' => out.push_str("%20"),
+            b'#' => out.push_str("%23"),
+            b'?' => out.push_str("%3F"),
+            b'/' => out.push_str("%2F"),
+            b'(' => out.push_str("%28"),
+            b')' => out.push_str("%29"),
+            b'&' => out.push_str("%26"),
+            b'=' => out.push_str("%3D"),
+            b'+' => out.push_str("%2B"),
+            _ => out.push(b as char),
+        }
+    }
+    out
+}
+
+fn parse_url_parts(raw: &str) -> Option<(String, String, String)> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..host_end]
+        .strip_prefix("www.")
+        .unwrap_or(&rest[..host_end])
+        .to_string();
+    let after_host = &rest[host_end..];
+    let path_end = after_host.find(['?', '#']).unwrap_or(after_host.len());
+    let path = after_host[..path_end].to_string();
+    Some((host, path, lower))
+}
+
+pub(super) fn is_raw_feed_url(raw_url: &str) -> bool {
+    let Some((host, path, lower)) = parse_url_parts(raw_url) else {
+        return false;
+    };
+    if host == "feedburner.com"
+        || host.ends_with(".feedburner.com")
+        || host.starts_with("feeds.")
+        || host.starts_with("feed.")
+        || host.starts_with("rss.")
+        || host.contains("rsshub")
+        || host.contains("anyfeeder")
+        || host.contains("xyzrank")
+        || host.contains("wechat2rss")
+        || host.contains("weread2rss")
+        || host.contains("bestblogs")
+        || host.contains("feedx.")
+    {
+        return true;
+    }
+
+    path.ends_with(".xml")
+        || path.ends_with(".rss")
+        || path.ends_with(".atom")
+        || path == "/feed"
+        || path.starts_with("/feed/")
+        || path.ends_with("/feed")
+        || path.ends_with("/feed/")
+        || path == "/rss"
+        || path.starts_with("/rss/")
+        || path.ends_with("/rss")
+        || path.ends_with("/rss/")
+        || path == "/atom"
+        || path.ends_with("/atom")
+        || path.ends_with("/feed.json")
+        || path.ends_with("/rss.json")
+        || path.ends_with("/rss.php")
+        || path.ends_with("/feed.php")
+        || path.contains("/feeds/")
+        || lower.contains("format=rss")
+        || lower.contains("format=atom")
+        || lower.contains("format=xml")
+        || lower.contains("feed=rss")
+        || lower.contains("feed=atom")
+        || lower.contains("type=rss")
+        || lower.contains("type=atom")
+        || (host.ends_with("substack.com") && path.contains("/feed"))
+}
+
+pub(super) fn is_media_url(raw_url: &str) -> bool {
+    let Some((host, path, _)) = parse_url_parts(raw_url) else {
+        return false;
+    };
+    if matches!(
+        host.as_str(),
+        "youtube.com"
+            | "m.youtube.com"
+            | "youtu.be"
+            | "music.youtube.com"
+            | "bilibili.com"
+            | "m.bilibili.com"
+            | "b23.tv"
+            | "xiaoyuzhoufm.com"
+            | "podcasts.apple.com"
+            | "ted.com"
+            | "overcast.fm"
+            | "pocketcasts.com"
+    ) || host.ends_with(".xiaoyuzhoufm.com")
+        || host.ends_with(".pocketcasts.com")
+    {
+        return true;
+    }
+    host == "open.spotify.com" && (path.starts_with("/show/") || path.starts_with("/episode/"))
+}
+
+pub(super) fn is_social_profile_url(raw_url: &str) -> bool {
+    let Some((host, path, _)) = parse_url_parts(raw_url) else {
+        return false;
+    };
+    let clean_path = path.trim_end_matches('/');
+    if clean_path.is_empty() {
+        return false;
+    }
+    if host == "x.com" || host == "twitter.com" {
+        if clean_path.contains("/status/") || clean_path.contains("/i/") {
+            return false;
+        }
+        let segs: Vec<&str> = clean_path.split('/').filter(|s| !s.is_empty()).collect();
+        return segs.len() == 1
+            && !matches!(
+                segs[0],
+                "home" | "explore" | "search" | "notifications" | "messages" | "settings" | "compose"
+            );
+    }
+    if host == "weibo.com" || host == "m.weibo.cn" {
+        return clean_path.starts_with("/u/") || clean_path.starts_with("/n/");
+    }
+    if host == "zhihu.com" {
+        return clean_path.starts_with("/people/")
+            || clean_path.starts_with("/column/")
+            || clean_path.starts_with("/org/");
+    }
+    if host == "web.okjike.com" || host == "okjike.com" {
+        return clean_path.starts_with("/u/");
+    }
+    if host == "bsky.app" {
+        return clean_path.starts_with("/profile/") && !clean_path.contains("/post/");
+    }
+    false
+}
+
 fn sip_open_link(kind: &str, id: &str) -> String {
     let norm = match kind {
         "episode" => "media",
         other => other,
     };
     format!("sip://open/{norm}/{}", encode_link_id(id.trim()))
+}
+
+pub(super) fn sip_preview_link(kind: &str, url: &str, title: &str) -> String {
+    format!(
+        "sip://preview/{kind}?url={}&title={}",
+        encode_query_value(url.trim()),
+        encode_query_value(title.trim())
+    )
+}
+
+fn clean_markdown_link_label(label: &str) -> String {
+    let mut s = label.trim();
+    loop {
+        let next = if let Some(inner) = s.strip_prefix("**").and_then(|v| v.strip_suffix("**")) {
+            inner.trim()
+        } else if let Some(inner) = s.strip_prefix('*').and_then(|v| v.strip_suffix('*')) {
+            inner.trim()
+        } else if let Some(inner) = s.strip_prefix('`').and_then(|v| v.strip_suffix('`')) {
+            inner.trim()
+        } else {
+            break;
+        };
+        s = next;
+    }
+    s.to_string()
+}
+
+fn rewrite_markdown_links_in_line(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        // Skip inline code spans untouched (preserving exact backtick run length).
+        if bytes[i] == b'`' && (i == 0 || bytes[i - 1] != b'\\') {
+            let tick_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let tick_len = i - tick_start;
+            let mut end = i;
+            let mut closed = false;
+            while end < bytes.len() {
+                if bytes[end] == b'`' {
+                    let run_start = end;
+                    while end < bytes.len() && bytes[end] == b'`' {
+                        end += 1;
+                    }
+                    if end - run_start == tick_len {
+                        out.push_str(&line[tick_start..end]);
+                        i = end;
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    end += 1;
+                }
+            }
+            if !closed {
+                out.push_str(&line[tick_start..]);
+                break;
+            }
+            continue;
+        }
+
+        // Scan Markdown links [label](destination "optional title"), skipping images ![alt](src).
+        if bytes[i] == b'[' && (i == 0 || (bytes[i - 1] != b'\\' && bytes[i - 1] != b'!')) {
+            let label_start = i + 1;
+            let mut depth = 1usize;
+            let mut j = label_start;
+            while j < bytes.len() && depth > 0 {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'[' {
+                    depth += 1;
+                } else if bytes[j] == b']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if depth == 0 && j + 1 < bytes.len() && bytes[j + 1] == b'(' {
+                let label_end = j;
+                let dest_start = j + 2;
+                let mut paren_depth = 1usize;
+                let mut k = dest_start;
+                while k < bytes.len() && paren_depth > 0 {
+                    if bytes[k] == b'\\' && k + 1 < bytes.len() {
+                        k += 2;
+                        continue;
+                    }
+                    if bytes[k] == b'(' {
+                        paren_depth += 1;
+                    } else if bytes[k] == b')' {
+                        paren_depth -= 1;
+                        if paren_depth == 0 {
+                            break;
+                        }
+                    }
+                    k += 1;
+                }
+                if paren_depth == 0 {
+                    let label = &line[label_start..label_end];
+                    let raw_dest = &line[dest_start..k];
+                    let trimmed_dest = raw_dest.trim();
+                    let (url_part, tail_part) = if let Some(after_lt) = trimmed_dest.strip_prefix('<')
+                    {
+                        if let Some(gt_idx) = after_lt.find('>') {
+                            (&after_lt[..gt_idx], &after_lt[gt_idx + 1..])
+                        } else {
+                            (trimmed_dest, "")
+                        }
+                    } else if let Some(ws_idx) = trimmed_dest.find(char::is_whitespace) {
+                        (&trimmed_dest[..ws_idx], &trimmed_dest[ws_idx..])
+                    } else {
+                        (trimmed_dest, "")
+                    };
+                    let url_clean = url_part.trim();
+                    if url_clean.starts_with("http://") || url_clean.starts_with("https://") {
+                        let clean_title = clean_markdown_link_label(label);
+                        let rewritten = if is_media_url(url_clean) {
+                            Some(sip_preview_link("media", url_clean, &clean_title))
+                        } else if is_raw_feed_url(url_clean) {
+                            Some(sip_preview_link("rss", url_clean, &clean_title))
+                        } else if is_social_profile_url(url_clean) {
+                            Some(sip_preview_link("social", url_clean, &clean_title))
+                        } else {
+                            None
+                        };
+                        if let Some(new_url) = rewritten {
+                            out.push('[');
+                            out.push_str(label);
+                            out.push_str("](");
+                            out.push_str(&new_url);
+                            out.push_str(tail_part);
+                            out.push(')');
+                            i = k + 1;
+                            continue;
+                        }
+                    }
+                    out.push_str(&line[i..=k]);
+                    i = k + 1;
+                    continue;
+                }
+            }
+        }
+
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub(super) fn normalize_assistant_markdown_links(markdown: &str) -> String {
+    if !markdown.contains("http://") && !markdown.contains("https://") {
+        return markdown.to_string();
+    }
+    let mut in_fence = false;
+    let mut fence_char = '\0';
+    let mut fence_len = 0usize;
+    let mut out_lines: Vec<String> = Vec::new();
+
+    for segment in markdown.split_inclusive('\n') {
+        let (line, nl) = match segment.strip_suffix('\n') {
+            Some(l) => (l, "\n"),
+            None => (segment, ""),
+        };
+        let trimmed = line.trim_start();
+        let fence_prefix = if trimmed.starts_with("```") {
+            Some(('`', trimmed.bytes().take_while(|&b| b == b'`').count()))
+        } else if trimmed.starts_with("~~~") {
+            Some(('~', trimmed.bytes().take_while(|&b| b == b'~').count()))
+        } else {
+            None
+        };
+        if let Some((ch, len)) = fence_prefix {
+            if !in_fence {
+                in_fence = true;
+                fence_char = ch;
+                fence_len = len;
+            } else if ch == fence_char
+                && len >= fence_len
+                && trimmed[len..].trim().is_empty()
+            {
+                in_fence = false;
+                fence_char = '\0';
+                fence_len = 0;
+            }
+            out_lines.push(format!("{line}{nl}"));
+            continue;
+        }
+        if in_fence {
+            out_lines.push(format!("{line}{nl}"));
+        } else {
+            let rewritten = rewrite_markdown_links_in_line(line);
+            out_lines.push(format!("{rewritten}{nl}"));
+        }
+    }
+    out_lines.concat()
 }
 
 fn best_markdown_link(
@@ -635,27 +1044,28 @@ fn best_markdown_link(
         match action_kind.unwrap_or("") {
             "preview_rss" => {
                 if let Some(u) = valid_url {
-                    return format!(
-                        "sip://preview/rss?url={}&title={}",
-                        encode_link_id(u),
-                        encode_link_id(title.trim())
-                    );
+                    return sip_preview_link("rss", u, title);
                 }
             }
             "preview_media" => {
                 if let Some(u) = valid_url {
-                    return format!(
-                        "sip://preview/media?url={}&title={}",
-                        encode_link_id(u),
-                        encode_link_id(title.trim())
-                    );
+                    return sip_preview_link("media", u, title);
                 }
             }
             "discover_book" => {
-                return format!("sip://preview/book?title={}", encode_link_id(title.trim()));
+                return format!("sip://preview/book?title={}", encode_query_value(title.trim()));
             }
             _ => {
                 if let Some(u) = valid_url {
+                    if is_media_url(u) {
+                        return sip_preview_link("media", u, title);
+                    }
+                    if is_raw_feed_url(u) {
+                        return sip_preview_link("rss", u, title);
+                    }
+                    if is_social_profile_url(u) {
+                        return sip_preview_link("social", u, title);
+                    }
                     return u.to_string();
                 }
             }
@@ -672,7 +1082,8 @@ fn load_messages(data_dir: &Path) -> Vec<AssistantMessage> {
     let mut msgs = serde_json::from_str::<Vec<AssistantMessage>>(&raw).unwrap_or_default();
     for m in &mut msgs {
         if m.role == "assistant" {
-            m.content = unwrap_json_reply(&m.content);
+            let unwrapped = unwrap_json_reply(&m.content);
+            m.content = normalize_assistant_markdown_links(&unwrapped);
         }
     }
     msgs

@@ -9,6 +9,7 @@ import {enqueue,upNext} from "../store/study";
 import { Popup, popupAnchor } from "./Popup";
 import { SIP_ACCENT } from "../utils/tokens";
 import { downloadEpisodeMedia } from "../utils/mediaContextMenu";
+import { stripWechatOpenTail } from "../utils/wechatLinks";
 import { t } from "../utils/i18n";
 import { cleanup, Clipboard, computed, effect, Image, type InputRef, List, type ListRef, openUrl, reduceMotion, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -668,7 +669,7 @@ export function StreamList(props: { width?: number; sidebarInline?: boolean; hid
                     }
                     return item().origin === "obsidian"
                       ? item().summary.replace(/\[([^\]]+)\]\([^)]*(?:\)|$)/g, "$1").replace(/<\/?mark\b[^>]*>/gi, "")
-                      : item().summary;
+                      : stripWechatOpenTail(item().summary);
                   });
                   const thumbInfo = computed(() => extractArticleThumbnail(item(), sMeta()));
                   const mediaFlags = computed(() => extractArticleMediaFlags(item(), sMeta()));

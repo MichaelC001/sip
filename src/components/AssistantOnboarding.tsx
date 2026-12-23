@@ -1,18 +1,25 @@
 /**
- * [INPUT]: 助理预设、昵称草稿及头像生成接口。
- * [OUTPUT]: 保存首访选择并开启已有的学习助理。
+ * [INPUT]: 助理预设、昵称草稿及本地头像选择接口。
+ * [OUTPUT]: 保存首访选择（含可选本地头像替换）并开启已有的学习助理。
  * [POS]: 对话页的首访卡片。聊天和建议独立于首访设置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { computed, Image, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { activeAssistantPersona, assistantAvatarGenerating, assistantConfig, assistantPresets, generateCustomAssistantAvatar, updateAssistantConfig } from "../store/assistant";
+import {
+  activeAssistantPersona,
+  assistantAvatarPicking,
+  assistantConfig,
+  assistantPresets,
+  pickLocalAssistantAvatar,
+  updateAssistantConfig,
+} from "../store/assistant";
 import { notify } from "../store/appStore";
 import type { AssistantPreset } from "../types";
 import { findAssistantPreset, resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
-import { Check, Ico, ImageIcon } from "./Icons";
+import { Check, FolderOpen, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
 
 function chunkRows<T>(items: readonly T[], cols: number): T[][] {
@@ -26,13 +33,14 @@ function chunkRows<T>(items: readonly T[], cols: number): T[][] {
 export function AssistantOnboarding(props: { compact: () => boolean }) {
   const obPersonaId = signal(assistantConfig().activePersonaId || "shiba-editor");
   const obName = signal(findAssistantPreset(obPersonaId()).defaultName);
-  const obAvatarPrompt = signal("");
   const obSaving = signal(false);
   const cols = computed(() => (props.compact() ? 2 : 3));
   const presetRows = computed(() => chunkRows(assistantPresets(), cols()));
 
   function renderPresetCard(preset: AssistantPreset) {
     const selected = () => obPersonaId() === preset.id;
+    const displayAvatar = () =>
+      assistantConfig().personas?.[preset.id]?.avatar?.trim() || preset.avatar;
     return (
       <View
         testID={`onboard-preset-${preset.id}`}
@@ -66,7 +74,7 @@ export function AssistantOnboarding(props: { compact: () => boolean }) {
           class="rounded-full overflow-hidden border border-border/70 bg-muted"
         >
           <Image
-            src={resolveAssistantAvatarSource(preset.avatar)}
+            src={resolveAssistantAvatarSource(displayAvatar())}
             style={{ width: 46, height: 46 }}
             class="object-cover"
           />
@@ -136,26 +144,18 @@ export function AssistantOnboarding(props: { compact: () => boolean }) {
             value={obName()}
             onChange={(e) => obName.set(e.value)}
             placeholder={t("assistant.namePartner")}
-            style={{ width: 160 }}
-            class="h-8 rounded-lg border border-border bg-background px-2.5 text-[12.5px] text-foreground"
-          />
-          <Input
-            value={obAvatarPrompt()}
-            onChange={(e) => obAvatarPrompt.set(e.value)}
-            placeholder={t("assistant.avatarIdea")}
             class="flex-1 min-w-[180px] h-8 rounded-lg border border-border bg-background px-2.5 text-[12.5px] text-foreground"
           />
-          <If when={Boolean(obAvatarPrompt().trim())}>
-            <SipButton
-              label={t("assistant.avatarMake")}
-              loadingLabel="生成中…"
-              size="sm"
-              icon={ImageIcon}
-              variant="secondary"
-              loading={() => assistantAvatarGenerating()}
-              onPress={() => void generateCustomAssistantAvatar(obAvatarPrompt(), obPersonaId())}
-            />
-          </If>
+          <SipButton
+            testID="onboard-avatar-pick-btn"
+            label={t("assistant.pickLocalAvatar")}
+            loadingLabel="选择中…"
+            size="sm"
+            icon={FolderOpen}
+            variant="secondary"
+            loading={() => assistantAvatarPicking()}
+            onPress={() => void pickLocalAssistantAvatar(obPersonaId())}
+          />
           <SipButton
             testID="onboard-confirm-btn"
             label={t("assistant.startReading")}

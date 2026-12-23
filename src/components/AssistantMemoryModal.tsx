@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理偏好、提醒配置、学习日志与本地 Markdown。复用阅读记忆分段和弹窗控件。
- * [OUTPUT]: 提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
+ * [OUTPUT]: 在本机保存输入框预测开关。提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
  * [POS]: 学习助理的偏好与提醒入口。隔离每次开启的草稿，保护迟到的数据和并行写入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,7 +9,7 @@ import { Input } from "nsh/base";
 import {
   assistantConfig, assistantHeartbeatBusy, assistantMemoryFiles, assistantMemoryModalOpen,
   assistantProfileRefreshing, loadAssistantMemoryFiles, refreshAssistantProfile,
-  triggerAssistantHeartbeat, updateAssistantConfig,
+  triggerAssistantHeartbeat, updateAssistantConfig, assistantPredictionsEnabled, saveAssistantPredictions,
 } from "../store/assistant";
 import type { AssistantMemoryFiles } from "../types";
 import { parseMemoryToGuidedDraft } from "../utils/aiMemoryPrompt";
@@ -71,6 +71,8 @@ export function AssistantMemoryModal() {
   const additions = signal<{ more: string[]; less: string[] }>({ more: [], less: [] });
   const drafts = signal<Partial<Record<DocumentKey, string>>>({});
   const numbers = signal<Partial<Record<Setting, string>>>({});
+  const predictionDraft = signal<boolean | undefined>(undefined);
+  const predictionOn = () => predictionDraft() ?? assistantPredictionsEnabled();
   const enabledDraft = signal<boolean | undefined>(undefined);
   const saving = signal(false);
   const reading = signal(false);
@@ -87,6 +89,7 @@ export function AssistantMemoryModal() {
     drafts.set({});
     numbers.set({});
     enabledDraft.set(undefined);
+    predictionDraft.set(undefined);
     invalid.set(false);
     conflict.set(false);
     void readFiles(when);
@@ -169,7 +172,9 @@ export function AssistantMemoryModal() {
         if (hasTopics) patch.memoryMarkdown = mergedTopics(patch.memoryMarkdown ?? latest.memoryMarkdown, true);
       }
       const ok = Object.keys(patch).length === 0 || await updateAssistantConfig(patch);
-      if (ok && when === session) assistantMemoryModalOpen.set(false);
+      if (!ok || when !== session) return;
+      if (predictionDraft() !== undefined && !await saveAssistantPredictions(predictionOn())) return;
+      if (when === session) assistantMemoryModalOpen.set(false);
     } finally {
       saving.set(false);
     }
@@ -258,6 +263,17 @@ export function AssistantMemoryModal() {
           </View>
         </If>
 
+        <If when={tab() === "memory"}>
+          <View class="flex-row items-center gap-3 w-full min-w-0">
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class={titleClass}>{t("assistantPreferences.predictionToggle")}</Text>
+              <Text class={detailClass}>{t("assistantPreferences.predictionDescription")}</Text>
+            </View>
+            <SipSwitch testID="assistant-prediction-toggle" checked={predictionOn}
+              accessibilityLabel={t("assistantPreferences.predictionToggle")} disabled={() => saving()}
+              onToggle={() => predictionDraft.set(!predictionOn())} />
+          </View>
+        </If>
         <If when={tab() === "memory" && !!files()}>
           <Text class={detailClass}>{t("assistantPreferences.memoryDescription")}</Text>
           {topicField("more")}

@@ -3,11 +3,12 @@
 
 Member list
 types.ts: 导读用文章编号和原句定位。出处保留答题时的前后文。练习按划线或词条关联例句、译文、批注和作答。推荐条目和选读卡共用原因编号和原始主题。定义主动建议和限时选读的原句、学习建议、助理消息、多处例句与剪藏定位。区分音频和视频的字幕开关。PdfFonts 约定本次 A4 导出的字体。简报携带待补译数量。定义 `ClipsMixedItem`、`mode: "clips"` 与 `collection: "imported"` 支持「剪藏与导入」三栏混排。定义下载能力、选项、字幕样本和实测进度。MediaEpisode 携带单集收藏标记。MediaEpisode 将命中译名和频道别名分开。日报新建和重绘分别用 creativeHint 与 reuseAction.creativeHint 传递本次风格。定义 `SidebarSortMode` 与 `sidebarExpandedFolders`、本机字体条目（`SystemFontEntry`）、可扩展社交平台连接器（`SocialPlatformSpec`）、Hacker News 双轨结构（`HnMeta`、`HnDiscussionBundle`、`HnTopicId`、`hnOrigin`/`hnSourceMode`）、视频与外链卡片（`SocialVideoMeta`、`SocialLinkCard`）、双语排印模式/顺序/样式（`BilingualDisplayMode`、`BilingualOrder`、`BilingualStyle`、`autoBilingual`）、跨模态学习统计与开关偏好、`PersonalFeed` 入库时间与内容活跃度字段。EpisodeDetail 引用 study 的章节、校准和离线音频路径。 单集详情携带上一版标识。定义 Sip 独立的转写偏好、节目倍速与朗读语速。 定义阅读、媒体、文件夹、书架、学习和设置的 IPC 数据结构。
-api/client.ts: 助理追问重试区分学习轮次和输出流。约定助理动作和原句反馈、按划线编号回到原文和前后台的剪藏轮询。简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
-utils/assistantLinks.ts: 区分助理回答中的本地内容、订阅预览和外部链接。
+api/client.ts: 助理主动消息携带界面语言。按需返回独立的本轮预测。助理追问重试区分学习轮次和输出流。约定助理动作和原句反馈、按划线编号回到原文和前后台的剪藏轮询。简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
+utils/assistantLinks.ts: 区分助理回答中的本地内容、订阅预览和外部链接，并在渲染期将原始 `.xml`/RSS/媒体/社交/外链改写为短 `sip://` 预览链接与可读悬停提示。
 utils/assistantPickReason.ts: 选读卡和聊天搜索共用四语推荐理由。内置示例书的限时试读按版本给出开篇问题。保留原题、主题和原句。
-utils/assistantNextStep.ts: 逐字核对后按原句出追问。保留符号和小数。百分比显示差值。只将新问题的作答交给模型。统一流式和中断回复的可读正文。用原句共有的短语解释显式偏好。主动导读和单篇选读按比例、因果、限制和比较提问。追问将短问题与练习材料分开传递。复制和朗读保留出处和试读问题。生成回忆题、筛除泄题译文并核对作答。
+utils/assistantNextStep.ts: 隐藏流式预测标记和预测文字。逐字核对后按原句出追问。保留符号和小数。百分比显示差值。只将新问题的作答交给模型。统一流式和中断回复的可读正文。用原句共有的短语解释显式偏好。主动导读和单篇选读按比例、因果、限制和比较提问。追问将短问题与练习材料分开传递。复制和朗读保留出处和试读问题。生成回忆题、筛除泄题译文并核对作答。
 utils/assistantPersonas.ts: 将内置助理映射到本地头像与口吻。
+utils/assistantThinking.ts: 为 9 位学习助理提供四语无名前缀、带冷幽默与深夜彩蛋的分拍思考文案轮播引擎。
 utils/folderTree.ts: 把分组路径整理为侧栏可展开的树。
 utils/passageFocus.ts: 将归一化锚点换算成原生正文中的 UTF-16 位置。
 utils/workspaceLayout.ts: 设置页优先保留分类与正文的双栏宽度。按正文或播放器所需宽度计算临时列宽。只返回显示值，不写入偏好。
@@ -16,7 +17,8 @@ utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览�
 utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: 刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
-utils/articleImages.ts: 准备图片时同步校验原文字色。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
+utils/articleImages.ts: 准备图片时同步校验原文字色并将 wechat2rss `/link-proxy/` 跳转解包为 `mp.weixin.qq.com` 原文链接。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
+utils/wechatLinks.ts: 将 wechat2rss `/link-proxy/?u=...` 或 `weixin://` 跳转解包为桌面浏览器可直接打开的 `mp.weixin.qq.com` 原文链接，改写「跳转微信打开」文案，并清理摘要末尾残留提示。
 utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文与首屏译文。切篇时取消调度。预取不改已读状态。
 utils/hudPlacement.ts: 按 NSH 坐标选屏。根据屏幕可用区域定位桌面提示。
 utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD + 系统通知点击直达的「查看」反馈）。
@@ -53,7 +55,7 @@ utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列�
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用比例与默认/显式信息图风格并传给后端提示词导演、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 按版本和构建号决策更新提示。0.5.0 至 0.5.2 各自提供四语离线说明。关于页隐藏后续版本。手动查看只显示本版说明。
+utils/whatsNew.ts: 0.5.2 列出助理短聊与输入框预测。按版本和构建号决策更新提示。0.5.0 至 0.5.2 各自提供四语离线说明。关于页隐藏后续版本。手动查看只显示本版说明。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。

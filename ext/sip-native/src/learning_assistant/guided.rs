@@ -1,4 +1,4 @@
-//! [INPUT]: 界面提供短问题、语言、原句或结构化练习材料。passages 从本地正文提取前后文。
+//! [INPUT]: dialogue 提供共同语气。界面提供短问题、语言、原句或结构化练习材料。passages 从本地正文提取前后文。
 //! [OUTPUT]: 区分原文、译文、题目和作答。反馈和出处卡共用答题时的原句与邻句。新题单独成段。返回可定位的出处。保留旧练习回执。
 //! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -303,7 +303,7 @@ pub(super) fn prepare(
                 ..Default::default()
             });
             (
-                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。最后给一个可核对的具体问题。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
+                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。回答清楚就停。确有值得一起核对的疑点时，才追问一句。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
                 content,
             )
         }
@@ -335,8 +335,10 @@ pub(super) fn prepare(
     };
     let locale = language(payload);
     let system = format!(
-        "{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。写两三句，中文或日文约 120 字，英文约 65 词。直接开讲，省略标题、寒暄和工具调用。"
+        "{}\n{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。尽量用两三句短句讲清。省略标题、寒暄和工具调用。",
+        super::dialogue::COMPANION
     );
+    let max_picks = sources.len();
     Ok(Some(ModelTurn {
         system,
         sources,
@@ -344,6 +346,7 @@ pub(super) fn prepare(
             role: "user".into(),
             content,
         }],
+        max_picks,
     }))
 }
 

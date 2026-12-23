@@ -1,9 +1,10 @@
 /**
  * [INPUT]: i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, sipTts, ttsText, streamingReveal, appStore.notify
- * [OUTPUT]: 支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（就地朗读/停止）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（就地朗读/停止）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { allocateThinkingSeed } from "../utils/assistantThinking";
 import { sipButtonTransition, sipPressStyle } from "../utils/motion";
 import { SIP_ACCENT } from "../utils/tokens";
 import {
@@ -61,7 +62,7 @@ import {
   Ico,
 } from "./Icons";
 import { ChatModelPicker } from "./ChatModelPicker";
-import { Popup, popupAnchor, SipPopoverCard } from "./Popup";
+import { openPopupCount, Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
 import { SipSpinner, SipWorkingDot } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
@@ -430,10 +431,13 @@ function rhythmBarColor(kind: RhythmStepKind): string {
 
 /** Live Thinking / Status Pill with tabular elapsed timer & expandable step trail. */
 export function AiThinkingPill(props: {
-  label: () => string;
+  label: (elapsedSec: number, seed: number) => string;
   steps?: () => string[];
+  testID?: string;
+  seed?: number;
 }) {
   const startedAt = Date.now();
+  const sessionSeed = props.seed ?? allocateThinkingSeed();
   const elapsedSec = signal(0);
   const expanded = signal(false);
 
@@ -445,17 +449,30 @@ export function AiThinkingPill(props: {
   const stepList = computed(() => props.steps?.() ?? []);
 
   return (
-    <View class="self-start rounded-2xl border border-border bg-card px-3.5 py-2.5 gap-1.5 max-w-[92%]">
+    <View
+      testID={props.testID}
+      class="self-start rounded-2xl border border-border bg-card px-3.5 py-2.5 gap-1.5 max-w-[92%]"
+    >
       <View
+        testID={props.testID ? `${props.testID}-toggle` : undefined}
         onPress={() => {
           if (stepList().length > 0) expanded.update((v) => !v);
         }}
         role={stepList().length > 0 ? "button" : undefined}
         style={{ cursor: stepList().length > 0 ? "pointer" : "default" }}
-        class="flex-row items-center gap-2"
+        class={
+          stepList().length > 0
+            ? "flex-row items-center gap-2 active:opacity-75"
+            : "flex-row items-center gap-2"
+        }
       >
         <SipSpinner size={13} color={SIP_ACCENT.mark} trackColor="rgba(233,111,26,0.2)" />
-        <Text class="text-[12px] font-medium text-foreground">{props.label()}</Text>
+        <Text
+          testID={props.testID ? `${props.testID}-label` : undefined}
+          class="text-[12px] font-medium text-foreground"
+        >
+          {props.label(elapsedSec(), sessionSeed)}
+        </Text>
         <Text
           class="text-[11px] text-muted-foreground"
           style={{ fontVariant: ["tabular-nums"] }}
@@ -2905,6 +2922,7 @@ export function AiUnifiedComposer(props: {
   contextUsage?: () => ChatContextUsage | null;
   onFocusedChange?: (focused: boolean) => void;
   onUserTyping?: () => void;
+  prediction?: { text: () => string; dismiss: () => void };
   inputRef?: (r: InputRef | null) => void;
 }) {
   const plusAnchor = popupAnchor();
@@ -2919,6 +2937,8 @@ export function AiUnifiedComposer(props: {
   let localInputRef: InputRef | null = null;
   let lastEsc = escapeDismissTick();
   let lastEscStopAt = 0;
+  const focused = signal(false);
+  const composing = signal(false);
 
   effect(() => {
     const t = escapeDismissTick();
@@ -3018,6 +3038,30 @@ export function AiUnifiedComposer(props: {
       },
       { when: "always", repeat: true }
     );
+  });
+
+  // -- 只有空白的普通问答框接受整句。占位文字不会启用发送按钮。 --
+  const suggestion = computed(() => {
+    if (!props.prediction || props.value() || props.busy() || props.mode() !== "ask"
+      || composing() || plusOpen() || openPopupCount() || slashMenuOpen()
+      || props.attachedQuote?.() || props.pastedBlocks?.().length) return "";
+    return props.prediction.text();
+  });
+
+  function acceptSuggestion() {
+    const text = suggestion();
+    if (!text || !localInputRef) return;
+    props.prediction?.dismiss();
+    localInputRef.focus();
+    localInputRef.insertText(text);
+  }
+
+  effect(() => {
+    if (!focused() || !suggestion()) return;
+    return keymap.bind({
+      tab: () => { if (focused()) acceptSuggestion(); },
+      escape: () => { if (focused() && suggestion()) props.prediction?.dismiss(); },
+    }, { when: "always", forFocus: true });
   });
 
   const liveImageIntent = computed(() => detectImageIntent(props.value()));
@@ -3428,8 +3472,9 @@ export function AiUnifiedComposer(props: {
         </If>
 
         {/* Borderless Auto-Growing Multiline Input Field (Enter sends, Shift+Enter newline) */}
-        <View class="px-0.5 py-0.5">
+        <View class="px-0.5 py-0.5 flex-row items-start gap-2">
           <Input
+            testID="ai-composer-input"
             ref={(r) => {
               localInputRef = r;
               props.inputRef?.(r);
@@ -3445,10 +3490,19 @@ export function AiUnifiedComposer(props: {
                   ? "描述想生成的图解、概念图或配图…"
                   : props.mode() === "video"
                     ? "输入讲解主题，回车生成视频…"
-                    : props.placeholder()
+                    : suggestion() || props.placeholder()
             }
-            onFocus={() => props.onFocusedChange?.(true)}
+            onFocus={() => {
+              focused.set(true);
+              props.onFocusedChange?.(true);
+            }}
+            onCompositionChange={e => {
+              composing.set(e.composing);
+              if (e.composing) props.prediction?.dismiss();
+            }}
             onBlur={() => {
+              focused.set(false);
+              composing.set(false);
               steerModHeld.set(false);
               props.onFocusedChange?.(false);
             }}
@@ -3521,6 +3575,7 @@ export function AiUnifiedComposer(props: {
             onChange={(e) => {
               slashDismissedVal.set(null);
               if (e.value !== props.value()) {
+                props.prediction?.dismiss();
                 markComposerTyping();
                 props.onUserTyping?.();
               }
@@ -3546,9 +3601,18 @@ export function AiUnifiedComposer(props: {
               }
               if (canSend()) props.onSubmit();
             }}
-            style={{ height: inputHeight() }}
-            class="w-full text-[13px] text-foreground"
+            style={{ minHeight: 28, height: suggestion() ? undefined : inputHeight() }}
+            class="flex-1 min-w-0 text-[13px] text-foreground"
           />
+          <If when={Boolean(suggestion())}>
+            <View testID="ai-composer-tab" focusable={false} role="button"
+              accessibilityLabel={t("assistant.acceptPrediction", { text: suggestion() })}
+              tooltip={<SipTooltip label={() => t("assistant.acceptPrediction", { text: suggestion() })} />}
+              onPress={acceptSuggestion} style={{ cursor: "pointer", flexShrink: 0 }}
+              class="mt-0.5 h-5 justify-center px-1.5 rounded-md border border-border hover:bg-accent active:opacity-75">
+              <Text class="text-[11px] font-medium text-muted-foreground">Tab</Text>
+            </View>
+          </If>
         </View>
 
         {/* Integrated Bottom Toolbar Inside the Same Card */}

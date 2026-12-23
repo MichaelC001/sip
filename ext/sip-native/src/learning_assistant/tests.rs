@@ -2,7 +2,7 @@
 //! [OUTPUT]: 核验剪藏出处变更后的退回行为。核验前后文与原句的持久化、缺省兼容和推荐去重。验证文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
-use super::chat::detect_recommend_intent;
+use super::dialogue::detect_recommend_intent;
 use super::heartbeat::{
     begin_heartbeat, finish_heartbeat, heartbeat_kind, read_recent_daily_logs,
     should_heartbeat_speak, write_daily_log,
@@ -531,4 +531,165 @@ fn five_minutes_opens_the_rendered_sentence_from_an_imported_note() -> Result<()
     );
     assert_eq!(card["sampleOnly"], false);
     Ok(())
+}
+
+#[test]
+fn persona_style_override_replaces_default_tone_and_resets_cleanly() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+
+    // Custom name, prompt override, reply length, and deduplicated whitelisted traits.
+    let updated = update_config(
+        &state,
+        &json!({
+            "onboarded": true,
+            "activePersonaId": "shiba-editor",
+            "personaOverride": {
+                "id": "shiba-editor",
+                "name": "老周",
+                "customPrompt": "语气平和耐心，多打生活化的比方。",
+                "replyLength": "concise",
+                "styleTraits": ["counter_view", "unknown_trait", "counter_view", "link_notes"]
+            }
+        }),
+    )?;
+    assert!(
+        updated["presets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["defaultPrompt"].as_str().is_some_and(|s| !s.is_empty()))
+    );
+
+    let cfg = load_config(&state.data_dir);
+    let resolved = resolve_persona(&cfg, None);
+    assert_eq!(resolved.name, "老周");
+    assert!(resolved.voice_prompt.contains("「老周」"));
+    assert!(!resolved.voice_prompt.contains("柴主编"));
+    assert!(resolved.voice_prompt.contains("语气平和耐心，多打生活化的比方。"));
+    // Must override default style rather than concatenating conflicting tone.
+    assert!(!resolved.voice_prompt.contains("偶尔一针见血"));
+    assert!(resolved.voice_prompt.contains("精炼结论"));
+    assert!(resolved.voice_prompt.contains("主动补充反方视角或边界条件"));
+    assert!(resolved.voice_prompt.contains("优先联想并串联用户过往划线"));
+    assert!(resolved.voice_prompt.contains("禁止使用 emoji"));
+
+    let ov = cfg.personas.get("shiba-editor").unwrap();
+    assert_eq!(ov.reply_length.as_deref(), Some("concise"));
+    assert_eq!(
+        ov.style_traits,
+        vec!["counter_view".to_string(), "link_notes".to_string()]
+    );
+
+    let assistant_md = fs::read_to_string(assistant_md_path(&state.data_dir))?;
+    assert!(assistant_md.contains("老周"));
+    assert!(assistant_md.contains("语气平和耐心"));
+
+    // Resetting all fields removes the override entry and restores preset defaults.
+    let default_style = find_preset("shiba-editor").default_style;
+    update_config(
+        &state,
+        &json!({
+            "personaOverride": {
+                "id": "shiba-editor",
+                "name": "",
+                "customPrompt": default_style,
+                "replyLength": "balanced",
+                "styleTraits": []
+            }
+        }),
+    )?;
+    let reset_cfg = load_config(&state.data_dir);
+    assert!(!reset_cfg.personas.contains_key("shiba-editor"));
+    let reset_resolved = resolve_persona(&reset_cfg, None);
+    assert_eq!(reset_resolved.name, "柴主编");
+    assert!(reset_resolved.voice_prompt.contains(default_style));
+    assert!(!reset_resolved.voice_prompt.contains("精炼结论"));
+    Ok(())
+}
+
+#[test]
+fn normalize_assistant_markdown_links_rewrites_feeds_media_social_and_skips_code_and_images() {
+    let raw_wechat = "https://wechat2rss.bestblogs.dev/feed/25185b01480000008b4416712fb.xml";
+    let md = format!(
+        "推荐：\n\
+         - [AI前线]({raw_wechat})：偏工程。\n\
+         - [Lex](https://www.youtube.com/@lexfridman)\n\
+         - [乔木](https://x.com/vista8)\n\
+         - [Stratechery](https://stratechery.com/2026/widgets/)\n\
+         - ![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)\n\
+         - 行内代码 `[保留]({raw_wechat})`\n\
+         ```md\n\
+         [代码块保留]({raw_wechat})\n\
+         ```"
+    );
+    let out = normalize_assistant_markdown_links(&md);
+    assert!(out.contains(&format!(
+        "[AI前线]({})",
+        sip_preview_link("rss", raw_wechat, "AI前线")
+    )));
+    assert!(out.contains(&sip_preview_link(
+        "media",
+        "https://www.youtube.com/@lexfridman",
+        "Lex"
+    )));
+    assert!(out.contains(&sip_preview_link("social", "https://x.com/vista8", "乔木")));
+    assert!(out.contains("[Stratechery](https://stratechery.com/2026/widgets/)"));
+    assert!(out.contains("![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)"));
+    assert!(out.contains(&format!("`[保留]({raw_wechat})`")));
+    assert!(out.contains(&format!("[代码块保留]({raw_wechat})")));
+
+    // Query params inside feed URLs must be safely encoded so '&' and '=' survive round-trip.
+    let with_query = "https://www.bestblogs.dev/feeds/rss?source=qingke&lang=zh";
+    let encoded = sip_preview_link("rss", with_query, "青稞 AI");
+    assert!(encoded.contains("source%3Dqingke%26lang%3Dzh"));
+}
+
+#[test]
+fn annotate_tool_output_sip_links_adds_preview_and_open_links() {
+    let mut payload = json!({
+        "items": [
+            {
+                "name": "小互AI",
+                "kind": "feed",
+                "url": "https://wechat2rss.bestblogs.dev/feed/demo.xml"
+            },
+            {
+                "title": "Lex Fridman",
+                "actionKind": "preview_media",
+                "actionUrl": "https://www.youtube.com/@lexfridman"
+            },
+            {
+                "id": "art-42",
+                "kind": "article",
+                "title": "Local notes"
+            },
+            {
+                "title": "Designing Data-Intensive Applications",
+                "actionKind": "discover_book",
+                "isExternal": true
+            }
+        ]
+    });
+    tools::annotate_tool_output_sip_links(&mut payload);
+    let items = payload["items"].as_array().unwrap();
+    assert!(
+        items[0]["sipLink"]
+            .as_str()
+            .unwrap()
+            .starts_with("sip://preview/rss?url=")
+    );
+    assert!(
+        items[1]["sipLink"]
+            .as_str()
+            .unwrap()
+            .starts_with("sip://preview/media?url=")
+    );
+    assert_eq!(items[2]["sipLink"], "sip://open/article/art-42");
+    assert!(
+        items[3]["sipLink"]
+            .as_str()
+            .unwrap()
+            .starts_with("sip://preview/book?title=")
+    );
 }

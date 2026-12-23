@@ -7,7 +7,7 @@
 import { expect, open, test } from "nsh/test";
 import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
-import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
+import { classifyAssistantLink, isRawFeedUrl, prepareAssistantMarkdown } from "../src/utils/assistantLinks";
 import {
   assistantAnswerText, singlePickQuestionKey, matchesRecall, recallComparison, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
@@ -47,23 +47,51 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   expect(app.shows("text:柯基探员")).toBe(true);
   expect(app.shows("text:海獭钓客")).toBe(true);
 
+  // Onboarding offers local avatar picker instead of AI image generation
+  await app.waitFor("id:onboard-avatar-pick-btn");
+
   // Pick 卡皮巴拉 and confirm onboarding
   await app.press("id:onboard-preset-capybara-zen");
   await app.press("id:onboard-confirm-btn");
   await app.waitUntil(() => !app.shows("id:assistant-onboarding-card"));
   expect(app.shows("text:卡皮巴拉")).toBe(true);
+  expect(app.shows("id:assistant-jump-study")).toBe(false);
+  expect(app.shows("id:assistant-pick-now-btn")).toBe(false);
+  expect(app.shows("id:assistant-next-step-card")).toBe(false);
+  expect(app.shows("id:assistant-quick-exercises")).toBe(false);
 
-  // Open persona modal: defaults to 3 visible cards, expand to all 9, then hot-swap to 狐台长
+  // Open persona modal: AI image gen is removed, local pick is present, defaults to 3 cards, expand to 9, hot-swap to 狐台长
   await app.press("id:assistant-header-persona-btn");
   await app.waitFor("id:persona-card-capybara-zen");
+  expect(app.shows("id:persona-avatar-prompt-input")).toBe(false);
+  expect(app.shows("id:persona-avatar-ai-btn")).toBe(false);
+  await app.waitFor("id:persona-avatar-pick-btn");
   expect(app.shows("id:persona-card-fox-host")).toBe(false);
   await app.press("id:persona-toggle-all-btn");
   await app.waitFor("id:persona-card-fox-host");
   await app.waitFor("id:persona-card-otter-angler");
   await app.press("id:persona-card-fox-host");
-  await app.keyboard.press("escape");
+
+  // Edit reply length, style trait, and personality prompt, save, reopen to verify persistence, then reset
+  await app.press("id:persona-length-concise");
+  await app.press("id:persona-trait-counter_view");
+  await app.type("id:persona-prompt-input", "像老编辑一样先给结论再聊细节。");
+  await app.waitFor("id:persona-customized-badge");
+  await app.press("id:persona-save-btn");
+  await app.waitUntil(() => app.shows("text:已保存"));
+  await app.press("id:persona-done-btn");
   await app.wait(120);
   expect(app.shows("text:狐台长")).toBe(true);
+
+  await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-customized-badge");
+  expect(app.shows("id:persona-style-reset-btn")).toBe(true);
+  await app.press("id:persona-style-reset-btn");
+  await app.waitUntil(() => !app.shows("id:persona-customized-badge"));
+  await app.press("id:persona-save-btn");
+  await app.wait(120);
+  await app.press("id:persona-done-btn");
+  await app.wait(120);
 
   // Open Memory & Heartbeat modal and verify all 4 layered tabs
   await app.press("id:assistant-memory-btn");
@@ -208,6 +236,57 @@ test("assistant link classifier routes feeds, media, social, books, and articles
     type: "discover_book",
     query: "Designing",
   });
+});
+
+test("prepareAssistantMarkdown rewrites raw feed/sip/media/social/web links into short sip:// preview links", () => {
+  const rawXml = "https://wechat2rss.bestblogs.dev/feed/25185b01480000008b4416712fb.xml";
+  const canonicalRss = `sip://preview/rss?url=${encodeURIComponent(rawXml)}&title=${encodeURIComponent("小互AI")}`;
+  const md = [
+    `- [AI前线](${rawXml})：工程实操`,
+    `- [小互AI](${canonicalRss})`,
+    `- [某文章](sip://open/article/art%2F1)`,
+    `- [Lex](https://www.youtube.com/@lexfridman)`,
+    `- [乔木](https://x.com/vista8)`,
+    `- [Widgets](https://stratechery.com/2026/widgets/)`,
+    `- 裸链 ${rawXml}，点开试读`,
+    `- ![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)`,
+    `- 行内代码 \`[保留](${rawXml})\``,
+    "```md",
+    `[代码块保留](${rawXml})`,
+    "```",
+  ].join("\n");
+
+  const prepared = prepareAssistantMarkdown(md);
+  expect(prepared.markdown).toContain('[AI前线](sip://preview/rss/1 "在 Sip 内预览订阅源 · AI前线")');
+  expect(prepared.markdown).toContain('[小互AI](sip://preview/rss/2 "在 Sip 内预览订阅源 · 小互AI")');
+  expect(prepared.markdown).toContain('[某文章](sip://open/article/3 "在 Sip 内阅读文章 · 某文章")');
+  expect(prepared.markdown).toContain('[Lex](sip://preview/media/4 "在 Sip 内预览节目 · Lex")');
+  expect(prepared.markdown).toContain('[乔木](sip://preview/social/5 "在 Sip 内预览账号 · 乔木")');
+  expect(prepared.markdown).toContain('[Widgets](sip://preview/article/6 "在 Sip 内预览正文 · Widgets")');
+  expect(prepared.markdown).toContain('裸链 [订阅源预览](sip://preview/rss/7 "在 Sip 内预览订阅源 · 订阅源预览")，点开试读');
+  expect(prepared.markdown).toContain("![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)");
+  expect(prepared.markdown).toContain(`\`[保留](${rawXml})\``);
+  expect(prepared.markdown).toContain(`[代码块保留](${rawXml})`);
+
+  expect(prepared.links.get("sip://preview/rss/1")).toMatchObject({
+    rawUrl: rawXml,
+    title: "AI前线",
+    copyUrl: rawXml,
+  });
+  expect(prepared.links.get("sip://preview/rss/2")).toMatchObject({
+    rawUrl: canonicalRss,
+    title: "小互AI",
+    copyUrl: rawXml,
+  });
+  expect(prepared.links.get("sip://preview/article/6")).toMatchObject({
+    rawUrl: "https://stratechery.com/2026/widgets/",
+    title: "Widgets",
+    copyUrl: "https://stratechery.com/2026/widgets/",
+  });
+
+  // Streaming mode leaves a trailing bare feed URL untouched to avoid flicker while chunks arrive.
+  const streaming = prepareAssistantMarkdown(`看看 ${rawXml}`, { streaming: true });
+  expect(streaming.markdown).toBe(`看看 ${rawXml}`);
 });
 
 test("assistantNextStep formatters produce concrete reason, source, and guiding question", () => {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 分开回传预测与正文。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -93,7 +93,7 @@ sipApi.cancelAiJob = async () => {
   releaseStream = undefined;
   return { ok: true };
 };
-sipApi.askAssistant = async ({ question, quickRead, compareRead, language, providerId, model, study, studyTurnId, streamKey }) => {
+sipApi.askAssistant = async ({ question, composerPrediction, quickRead, compareRead, language, providerId, model, study, studyTurnId, streamKey }) => {
   if (quickRead) {
     await Storage.setItem("assistant.quickRead", [language, providerId, model].join("/"));
   }
@@ -102,6 +102,8 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
   await Storage.setItem("assistant.language", language ?? "");
   await Storage.setItem("assistant.study", JSON.stringify(study ?? null));
   await Storage.setItem("assistant.question", question);
+  await Storage.setItem("assistant.predictionRequested", String(composerPrediction === true));
+  const prediction = composerPrediction && !old ? await Storage.getItem("assistant.prediction") : null;
   const interrupt = await Storage.getItem("assistant.interrupt");
   if (interrupt) {
     await Storage.setItem("assistant.request." + old, JSON.stringify({ question, study, studyTurnId, streamKey }));
@@ -117,7 +119,8 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
   if (study?.kind === "practice" && study.material?.quote.includes("active recall") && study.material.attempt === "主动复述") {
     await Storage.setItem("assistant.usedSource", "yes");
   }
-  const answer = compareRead ? "这两处谈到相近的问题，目前还看不出分歧。两位作者各自用了什么证据？"
+  const answer = prediction ? "62% 只说明复习后有多少人能举例。没有对照组，就不知道不复习会怎样。"
+    : compareRead ? "这两处谈到相近的问题，目前还看不出分歧。两位作者各自用了什么证据？"
     : study?.kind === "passage" && language === "zh-CN"
       ? study.quote.includes("62%")
         ? "62% 指的是能举出例子的学生比例。先看有多少人参加了四周后的测试。缺席的学生也算在内吗？"
@@ -152,7 +155,7 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
   };
   // 与持久化会话一致，服务端问题不携带临时引文。
   const history = assistantMessages().map(({ studyQuote: _, studyTurnId: __, ...row }) => row);
-  return { answer, model: quickRead || compareRead ? "" : "fixture", message, messages: [...history, message], memoryMarkdown: "", heartbeatMarkdown: "" };
+  return { answer, prediction, model: quickRead || compareRead ? "" : "fixture", message, messages: [...history, message], memoryMarkdown: "", heartbeatMarkdown: "" };
 };
 sipApi.previewWebArticle = async () => { throw new Error("offline"); };
 sipApi.listHighlights = async () => ({ highlights: [] });

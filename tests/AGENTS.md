@@ -5,6 +5,7 @@ FontManager.tsx: 用合成设置复现文章排版。拦截字体下载、移除
 FontManager.test.tsx: 检查当前字体回退、取消、失败回滚、导入清理、按需预览和下载期间改选。
 ArticleInk.tsx: 同屏排版合成 HTML 原文与修复稿。
 ArticleInk.test.tsx: 验证嵌套字色、链接、标记和切换主题后的正文对比度。
+wechatLinks.test.ts: 验证 wechat2rss `/link-proxy/` 解包、AST 链接改写、普通链接引用恒等、打印 HTML 改写与摘要尾部清理。
 Subscriptions.tsx: 为 App.test.tsx 提供内存订阅和节目。保留原生的搜索与设置接口。
 Folders.tsx: 在内存保存分组。 模拟本地文件夹与文章。隔离磁盘读取。
 Folders.test.tsx: 中文导航断言固定 zh-CN。验证分组弹窗和设置共用顺序、书房导航与音视频入口。 验证建议、浏览、改名、取消移除与切换来源。
@@ -101,12 +102,13 @@ BriefingVideo.test.ts: 验证日报预制限制、偏好和进度文案。整期
 Navigation.test.tsx: 覆盖全部订阅的仅未读记忆、重置与历史优先。验证同栏目的多次直达、未读续读与组外节目往返。验证跨页未读与节目组检索。覆盖回顶、相邻项、写入失败和切文竞态。验证从设置、其他栏目返回原文章、段落与搜索结果。
 SavedHub.test.tsx: 核对启动时剪藏与导入数量、X 书签乱序回包。验证文章和音视频收藏的实时计数、切换与取消。覆盖预览重开、删除与跨栏撤销、频道续查、跨页检索、重复提交及标签、字幕与详情迟到。核对重扫和卸载文件夹后仍有效的收藏。验证云同步后的反向操作和删除期间返回的旧分页。
 AiChatUx.test.tsx: 回归回底动画与手动上翻、问答队列、引用与批量保存。
-AssistantLifecycle.test.ts: 核对中断片段、同题异源和迟到回执。校验原句反馈、停止、偏好重排、换题和清空后的响应顺序。
-AssistantPreferences.tsx: 用内存档案模拟保存前出现的另一处编辑。
-AssistantPreferences.test.tsx: 校验偏好合并、编辑冲突和跨午夜安静时段。
-AssistantStudy.tsx: 提供能查看前后文和回读的比例题。通过双语长摘录测试窄栏。提供可回读的临时练习和今日复习。模拟回答中断、取消与模型不可用。记录重试的轮次和作答。短答带文章或划线出处。模拟列表慢于正文。模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
-AssistantStudyChecks.ts: 读取窗口坐标，等待控件连续多帧稳定。检查窄窗边界，保留原生截图。
-AssistantStudy.test.tsx: 验证展开前后文和折叠后直接返回原文。仅在答对后显示追问。核对四语百分比重答、第二问回读和换场景。验证长摘录展开和完整发问。验证返回后还能拿作答追问和自行改期。练习短答按原划线重查出处。核对学习中断后重试、提示和草稿。追问分开展示问题和完整原句。列表未就绪时也能回到 Markdown 原段。验证四语推荐理由、主题检索、原句反馈与失败重试。验证主动导读、窄窗长句、携出处追问、草稿保留和 Markdown 原句定位。验证划线重练、译文提示、聊天搜索、长对话往返和四语窄窗操作。
+AssistantPrediction.test.tsx: 用真实助理输入框验证 Tab 采纳、回车发送、组字与撤销建议。验证预测开关和流式正文隔离。
+AssistantLifecycle.test.ts: 输入、停止与新一轮交错时废弃迟到的建议。核对中断片段、同题异源和迟到回执。校验原句反馈、停止、偏好重排、换题和清空后的响应顺序。
+AssistantPreferences.tsx: 预载原生窗口依赖。用内存档案模拟保存前出现的另一处编辑。
+AssistantPreferences.test.tsx: 验证预测只在本机开关。校验偏好合并、编辑冲突和跨午夜安静时段。
+AssistantStudy.tsx: 可独立返回本轮预测。提供能查看前后文和回读的比例题。通过双语长摘录测试窄栏。提供可回读的临时练习和今日复习。模拟回答中断、取消与模型不可用。记录重试的轮次和作答。短答带文章或划线出处。模拟列表慢于正文。模拟原始偏好主题和反馈写入失败。给助理窗口提供合成划线、带长句和行内样式的 Markdown 长文与问答。
+AssistantStudyChecks.ts: 返回原生截图是否可用。读取窗口坐标，等待控件连续多帧稳定。检查窄窗边界，保留原生截图。
+AssistantStudy.test.tsx: 验证普通问题中断回填与模型配置入口、空书库无伪造内容且旧置顶卡/快捷入口均已移除、窄窗顶栏布局稳健、搜索对话循环定位，以及书籍建议失败后可重试。
 FolderTree.test.tsx: 验证父子目录、路径和分组顺序。
 LearningAssistant.test.tsx: 确认小数与区间、比例差值、换场景与理解追问的作答边界。练习区分词义、例句与作答。验证六本示例书的试读问题与续读边界。校验无原词理由、多语理由和旧会话兼容、偏好短语、单篇追问、四类导读问题、回忆题防泄题、全半角和整句核对。验证跨来源链接与复制朗读的原句。
 PassageFocus.test.tsx: 让浏览器打开百段长文。核对第 76 段的重复引文落在视口内。
@@ -139,5 +141,6 @@ BookNoteMarkdown.tsx: 模拟 AI 伴读逐条保存延迟与失败。隔离挂载
 BookNoteMarkdown.test.tsx: 验证从存笔记菜单多选并合并。覆盖换书期间保存的回跳位置、部分失败重试与提炼超限。验证电子书批注与 `SelectionBar` 写想法支持多行 Markdown 编辑、保留换行与渲染。
 SocialWechatTab.tsx: 用合成 RPC 挂载 SettingsSocialPanel。模拟登录过期、后台频控和自然到期。
 SocialWechatTab.test.tsx: 验证登录检测边界、冷却禁发、设置页同步恢复与配置保留。
+AssistantThinking.test.ts: 验证 9 位学习助理四语分拍思考文案、零 emoji、无名前缀、深夜彩蛋与回退逻辑。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

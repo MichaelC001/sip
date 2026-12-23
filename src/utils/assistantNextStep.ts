@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。流式和中断正文隐藏预测与未收全的标记。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -10,7 +10,18 @@ export type NextStepTranslate = (key: string, params?: Record<string, string | n
 
 // 流式与中断时展示同一段正文。未收全的转义字符等下一片，工具指令不算回答。
 export function assistantReplyPreview(input: string): string {
-  const text = input.split(/^\s*\[SIP_TOOL\]/m, 1)[0] ?? "";
+  return visibleReply(unwrapReply(visibleReply(input)));
+}
+
+// 标记可以被任意切片。保留正文里的 Markdown 链接，等下一片再判定行尾的前缀。
+function visibleReply(input: string): string {
+  const text = input.split(/^[^\S\n]*\[SIP_(?:TOOL|NEXT|MEMORY_ADD|HEARTBEAT_ADD|USER_ADD)\](?!\()/im, 1)[0] ?? "";
+  const start = text.lastIndexOf("\n") + 1;
+  const tail = text.slice(start).trimStart().toUpperCase();
+  return tail && "[SIP_NEXT]".startsWith(tail) ? text.slice(0, start) : text;
+}
+
+function unwrapReply(text: string): string {
   const raw = text.trimStart();
   if (!raw.startsWith("{")) return text;
   const keys = ["reply", "answer", "response", "content", "message", "text"];
