@@ -228,6 +228,7 @@ jobs:
           }
           nsh test --target windows -v tests/AssistantRelated.test.tsx
           if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-related-daily-zh-CN.png) -or
+              !(Test-Path .nsh/assistant-related-pair-zh-CN.png) -or
               !(Test-Path .nsh/assistant-related-pick-en.png)) {
             throw 'Native Windows related passage navigation or screenshot failed'
           }
@@ -313,7 +314,7 @@ jobs:
             $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
             if ($install.ExitCode -ne 0) { throw "WebView2 install failed: $($install.ExitCode)" }
           }
-          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- learning_assistant::passages:: learning_assistant::feedback_topics:: learning_assistant::picks:: book_import:: pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
+          cargo test --locked --manifest-path ext/sip-native/Cargo.toml --lib -- learning_assistant::passages:: learning_assistant::feedback_topics:: learning_assistant::picks:: learning_assistant::chat::study_turn_tests::pair_ book_import:: pdf_export:: desktop_files:: image_gen:: windows_desktop_ --include-ignored --nocapture
           if ($LASTEXITCODE -ne 0 -or !(Test-Path $env:SIP_PDF_TEST_OUTPUT) -or !(Test-Path $env:SIP_VIDEO_TEST_OUTPUT) -or !(Test-Path $env:SIP_CAPTION_TEST_OUTPUT)) { throw "Windows desktop tests failed" }
 
       - name: Keep the synthetic PDF separate from the release

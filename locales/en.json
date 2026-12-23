@@ -16,7 +16,7 @@
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes.",
     "video": "Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Choose “More like this” to jump to a matching passage in another unread article. Review a highlight tomorrow or retry an interrupted reply with the same passage or answer.",
+    "study": "Choose “More like this” to keep reading in another unread article. “Compare passages” shows what the second adds and links to both sources. Review a highlight tomorrow or retry a question with its original passage.",
     "browser": "With the separate Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Keep notes and translations in Markdown clips for review in another library."
   },
   "release051": {
@@ -1127,6 +1127,9 @@
     "nextStepMoreLike": "More like this",
     "nextStepMoreLikeDone": "Preference saved",
     "relatedPassage": "Keep reading about “%{topic}”",
+    "relatedPassageCue": "What does the second passage add?",
+    "relatedPassageQuestion": "Both passages discuss “%{topic}”. What does the second add?",
+    "relatedPassageDiscuss": "Compare passages",
     "nextStepLessLike": "Less like this",
     "nextStepLessLikeDone": "Showing less like this",
     "nextStepDeferred": "Deferred for 24 hours",
@@ -1215,6 +1218,8 @@
     "nextStepReadPercent": "What is this percentage based on? Would a different baseline change the conclusion?",
     "nextStepReadCause": "What evidence supports this explanation? What else might explain it?",
     "nextStepReadLimit": "What limit does this describe? When would you run into it?",
+    "nextStepReadCondition": "Which condition could change the conclusion?",
+    "nextStepReadRoles": "When would each of these two uses matter?",
     "nextStepReadContrast": "What is the author comparing? Are both sides measured the same way?",
     "nextStepReadSaved": "What does this passage add to the piece you saved?",
     "jumpLatest": "Jump to latest",

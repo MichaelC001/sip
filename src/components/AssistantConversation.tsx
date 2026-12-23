@@ -1,6 +1,6 @@
 /**
  * [INPUT]: aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。展示回复、选读、观点对照和生成状态。推荐偏好保存后在原卡追加同题原句。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
+ * [OUTPUT]: 问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。回到对话时保留各段的展开状态。展示回复、选读、观点对照和生成状态。原卡展示续读原句和对读问题。双出处按原段顺序编号。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -27,30 +27,40 @@ import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { BookOpen, Check, EyeOff, Heart, Ico, RotateCcw, Rss, Tv } from "./Icons";
 
+// 记住本轮的证据对象。相同文章在不同回答中可独立展开，清空历史后自动释放。
+const openContexts = new WeakSet<NonNullable<AssistantPickCard["sourceContext"]>>();
+
 // 展开的是这次回答采用的前后文。右侧入口仍然打开书库中的当前版本。
-function StudySource(props: { card: AssistantPickCard; open: () => void }) {
+function StudySource(props: { card: AssistantPickCard; open: () => void; number?: number }) {
   const { card } = props;
   const title = card.titleZh?.trim() || card.title.trim();
+  const heading = props.number === undefined ? title : `${props.number}. ${title}`;
   const label = card.kind === "vocab" ? t("assistant.nextStepSourceVocab") : t("assistant.compareOpen");
   const context = card.sourceContext;
-  const expanded = signal(false);
+  const expanded = signal(Boolean(context && openContexts.has(context)));
   const quote = createStudyExcerpt(() => card.startQuote || "");
   let panel: ViewRef | null = null;
   let reveal = false;
   return (
     <View class="gap-1.5">
       <View class="flex-row items-center gap-1">
-        <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, title].filter(Boolean).join(" · ")}
+        <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, heading].filter(Boolean).join(" · ")}
           onPress={props.open} style={{ cursor: "pointer" }}
           class="flex-1 min-w-0 flex-row items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 hover:bg-accent active:opacity-75">
           <View style={{ flexShrink: 0 }}><Ico icon={BookOpen} size={13} class="text-sip-accent" /></View>
-          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">{title}</Text>
+          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">{heading}</Text>
           <Text style={{ flexShrink: 0 }} class="text-[12px] font-medium text-sip-accent">{label}</Text>
         </View>
         <If when={Boolean(context?.before || context?.after)}>
           <SipButton testID={"assistant-context-" + card.id} variant="secondary" size="sm"
             label={() => expanded() ? t("assistant.foldContext") : t("assistant.showContext")}
-            onPress={() => { reveal = !expanded(); expanded.set(reveal); }} />
+            onPress={() => {
+              if (!context) return;
+              reveal = !expanded();
+              if (reveal) openContexts.add(context);
+              else openContexts.delete(context);
+              expanded.set(reveal);
+            }} />
         </If>
       </View>
       <If when={expanded()}>
@@ -138,9 +148,9 @@ export function AssistantConversation(props: {
     } else notify(t("assistant.pickMany"));
   }
 
-  function renderPickCard(card: AssistantPickCard, question: string, messageId: string, canSuggest: boolean) {
+  function renderPickCard(card: AssistantPickCard, question: string, messageId: string, canSuggest: boolean, sourceNumber?: number) {
     if (card.actionKind === "study_source") {
-      return <StudySource card={card} open={() => void props.onOpenPick(card)} />;
+      return <StudySource card={card} open={() => void props.onOpenPick(card)} number={sourceNumber} />;
     }
     if (card.actionKind === "compare_source") {
       return (
@@ -295,7 +305,9 @@ export function AssistantConversation(props: {
             </View>
           </View>
           <AssistantRelatedPassage pick={() => related.get(key, relatedOwner(messageId, card))}
-            testID={() => "assistant-related-pick-" + card.id} onOpen={props.onOpenPick} />
+            original={() => !card.isExternal && card.kind === "article" ? passageStudy(card.id, card) : undefined}
+            testID={() => "assistant-related-pick-" + card.id} onOpen={props.onOpenPick}
+            onDiscuss={props.onDiscuss} discussionBusy={() => assistantBusy() || savingPreference(rec) || choices.saving(key)} />
         </View>
       </If>
     );
@@ -345,6 +357,7 @@ export function AssistantConversation(props: {
         onSourceFold={() => chatScroll.scrollToTurn(index(), false)} />;
     }
     const picks = msg.picks?.map(localizedPick);
+    const pairedSources = picks?.length === 2 && picks.every((card) => card.actionKind === "study_source");
     const key = singlePickQuestionKey(picks);
     const question = key ? t(key) : "";
     const avatarSrc = resolveAssistantAvatarSource(
@@ -418,8 +431,9 @@ export function AssistantConversation(props: {
           </If>
           <If when={Boolean(picks?.length)}>
             <View class="gap-2 pt-0.5">
-              {(picks ?? []).map((card) => renderPickCard(
+              {(picks ?? []).map((card, i) => renderPickCard(
                 card, question, msg.id, msg.kind === "heartbeat_pick" || (!msg.model && Boolean(question)),
+                pairedSources ? i + 1 : undefined,
               ))}
             </View>
           </If>

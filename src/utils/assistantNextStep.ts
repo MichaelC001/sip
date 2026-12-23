@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为单篇导读和两段对读提供原句与出处。按并列作用和适用条件追问。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -246,7 +246,7 @@ export function recallComparison(step: AssistantNextStep, tr: NextStepTranslate,
   return tr("assistant.nextStepAnswerCompare", { text: response.trim() });
 }
 
-export function passageStudy(id: string, material: Pick<AssistantNextStep, "title" | "titleZh" | "sourceId" | "sourceName" | "startQuote">): AssistantStudy | undefined {
+export function passageStudy(id: string, material: Pick<AssistantNextStep, "title" | "titleZh" | "sourceId" | "sourceName" | "startQuote">): Extract<AssistantStudy, { kind: "passage" }> | undefined {
   const quote = material.startQuote?.trim();
   if (!id.trim() || !quote) return undefined;
   return {
@@ -315,6 +315,12 @@ function passageQuestionKey(quote: string) {
   }
   if (/相比|相较|相較|对比|對比|と比べ|に比べ|\b(compared (to|with)|more than|less than|in contrast to|versus)\b/i.test(quote)) {
     return "assistant.nextStepReadContrast" as const;
+  }
+  if (/只有[^。！？\n]{1,72}才|只要[^。！？\n]{1,72}就|除非|場合に限|ときに限|\b(only (if|when)|unless|provided that)\b/i.test(quote)) {
+    return "assistant.nextStepReadCondition" as const;
+  }
+  if (/(?:可以|能够|能夠|能)[^，。！？\n]{1,48}，?(?:还|還|也|又)(?:能|可以)|できるだけでなく[^。！？\n]{1,48}もでき|\bcan\b[^.!?\n]{1,80}\band (?:can also|also can)\b/i.test(quote)) {
+    return "assistant.nextStepReadRoles" as const;
   }
   return null;
 }

@@ -1,13 +1,15 @@
 /**
- * [INPUT]: 反馈卡提供文章、原句和所属卡片。Sip API 返回另一篇原文及共同话题。
- * [OUTPUT]: 按文章同步反馈，按原句和卡片归属展示入口。保存成功后读相关原句。返回时按原卡恢复入口。换卡或撤销后忽略迟到回执。
+ * [INPUT]: 反馈卡提供文章、原句和所属卡片。Sip API 返回另一篇原文及共同话题。passageStudy 构建出处。
+ * [OUTPUT]: 归属匹配时展示续读原句和对读问题。卡片用短问题，提问时带话题。将两处原句按阅读顺序交给对话。换卡或撤销后忽略迟到回执。
  * [POS]: 今日建议和对话推荐共用入口。导航由学习助理页面执行。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
-import type { AssistantPickCard } from "../types";
+import type { AssistantPickCard, AssistantStudy } from "../types";
+import { passageStudy } from "../utils/assistantNextStep";
 import { t } from "../utils/i18n";
+import { SipButton } from "./SipButton";
 
 export function createAssistantRelatedPassageSession() {
   // 偏好按内容编号生效。字符串保留喜欢的那句话，null 表示少推。
@@ -94,10 +96,25 @@ export function createAssistantRelatedPassage(session: AssistantRelatedPassageSe
 
 export function AssistantRelatedPassage(props: {
   pick: () => AssistantPickCard | undefined;
+  original: () => ReturnType<typeof passageStudy>;
   testID: () => string;
   onOpen: (pick: AssistantPickCard) => unknown;
+  onDiscuss: (question: string, study: Extract<AssistantStudy, { kind: "pair" }>) => unknown;
+  discussionBusy: () => boolean;
 }) {
-  const label = () => t("assistant.relatedPassage", { topic: props.pick()?.reasonSubject?.trim() ?? "" });
+  const topic = () => props.pick()?.reasonSubject?.trim() ?? "";
+  const label = () => t("assistant.relatedPassage", { topic: topic() });
+  const question = () => t("assistant.relatedPassageQuestion", { topic: topic() });
+  const pair = computed(() => {
+    const first = props.original();
+    const pick = props.pick();
+    if (!first || !pick || pick.kind !== "article" || pick.isExternal || !topic()) return null;
+    const second = passageStudy(pick.id, pick);
+    if (!second || first.id === second.id || first.quote === second.quote) return null;
+    const { kind: _firstKind, ...origin } = first;
+    const { kind: _secondKind, ...related } = second;
+    return { kind: "pair" as const, first: origin, second: related };
+  });
   const source = () => {
     const pick = props.pick();
     const title = pick?.titleZh?.trim() || pick?.title?.trim();
@@ -106,17 +123,30 @@ export function AssistantRelatedPassage(props: {
   };
   return (
     <If when={Boolean(props.pick())}>
-      <View testID={props.testID()} role="button" style={{ cursor: "pointer" }}
-        accessibilityLabel={[label(), props.pick()?.startQuote, source()].filter(Boolean).join(" · ")}
-        class="self-stretch min-w-0 gap-0.5 border-t border-border/60 pt-2 active:opacity-75"
-        onPress={() => {
-          const pick = props.pick();
-          if (pick) void props.onOpen(pick);
-        }}>
-        <Text class="text-[11.5px] leading-[17px] font-medium text-sip-accent">{label()} →</Text>
-        <Text class="text-[12.5px] leading-[19px] text-foreground">{props.pick()?.startQuote}</Text>
-        <If when={Boolean(source())}>
-          <Text class="text-[11px] leading-[16px] text-muted-foreground">{source()}</Text>
+      <View class="self-stretch min-w-0 gap-2 border-t border-border/60 pt-2">
+        <View testID={props.testID()} role="button" style={{ cursor: "pointer" }}
+          accessibilityLabel={[label(), props.pick()?.startQuote, source()].filter(Boolean).join(" · ")}
+          class="self-stretch min-w-0 gap-0.5 active:opacity-75"
+          onPress={() => {
+            const pick = props.pick();
+            if (pick) void props.onOpen(pick);
+          }}>
+          <Text class="text-[11.5px] leading-[17px] font-medium text-sip-accent">{label()} →</Text>
+          <Text class="text-[12.5px] leading-[19px] text-foreground">{props.pick()?.startQuote}</Text>
+          <If when={Boolean(source())}>
+            <Text class="text-[11px] leading-[16px] text-muted-foreground">{source()}</Text>
+          </If>
+        </View>
+        <If when={Boolean(pair())}>
+          <View class="flex-row items-center gap-2">
+            <Text class="flex-1 min-w-0 text-[12px] leading-[18px] text-muted-foreground">{t("assistant.relatedPassageCue")}</Text>
+            <SipButton testID={props.testID() + "-discuss"} label={() => t("assistant.relatedPassageDiscuss")}
+              size="xs" variant="secondary" disabled={() => props.discussionBusy() || !pair()}
+              onPress={() => {
+                const study = pair();
+                if (study && !props.discussionBusy()) void props.onDiscuss(question(), study);
+              }} />
+          </View>
         </If>
       </View>
     </If>

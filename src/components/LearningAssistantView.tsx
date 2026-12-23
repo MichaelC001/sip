@@ -1,6 +1,6 @@
 /**
- * [INPUT]: assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 核对出处后恢复题卡和作答。快捷操作行右端预留回底位置。推荐文章与续读入口定位到卡片原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
+ * [INPUT]: scrollFollowIntent 提供会话顶部留白。assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
+ * [OUTPUT]: 核对出处后恢复题卡、作答和当前问题位置。快捷操作行右端预留回底位置。推荐文章与续读入口定位到卡片原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -45,23 +45,17 @@ import {
   sidebarVisible,
 } from "../store/appStore";
 import { openBookReader, parseBookDeepLink } from "../store/bookStore";
-import type {
-  AssistantNextStep,
-  AssistantStudy,
-  AssistantPickCard,
-  DiscoverPreviewTarget,
-} from "../types";
+import type { AssistantNextStep, AssistantStudy, AssistantPickCard, DiscoverPreviewTarget } from "../types";
 import { localizedPick } from "../utils/assistantPickReason";
 import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
 import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
 import { AssistantStudyCard, createAssistantStudySession } from "./AssistantStudyCard";
-import {
-  resolveAssistantAvatarSource,
-} from "../utils/assistantPersonas";
+import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
 import { SIP_LAYOUT } from "../utils/tokens";
+import { TOP_ANCHOR_PADDING_PX } from "../utils/scrollFollowIntent";
 import {
   AiChatFindBar,
   AiScrollToBottomPill,
@@ -156,13 +150,18 @@ export function LearningAssistantView() {
 
   const chatScroll = getAssistantChatScroll();
   chatScroll.syncScope("assistant:main");
-
   let viewport: ScrollRef | null = null;
   let offsetY = 0;
   const messagePositions = new Map<string, number>();
   let studyOrigin: StudyPosition | null = null;
   let resumePosition = pendingStudyPosition;
   pendingStudyPosition = null;
+  // 短答需要保留提问下方的留白，否则恢复坐标会被滚动范围截断。
+  if (resumePosition && Math.abs(resumePosition.offset + TOP_ANCHOR_PADDING_PX) <= 1
+      && assistantMessages().findLast(row => row.role === "user")?.id === resumePosition.messageId) {
+    chatScroll.anchorNewTurn();
+    resumePosition = null;
+  }
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => { if (resumeTimer !== undefined) clearTimeout(resumeTimer); });
 
@@ -190,7 +189,9 @@ export function LearningAssistantView() {
   }
 
   function conversationPosition(): StudyPosition | null {
-    const message = assistantMessages().findLast((entry) => (messagePositions.get(entry.id) ?? Infinity) <= offsetY + 10);
+    // 第一轮问题会停在顶部留白下方。以同一留白找回它，保留像素取整的余量。
+    const edge = offsetY + TOP_ANCHOR_PADDING_PX + 1;
+    const message = assistantMessages().findLast((entry) => (messagePositions.get(entry.id) ?? Infinity) <= edge);
     return message ? { messageId: message.id, offset: offsetY - messagePositions.get(message.id)! } : null;
   }
 

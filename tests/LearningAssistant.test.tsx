@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。区分导入笔记与网页剪藏。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。区分导入笔记与网页剪藏。核验条件和并列作用的导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -87,6 +87,12 @@ test("单篇选读和追问回复各有出处，只有选读显示原句和导�
     startQuote: "一次观测无法说明整个季节的水位变化。", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
   };
   expect(singlePickQuestionKey([pick])).toBe("assistant.nextStepReadLimit");
+  const ask = (startQuote: string) => singlePickQuestionKey([{ ...pick, startQuote }]);
+  expect(ask("储水池可以蓄水，也可以降低洪峰。")).toBe("assistant.nextStepReadRoles");
+  expect(ask("The rule applies only when both students have returned.")).toBe("assistant.nextStepReadCondition");
+  expect(ask("There were only two reports, both about the same colony.")).toBe("assistant.nextStepApplyQuote");
+  expect(ask("他带去的只有一本写着鸟名的笔记。")).toBe("assistant.nextStepApplyQuote");
+  expect(ask("只有回答问卷的人才算在 70% 里。")).toBe("assistant.nextStepReadPercent");
   expect(singlePickQuestionKey([{ ...pick, isExternal: true }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, startQuote: " " }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, actionKind: "compare_source" }])).toBeNull();
@@ -315,6 +321,14 @@ test("主动导读随原句变化。追问只发问题，出处使用原句", ()
     ["The delay was due to strong winds.", "Cause"],
     ["水位上升導致多條道路暫時封閉。", "Cause"],
     ["与过去三周相比，他们看的书更多了。", "Contrast"],
+    ["湿地能让鸟群找到食物，也能让它们停下来过夜。", "Roles"],
+    ["這套量表既可以評估學習，也可以找出盲點。", "Roles"],
+    ["The map can guide walkers and can also help plan bus routes.", "Roles"],
+    ["この機能は音声を記録できるだけでなく、文字にすることもできる。", "Roles"],
+    ["只有两次都来上课的同学，才参加了这次统计。", "Condition"],
+    ["除非有原始記錄，否則這個數字無從核對。", "Condition"],
+    ["The rule works only if both groups start at the same time.", "Condition"],
+    ["二回とも出席した場合に限り、結果を比較できる。", "Condition"],
     ["A count of visits can’t tell you how much anyone learned.", "Limit"],
     ["The model does not apply to tidal rivers.", "Limit"],
     ["总数无法告诉我们，每个人到底读了多少。", "Limit"],

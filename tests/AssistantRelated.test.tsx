@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantStudy 装载真实卡片和阅读器。合成书库按反馈顺序回传同主题原句。
- * [OUTPUT]: 验证主动导读和五分钟选读的请求、原卡保留与跨文定位。覆盖同文跨卡改选、写入失败、迟到和无结果。
+ * [OUTPUT]: 检查对读重试、草稿保留和双出处各自展开、回跳与位置恢复。验证主动导读和五分钟选读的请求、原卡保留与跨文定位。覆盖同文跨卡改选、写入失败、迟到和无结果。
  * [POS]: 通过 NSH 操作 macOS 和 Windows 窗口。独立于模型和本机书库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -85,6 +85,7 @@ test("en Windows 440px 五分钟选读重试成功才取同主题段，点入另
   expect(text).toContain("Keep reading about “生活中的一个例子”");
   expect(text).toContain("请用生活中的一个例子说明这个概念，再换个场景试一次。");
   fits(app, "pick-open-a1", 440);
+  fits(app, "related-pick-a1-discuss", 440);
   await shot(app, "related-pick-en");
   await app.press("id:assistant-related-pick-a1");
   await checkPassage(app, 0.59, 0.85);
@@ -141,4 +142,112 @@ test("主动导读没有同主题结果时不占空行，仍能从原段读起",
   await checkPassage(app, 0.54, 0.77);
   expect(app.storage()["assistant.lastAction"]).toBe("article:a1/open/0");
   expect(app.storage()["assistant.relatedOpened"]).toBeUndefined();
+});
+
+async function discussPair(app: App, owner: "daily" | "pick", width: number) {
+  await showRelated(app, owner, width);
+  const id = "related-" + owner + "-a1-discuss";
+  if (!visible(app, "assistant-" + id)) await app.scroll("id:assistant-conversation-scroll", 160);
+  await settled(app, "assistant-" + id);
+  fits(app, id, width);
+  const daily = owner === "daily";
+  expect(app.texts().join(" ")).toContain(daily ? "对读两段" : "Compare passages");
+  await app.press("id:assistant-" + id);
+  await app.waitUntil(() => app.storage()["assistant.questionCount"] === (daily ? "1" : "2"));
+  const first = {
+    id: "a1", title: daily ? "怎么判断一篇阅读笔记有没有用？" : "给你读过的文章留一道问题",
+    sourceId: "s2", sourceName: "Learning Notes",
+    quote: daily ? "四周后，在同一道问题上能举出例子的学生占 62%。"
+      : JSON.parse(app.storage()["assistant.relatedRequest"]!).startQuote,
+  };
+  const second = {
+    id: "a3", title: "从一道题到一次复测", sourceId: "s3", sourceName: "Field Study",
+    quote: daily ? "复测时仍然使用同一道问题，只比较参加过两次测验的学生。"
+      : "请用生活中的一个例子说明这个概念，再换个场景试一次。",
+  };
+  expect(JSON.parse(app.storage()["assistant.study"]!)).toEqual({ kind: "pair", first, second });
+  const question = app.storage()["assistant.question"]!;
+  expect(question).toContain(daily ? "同一道问题" : "生活中的一个例子");
+  expect(question).not.toContain(first.quote);
+  expect(question).not.toContain(second.quote);
+  expect(app.storage()["assistant.relatedOpened"]).toBeUndefined();
+  return "1. " + first.quote + "\n2. " + second.quote;
+}
+
+test("zh-CN 主动导读对读两段，失败重试仍带双原句，前后文和回跳各归原文", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "macos", locale: "zh-CN", width: 720, height: 1020,
+    storage: { "assistant.scenario": "daily", "assistant.related": "ready", "assistant.interrupt": "failed" },
+    reducedMotion: true });
+  await app.setViewport(720, 1020);
+  await app.waitFor("id:assistant-next-step-like");
+  const draft = "第一次测验有多少人参加？";
+  await app.type("text:这周我读到了哪些相反的观点？", draft);
+  await app.press("id:assistant-next-step-like");
+  const quotes = await discussPair(app, "daily", 720);
+  await app.waitFor("text:重新回答");
+  expect(app.texts().join(" ")).toContain(quotes);
+  expect(app.shows("id:assistant-study-open-a1")).toBe(true);
+  expect(app.shows("id:assistant-study-open-a3")).toBe(true);
+  await app.press("text:重新回答");
+  await settled(app, "assistant-context-a3");
+  const first = JSON.parse(app.storage()["assistant.request.0"]!);
+  const retry = JSON.parse(app.storage()["assistant.request.1"]!);
+  expect(first.studyTurnId).toBeTruthy();
+  expect(retry.studyTurnId).toBe(first.studyTurnId);
+  expect(retry.study).toEqual(first.study);
+  expect(retry.question).toBe(first.question);
+  expect(app.texts().filter(text => text.includes(quotes)).length).toBe(1);
+  expect(app.texts().join(" ")).toContain("1. 怎么判断一篇阅读笔记有没有用？");
+  expect(app.texts().join(" ")).toContain("2. 从一道题到一次复测");
+  await app.press("id:assistant-context-a1");
+  await settled(app, "assistant-evidence-a1");
+  expect(app.texts().join(" ")).toContain("结果表只列出了交卷人数。");
+  expect(app.shows("id:assistant-evidence-a3")).toBe(false);
+  await app.press("id:assistant-context-a3");
+  await settled(app, "assistant-evidence-a3");
+  expect(app.texts().join(" ")).toContain("缺席任意一次的学生都不计入分母。");
+  fits(app, "evidence-a1", 720);
+  fits(app, "evidence-a3", 720);
+  await shot(app, "related-pair-zh-CN");
+  await app.press("id:assistant-context-a1");
+  await app.waitFor("id:assistant-evidence-a1", { state: "gone" });
+  expect(app.shows("id:assistant-evidence-a3")).toBe(true);
+  const evidenceY = app.layout("id:assistant-evidence-a3")!.y;
+  await app.press("id:assistant-study-open-a1");
+  await checkPassage(app, 0.54, 0.77);
+  expect(app.storage()["assistant.relatedOpened"]).toBeUndefined();
+  await app.press("id:reader-return-btn");
+  await settled(app, "assistant-study-open-a3");
+  expect(app.shows("id:assistant-evidence-a1")).toBe(false);
+  expect(app.shows("id:assistant-evidence-a3")).toBe(true);
+  await app.waitUntil(() => Math.abs((visible(app, "assistant-evidence-a3")?.y ?? -999) - evidenceY) < 7);
+  await settled(app, "assistant-evidence-a3");
+  await app.press("id:assistant-study-open-a3");
+  await checkPassage(app, 0.22, 0.48);
+  expect(app.storage()["assistant.relatedOpened"]).toBe("a3");
+  await app.press("id:reader-return-btn");
+  await app.waitFor("id:assistant-study-open-a1");
+  await app.waitUntil(() => Math.abs((visible(app, "assistant-evidence-a3")?.y ?? -999) - evidenceY) < 7);
+  await settled(app, "assistant-evidence-a3");
+  expect(app.texts().join(" ")).toContain(quotes);
+  expect(app.storage()["assistant.lastAction"]).toBe("article:a1/more_like/0");
+  await app.press("id:ai-composer-send");
+  await app.waitUntil(() => app.storage()["assistant.question"] === draft);
+  expect(app.storage()["assistant.study"]).toBe("null");
+});
+
+test("en Windows 440px 五分钟选读对读保留第一段末尾和第二段原句", async () => {
+  using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "en", width: 440, height: 920,
+    storage: { "assistant.scenario": "timed", "assistant.related": "ready" }, reducedMotion: true });
+  await app.setViewport(440, 920);
+  await retryPickLike(app);
+  const quotes = await discussPair(app, "pick", 440);
+  await settled(app, "assistant-context-a3");
+  expect(app.storage()["assistant.language"]).toBe("en");
+  expect(app.storage()["assistant.questionCount"]).toBe("2");
+  expect(app.texts().join(" ")).toContain(quotes);
+  for (const id of ["study-open-a1", "study-open-a3", "context-a1", "context-a3"]) fits(app, id, 440);
+  await app.press("id:assistant-study-open-a3");
+  await checkPassage(app, 0.59, 0.85);
+  expect(app.storage()["assistant.relatedOpened"]).toBe("a3");
 });

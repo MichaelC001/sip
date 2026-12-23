@@ -1,7 +1,7 @@
 /**
  * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
  * [OUTPUT]: changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
- * [POS]: 设置页与 appStore 共用离线版本记录。热更缓存只覆盖匹配的更新提示。
+ * [POS]: 设置页与 appStore 共用离线版本记录。0.5.2 先展示续读、对读和浏览器操作。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { runningPackage, shellInfo } from "nsh/updater";

@@ -16,7 +16,7 @@
     "unread": "「全部订阅」会记住你是否开启了「仅未读」。",
     "switch": "在深色主题下，开关的滑块和底色更容易分辨。",
     "video": "讲解视频中的标题会避开图名，并随原图一起淡出。",
-    "study": "在学习助理点「多看这类」，有合适的未读文章时，直接从同主题的原句接着读。划线可留到明天再练。追问中断后可以带上原句或作答重试。",
+    "study": "点「多看这类」，从同主题的未读文章接着读。点「对读两段」，看第二篇补充了什么，随时回到两处原文。划线可留到明天再练，中断的追问可带原句重试。",
     "browser": "另装 Sip 浏览器扩展，轻按 Shift 翻译一段。对比两版译文，也能自己改写。批注和译文随剪藏写入 Markdown，换书库还能复习。"
   },
   "release051": {
@@ -1127,6 +1127,9 @@
     "nextStepMoreLike": "多看这类",
     "nextStepMoreLikeDone": "已记住偏好",
     "relatedPassage": "接着读「%{topic}」",
+    "relatedPassageCue": "第二段补充了什么？",
+    "relatedPassageQuestion": "同样谈「%{topic}」，第二段补充了什么？",
+    "relatedPassageDiscuss": "对读两段",
     "nextStepLessLike": "少推这类",
     "nextStepLessLikeDone": "已减少这类推荐",
     "nextStepDeferred": "已暂缓，24 小时后再看",
@@ -1215,6 +1218,8 @@
     "nextStepReadPercent": "基数是什么？换个基数，结论还成立吗？",
     "nextStepReadCause": "作者给了什么证据？还有别的解释吗？",
     "nextStepReadLimit": "限制在哪里？你什么时候会遇到它？",
+    "nextStepReadCondition": "哪个条件一变，这个结论就未必成立？",
+    "nextStepReadRoles": "这两种作用，分别在什么情况下派得上用场？",
     "nextStepReadContrast": "作者在比较什么？两边用的标准一样吗？",
     "nextStepReadSaved": "和你收藏的那篇对照着看，这里多了什么线索？",
     "jumpLatest": "回到底部",

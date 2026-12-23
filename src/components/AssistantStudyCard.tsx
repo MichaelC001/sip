@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。页面提供会话内的练习状态。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 阅读建议展示可定位原句。保存文章偏好后追加同题原句。将追问和出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
+ * [OUTPUT]: 阅读建议展示可定位原句。保存文章偏好后追加同题原句和对读入口。将追问和出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,7 @@ import { notify } from "../store/appStore";
 import type { AssistantNextStep, AssistantPickCard, AssistantStudy } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
-  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallComparison, recallCue, recallTranslationHint,
+  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, passageStudy, recallComparison, recallCue, recallTranslationHint,
   type NextStepTranslate,
 } from "../utils/assistantNextStep";
 import { t } from "../utils/i18n";
@@ -294,7 +294,12 @@ export function AssistantStudyCard(props: {
           </If>
         </View>
         <AssistantRelatedPassage pick={() => related.get(step()?.key, owner())}
-          testID={() => "assistant-related-daily-" + step().targetId} onOpen={props.onOpenPick} />
+          original={() => {
+            const item = step();
+            return item?.targetKind === "article" ? passageStudy(item.targetId, item) : undefined;
+          }}
+          testID={() => "assistant-related-daily-" + step().targetId} onOpen={props.onOpenPick}
+          onDiscuss={props.onDiscuss} discussionBusy={() => busy() || assistantBusy()} />
       </View>
     </View>
   );

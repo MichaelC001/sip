@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 对全文唯一且边界完整的原句，各取一段紧邻的前文和后文。不跨列表、分隔线或标题。与选读共用正文大小上限。核对关注词所在原句。用可见正文区分转载和同名文章。观点对照与它们共用选句。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
+//! [OUTPUT]: 对全文唯一且边界完整的原句，各取一段紧邻的前文和后文。不跨列表、分隔线或标题。与选读共用正文大小上限。核对关注词所在原句。续读和对读用同一规则排除重复原句，保留数值差异。用可见正文区分转载和同名文章。观点对照与它们共用选句。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{feedback_topics::shared_topic, profile::Focus};
@@ -12,6 +12,25 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) const MAX_QUOTE_CHARS: usize = 170;
 pub(super) const MAX_ARTICLE_BYTES: usize = 800_000;
+
+// 仅用于跨文去重。原文定位仍用整句，不能把 -5% 与 5%、1.2 与 12 混为一谈。
+pub(super) fn quote_key(text: &str) -> String {
+    let mut key = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_alphanumeric() {
+            key.extend(ch.to_lowercase());
+        } else if matches!(
+            ch,
+            '.' | '．' | ',' | '，' | '−' | '-' | '－' | '+' | '＋' | '<' | '>' | '≤' | '≥'
+        ) && chars.peek().is_some_and(|c| c.is_numeric())
+            || matches!(ch, '%' | '％' | '‰') && key.ends_with(char::is_numeric)
+        {
+            key.push(ch);
+        }
+    }
+    key
+}
 
 // 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
 fn invitation(quote: &str) -> bool {
@@ -360,6 +379,19 @@ pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::Source
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_sentence_ignores_presentation_but_preserves_quantities() {
+        assert_eq!(
+            quote_key("Coastal wetlands."),
+            quote_key("COASTAL wetlands！")
+        );
+        for other in ["变化为 5%", "变化为 +5%", "变化为 -5"] {
+            assert_ne!(quote_key("变化为 -5%"), quote_key(other));
+        }
+        assert_ne!(quote_key("达到 1.2 倍"), quote_key("达到 12 倍"));
+    }
+
     #[test]
     fn focus_requires_a_unique_sentence_in_readable_text() {
         let find = |origin: &str, body: &str| {

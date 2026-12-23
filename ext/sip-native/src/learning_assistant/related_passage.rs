@@ -1,5 +1,5 @@
 //! [INPUT]: 已保存的文章反馈、卡片原句、未读候选和本机学习记录。
-//! [OUTPUT]: 确认读者仍喜欢这句话。按共有短语选一篇新文章。跳过同一链接、转载、已读或推迟的内容。
+//! [OUTPUT]: 确认读者仍喜欢这句话。按共有短语选一篇新文章。与对读共用原句判重。跳过同一链接、转载、已读或推迟的内容。
 //! [POS]: 助理的主动建议和限时卡共用此入口。只返回能直达的原句。查询不改写展示历史或复习日期。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::super::{AssistantPickCard, feedback_topics::FeedbackTopics, passages, profile};
@@ -75,18 +75,13 @@ fn choose(state: &SipState, id: &str, quote: &str) -> Result<Option<AssistantPic
         return Ok(None);
     }
     candidates::candidate_bodies(state, &mut articles, Some(focus))?;
-    let key = |text: &str| {
-        text.chars()
-            .filter(|ch| ch.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    let original_key = key(quote);
+    let original_key = passages::quote_key(quote);
     let best = articles
         .into_iter()
         .filter_map(|a| {
             let sentence = passages::unseen_quote(&a, focus, false, &[quote])?;
-            if key(&sentence) == original_key || passages::topical_quote(&a, focus, true).is_some()
+            if passages::quote_key(&sentence) == original_key
+                || passages::topical_quote(&a, focus, true).is_some()
             {
                 return None;
             }
