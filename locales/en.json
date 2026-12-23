@@ -15,7 +15,7 @@
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes.",
-    "video": "Titles in explainer videos now leave room for figure labels and fade out with the image.",
+    "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
     "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
     "browser": "With the Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Press H to highlight. Clips keep your notes and translations in Markdown."
   },

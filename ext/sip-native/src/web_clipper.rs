@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: 按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [INPUT]: article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
+ * [OUTPUT]: 普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -569,6 +569,7 @@ async fn extract_x_post_for_clip(
         excerpt,
         published_time: article.published,
         lead_image: cover_url.clone(),
+        video_url: video_url.clone(),
         content_html,
         content_markdown: final_body_md.clone(),
         text_content: final_body_md,
@@ -800,7 +801,8 @@ async fn extract_and_write_clip(
         } else {
             let art = fetch_and_extract_article(state, trimmed_url, true).await?;
             let cover = art.lead_image.clone();
-            (art, None, cover)
+            let video = art.video_url.clone();
+            (art, video, cover)
         };
 
     let (clip_dir, is_default) = resolve_clip_folder(state);
@@ -810,6 +812,7 @@ async fn extract_and_write_clip(
     let url_hash = short_hash(&extracted.url);
     let md_path = clip_path(state, &clip_dir, &clean_title, &extracted.url)?;
     if same_clip(&md_path, &extracted.url) {
+        obsidian_source::backfill_clip_media(&md_path, &extracted)?;
         return Ok(WrittenClip {
             extracted,
             md_path,
@@ -835,7 +838,11 @@ async fn extract_and_write_clip(
     let (localized_md, image_count) =
         localize_markdown_images(state, &body_md, &extracted.url, &clip_dir, &asset_slug).await;
 
-    let final_video = if let Some(vurl) = video_url {
+    // 普通网页的长视频直接播放。仅保留原有 X 剪藏的附件下载。
+    let download_video = extracted.engine == "x-structured";
+    let final_video = if !download_video {
+        video_url
+    } else if let Some(vurl) = video_url {
         let local_v = localize_clip_video(state, &vurl, &extracted.url, &clip_dir, &asset_slug).await;
         Some(local_v.unwrap_or(vurl))
     } else {
@@ -844,7 +851,9 @@ async fn extract_and_write_clip(
 
     let final_cover = if has_video {
         let raw_cover = cover_url.or_else(|| extracted.lead_image.clone());
-        if let Some(c) = raw_cover {
+        if !download_video {
+            raw_cover
+        } else if let Some(c) = raw_cover {
             let local_c = localize_single_image(state, &c, &extracted.url, &clip_dir, &asset_slug).await;
             Some(local_c.unwrap_or(c))
         } else {
@@ -960,7 +969,7 @@ pub async fn preview_web_article(state: &Arc<SipState>, url: &str) -> Result<Val
         link: extracted.url,
         image: extracted.lead_image,
         audio_url: None,
-        video_url: None,
+        video_url: extracted.video_url,
         published: extracted.published_time,
         published_ts: chrono::Utc::now().timestamp_millis(),
         content_html: Some(content_html),
@@ -1167,9 +1176,17 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     let site_name = non_empty_str(payload, "site").or_else(|| non_empty_str(payload, "siteName")).map(ToString::to_string);
     let published_time = non_empty_str(payload, "published").map(ToString::to_string);
     let excerpt = non_empty_str(payload, "description").or_else(|| non_empty_str(payload, "excerpt")).map(ToString::to_string);
-    let lead_image = non_empty_str(payload, "image")
-        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-        .map(ToString::to_string);
+    let base = reqwest::Url::parse(&url).ok();
+    let embedded = non_empty_str(payload, "html")
+        .and_then(|html| crate::article_media::html_video(html, base.as_ref()));
+    let video_url = non_empty_str(payload, "videoUrl")
+        .and_then(|v| crate::article_media::video_url(base.as_ref(), v, "", true))
+        .or_else(|| embedded.as_ref().map(|v| v.url.clone()));
+    let lead_image = non_empty_str(payload, "cover")
+        .and_then(|s| crate::article_media::web_url(base.as_ref(), s))
+        .or_else(|| embedded.and_then(|v| v.poster))
+        .or_else(|| non_empty_str(payload, "image")
+            .and_then(|s| crate::article_media::web_url(base.as_ref(), s)));
 
     let mut extra_tags: Vec<String> = Vec::new();
     if let Some(arr) = payload.get("tags").and_then(Value::as_array) {
@@ -1196,6 +1213,7 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         published_time,
         excerpt,
         lead_image: lead_image.clone(),
+        video_url,
         content_html: String::new(),
         content_markdown: raw_md.to_string(),
         text_content: String::new(),
@@ -1209,10 +1227,11 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     let url_hash = short_hash(&url);
     let md_path = clip_path(state, &clip_dir, &clean_title, &url)?;
     let image_count = if same_clip(&md_path, &url) {
+        obsidian_source::backfill_clip_media(&md_path, &extracted)?;
         0
     } else {
         let mut body_md = raw_md.to_string();
-        if !body_md.contains("![") {
+        if extracted.video_url.is_none() && !body_md.contains("![") {
             if let Some(ref cover) = lead_image {
                 body_md = format!("![]({cover})\n\n{body_md}");
             }
@@ -1394,6 +1413,7 @@ mod tests {
             excerpt: Some("Watch this".into()),
             published_time: None,
             lead_image: Some("assets/clip-123/cover.jpg".into()),
+            video_url: None,
             content_html: String::new(),
             content_markdown: "Watch this".into(),
             text_content: "Watch this".into(),

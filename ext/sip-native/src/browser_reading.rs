@@ -1,5 +1,5 @@
 //! [INPUT]: 扩展提供网页地址、划线锚点、新旧译文和剪藏后的文章编号。
-//! [OUTPUT]: 按网址索引预选后核实路径和查询串。把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
+//! [OUTPUT]: 按网址索引预选后核实路径和查询串。把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、重复剪藏补视频、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -420,7 +420,18 @@ mod integration {
             assert_eq!(updated["highlight"]["sourceId"], id);
             assert_eq!(updated["highlight"]["note"], note["note"]);
             assert_eq!(updated["highlight"]["quoteZh"], chosen);
-            let repeated = post("clip/ingest", &document).await?;
+            // 旧版剪藏只有正文。重存时保留手改批注，只补播放地址和封面。
+            let mut with_video = document.clone();
+            with_video["html"] = json!(markup.replace("</article>",
+                "<video poster='/page.jpg'><source src='/movie.mp4'></video></article>"));
+            let repeated = post("clip/ingest", &with_video).await?;
+            let restored = state.rss_read().get_article(id)?.unwrap();
+            assert_eq!(restored.video_url.as_deref(), Some("https://reading.example.invalid/movie.mp4"));
+            assert_eq!(restored.image.as_deref(), Some("https://reading.example.invalid/page.jpg"));
+            let first_save = fs::read_to_string(&path)?;
+            with_video["videoUrl"] = json!("https://example.invalid/new.mp4");
+            post("clip/ingest", &with_video).await?;
+            assert_eq!(fs::read_to_string(&path)?, first_save);
             assert!(fs::read_to_string(&path)?.contains(rendered_note), "重复剪藏后必须保留本地批注");
             assert_eq!(repeated["articleId"], id);
             assert_eq!(repeated["highlightsImported"], 0);

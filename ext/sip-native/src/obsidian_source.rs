@@ -1,6 +1,6 @@
 /**
  * [INPUT]: managed_highlights 读写可携带的双语划线。depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
- * [OUTPUT]: 从本地正文恢复重复原句的位置。导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
+ * [OUTPUT]: 重复剪藏仅追加缺失的视频与封面。从本地正文恢复重复原句的位置。导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
  * [POS]: Core local-first Obsidian & qiaomu-clipper integration engine in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -793,7 +793,7 @@ pub fn index_single_markdown_file(
                 })
             }
         })
-        .or(first_img);
+        .or_else(|| fm.video.is_none().then_some(first_img).flatten());
 
     let video_url = fm.video.as_deref().and_then(|v| {
         if v.starts_with("http://") || v.starts_with("https://") {
@@ -1163,6 +1163,38 @@ fn apply_non_destructive_writeback(
     } else {
         format!("{}\n\n{}\n", clean_body_with_fm.trim_end(), managed)
     }
+}
+
+// 旧版已保存正文时，仅追加缺失的媒体字段。保留读者手改的内容、换行和本地附件。
+pub(crate) fn backfill_clip_media(
+    path: &Path,
+    article: &crate::readability::ExtractedArticle,
+) -> Result<()> {
+    let Some(video) = article.video_url.as_deref() else { return Ok(()) };
+    let raw = std::fs::read_to_string(path)?;
+    let (Some(yaml), _) = split_frontmatter(&raw) else { return Ok(()) };
+    let fm = parse_frontmatter(yaml);
+    let Some(source) = fm.source_url else { return Ok(()) };
+    if crate::knowledge::normalize_match_url(&source) != crate::knowledge::normalize_match_url(&article.url)
+        || fm.video.as_deref().is_some_and(|saved| saved != video)
+    {
+        return Ok(());
+    }
+    let newline = if raw.starts_with("---\r\n") || raw.starts_with("\u{feff}---\r\n") { "\r\n" } else { "\n" };
+    let mut fields = String::new();
+    if fm.video.is_none() {
+        fields.push_str(&format!("{newline}video: {}", serde_json::to_string(video)?));
+    }
+    if fm.cover.is_none() && let Some(cover) = article.lead_image.as_deref() {
+        fields.push_str(&format!("{newline}cover: {}", serde_json::to_string(cover)?));
+    }
+    if !fields.is_empty() && std::fs::read_to_string(path)? == raw {
+        let offset = raw.find('\n').unwrap() + 1 + yaml.len();
+        let mut updated = raw;
+        updated.insert_str(offset, &fields);
+        atomic_write_text(path, &updated)?;
+    }
+    Ok(())
 }
 
 fn atomic_write_text(path: &Path, content: &str) -> Result<()> {
