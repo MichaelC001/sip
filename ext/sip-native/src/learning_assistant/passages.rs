@@ -1,5 +1,5 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
+//! [OUTPUT]: 对全文唯一命中的原句，各取一段紧邻的前文和后文。与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -120,7 +120,7 @@ impl Paragraphs {
             self.text.push_str(part);
         }
         let end = self.text.len();
-        if eligible && end > start && self.ranges.len() < 120 {
+        if eligible && end > start {
             self.ranges.push(start..end);
         }
         self.text.push('\n');
@@ -191,7 +191,7 @@ impl Paragraphs {
         let title_terms = tokenize(title);
         let mut best = None;
         let mut best_score = -1.0;
-        for (index, range) in self.ranges.iter().enumerate() {
+        for (index, range) in self.ranges.iter().take(120).enumerate() {
             let paragraph = &self.text[range.clone()];
             let limit = paragraph
                 .char_indices()
@@ -244,7 +244,7 @@ impl Paragraphs {
     }
 }
 
-pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<String> {
+fn parse_article(article: &RssArticle) -> Option<Paragraphs> {
     let body = article.content_html.as_deref()?;
     if body.is_empty() || body.len() > MAX_ARTICLE_BYTES {
         return None;
@@ -255,12 +255,112 @@ pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<Strin
     } else {
         paragraphs.collect_html(body);
     }
-    paragraphs.choose(&article.title, topics)
+    Some(paragraphs)
+}
+
+pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<String> {
+    parse_article(article)?.choose(&article.title, topics)
+}
+
+// 每侧只取紧邻的一句。保留划线所在句的余文，不把太长的句子截成半个论据。
+fn neighbor(fragment: &str, before: bool) -> String {
+    let mut pieces = fragment
+        .split_sentence_bounds()
+        .map(str::trim)
+        .filter(|s| s.chars().any(char::is_alphanumeric));
+    let nearest = if before { pieces.last() } else { pieces.next() };
+    nearest
+        .filter(|s| s.chars().nth(260).is_none() && !s.contains("://") && !invitation(s))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::SourceContext> {
+    let needle = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+    if needle
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .take(6)
+        .count()
+        < 6
+    {
+        return None;
+    }
+    let Paragraphs { text, ranges } = parse_article(article)?;
+    let start = text.find(&needle)?;
+    if start != text.rfind(&needle)? {
+        return None;
+    }
+    let end = start + needle.len();
+    let index = ranges.partition_point(|r| r.end <= start);
+    let current = ranges.get(index)?;
+    if start < current.start || end > current.end {
+        return None;
+    }
+    // 每段只追加一个换行。跨标题、代码块或其他非正文时停下。
+    let left = index
+        .checked_sub(1)
+        .and_then(|i| ranges.get(i))
+        .filter(|r| r.end + 1 == current.start)
+        .map_or(current.start, |r| r.start);
+    let right = ranges
+        .get(index + 1)
+        .filter(|r| current.end + 1 == r.start)
+        .map_or(current.end, |r| r.end);
+    let before = neighbor(&text[left..start], true);
+    let after = neighbor(&text[end..right], false);
+    (!before.is_empty() || !after.is_empty()).then_some(super::SourceContext { before, after })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn neighbors_respect_prose_boundaries_and_ambiguous_matches() {
+        let quote = "60% of respondents agreed.";
+        for (origin, body) in [
+            (
+                "personal",
+                "<p>Results. We asked 200.</p><p><b>60%</b> of respondents agreed.</p><p>Only 100 replied. End.</p>",
+            ),
+            (
+                "obsidian",
+                "Results. We asked 200.\n\n**60%** of respondents agreed.\n\nOnly 100 replied. End.",
+            ),
+        ] {
+            let mut article = RssArticle {
+                origin: origin.into(),
+                content_html: Some(body.into()),
+                ..Default::default()
+            };
+            let context = context(&article, quote).unwrap();
+            assert_eq!(context.before, "We asked 200.");
+            assert_eq!(context.after, "Only 100 replied.");
+            article.content_html = Some(format!("{body}\n\n{body}"));
+            assert!(super::context(&article, quote).is_none());
+        }
+        let mut article = RssArticle {
+            origin: "obsidian".into(),
+            ..Default::default()
+        };
+        article.content_html = Some(format!(
+            "跳过这一段。\n\n## 调查\n\n{quote}\n\n~~~\ncode\n~~~\n\n另一个话题。"
+        ));
+        assert!(context(&article, quote).is_none());
+        article.content_html = Some(format!(
+            "{}原有三组。{}后来减少到两组。",
+            "开头段落。\n\n".repeat(140),
+            "测试只持续三周。"
+        ));
+        let c = context(&article, "测试只持续三周。").unwrap();
+        assert_eq!(c.before, "原有三组。");
+        assert_eq!(c.after, "后来减少到两组。");
+        article.content_html = Some(format!("{}\n\n{quote}", "长".repeat(261)));
+        assert!(context(&article, quote).is_none());
+        article.content_html = Some(format!("{}{}", "长".repeat(MAX_ARTICLE_BYTES / 3), quote));
+        assert!(context(&article, quote).is_none());
+    }
+
     fn select(body: &str, markdown: bool, topic: &str) -> Option<String> {
         let article = RssArticle {
             origin: if markdown { "obsidian" } else { "personal" }.to_string(),

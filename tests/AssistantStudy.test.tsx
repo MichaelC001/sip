@@ -1,26 +1,12 @@
 /**
- * [INPUT]: 学习助理独立窗口与四种语言。
- * [OUTPUT]: 核对长摘录可展开，提问材料完整。核对出处不换题或改期。作答追问只展示引文和简短问题。验证中断后恢复原段和作答。普通问题仅回填。验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
+ * [INPUT]: 学习助理独立窗口与四种语言。AssistantStudyChecks 提供可见性和定位断言。
+ * [OUTPUT]: 核对原句和前后文独立展开。核对答对后带原句练习，重答不改期。核对长摘录可展开，提问材料完整。核对出处不换题或改期。作答追问只展示引文和简短问题。验证中断后恢复原段和作答。普通问题仅回填。验证短答独立传递并完整显示原句。列表等待期间也能直达指定段落。验证主动导读、原句跳转和聊天搜索。验证四语推荐理由及其检索。验证原句偏好和失败重试。验证窄窗完整原句、追问时保留草稿、译文提示和同题重练。保留原生截图。
  * [POS]: 真实卡片和状态仓库共同执行。阅读数据全部由夹具提供。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 
-type App = Awaited<ReturnType<typeof open>>;
-async function shot(app: App, name: string) {
-  try { await app.screenshot(".nsh/assistant-" + name + ".png"); }
-  catch (error) {
-    if (!String(error).includes("a screenshot needs a real platform")) throw error;
-  }
-}
-
-function fits(app: App, name: string, width: number) {
-  const frame = app.layout("id:assistant-" + name)!;
-  expect(frame).toBeTruthy();
-  if (frame.hidden || frame.clipped) throw new Error(name + " " + JSON.stringify(frame));
-  expect(frame.x).toBeGreaterThanOrEqual(-0.5);
-  expect(frame.x + frame.width).toBeLessThanOrEqual(width + 0.5);
-}
+import { fits, settled, shot, visible } from "./AssistantStudyChecks";
 
 test("zh-CN 学习中断后带着原段重试，保留读到的半段和输入框草稿", async () => {
   const width = 440;
@@ -155,6 +141,77 @@ for (const kind of ["review-source", "practice-source"]) {
   });
 }
 
+for (const [locale, topic, text] of [
+  ["zh-CN", "基数", "这里算的是完成研究的人。"], ["zh-TW", "基準", "只計入完成研究的人。"],
+  ["en", "based on", "Those who finished the study."], ["ja", "何を基準", "研究を終えた人です。"],
+] as const) {
+  test(locale + " 百分比重答后带着自己的理解回读，第二问单独点评", async () => {
+    const width = 440, height = 844;
+    using app = await open("./AssistantStudy.tsx", { platform: "windows", locale, width, height,
+      storage: { "assistant.scenario": "percent-review" }, reducedMotion: true });
+    await app.setViewport(width, height);
+    const input = "id:assistant-next-step-write", reveal = "id:assistant-next-step-reveal";
+    await app.waitFor(input);
+    await app.type(input, "58.5%");
+    await app.press(reveal);
+    await app.waitFor("id:assistant-recall-retry");
+    expect(app.texts().join(" ")).toContain("1.5");
+    expect(app.shows("id:assistant-reflection")).toBe(false);
+    const insideCard = () => {
+      const card = app.layout("id:assistant-next-step-card")!;
+      for (const name of ["next-step-next", "next-step-practice", "next-step-primary", "next-step-discuss"]) {
+        fits(app, name, width);
+        const box = app.layout("id:assistant-" + name)!;
+        expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width - 12);
+      }
+    };
+    insideCard();
+    await shot(app, "retry-" + locale);
+    await app.press("id:assistant-recall-retry");
+    await app.waitFor(input);
+    expect(app.texts().join(" ")).not.toContain("60%");
+    await app.type(input, "６０　％");
+    await app.press(reveal);
+    await app.waitFor("id:assistant-reflection");
+    expect(app.texts().join(" ")).toContain(topic);
+    fits(app, "reflection", width);
+    insideCard();
+    expect(app.storage()["assistant.question"]).toBeUndefined();
+    await app.type("id:assistant-reflection", text);
+    await app.press("id:assistant-next-step-primary");
+    await app.waitFor("id:reader-return-btn");
+    await app.press("id:reader-return-btn");
+    await app.waitFor("id:assistant-reflection");
+    expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+    expect(app.storage()["assistant.question"]).toBeUndefined();
+    insideCard();
+    await shot(app, "reflection-" + locale);
+    if (locale === "ja") await app.submit("id:assistant-reflection");
+    else await app.press("id:assistant-next-step-discuss");
+    await app.waitFor("id:assistant-study-open-h-demo");
+    await settled(app, "assistant-context-h-demo");
+    expect(app.shows("id:assistant-evidence-h-demo")).toBe(false);
+    fits(app, "context-h-demo", width);
+    await app.press("id:assistant-context-h-demo");
+    await app.waitFor("id:assistant-evidence-h-demo");
+    expect(app.texts().join(" ")).toContain("The final survey");
+    expect(app.texts().join(" ")).toContain("did not complete the survey.");
+    await settled(app, "assistant-evidence-h-demo");
+    await shot(app, "context-" + locale);
+    await app.press("id:assistant-context-h-demo");
+    await app.waitFor("id:assistant-evidence-h-demo", { state: "gone" });
+    await app.press("id:assistant-study-open-h-demo");
+    await app.waitFor("id:reader-return-btn");
+    const material = JSON.parse(app.storage()["assistant.study"]!).material;
+    expect(material.cue).toContain(topic);
+    expect(material.cue).not.toContain("____");
+    expect(material.attempt).toBe(text);
+    expect(material.quote).toContain("not everyone");
+    expect(app.storage()["assistant.question"]).toContain(text);
+    expect(app.storage()["assistant.questionCount"]).toBe("1");
+  });
+}
+
 test("zh-CN 长划线在核对和追问时可按需展开，保留末尾和完整作答", async () => {
   const width = 440;
   using app = await open("./AssistantStudy.tsx", { platform: "windows", locale: "zh-CN", width, height: 844,
@@ -183,11 +240,21 @@ test("zh-CN 长划线在核对和追问时可按需展开，保留末尾和完�
   expect(material.attempt).toBe("先回想，再对照");
   const small = app.layout("id:ai-user-source-quote")!.height;
   expect(small).toBeLessThan(115);
+  expect(app.shows("id:assistant-context-h-demo")).toBe(false);
+  await settled(app, "assistant-quote-expand");
   await shot(app, "long-reply");
   await app.press("id:assistant-quote-expand");
+  await app.waitFor("text:收起摘录");
   await app.waitUntil(() => app.layout("id:ai-user-source-quote")!.height > small + 160);
+  await settled(app, "assistant-quote-expand");
+  await shot(app, "long-open");
   await app.press("id:assistant-quote-expand");
-  await app.waitUntil(() => Boolean(visible(app, "assistant-study-open-h-demo")));
+  await app.waitFor("text:收起摘录", { state: "gone" });
+  await app.waitUntil(() => app.layout("id:ai-user-source-quote")!.height <= small + 1);
+  await shot(app, "long-fold");
+  await settled(app, "assistant-study-open-h-demo");
+  await app.press("id:assistant-study-open-h-demo");
+  await app.waitFor("id:reader-return-btn");
 });
 
 test("空书库没有伪造内容", async () => {
@@ -230,6 +297,14 @@ test("想起来了只记录回忆", async () => {
   await app.type("id:assistant-next-step-write", "Active recall");
   await app.press("id:assistant-next-step-reveal");
   await app.waitFor("text:和原文一致");
+  await app.press("text:换个场景");
+  await app.waitFor("id:assistant-study-open-h-demo");
+  const material = JSON.parse(app.storage()["assistant.study"]!).material;
+  expect(material.cue).toBeUndefined();
+  expect(material.attempt).toBeUndefined();
+  expect(app.storage()["assistant.lastAction"]).toBeUndefined();
+  await app.press("id:assistant-jump-study");
+  await app.waitUntil(() => Boolean(visible(app, "assistant-next-step-next")));
   await app.press("id:assistant-next-step-next");
   await app.waitUntil(() => app.storage()["assistant.lastAction"] === "highlight:h-demo/recalled/0");
 });
@@ -274,11 +349,6 @@ for (const locale of ["zh-CN", "zh-TW", "en", "ja"]) {
     await shot(app, "narrow-" + locale);
     for (const name of ["next-step-next","next-step-practice","next-step-primary","next-step-discuss"]) fits(app, name, width);
   });
-}
-
-function visible(app: App, id: string) {
-  const box = app.layout(`id:${id}`);
-  return box && !box.hidden && !box.clipped ? box : undefined;
 }
 
 test("长聊天顶部能找到今日建议，原文返回同一条聊天", async () => {
@@ -590,7 +660,7 @@ test("只有一道划线时可重抽，同题不沿用上次揭晓与草稿", as
   expect(app.shows(hint)).toBe(false);
   await app.press(button);
   await app.waitFor("text:和原文一致");
-
+  await app.type("id:assistant-reflection", "只留在这一轮的理解");
   await app.press(quick);
   await app.waitUntil(() => app.storage()["assistant.practiceRequests"] === "3");
   await app.waitFor(input);

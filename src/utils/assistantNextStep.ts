@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -194,12 +194,42 @@ export function recallTranslationHint(step: AssistantNextStep): string | null {
   return numbers.some((number) => hint.includes(fingerprint(number))) ? null : translation;
 }
 
+// 同时带百分号才能比较。只认明确的小数点，不猜千位分隔符或省略的单位。
+function percentValue(raw?: string): number | null {
+  const match = raw?.normalize("NFKC").trim().match(/^(\d{1,6}(?:\.\d{1,4})?)\s*%$/);
+  return match ? Number(match[1]) : null;
+}
+
+function recallRate(step: AssistantNextStep) {
+  const cue = recallCue(step);
+  if (!cue?.missing || /[-−－]\s*____/.test(cue.text)) return null;
+  const value = percentValue(cue.missing);
+  return value === null ? null : { label: cue.missing, value };
+}
+
 export function matchesRecall(step: AssistantNextStep, response: string): boolean {
   const clean = (raw: string) => raw.normalize("NFKC").toLowerCase().trim()
     .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
     .replace(/\s+/g, " ").replace(/\s+%/g, "%");
   const actual = clean(response);
-  return Boolean(actual && [recallCue(step)?.missing, step.recallAnswer].some((expected) => expected && clean(expected) === actual));
+  if (!actual) return false;
+  const missing = recallCue(step)?.missing;
+  const value = percentValue(actual);
+  if (value !== null && value === percentValue(missing)) return true;
+  return [missing, step.recallAnswer].some((expected) => Boolean(expected && clean(expected) === actual));
+}
+
+// 仅提示能直接从原文核实的差距。对复述和近义词保留读者的原话。
+export function recallComparison(step: AssistantNextStep, tr: NextStepTranslate, response: string): string {
+  if (matchesRecall(step, response)) return tr("assistant.nextStepAnswerMatch");
+  const expected = recallRate(step);
+  const actual = percentValue(response);
+  if (expected && actual !== null) {
+    return tr("assistant.nextStepPointGap", {
+      answer: response.trim(), expected: expected.label, gap: Number(Math.abs(expected.value - actual).toFixed(4)),
+    });
+  }
+  return tr("assistant.nextStepAnswerCompare", { text: response.trim() });
 }
 
 export function passageStudy(id: string, material: Pick<AssistantNextStep, "title" | "titleZh" | "sourceId" | "sourceName" | "startQuote">): AssistantStudy | undefined {
@@ -215,6 +245,7 @@ export function nextStepDiscussion(
   step: AssistantNextStep,
   tr: NextStepTranslate,
   response = "",
+  reflection = "",
 ): [prompt: string, study?: AssistantStudy] {
   if (step.mode === "read" && step.targetKind === "article") {
     const study = passageStudy(step.targetId, step);
@@ -226,20 +257,24 @@ export function nextStepDiscussion(
   if (step.mode === "review" && (step.targetKind === "highlight" || step.targetKind === "vocab")) {
     const vocab = step.targetKind === "vocab";
     const quote = vocab ? step.recallPrompt?.trim() || title : body;
-    const attempt = response.trim().slice(0, 500);
+    // 已核对的答案留在题卡。追问只携带新问题和新作答，空白时直接换场景。
+    const matched = matchesRecall(step, response);
+    const attempt = (matched ? reflection : response).trim().slice(0, 500);
     const note = (vocab ? body : step.recallNote || step.recallPrompt)?.trim();
     const translation = step.recallAnswerZh?.trim();
-    const cue = recallCue(step);
+    const original = recallCue(step);
+    const followUp = matched && attempt ? formatNextStepQuestion(step, tr, true) : "";
+    const cue = matched ? followUp : original?.kind === "cloze" ? original.text : "";
     const material: AssistantPracticeMaterial = {
       kind: vocab ? "vocab" : "highlight", id: step.targetId, title,
       sourceId: step.sourceId, sourceName: source, quote,
       ...(note && note !== quote ? { note } : {}),
       ...(translation && translation !== quote ? { translation } : {}),
-      ...(cue?.kind === "cloze" ? { cue: cue.text } : {}),
+      ...(cue ? { cue } : {}),
       ...(attempt ? { attempt } : {}),
     };
     const question = attempt
-      ? [tr("assistant.nextStepAnswerCompare", { text: attempt }), tr("assistant.nextStepAskCoach")].join("\n")
+      ? [followUp, tr("assistant.nextStepAnswerCompare", { text: attempt }), tr("assistant.nextStepAskCoach")].filter(Boolean).join("\n")
       : vocab ? tr("assistant.nextStepAskVocab", { word: title }) : tr("assistant.nextStepAskQuote");
     return [question, { kind: "practice", material }];
   }
@@ -300,7 +335,11 @@ export function formatNextStepQuestion(
       if (revealed) return tr("assistant.nextStepApplyVocab", { word: title });
       return tr(recallCue(step) ? "assistant.nextStepQuestionDueVocab" : "assistant.nextStepRecallWord", { word: title });
     case "highlight_review":
-      if (revealed) return tr("assistant.nextStepApplyQuote");
+      if (revealed) {
+        const rate = recallRate(step);
+        if (rate) return tr("assistant.nextStepPercentBase", { rate: rate.label });
+        return tr(passageQuestionKey(step.recallAnswer ?? "") ?? "assistant.nextStepApplyQuote");
+      }
       switch (recallCue(step)?.kind) {
         case "cloze": return tr("assistant.nextStepComplete");
         case "note": return tr("assistant.nextStepQuestionHighlightWithNote");

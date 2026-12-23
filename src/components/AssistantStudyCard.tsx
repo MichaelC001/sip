@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。页面提供会话内的练习状态。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。查看出处不结束练习。长摘录与译文一起展开。
+ * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,7 @@ import { notify } from "../store/appStore";
 import type { AssistantNextStep, AssistantStudy } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
-  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallCue, recallTranslationHint,
+  formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallComparison, recallCue, recallTranslationHint,
   type NextStepTranslate,
 } from "../utils/assistantNextStep";
 import { t } from "../utils/i18n";
@@ -30,12 +30,14 @@ export function createAssistantStudySession() {
   const revealedAttempt = signal("");
   const translationHintAttempt = signal("");
   const attempt = signal({ id: "", text: "" });
+  const reflection = signal({ id: "", text: "" });
   let round = 0;
 
   function clearAnswer() {
     revealedAttempt.set("");
     translationHintAttempt.set("");
     attempt.set({ id: "", text: "" });
+    reflection.set({ id: "", text: "" });
   }
 
   function draw(step: AssistantNextStep) {
@@ -48,7 +50,7 @@ export function createAssistantStudySession() {
     practice.set(null);
   }
 
-  return { practice, revealedAttempt, translationHintAttempt, attempt, draw, close };
+  return { practice, revealedAttempt, translationHintAttempt, attempt, reflection, clearAnswer, draw, close };
 }
 
 export function AssistantStudyCard(props: {
@@ -60,7 +62,7 @@ export function AssistantStudyCard(props: {
   onOpen: (step: AssistantNextStep) => unknown;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
 }) {
-  const { practice, revealedAttempt, translationHintAttempt, attempt } = props.session;
+  const { practice, revealedAttempt, translationHintAttempt, attempt, reflection } = props.session;
   const likedKey = signal("");
   const step = props.getStep;
   const practicing = () => Boolean(practice());
@@ -68,12 +70,26 @@ export function AssistantStudyCard(props: {
   const ownAnswer = () => attempt().id === attemptId() ? attempt().text : "";
   const isReview = () => step().mode === "review";
   const revealed = () => isReview() && revealedAttempt() === attemptId();
+  const matched = computed(() => revealed() && matchesRecall(step(), ownAnswer()));
+  const secondAnswer = () => matched() && reflection().id === attemptId() ? reflection().text : "";
+  const hasReflection = () => Boolean(secondAnswer().trim());
+  const field = () => matched() ? "apply:" + attemptId() : attemptId();
+  const fieldHint = () => matched() ? t("assistant.nextStepReflectionHint") : t("assistant.nextStepAnswerHint");
   const compare = () => {
     if (busy()) return;
     revealedAttempt.set(attemptId());
   };
   const liked = () => likedKey() === step().key;
   const busy = () => assistantNextStepBusy() || props.opening() || props.practiceLoading();
+  const discuss = () => {
+    if (busy() || assistantBusy()) return;
+    props.onDiscuss(...nextStepDiscussion(step(), tr, ownAnswer(), secondAnswer()));
+  };
+  const discussionLabel = () => {
+    if (matched()) return hasReflection() ? t("assistant.nextStepAnswerCoach") : t("assistant.nextStepNewCase");
+    if (ownAnswer().trim()) return t("assistant.nextStepAnswerCoach");
+    return isReview() ? t("assistant.nextStepPractice") : t("assistant.nextStepDiscuss");
+  };
   const hint = computed(() => recallCue(step()));
   const translationHint = computed(() => recallTranslationHint(step()));
   const translationHintOpen = () => translationHintAttempt() === attemptId();
@@ -160,13 +176,17 @@ export function AssistantStudyCard(props: {
           <View testID="assistant-next-step-answer" class="rounded-xl bg-secondary/45 px-3 py-2.5 gap-1.5">
             <StudyExcerptToggle excerpt={review} testID="assistant-review-expand" />
             <If when={Boolean(ownAnswer().trim())}>
-              <Text testID="assistant-next-step-attempt" class={review.collapsed()
-                ? "line-clamp-2 text-[12px] leading-[18px] text-muted-foreground"
-                : "text-[12px] leading-[18px] text-muted-foreground"}>
-                {matchesRecall(step(), ownAnswer())
-                  ? t("assistant.nextStepAnswerMatch")
-                  : t("assistant.nextStepAnswerCompare", { text: ownAnswer().trim() })}
-              </Text>
+              <View class="flex-row items-center gap-1">
+                <Text testID="assistant-next-step-attempt" class={review.collapsed()
+                  ? "flex-1 line-clamp-2 text-[12px] leading-[18px] text-muted-foreground"
+                  : "flex-1 text-[12px] leading-[18px] text-muted-foreground"}>
+                  {recallComparison(step(), tr, ownAnswer())}
+                </Text>
+                <If when={!matched()}>
+                  <SipButton testID="assistant-recall-retry" label={() => t("assistant.nextStepRetryRecall")}
+                    size="xs" variant="secondary" disabled={busy} onPress={props.session.clearAnswer} />
+                </If>
+              </View>
             </If>
             <Text class={review.collapsed() ? "line-clamp-4 text-[14px] leading-[22px] text-foreground"
               : "text-[14px] leading-[22px] text-foreground"}>{step().recallAnswer || ""}</Text>
@@ -183,19 +203,26 @@ export function AssistantStudyCard(props: {
           </View>
         </If>
         <Text class="text-[13px] leading-[20px] text-foreground">{formatNextStepQuestion(step(), tr, revealed())}</Text>
-        <If when={isReview() && !revealed()}>
-          <Each of={[attemptId()]}>
+        <If when={isReview() && (!revealed() || matched())}>
+          <Each of={[field()]}>
             {(id) => (
-              <Input testID="assistant-next-step-write" value={ownAnswer()}
-                placeholder={t("assistant.nextStepAnswerHint")} accessibilityLabel={t("assistant.nextStepAnswerHint")}
+              <Input testID={matched() ? "assistant-reflection" : "assistant-next-step-write"}
+                value={matched() ? secondAnswer() : ownAnswer()}
+                placeholder={fieldHint()} accessibilityLabel={fieldHint()}
                 class="h-9 px-3 rounded-lg bg-background border border-border text-[13px] text-foreground"
                 onChange={(e) => {
-                  if (id() === attemptId()) attempt.set({ id: id(), text: e.value.slice(0, 500) });
+                  if (id() !== field()) return;
+                  const answer = matched() ? reflection : attempt;
+                  answer.set({ id: attemptId(), text: e.value.slice(0, 500) });
                 }}
-                onSubmit={() => { if (id() === attemptId()) compare(); }} />
+                onSubmit={() => {
+                  if (id() !== field()) return;
+                  if (!revealed()) compare();
+                  else if (hasReflection()) discuss();
+                }} />
             )}
           </Each>
-          <If when={Boolean(translationHint())}>
+          <If when={!revealed() && Boolean(translationHint())}>
             <View class="gap-1 items-start">
               <SipButton testID="assistant-next-step-translation-toggle"
                 label={() => tr(translationHintOpen() ? "assistant.nextStepHideTranslationHint" : "assistant.nextStepShowTranslationHint")}
@@ -213,13 +240,15 @@ export function AssistantStudyCard(props: {
           </If>
         </If>
         <View class="flex-row flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
-          <View class="flex-row flex-wrap items-center gap-1">
-            <If when={revealed()}>
+          <If when={revealed()}>
+            <View class="flex-row flex-wrap items-center gap-1">
               <SipButton testID="assistant-next-step-next" label={() => t("assistant.nextStepUnderstood")}
-                size="sm" variant="primary" disabled={busy} onPress={() => respond("recalled")} />
+                size="sm" variant={() => hasReflection() ? "secondary" : "primary"} disabled={busy} onPress={() => respond("recalled")} />
               <SipButton testID="assistant-next-step-practice" label={() => t("assistant.nextStepPracticeAgain")}
                 size="sm" variant="secondary" disabled={busy} onPress={() => respond("snooze")} />
-            </If>
+            </View>
+          </If>
+          <View class="flex-row flex-wrap items-center gap-1">
             <If when={isReview() && !revealed()} else={
               <SipButton testID="assistant-next-step-primary" label={primaryLabel} size="sm"
                 variant={() => revealed() ? "ghost" : "primary"} loading={props.opening} disabled={busy}
@@ -229,11 +258,9 @@ export function AssistantStudyCard(props: {
                 disabled={busy} onPress={compare} />
             </If>
             <If when={!isReview() || revealed()}>
-              <SipButton testID="assistant-next-step-discuss"
-                label={() => ownAnswer().trim() ? t("assistant.nextStepAnswerCoach")
-                  : isReview() ? t("assistant.nextStepPractice") : t("assistant.nextStepDiscuss")}
-                size="sm" variant="ghost" disabled={() => busy() || assistantBusy()}
-                onPress={() => props.onDiscuss(...nextStepDiscussion(step(), tr, ownAnswer()))} />
+              <SipButton testID="assistant-next-step-discuss" label={discussionLabel}
+                size="sm" variant={() => hasReflection() ? "primary" : "ghost"}
+                disabled={() => busy() || assistantBusy()} onPress={discuss} />
             </If>
           </View>
           <If when={!revealed()}>

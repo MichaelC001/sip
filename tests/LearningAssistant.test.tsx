@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,7 +9,7 @@ import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
 import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
 import {
-  assistantAnswerText, singlePickQuestionKey, matchesRecall, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
+  assistantAnswerText, singlePickQuestionKey, matchesRecall, recallComparison, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
   formatNextStepPrimaryAction,
   formatNextStepQuestion,
@@ -409,8 +409,49 @@ test("回忆题只从引文取材，笔记不泄题，追问带上原句和批�
   expect(practice).toEqual({ kind: "practice", material: { kind: "vocab", id: "one", title: "lab",
     sourceId: "a", sourceName: "Lab", quote: word.recallPrompt, note: "实验室", translation: word.recallAnswerZh,
   } });
+  const [newCase, fresh] = nextStepDiscussion(word, tr, "实验室");
+  expect(newCase).toBe(wordPrompt);
+  expect(fresh).toEqual(practice);
+  const [, sentence] = nextStepDiscussion(word, tr, "实验室", "I work in a lab.");
+  expect(sentence?.kind === "practice" && sentence.material?.cue).toContain("assistant.nextStepApplyVocab");
+  expect(sentence?.kind === "practice" && sentence.material?.attempt).toBe("I work in a lab.");
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "过短" })).toBeNull();
   expect(recallCue({ ...step, recallPrompt: null, recallAnswer: "最后锻炼的效果取决于反复练习。" })?.kind).toBe("cloze");
+});
+
+test("百分比与原文一致时先问基数，换场景不重判已核对的答案", () => {
+  const tr = (key: string, p?: Record<string, string | number>) => key + JSON.stringify(p ?? {});
+  const quote = "The 60% figure refers to those who finished the study, not everyone who enrolled.";
+  const step: AssistantNextStep = {
+    key: "highlight:1", mode: "review", signalKind: "highlight_review", targetKind: "highlight",
+    targetId: "1", sourceId: "a", sourceName: "Lab", title: "How to read a survey", reasonCode: "highlight_review",
+    reasonCount: 1, reasonDaysAgo: 4, recallAnswer: quote, progress: 0, timestamp: 1,
+  };
+  const prompt = formatNextStepQuestion(step, tr, true);
+  expect(prompt).toContain("assistant.nextStepPercentBase");
+  expect(prompt).toContain("60%");
+  for (const answer of ["６０　％", "60.00%", quote]) {
+    expect(recallComparison(step, tr, answer)).toBe("assistant.nextStepAnswerMatch{}");
+    const [q, fresh] = nextStepDiscussion(step, tr, answer);
+    expect(q).toBe("assistant.nextStepAskQuote{}");
+    expect(fresh?.kind === "practice" && fresh.material?.quote).toBe(quote);
+    expect(fresh?.kind === "practice" && fresh.material?.attempt).toBeUndefined();
+    expect(fresh?.kind === "practice" && fresh.material?.cue).toBeUndefined();
+  }
+  const [q, review] = nextStepDiscussion(step, tr, "60%", "  完成研究的人  ");
+  expect(q).toContain(prompt);
+  expect(review?.kind === "practice" && review.material?.attempt).toBe("完成研究的人");
+  expect(review?.kind === "practice" && review.material?.cue).toBe(prompt);
+  expect(recallComparison(step, tr, "59.9%")).toBe(tr("assistant.nextStepPointGap", { answer: "59.9%", expected: "60%", gap: 0.1 }));
+  for (const answer of ["约六成", "60", "6,0%", "6.0e1%", "−60%"]) {
+    expect(recallComparison(step, tr, answer)).toBe(tr("assistant.nextStepAnswerCompare", { text: answer }));
+    const [, feedback] = nextStepDiscussion(step, tr, answer, "过期回答");
+    expect(feedback?.kind === "practice" && feedback.material?.attempt).toBe(answer);
+  }
+  for (const [recallAnswer, lens] of [["Survival depends on water because it is essential.", "Cause"],
+    ["A small survey cannot capture everyone.", "Limit"], ["Compared to last year, we read more.", "Contrast"]] as const) {
+    expect(formatNextStepQuestion({ ...step, recallAnswer }, tr, true)).toContain("assistant.nextStepRead" + lens);
+  }
 });
 
 test("译文提示省略答案，核对兼容全半角、百分号空格与完整原句", () => {
