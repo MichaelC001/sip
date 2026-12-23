@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 按需提供同主题文章的两个落点。用少推回执释放延迟的选读结果。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -47,6 +47,31 @@ const source: RssArticle = {
 const timedEnding = "因为刚读完时觉得熟悉，并不能说明明天还能独立讲清楚，所以隔一天先别打开笔记，试着用生活中的一个例子，把这段话讲给一位没读过这本书的朋友听，等他说出自己的理解，再翻回书里核对，你们各自漏掉了作者强调的哪些条件，把最容易忽略的那一条改成一道新问题，留给下次练习。";
 const timedQuote = "合上书以后，先写下一个你仍然回答不了的问题，" + timedEnding;
 
+// 两类入口各自关联到另一篇文章中的一处原句。原有场景保持无结果。
+const related = {
+  id: "a3", sourceId: "s3", sourceName: "Field Study", title: "从一道题到一次复测",
+  summary: "另一篇的摘要不用于定位。",
+};
+const dailyFollow = "复测时仍然使用同一道问题，只比较参加过两次测验的学生。";
+const timedFollow = "请用生活中的一个例子说明这个概念，再换个场景试一次。";
+let releaseRelated: (() => void) | undefined;
+sipApi.getAssistantRelatedPassage = async (id, startQuote) => {
+  const mode = await Storage.getItem("assistant.related");
+  if (!mode) return { pick: null };
+  const waiting = mode === "late" ? new Promise<void>(resolve => { releaseRelated = resolve; }) : null;
+  await Storage.setItem("assistant.relatedRequest", JSON.stringify({ id, startQuote }));
+  if (waiting) await waiting;
+  const daily = await Storage.getItem("assistant.scenario") === "daily";
+  const pick = mode === "empty" ? null : {
+    ...related, kind: "article", isExternal: false, publishedTs: 11, progress: 0,
+    startQuote: daily ? dailyFollow : timedFollow,
+    reasonSubject: daily ? "同一道问题" : "生活中的一个例子",
+    reasonTag: "", reasonDetail: "",
+  };
+  await Storage.setItem("assistant.relatedResult", pick?.id ?? "empty");
+  return { pick };
+};
+
 let practiceRequests = 0;
 sipApi.getHighlightSource = async id => {
   await Storage.setItem("assistant.sourceId", id);
@@ -71,6 +96,10 @@ sipApi.recordBehaviorEvent = async event => {
   rejected = ++attempts > 1 && event.eventType === "not_interested";
   await Storage.setItem("assistant.evidence", event.metaText || "");
   await Storage.setItem("assistant.feedback", event.eventType + "/" + attempts);
+  if (rejected && releaseRelated) {
+    setTimeout(releaseRelated, 0);
+    releaseRelated = undefined;
+  }
   return { ok: attempts > 1 };
 };
 sipApi.getAssistantNextStep = async () => ({ nextStep: rejected ? null : assistantNextStep() });
@@ -165,6 +194,15 @@ sipApi.listArticles = async () => {
   return { articles: [source] };
 };
 sipApi.getArticle = async (id) => {
+  if (id === related.id) {
+    await Storage.setItem("assistant.relatedOpened", id);
+    const contentHtml = Array.from({ length: 96 }, (_, n) => {
+      if (n === 38) return dailyFollow.replace("同一道问题", "**同一道问题**");
+      if (n === 74) return timedFollow.replace("一个例子", "[一个例子](https://demo.invalid/example)");
+      return "观察记录第 " + n + " 段。研究者收集了两次测验的答案，再逐条核对参与者的记录。";
+    }).join("\n\n");
+    return { article: { ...source, ...related, link: "https://demo.invalid/retest", contentHtml }, chat: [] };
+  }
   if (id === "a2") return { article: {
     ...source, id, title: "读完一本书后，练习复述", sourceName: "Reading Lab",
     contentHtml: "<p>从另一篇剪藏打开。我先合上书试着复述，再回头查刚才漏掉了哪些问题。</p>",

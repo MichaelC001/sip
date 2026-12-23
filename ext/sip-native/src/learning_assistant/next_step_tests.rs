@@ -1,5 +1,5 @@
 //! [INPUT]: 下一步选编、临时本机三库与合成的剪藏和阅读动作。
-//! [OUTPUT]: 复验中文分词边界、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
+//! [OUTPUT]: 复验中文分词边界、初次喜欢前后的剪藏理由、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
 //! [POS]: next_step 的离线回归。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -266,9 +266,10 @@ fn ranking_bigrams_stay_internal_but_a_readers_own_short_topic_survives() {
     let mut step = AssistantNextStep::new("recent_clipping", "article", "a", "湿地观察笔记", 1, 1);
     step.reason_code = "recent_learning_topic".into();
     step.reason_detail = Some("察笔".into());
-    explain_article_topic(&mut step, "", &[]);
+    let feedback = super::super::feedback_topics::FeedbackTopics::default();
+    explain_article_topic(&mut step, "", &feedback);
     assert!(step.reason_detail.is_none());
-    explain_article_topic(&mut step, "- 湿地", &[]);
+    explain_article_topic(&mut step, "- 湿地", &feedback);
     assert_eq!(step.reason_detail.as_deref(), Some("湿地"));
 }
 
@@ -296,13 +297,15 @@ fn preference_follows_the_shown_passage_even_when_headlines_match() -> Result<()
         let step = get_next_step(&state)?["nextStep"].clone();
         assert_eq!(step["key"], "article:daily");
         assert_eq!(step["startQuote"], quote);
-        record_next_step_action(
+        let liked = record_next_step_action(
             &state,
             &json!({
                 "key": step["key"], "action": "more_like", "title": step["title"],
                 "sourceId": step["sourceId"], "startQuote": step["startQuote"],
             }),
         )?;
+        assert_eq!(liked["nextStep"], step);
+        assert_eq!(get_next_step(&state)?["nextStep"], step);
         let next =
             record_next_step_action(&state, &json!({"key":"article:daily", "action":"skip"}))?;
         assert_eq!(next["nextStep"]["targetId"], preferred);

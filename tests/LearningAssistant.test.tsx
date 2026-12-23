@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证助理入口、角色和记忆。区分导入笔记与网页剪藏。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -292,6 +292,10 @@ test("主动导读随原句变化。追问只发问题，出处使用原句", ()
   };
   expect(formatNextStepPrimaryAction(step, false, tr)).toBe("assistant.nextStepOpenRead");
   expect(formatNextStepQuestion(step, tr)).toBe("assistant.nextStepQuestionExcerpt");
+  const note = { ...step, signalKind: "unread_note", reasonCode: "unread_note", sourceName: "", startQuote: "潮水退去以后，岸鸟沿着水边向前走了几步。" };
+  expect(formatNextStepSource(note, tr)).toBe("assistant.nextStepSourceNote");
+  expect(formatNextStepReason(note, tr)).toBe("assistant.nextStepReasonNote");
+  expect(formatNextStepQuestion(note, tr)).toBe("assistant.nextStepApplyQuote");
   expect(nextStepDiscussion(step, tr)[1]).toBeUndefined();
   for (const targetKind of ["book", "media"] as const) {
     const discussion = nextStepDiscussion({ ...step, targetKind, startQuote: "原句。" }, tr);

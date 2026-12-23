@@ -1,7 +1,8 @@
 //! [INPUT]: 从本地三库与设置提取读者资料。仅显式生成档案时调用模型。
-//! [OUTPUT]: 拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效。按词界核对推荐理由和显式反馈的原词。
+//! [OUTPUT]: 拆分和合并读者自述与资料快照。合并记忆增补。主题改变时使旧推荐失效。统一读者自述和原句反馈的匹配入口。按词界核对推荐理由和显式反馈的原词。
 //! [POS]: 对话、工具和偏好页共用读者档案。快照不含凭据。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
+use super::feedback_topics::{FeedbackTopics, has_anchor};
 use super::{SipState, atomic_write, truncate_chars, unwrap_json_reply, user_md_path};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -33,10 +34,74 @@ pub(super) fn edit_memory(
     Ok((after, true))
 }
 
-// 只复述偏好页的短条目，且必须能从推荐卡的标题或摘要原样核对。
-pub(super) fn preferred_topics(state: &SipState) -> String {
+pub(super) fn reading_topics(state: &SipState) -> (String, String) {
     let memory = state.rss_read().get_sip_settings().ai_memory_markdown;
-    crate::reading_preferences::memory_sections(&memory).0
+    crate::reading_preferences::memory_sections(&memory)
+}
+
+pub(super) fn preferred_topics(state: &SipState) -> String {
+    reading_topics(state).0
+}
+
+// 只复述偏好页的短条目。排除格式说明和翻译风格。
+fn topic_lines(topics: &str) -> impl Iterator<Item = &str> {
+    topics
+        .lines()
+        .filter_map(|line| line.strip_prefix("- ").map(str::trim))
+        .filter(|topic| (2..=40).contains(&topic.chars().count()))
+}
+
+// 每次选读只建一份有效反馈索引。主动推荐和限时选读使用同一份主题规则。
+#[derive(Clone, Copy)]
+pub(super) struct Focus<'a> {
+    pub more: &'a str,
+    pub less: &'a str,
+    pub feedback: Option<&'a FeedbackTopics>,
+}
+
+impl<'a> From<(&'a str, &'a str)> for Focus<'a> {
+    fn from((more, less): (&'a str, &'a str)) -> Self {
+        Self {
+            more,
+            less,
+            feedback: None,
+        }
+    }
+}
+
+impl Focus<'_> {
+    pub fn topics(&self, avoid: bool) -> &str {
+        if avoid { self.less } else { self.more }
+    }
+
+    pub fn active(&self, avoid: bool) -> bool {
+        topic_lines(self.topics(avoid)).next().is_some()
+            || self.feedback.is_some_and(|f| f.has(avoid))
+    }
+
+    pub fn might_match(&self, body: &str, avoid: bool) -> bool {
+        use unicode_segmentation::UnicodeSegmentation;
+        let topics = self.topics(avoid);
+        // 每个短主题挑一个词预筛，允许换行和行内标记。可见原句另做词界校验。
+        (topic_lines(topics).next().is_some()
+            && has_anchor(body, |text| {
+                topic_lines(topics).any(|topic| {
+                    let word = topic
+                        .unicode_words()
+                        .max_by_key(|s| s.len())
+                        .unwrap_or(topic);
+                    if word
+                        .chars()
+                        .any(|ch| !ch.is_ascii() && (ch.is_uppercase() || ch.is_lowercase()))
+                    {
+                        text.to_lowercase().contains(&word.to_lowercase())
+                    } else {
+                        text.contains(&word.to_ascii_lowercase())
+                    }
+                })
+            }))
+            || self.feedback.is_some_and(|f| f.might_match(body, avoid))
+    }
 }
 
 pub(super) fn matching_topic<'a>(
@@ -46,10 +111,7 @@ pub(super) fn matching_topic<'a>(
     excerpt: &str,
 ) -> Option<&'a str> {
     let text = format!("{title}\n{}\n{excerpt}", translated.unwrap_or_default()).to_lowercase();
-    topics
-        .lines()
-        .filter_map(|line| line.strip_prefix("- ").map(str::trim))
-        .filter(|topic| (2..=40).contains(&topic.chars().count()))
+    topic_lines(topics)
         .filter(|topic| contains_topic(&text, &topic.to_lowercase()))
         .max_by_key(|topic| topic.chars().count())
 }

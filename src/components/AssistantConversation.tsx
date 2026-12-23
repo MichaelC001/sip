@@ -1,6 +1,6 @@
 /**
  * [INPUT]: aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
+ * [OUTPUT]: 问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。展示回复、选读、观点对照和生成状态。推荐偏好保存后在原卡追加同题原句。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -20,6 +20,7 @@ import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
 import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
+import { AssistantRelatedPassage, type AssistantRelatedPassageSession, createAssistantRelatedPassage } from "./AssistantRelatedPassage";
 import { AiArtifactMessage } from "./AiArtifactCard";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
@@ -79,14 +80,15 @@ export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
   onLink: (url: string) => unknown;
   onOpenPick: (card: AssistantPickCard) => unknown;
+  relatedSession: AssistantRelatedPassageSession;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
   hasDraft: () => boolean;
   onRecover: (row: AssistantChatRow) => unknown;
   onMessageLayout: (id: string, y: number) => void;
 }) {
   const chatScroll = props.chatScroll;
-  const likedKeys = signal<Record<string, boolean>>({});
-  const hiddenPickKeys = signal<Record<string, boolean>>({});
+  const choices = props.relatedSession;
+  const related = createAssistantRelatedPassage(props.relatedSession);
   const latestUserIdx = computed(() => {
     const list = assistantMessages();
     for (let i = list.length - 1; i >= 0; i--) {
@@ -106,26 +108,37 @@ export function AssistantConversation(props: {
     };
   }
 
-  async function feedbackPick(card: AssistantPickCard, eventType: "more_like" | "not_interested") {
-    const rec = asRec(card);
-    const key = recommendationKey(rec);
-    if (eventType === "more_like" && likedKeys()[key]) return;
-    const res = await savePreference(rec, eventType);
-    if (res === "failed") notify(t("briefing.savedMuteError"), "error");
-    if (res === "saved") {
-      if (eventType === "more_like") {
-        likedKeys.update((p) => ({ ...p, [key]: true }));
-        notify(t("assistant.pickMany"));
-      } else {
-        hiddenPickKeys.update((p) => ({ ...p, [key]: true }));
-        notify(t("assistant.pickFew"));
-        const step = assistantNextStep();
-        if (step?.targetKind === rec.kind && step.targetId === rec.id) void refreshAssistantNextStep();
-      }
-    }
+  function relatedOwner(messageId: string, card: AssistantPickCard) {
+    return JSON.stringify([messageId, card.startQuote]);
   }
 
-  function renderPickCard(card: AssistantPickCard, question: string) {
+  async function feedbackPick(
+    card: AssistantPickCard, eventType: "more_like" | "not_interested", messageId: string, canSuggest: boolean,
+  ) {
+    const rec = asRec(card);
+    const key = recommendationKey(rec);
+    const more = eventType === "more_like";
+    if (savingPreference(rec) || (more && choices.liked(key, card.startQuote))) return;
+    const quote = card.startQuote?.trim() || "";
+    const saved = await choices.save(key, more ? quote : null, async () => {
+      const res = await savePreference(rec, eventType);
+      if (res === "failed") notify(t("briefing.savedMuteError"), "error");
+      return res === "saved";
+    });
+    if (!saved) return;
+    if (!more) {
+      notify(t("assistant.pickFew"));
+      const step = assistantNextStep();
+      if (step?.targetKind === rec.kind && step.targetId === rec.id) void refreshAssistantNextStep();
+    } else if (canSuggest && !card.isExternal && card.kind === "article" && quote) {
+      void related.load(key, relatedOwner(messageId, card), card.id, quote,
+        () => assistantMessages().some((m) => m.id === messageId
+          && m.picks?.some((item) => item.id === card.id && item.startQuote === card.startQuote)),
+        () => notify(t("assistant.pickMany")));
+    } else notify(t("assistant.pickMany"));
+  }
+
+  function renderPickCard(card: AssistantPickCard, question: string, messageId: string, canSuggest: boolean) {
     if (card.actionKind === "study_source") {
       return <StudySource card={card} open={() => void props.onOpenPick(card)} />;
     }
@@ -145,6 +158,7 @@ export function AssistantConversation(props: {
     }
     const rec = asRec(card);
     const key = recommendationKey(rec);
+    const saved = () => choices.liked(key, card.startQuote);
     const badge =
       card.kind === "book"
         ? { label: t("foryou.filterBook"), icon: BookOpen }
@@ -153,7 +167,7 @@ export function AssistantConversation(props: {
           : { label: t("foryou.filterArticle"), icon: Rss };
 
     return (
-      <If when={!hiddenPickKeys()[key]}>
+      <If when={!choices.hidden(key)}>
         <View class="rounded-xl border border-border bg-card p-3.5 gap-2">
           <View
             onPress={() => void props.onOpenPick(card)}
@@ -242,12 +256,12 @@ export function AssistantConversation(props: {
             <View class="flex-row items-center gap-1">
             <View
               testID={"assistant-pick-like-" + card.id}
-              onPress={() => void feedbackPick(card, "more_like")}
+              onPress={() => void feedbackPick(card, "more_like", messageId, canSuggest)}
               role="button"
-              accessibilityState={{ disabled: savingPreference(rec) || Boolean(likedKeys()[key]) }}
+              accessibilityState={{ disabled: savingPreference(rec) || choices.saving(key) || saved() }}
               style={{ cursor: "pointer" }}
               class={
-                likedKeys()[key]
+                saved()
                   ? "flex-row items-center gap-1 rounded-md bg-sip-dot/10 px-2 py-1"
                   : "flex-row items-center gap-1 rounded-md hover:bg-accent px-2 py-1 active:opacity-75"
               }
@@ -255,23 +269,23 @@ export function AssistantConversation(props: {
               <Ico
                 icon={Heart}
                 size={11}
-                class={likedKeys()[key] ? SIP_ACCENT.text : "text-muted-foreground"}
+                class={saved() ? SIP_ACCENT.text : "text-muted-foreground"}
               />
               <Text
                 class={
-                  likedKeys()[key]
+                  saved()
                     ? "text-[11px] font-medium text-sip-accent"
                     : "text-[11px] text-muted-foreground"
                 }
               >
-                {likedKeys()[key] ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike")}
+                {saved() ? t("assistant.nextStepMoreLikeDone") : t("assistant.nextStepMoreLike")}
               </Text>
             </View>
             <View
               testID={"assistant-pick-less-" + card.id}
-              onPress={() => void feedbackPick(card, "not_interested")}
+              onPress={() => void feedbackPick(card, "not_interested", messageId, canSuggest)}
               role="button"
-              accessibilityState={{ disabled: savingPreference(rec) }}
+              accessibilityState={{ disabled: savingPreference(rec) || choices.saving(key) }}
               style={{ cursor: "pointer" }}
               class="flex-row items-center gap-1 rounded-md hover:bg-accent px-2 py-1 active:opacity-75"
             >
@@ -280,6 +294,8 @@ export function AssistantConversation(props: {
             </View>
             </View>
           </View>
+          <AssistantRelatedPassage pick={() => related.get(key, relatedOwner(messageId, card))}
+            testID={() => "assistant-related-pick-" + card.id} onOpen={props.onOpenPick} />
         </View>
       </If>
     );
@@ -402,7 +418,9 @@ export function AssistantConversation(props: {
           </If>
           <If when={Boolean(picks?.length)}>
             <View class="gap-2 pt-0.5">
-              {(picks ?? []).map((card) => renderPickCard(card, question))}
+              {(picks ?? []).map((card) => renderPickCard(
+                card, question, msg.id, msg.kind === "heartbeat_pick" || (!msg.model && Boolean(question)),
+              ))}
             </View>
           </If>
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 核对出处后恢复题卡和作答。快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
+ * [OUTPUT]: 核对出处后恢复题卡和作答。快捷操作行右端预留回底位置。推荐文章与续读入口定位到卡片原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -54,6 +54,7 @@ import type {
 import { localizedPick } from "../utils/assistantPickReason";
 import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
+import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
 import { AssistantStudyCard, createAssistantStudySession } from "./AssistantStudyCard";
 import {
@@ -94,6 +95,7 @@ type StudyPosition = { messageId: string; offset: number };
 let pendingStudyPosition: StudyPosition | null = null;
 let retainedDraft = "";
 const studySession = createAssistantStudySession();
+const relatedSession = createAssistantRelatedPassageSession();
 
 let singletonAssistantScroll: ChatAutoScrollController | null = null;
 
@@ -113,6 +115,7 @@ export function resetAssistantChatScrollForTest(): void {
   pendingStudyPosition = null;
   retainedDraft = "";
   studySession.close();
+  relatedSession.reset();
 }
 
 export function LearningAssistantView() {
@@ -516,7 +519,7 @@ export function LearningAssistantView() {
         } else if (kind === "media") {
           if (!await openRecommendationDetail(id, "media", keep)) return;
         } else {
-          const sourceKind = step.signalKind === "recent_clipping" ? "obsidian" : known?.sourceKind;
+          const sourceKind = (step.signalKind === "recent_clipping" || step.signalKind === "unread_note") ? "obsidian" : known?.sourceKind;
           if (!await openRecommendationDetail(id, "article", { ...keep, sourceKind })) return;
           if (step.signalKind === "highlight_review") {
             await focusArticlePassage(id, step.targetId, step.recallAnswer ?? "", known?.anchorJson);
@@ -689,6 +692,7 @@ export function LearningAssistantView() {
               changePractice={() => void practiceHighlight()}
               opening={() => Boolean(openingStep())}
               onOpen={openNextStepTarget}
+              onOpenPick={openPickCard} relatedSession={relatedSession}
               onDiscuss={submitPrompt}
             />
           </If>
@@ -717,7 +721,7 @@ export function LearningAssistantView() {
             </View>
           </If>
 
-          <AssistantConversation chatScroll={chatScroll} onLink={handleAssistantLinkPress}
+          <AssistantConversation chatScroll={chatScroll} onLink={handleAssistantLinkPress} relatedSession={relatedSession}
             hasDraft={() => Boolean(draft())} onRecover={recoverReply}
             onOpenPick={openPickCard} onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
 

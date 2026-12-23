@@ -1,5 +1,5 @@
 //! [INPUT]: 本机书库、划线、生词、阅读画像与明确偏好。
-//! [OUTPUT]: 为入选的文章提供完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位。与主动划线练习共用排序和条目级反馈。文章偏好沿用读者看到的原句。用两篇共有的短语说明推荐理由。不展示分词碎片。
+//! [OUTPUT]: 复用参与排序的兴趣原句。仅为缺少证据的首选文章另选完整原句。无可靠原句时给出内容预览。按本地日期解释阅读时间。转发划线原文定位和同主题续读。与主动划线练习共用排序和条目级反馈。文章偏好沿用读者看到的原句。保留原卡的导读理由。用两篇共有的短语说明推荐理由。不展示分词碎片。
 //! [POS]: 学习助理的本地选编。通常保留已展示建议。关注或降权主题改变时重新选编。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{assistant_dir, atomic_write, load_messages, picks::collect_recently_pushed_ids};
@@ -7,6 +7,8 @@ use super::{assistant_dir, atomic_write, load_messages, picks::collect_recently_
 mod candidates;
 #[path = "highlight_practice.rs"]
 mod practice;
+#[path = "related_passage.rs"]
+mod related;
 use crate::ambient_brain::strip_markup_and_urls;
 use crate::reading_preferences::{effective_events, normalize_ts_ms};
 use crate::reading_profile::ReadingProfile;
@@ -14,9 +16,10 @@ use crate::recommend_terms::{cosine_sim, tokenize, tokenize_with_concepts};
 use crate::rss_db::{BehaviorEvent, RssArticle};
 use crate::state::SipState;
 use anyhow::{Result, anyhow};
-use candidates::{add_article, add_media, add_vocab, non_empty};
+use candidates::{add_articles, add_media, add_vocab, non_empty};
 use parking_lot::Mutex;
 pub use practice::{highlight_practice, highlight_source};
+pub use related::related_passage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -28,7 +31,7 @@ use std::path::{Path, PathBuf};
 pub struct AssistantNextStep {
     pub key: String,
     pub mode: String,
-    /// "due_vocab" | "highlight_review" | "unfinished_media" | "unfinished_book" | "recent_clipping" | "saved_unread" | "recent_highlight_match"
+    /// "due_vocab" | "highlight_review" | "unfinished_media" | "unfinished_book" | "recent_clipping" | "unread_note" | "saved_unread" | "recent_highlight_match"
     pub signal_kind: String,
     pub target_kind: String,
     pub target_id: String,
@@ -100,6 +103,8 @@ static NEXT_STEP_STATE: Mutex<()> = Mutex::new(());
 struct ShownStep {
     key: String,
     signal: String,
+    #[serde(default)]
+    direct_article: bool,
     timestamp: i64,
 }
 
@@ -124,18 +129,23 @@ impl NextStepState {
                 .is_some_and(|id| blocked(&format!("clipping:{id}")))
     }
 
+    fn held(&self, now: i64) -> Option<&ShownStep> {
+        self.shown.last().filter(|old| now - old.timestamp < HOLD)
+    }
+
     fn remember(&mut self, step: &AssistantNextStep, now: i64) -> bool {
-        if self
-            .shown
-            .last()
-            .is_some_and(|old| old.key == step.key && now - old.timestamp < HOLD)
-        {
+        if self.held(now).is_some_and(|old| old.key == step.key) {
             return false;
         }
         self.shown.retain(|old| old.key != step.key);
         self.shown.push(ShownStep {
             key: step.key.clone(),
             signal: step.signal_kind.clone(),
+            direct_article: step.reason_code == step.signal_kind
+                && matches!(
+                    step.signal_kind.as_str(),
+                    "unread_note" | "recent_clipping" | "saved_unread"
+                ),
             timestamp: now,
         });
         if self.shown.len() > 64 {
@@ -281,12 +291,20 @@ struct Ranking<'a> {
 }
 
 impl Ranking<'_> {
+    fn suppressed(&self, kind: &str, id: &str, source: &str, key: &str) -> bool {
+        self.preferences.suppresses(key)
+            || self.profile.excludes(kind, id)
+            || self.profile.muted_sources.contains(source)
+            || self.pushed.contains(id)
+    }
+
     fn add(&mut self, mut step: AssistantNextStep, mut score: f64, evidence: &str) {
-        if self.preferences.suppresses(&step.key)
-            || self.profile.excludes(&step.target_kind, &step.target_id)
-            || self.profile.muted_sources.contains(&step.source_id)
-            || self.pushed.contains(&step.target_id)
-        {
+        if self.suppressed(
+            &step.target_kind,
+            &step.target_id,
+            &step.source_id,
+            &step.key,
+        ) {
             return;
         }
 
@@ -312,7 +330,9 @@ impl Ranking<'_> {
                         .flatten()
                 });
             if step.signal_kind == "recent_highlight_match"
-                && ((recent_topic.is_none() && profile_match.saved_title.is_none())
+                && ((step.start_quote.is_none()
+                    && recent_topic.is_none()
+                    && profile_match.saved_title.is_none())
                     || profile_match.factor < 0.9)
             {
                 return;
@@ -335,7 +355,7 @@ impl Ranking<'_> {
 
     fn choose(self) -> Option<AssistantNextStep> {
         let last = self.preferences.shown.last();
-        if let Some(last) = last.filter(|last| self.now - last.timestamp < HOLD)
+        if let Some(last) = self.preferences.held(self.now)
             && let Some((_, step)) = self.ranked.iter().find(|(_, step)| step.key == last.key)
         {
             return Some(step.clone());
@@ -370,7 +390,11 @@ impl Ranking<'_> {
     }
 }
 
-fn explain_article_topic(step: &mut AssistantNextStep, topics: &str, events: &[BehaviorEvent]) {
+fn explain_article_topic(
+    step: &mut AssistantNextStep,
+    topics: &str,
+    feedback: &super::feedback_topics::FeedbackTopics,
+) {
     if step.reason_code != "recent_learning_topic" {
         return;
     }
@@ -397,7 +421,7 @@ fn explain_article_topic(step: &mut AssistantNextStep, topics: &str, events: &[B
     let Some(quote) = step.start_quote.as_deref() else {
         return;
     };
-    if let Some(phrase) = super::passages::liked_topic(quote, &step.target_id, events) {
+    if let Some(phrase) = feedback.matches(&step.target_id, quote, false) {
         step.reason_code = "liked_passage".into();
         step.reason_detail = Some(phrase.to_string());
     }
@@ -413,18 +437,7 @@ fn select_next_step(
     let (highlights, clips, bookmarks, unread, events, titles, clip_times, save_times) = {
         let db = state.rss_read();
         let highlights = db.list_highlights_limit(120).unwrap_or_default();
-        let clips = db
-            .list_articles(Some("obsidian"), None, None, None, false, true, None, 50)
-            .unwrap_or_default();
-        let bookmarks = db
-            .list_articles(None, None, None, None, true, true, None, 40)
-            .unwrap_or_default();
-        let unread = if profile.signal_count > 0 {
-            db.list_articles(Some("all"), None, None, None, false, true, None, 70)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let [clips, bookmarks, unread] = candidates::article_sources(&db, profile.signal_count > 0);
         let events = db.list_recent_behavior_events(30, 250).unwrap_or_default();
         let ids = highlights
             .iter()
@@ -502,31 +515,38 @@ fn select_next_step(
         &titles,
         practice::Review::Daily(&books),
     );
-    let mut seen = HashSet::new();
-    for article in clips.into_iter().chain(bookmarks).chain(unread) {
-        if !article.is_read && seen.insert(article.id.clone()) {
-            add_article(&mut rank, article, &clip_times, &save_times);
-        }
-    }
+    let (topics, avoid) = super::profile::reading_topics(state);
+    let feedback = super::feedback_topics::FeedbackTopics::from_events(&events, &titles);
+    let focus = super::profile::Focus {
+        more: &topics,
+        less: &avoid,
+        feedback: (!feedback.is_empty()).then_some(&feedback),
+    };
+    add_articles(
+        state,
+        &mut rank,
+        clips.into_iter().chain(bookmarks).chain(unread),
+        &clip_times,
+        &save_times,
+        focus,
+    );
     let mut step = rank.choose()?;
     if step.target_kind == "article" {
-        let topics = super::profile::preferred_topics(state);
-        // 只解析排在第一的未读文章。推荐摘要不一定逐字出现在正文中。
-        let article = state.rss_read().get_article(&step.target_id).ok().flatten();
-        if let Some(article) = article.as_ref() {
-            step.start_quote = super::passages::starting_quote(article, &topics);
-        }
-        explain_article_topic(&mut step, &topics, &events);
-        if let Some(article) = article {
-            if step.start_quote.is_some() {
-                step.source_excerpt = None;
-            } else if step.source_excerpt.is_none() {
+        if step.start_quote.is_none()
+            && let Ok(Some(article)) = state.rss_read().get_article(&step.target_id)
+        {
+            step.start_quote = super::passages::starting_quote(&article, &topics);
+            if step.start_quote.is_none() && step.source_excerpt.is_none() {
                 step.source_excerpt = article
                     .content_html
                     .as_deref()
                     .and_then(|body| non_empty(&strip_markup_and_urls(body, 180)));
             }
         }
+        if step.start_quote.is_some() {
+            step.source_excerpt = None;
+        }
+        explain_article_topic(&mut step, &topics, &feedback);
         if let Some(text) = step.source_excerpt.as_mut()
             && text.chars().count() == 180
             && !text.ends_with(['。', '！', '？', '!', '?', '.', '…'])

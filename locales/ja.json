@@ -16,7 +16,7 @@
     "unread": "「すべての購読」で「未読のみ」の設定が次回も引き継がれます。",
     "switch": "ダークテーマでスイッチのつまみと背景を見分けやすくしました。",
     "video": "解説動画のタイトルが図の名前と重ならない位置に移動し、画像と一緒にフェードアウトします。",
-    "study": "学習アシスタントが関心に合う一節を選び、その場所を開きます。ハイライトは翌日に復習できます。返答が途切れたら、元の一節や自分の解答を添えてもう一度質問できます。",
+    "study": "学習アシスタントで「こういう内容を多めに」を選ぶと、同じ話題の未読記事があれば該当箇所から読めます。ハイライトは翌日に復習できます。返答が途切れても元の一節や解答を添えて再試行できます。",
     "browser": "別途インストールした Sip 拡張機能で Shift を軽く押すと、段落を翻訳できます。2 つの訳を比べたり、自分で直したりできます。メモと訳文を Markdown に保存し、別のライブラリでも復習できます。"
   },
   "release051": {
@@ -1088,6 +1088,8 @@
     "nextStepSourceHighlight": "ハイライト",
     "nextStepSourceMedia": "途中のエピソード",
     "nextStepSourceBook": "読書中の本",
+    "nextStepSourceNote": "ローカルノート",
+    "nextStepReasonNote": "取り込んだノートから、Sip でまだ読んでいない一節を選びました",
     "nextStepSourceClipping": "クリップ",
     "nextStepSourceArticle": "購読記事",
     "nextStepUntitledHighlight": "見返したいハイライト",
@@ -1124,6 +1126,7 @@
     "nextStepDefer": "あとで",
     "nextStepMoreLike": "こういう内容を多めに",
     "nextStepMoreLikeDone": "好みを保存しました",
+    "relatedPassage": "「%{topic}」を続けて読む",
     "nextStepLessLike": "こういう内容を減らす",
     "nextStepLessLikeDone": "類似のおすすめを減らします",
     "nextStepDeferred": "24 時間あとでまた表示します",

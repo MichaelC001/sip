@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。页面提供会话内的练习状态。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
- * [OUTPUT]: 阅读建议展示可定位原句。将追问和原句出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
+ * [OUTPUT]: 阅读建议展示可定位原句。保存文章偏好后追加同题原句。将追问和出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,7 +8,7 @@ import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { actOnAssistantNextStep, assistantBusy, assistantNextStepBusy } from "../store/assistant";
 import { notify } from "../store/appStore";
-import type { AssistantNextStep, AssistantStudy } from "../types";
+import type { AssistantNextStep, AssistantPickCard, AssistantStudy } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
   formatNextStepSource, formatNextStepTitle, matchesRecall, nextStepDiscussion, recallComparison, recallCue, recallTranslationHint,
@@ -19,6 +19,7 @@ import { SIP_ACCENT } from "../utils/tokens";
 import { EyeOff, Heart, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
 import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
+import { AssistantRelatedPassage, type AssistantRelatedPassageSession, createAssistantRelatedPassage } from "./AssistantRelatedPassage";
 import { SipTooltip } from "./SipTooltip";
 
 const tr: NextStepTranslate = (key, params) =>
@@ -60,11 +61,15 @@ export function AssistantStudyCard(props: {
   practiceLoading: () => boolean;
   changePractice: () => void;
   onOpen: (step: AssistantNextStep) => unknown;
+  onOpenPick: (pick: AssistantPickCard) => unknown;
+  relatedSession: AssistantRelatedPassageSession;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
 }) {
   const { practice, revealedAttempt, translationHintAttempt, attempt, reflection } = props.session;
-  const likedKey = signal("");
+  const choices = props.relatedSession;
   const step = props.getStep;
+  const related = createAssistantRelatedPassage(props.relatedSession);
+  const owner = () => JSON.stringify([step()?.key, step()?.startQuote, practice()?.round]);
   const practicing = () => Boolean(practice());
   const attemptId = () => practicing() ? `practice:${practice()?.round}:${step().key}` : `daily:${step().key}`;
   const ownAnswer = () => attempt().id === attemptId() ? attempt().text : "";
@@ -79,8 +84,8 @@ export function AssistantStudyCard(props: {
     if (busy()) return;
     revealedAttempt.set(attemptId());
   };
-  const liked = () => likedKey() === step().key;
-  const busy = () => assistantNextStepBusy() || props.opening() || props.practiceLoading();
+  const liked = () => choices.liked(step()?.key, step()?.startQuote);
+  const busy = () => assistantNextStepBusy() || choices.saving(step()?.key) || props.opening() || props.practiceLoading();
   const discuss = () => {
     if (busy() || assistantBusy()) return;
     props.onDiscuss(...nextStepDiscussion(step(), tr, ownAnswer(), secondAnswer()));
@@ -107,9 +112,21 @@ export function AssistantStudyCard(props: {
   async function respond(action: "snooze" | "skip" | "recalled" | "more_like" | "not_interested") {
     if (busy() || (action === "more_like" && liked())) return;
     const target = step();
-    if (!await actOnAssistantNextStep(target, action, action === "snooze" ? 24 : undefined)) return;
-    if (action === "more_like") likedKey.set(target.key);
-    else {
+    const current = owner();
+    const quote = target.targetKind === "article" && target.startQuote?.trim();
+    const write = () => actOnAssistantNextStep(target, action, action === "snooze" ? 24 : undefined);
+    const saved = action === "more_like" || action === "not_interested"
+      ? await choices.save(target.key, action === "more_like" ? (target.startQuote?.trim() || "") : null, write)
+      : await write();
+    if (!saved) return;
+    if (action === "more_like") {
+      if (quote) {
+        void related.load(target.key, current, target.targetId, quote, () => owner() === current,
+          () => notify(t("assistant.nextStepMoreLikeDone")));
+        return;
+      }
+    } else {
+      choices.clear(target.key);
       const drawAnother = practicing() && action === "skip";
       props.session.close();
       if (drawAnother) props.changePractice();
@@ -276,6 +293,8 @@ export function AssistantStudyCard(props: {
             </View>
           </If>
         </View>
+        <AssistantRelatedPassage pick={() => related.get(step()?.key, owner())}
+          testID={() => "assistant-related-daily-" + step().targetId} onOpen={props.onOpenPick} />
       </View>
     </View>
   );

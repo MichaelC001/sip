@@ -1,6 +1,6 @@
 /**
- * [INPUT]: SipState 提供本地资料、模型和流式取消。推荐引擎提供候选与理由。passages 从 HTML 或 Markdown 提取原句。
- * [OUTPUT]: 导读与练习回复保留原句、出处和已核对的前后文。选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、带原句的主动和限时推荐、观点对照和角色，对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
+ * [INPUT]: SipState 提供本地资料、模型和流式取消。推荐引擎提供候选与理由。feedback_topics 索引读者表态的原句。passages 从 HTML 或 Markdown 提取原句。
+ * [OUTPUT]: 导读与练习回复保留原句、出处和已核对的前后文。选读卡保留推荐原因编号和原始主题。保留助理路由接口。定义会话、同主题续读、带原句的主动和限时推荐、观点对照和角色，对外转发问答、偏好、主动提醒、划线原文定位和离线划线练习。
  * [POS]: 统一会话取消与本地文件写入。对话和主动提醒复用同一套消息协议。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use subcast_core::{agents, settings};
 
 mod chat;
+mod feedback_topics;
 mod guided;
 mod heartbeat;
 mod next_step;
@@ -35,7 +36,9 @@ mod tools;
 
 pub use chat::ask_assistant;
 pub use heartbeat::run_heartbeat;
-pub use next_step::{get_next_step, highlight_practice, highlight_source, record_next_step_action};
+pub use next_step::{
+    get_next_step, highlight_practice, highlight_source, record_next_step_action, related_passage,
+};
 pub use preferences::{
     clear_chat, get_memory_files, get_state, mark_seen, rewind_chat, update_config, upload_avatar,
 };

@@ -1,5 +1,5 @@
 //! [INPUT]: 各用例独立的临时书库、会话和提醒配置。
-//! [OUTPUT]: 核验剪藏出处变更后的退回行为。核验前后文与原句的持久化、缺省兼容和推荐去重。验证文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
+//! [OUTPUT]: 核验剪藏出处变更后的退回行为。核验前后文与原句的持久化、缺省兼容和推荐去重。验证首次导入本地笔记即可读到原句。喜欢后保留原卡。核对同名文章换主题、原句反馈、正文证据与历史转载。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::chat::detect_recommend_intent;
@@ -400,6 +400,162 @@ fn preference_labels_use_a_whole_topic_visible_on_the_card() {
 }
 
 #[test]
+fn switching_topics_finds_another_passage_even_when_title_and_summary_match() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    let now = chrono::Utc::now().timestamp_millis();
+    let practice =
+        "Delayed retrieval practice lets the class check what they can remember without looking.";
+    let rain =
+        "A shallow rain garden keeps runoff from crossing the pavement when the street floods.";
+    let summary = "We compared two changes to the same routine and wrote down the results.";
+    let rows = [
+        (
+            "index",
+            "    This code mentions retrieval practice and rain garden without covering either.",
+        ),
+        ("water", rain),
+        ("class", practice),
+    ]
+    .map(|(name, text)| crate::rss_db::RssArticle {
+        id: name.into(),
+        origin: "obsidian".into(),
+        source_id: "field".into(),
+        source_name: "剪藏".into(),
+        link: format!("https://example.org/{name}"),
+        title: "Notes from a small field trial".into(),
+        summary: summary.into(),
+        published_ts: now - if name == "index" { 0 } else { 3_600_000 },
+        content_html: Some(format!("{}{text}", format!("{summary}\n\n").repeat(15))),
+        ..Default::default()
+    });
+    state.rss_db.lock().upsert_articles(&rows)?;
+    let input = json!({"question":"我只有五分钟","quickRead":true,"providerId":"unconfigured","language":"zh-CN"});
+    for (topic, name, text) in [
+        ("retrieval practice", "class", practice),
+        ("rain garden", "water", rain),
+    ] {
+        let settings = json!({"memoryMarkdown":format!("## 想多看\n- {topic}\n")});
+        let daily = update_config(&state, &settings)?;
+        assert_eq!(daily["nextStep"]["targetId"], name);
+        assert_eq!(daily["nextStep"]["reasonDetail"], topic);
+        assert_eq!(daily["nextStep"]["startQuote"], text);
+        assert!(daily["nextStep"]["sourceExcerpt"].is_null());
+        assert_eq!(get_next_step(&state)?["nextStep"], daily["nextStep"]);
+        let reply = state.rt.block_on(ask_assistant(&state, &input))?;
+        let card = &reply["message"]["picks"][0];
+        assert_eq!(card["id"], name);
+        assert_eq!(card["reasonSubject"], topic);
+        assert_eq!(card["startQuote"], text);
+        assert_eq!(card["sampleOnly"], false);
+    }
+    // 标题相同且正文也一样的转载不得重新出现。即使换 URL 也一样。
+    let mut copy = rows[1].clone();
+    copy.id = "reprint".into();
+    copy.link = "https://example.org/copy".into();
+    state.rss_db.lock().upsert_articles(&[copy])?;
+    let next = picks::recommend(
+        &state,
+        &load_messages(&state.data_dir),
+        "article",
+        1,
+        Some(5),
+        1,
+    );
+    assert!(
+        !next
+            .iter()
+            .any(|card| matches!(card.id.as_str(), "water" | "class" | "reprint"))
+    );
+    Ok(())
+}
+
+#[test]
+fn article_feedback_selects_a_new_passage_without_a_written_profile() -> Result<()> {
+    for (action, expected) in [("more_like", "bread"), ("not_interested", "birds")] {
+        let dir = tempfile::tempdir()?;
+        let state = make_test_state(dir.path());
+        let now = chrono::Utc::now().timestamp_millis();
+        let original = "制作酸面团时，野生酵母会利用面粉中的糖分让面团膨胀。";
+        let bread = "野生酵母发酵的速度取决于面团温度和面粉中的糖分。";
+        let birds = "沿海湿地的消失会影响候鸟迁徙时的停留时间。";
+        let lead = "一组研究者在同一个季节里做了多次观察，并把细微的差别一一记了下来。";
+        let rows = [("first", original), ("bread", bread), ("birds", birds)].map(|(id, quote)| {
+            crate::rss_db::RssArticle {
+                id: id.into(),
+                title: "本周观察记录与心得".into(),
+                origin: "obsidian".into(),
+                link: format!("https://example.org/{id}"),
+                source_id: "notes".into(),
+                published_ts: now - if id == expected { 7_200_000 } else { 3_600_000 },
+                summary: lead.into(),
+                content_html: Some(format!("{}{quote}", format!("{lead}\n\n").repeat(15))),
+                ..Default::default()
+            }
+        });
+        state.rss_db.lock().upsert_articles(&rows)?;
+        state.rss_db.lock().set_read("first", true)?;
+        let daily = record_next_step_action(
+            &state,
+            &json!({
+                "key":"article:first","action":action,"title":rows[0].title,
+                "sourceId":"notes","startQuote":original
+            }),
+        )?;
+        let step = &daily["nextStep"];
+        assert_eq!(step["targetId"], expected, "{action} {step}");
+        let cards = picks::recommend(&state, &[], "article", 1, Some(5), 1);
+        assert_eq!(cards[0].id, expected, "{action}");
+        if action == "more_like" {
+            assert_eq!(step["startQuote"], bread);
+            assert_eq!(step["reasonCode"], "liked_passage");
+            assert_eq!(step["reasonDetail"], "野生酵母");
+            assert_eq!(cards[0].start_quote.as_deref(), Some(bread));
+            assert_eq!(cards[0].reason_code.as_deref(), Some("liked"));
+            assert_eq!(cards[0].reason_subject.as_deref(), Some("野生酵母"));
+        } else {
+            assert_ne!(step["reasonCode"], "liked_passage");
+            assert_ne!(cards[0].reason_code.as_deref(), Some("liked"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_respects_body_only_avoidance_and_does_not_promote_links() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let now = chrono::Utc::now().timestamp_millis();
+    let articles = [
+        (
+            "newest",
+            "窗边暖和，酵母发酵的速度随之加快，同一批面团也会有差异。",
+        ),
+        (
+            "other",
+            "[阅读材料的索引可在这里按日期和编号查找。](https://example.org/酵母发酵)",
+        ),
+    ]
+    .map(|(id, body)| crate::rss_db::RssArticle {
+        id: id.into(),
+        origin: "obsidian".into(),
+        title: "观察笔记".into(),
+        source_id: "journal".into(),
+        link: format!("https://example.org/{id}"),
+        published_ts: now - if id == "other" { 86_400_000 } else { 0 },
+        content_html: Some(body.into()),
+        ..Default::default()
+    });
+    state.rss_db.lock().upsert_articles(&articles)?;
+    assert_eq!(get_next_step(&state)?["nextStep"]["targetId"], "newest");
+    let daily = update_config(&state, &json!({"memoryMarkdown":"## 想少看\n- 酵母发酵"}))?;
+    assert_eq!(daily["nextStep"]["targetId"], "other");
+    assert_eq!(daily["nextStep"]["reasonCode"], "recent_clipping");
+    assert!(daily["nextStep"]["reasonDetail"].is_null());
+    Ok(())
+}
+
+#[test]
 fn five_minutes_offers_a_real_passage_without_a_chat_provider() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let state = Arc::new(make_test_state(dir.path()));
@@ -511,11 +667,28 @@ fn five_minutes_opens_the_rendered_sentence_from_an_imported_note() -> Result<()
             .lock()
             .upsert_obsidian_source("野外笔记", &path, &path, true, "readonly")?;
     crate::obsidian_source::scan_obsidian_source(&state, &source.id)?;
+    let first = get_next_step(&state)?;
+    assert_eq!(first["nextStep"]["reasonCode"], "unread_note");
+    assert_eq!(
+        first["nextStep"]["startQuote"],
+        "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。"
+    );
+    let step = &first["nextStep"];
+    let liked = record_next_step_action(
+        &state,
+        &json!({
+            "key":step["key"], "action":"more_like", "title":step["title"],
+            "sourceId":step["sourceId"], "startQuote":step["startQuote"],
+        }),
+    )?;
+    assert_eq!(liked, first, "初次喜欢不能反过来成为推荐自己的理由");
+    assert_eq!(get_next_step(&state)?, first);
     let mut settings = state.rss_read().get_sip_settings();
     settings.ai_memory_markdown = "## 想多看\n- 河流生态\n".into();
     state.rss_db.lock().save_sip_settings(&settings)?;
     let daily = get_next_step(&state)?;
     assert_eq!(daily["nextStep"]["title"], "河流生态观察");
+    assert_eq!(daily["nextStep"]["reasonCode"], "recent_learning_topic");
     assert_eq!(
         daily["nextStep"]["startQuote"],
         "河流生态的变化，能从沿岸水鸟的种类与数量中看出来。"

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为原句生成导读问题与追问出处。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 为原句生成导读问题与追问出处。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -83,6 +83,8 @@ export function formatNextStepSource(
       return tr("assistant.nextStepSourceMedia");
     case "unfinished_book":
       return tr("assistant.nextStepSourceBook");
+    case "unread_note":
+      return tr("assistant.nextStepSourceNote");
     case "recent_clipping":
       return tr("assistant.nextStepSourceClipping");
     default:
@@ -129,6 +131,8 @@ export function formatNextStepReason(
       return days <= 0
         ? tr("assistant.nextStepReasonHighlightToday")
         : tr("assistant.nextStepReasonHighlightDays", { days });
+    case "unread_note":
+      return tr("assistant.nextStepReasonNote");
     case "recent_clipping":
       return days <= 0
         ? tr("assistant.nextStepReasonClippingToday")
@@ -361,6 +365,8 @@ export function formatNextStepQuestion(
       return detail
         ? tr("assistant.nextStepQuestionUnfinishedBookChapter", { chapter: detail })
         : tr("assistant.nextStepQuestionUnfinishedBook");
+    case "unread_note":
+      return tr("assistant.nextStepApplyQuote");
     case "recent_clipping":
       return tr(step.startQuote || step.sourceExcerpt ? "assistant.nextStepQuestionExcerpt" : "assistant.nextStepQuestionClipping");
     case "saved_unread":

@@ -16,7 +16,7 @@
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes.",
     "video": "Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Start at a passage the assistant picked for your interests. Revisit a highlight tomorrow. If a reply stops, try again with the same passage or practice answer.",
+    "study": "Choose “More like this” to jump to a matching passage in another unread article. Review a highlight tomorrow or retry an interrupted reply with the same passage or answer.",
     "browser": "With the separate Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Keep notes and translations in Markdown clips for review in another library."
   },
   "release051": {
@@ -1088,6 +1088,8 @@
     "nextStepSourceHighlight": "Your Highlights",
     "nextStepSourceMedia": "Unfinished Episode",
     "nextStepSourceBook": "Currently Reading",
+    "nextStepSourceNote": "Local note",
+    "nextStepReasonNote": "A passage from an imported note you haven’t opened in Sip yet",
     "nextStepSourceClipping": "Clipping",
     "nextStepSourceArticle": "Subscription",
     "nextStepUntitledHighlight": "A highlight worth revisiting",
@@ -1124,6 +1126,7 @@
     "nextStepDefer": "Defer",
     "nextStepMoreLike": "More like this",
     "nextStepMoreLikeDone": "Preference saved",
+    "relatedPassage": "Keep reading about “%{topic}”",
     "nextStepLessLike": "Less like this",
     "nextStepLessLikeDone": "Showing less like this",
     "nextStepDeferred": "Deferred for 24 hours",

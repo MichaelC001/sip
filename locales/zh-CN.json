@@ -16,7 +16,7 @@
     "unread": "「全部订阅」会记住你是否开启了「仅未读」。",
     "switch": "在深色主题下，开关的滑块和底色更容易分辨。",
     "video": "讲解视频中的标题会避开图名，并随原图一起淡出。",
-    "study": "学习助理按兴趣挑出原句，带你读到那一段。划线可留到明天再练。追问中断时，点「重新回答」就能带上原句或作答。",
+    "study": "在学习助理点「多看这类」，有合适的未读文章时，直接从同主题的原句接着读。划线可留到明天再练。追问中断后可以带上原句或作答重试。",
     "browser": "另装 Sip 浏览器扩展，轻按 Shift 翻译一段。对比两版译文，也能自己改写。批注和译文随剪藏写入 Markdown，换书库还能复习。"
   },
   "release051": {
@@ -1088,6 +1088,8 @@
     "nextStepSourceHighlight": "我的划线",
     "nextStepSourceMedia": "未听完的节目",
     "nextStepSourceBook": "在读电子书",
+    "nextStepSourceNote": "本地笔记",
+    "nextStepReasonNote": "从导入的笔记中挑出了一段，还没在 Sip 里读过",
     "nextStepSourceClipping": "本地剪藏",
     "nextStepSourceArticle": "我的订阅",
     "nextStepUntitledHighlight": "一条值得重温的划线",
@@ -1124,6 +1126,7 @@
     "nextStepDefer": "稍后再说",
     "nextStepMoreLike": "多看这类",
     "nextStepMoreLikeDone": "已记住偏好",
+    "relatedPassage": "接着读「%{topic}」",
     "nextStepLessLike": "少推这类",
     "nextStepLessLikeDone": "已减少这类推荐",
     "nextStepDeferred": "已暂缓，24 小时后再看",
