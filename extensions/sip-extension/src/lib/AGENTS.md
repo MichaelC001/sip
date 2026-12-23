@@ -28,7 +28,8 @@ companionBrainUI.ts: 在侧栏与网页抽屉渲染当前来源的伴读会话�
 companionDrawer.ts: 把伴读界面挂到页面内。会话跨抽屉开关恢复并跟随当前地址。
 clipReceipt.ts: 合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
 knowledgeSpotlight.ts: 在网页内检索 Sip 知识库并展示按类型筛选的结果。
-floatingPill.ts: 提供贴边阅读工具。剪藏交给来源页回执。
+sipMark.ts: 按显示尺寸生成同一折带 S。工具栏导出与网页入口共用。
+floatingPill.ts: 在页面边界内显示阅读入口和快捷菜单。剪藏交给来源页回执。
 readability.ts: 估算阅读量，识别 PDF 与 arXiv 入口。
 pdfBanner.ts: 在网页显示 PDF 导入入口，交给后台打开。
 youtubeSubtitles.ts: 把 YouTube、B 站和 Netflix 的播放器事件接入双语字幕、时间轴与学习操作。
