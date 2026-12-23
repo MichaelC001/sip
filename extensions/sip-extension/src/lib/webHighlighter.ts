@@ -1,9 +1,10 @@
 /**
  * [INPUT]: Sip 划线、原文节点和选区锚点。selectionSavedEdits 独立写回改译。
- * [OUTPUT]: 双语排版变化后重新定位划线。跳转提示、批注和译文编辑器跟随可见原文。
+ * [OUTPUT]: 双语排版变化后重新定位划线。跳转提示、批注和译文编辑器跟随可见原文。按原编号请求练习。
  * [POS]: 页面内的阅读标注层，复用划词定位。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { bindHighlightPractice, practiceButton } from "./highlightPractice.ts";
 import { findQuoteRangeInText } from "./selectionAnchor.ts";
 export { findQuoteRangeInText } from "./selectionAnchor.ts";
 import { computePopoverPosition } from "./selectionPopover.ts";
@@ -458,6 +459,8 @@ export class WebHighlighter {
       [data-role="translation-editor"] textarea { min-height: 94px; line-height:1.6; }
       .pop button:disabled { opacity:0.55; }
       .row { flex-wrap:wrap; }
+      .actions { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+      [data-act="practice-highlight"][aria-disabled="true"] { cursor:wait; opacity:0.68; }
       .pop .translation-row { flex-wrap:nowrap; align-items:baseline; }
       .pop .status { color:inherit; }
       .zh:empty { display:none; }
@@ -484,8 +487,9 @@ export class WebHighlighter {
         <textarea aria-label="批注" placeholder="写下你的批注或想法…">${escapeHtml(item.note ?? "")}</textarea>
         <div class="row">
           <button type="button" class="btn-del" data-act="del">删除划线</button>
-          <div style="display:flex;gap:5px;align-items:center;">
+          <div class="actions">
             <button type="button" class="btn-sec" data-act="copy">复制</button>
+            ${practiceButton(item, "btn-sec")}
             <button type="button" class="btn-pri" data-act="save">保存批注</button>
           </div>
         </div>
@@ -511,17 +515,26 @@ export class WebHighlighter {
     bindTranslationEditor(pop, item);
     const ta = pop.querySelector<HTMLTextAreaElement>("[data-role=note-view] textarea")!;
     const status = pop.querySelector(".status")!;
+    pop.tabIndex = -1;
+    pop.focus({ preventScroll: true });
+    bindHighlightPractice(pop, item.id,
+      () => this.noteAnchor?.panel === pop && this.noteAnchor.url === location.href,
+      (message) => { status.textContent = message; },
+    );
     pop.querySelector("[data-act='copy']")?.addEventListener("click", async () => {
       const copied = await navigator.clipboard?.writeText(item.quoteOrig).then(() => true, () => false);
       status.textContent = copied ? "已复制原文" : "未能复制，请选中文字复制";
     });
-    pop.querySelector("[data-act='save']")?.addEventListener("click", async () => {
+    const saveNote = pop.querySelector<HTMLButtonElement>("[data-act='save']")!;
+    saveNote.addEventListener("click", async () => {
       const nextNote = ta.value.trim();
+      saveNote.disabled = true;
       const res = await sendBgMessage<{ ok?: boolean }>({
         type: "SIP_HIGHLIGHT_UPDATE",
         id: item.id,
         note: nextNote,
       }).catch(() => ({ ok: false }));
+      saveNote.disabled = false;
       if (res?.ok) {
         item.note = nextNote;
         status.textContent = "已保存";

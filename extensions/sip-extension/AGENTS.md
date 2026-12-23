@@ -19,14 +19,16 @@ safari-app/: [原生宿主](safari-app/AGENTS.md)。 Safari 宿主和扩展的 X
 tests/core.node.ts: 覆盖连接码、翻译、字幕、划词和域名规则。
 tests/passage.node.ts: 验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion.node.ts: 驱动侧栏和伴读按钮。验证跨页草稿、迟到应答、重试和笔记回链。
+tests/highlightPractice.node.ts: 校验来源标签、练习回执编号、旧版响应与多标签先后点击。
 tests/clipReceipt.node.ts: 验证并发剪藏、原页重试和按已有编号打开。
 tests/companionShortcut.node.ts: 验证侧栏在命令回调内接收标签。覆盖 Safari 抽屉和失效标签。
 tests/command_shortcuts_macos.py: 只向临时 Chromium 发送原生按键。核对伴读侧栏、原页回退与剪藏回执。
 tests/selection_keyboard_e2e.py: 用窄窗核验选文键盘焦点、批注草稿与滚动。
-tests/selection_recovery_e2e.py: 验证翻译断网和重连、补译、过期写入和窄窗草稿。
+tests/selection_practice_e2e.py: 在隔离 Chromium 核对原句与译文划线、重开与改译、草稿、旧版和练习重试。
+tests/selection_recovery_e2e.py: 提供指定练习与翻译夹具。验证翻译断网和重连、补译、过期写入和窄窗草稿。
 tests/selectionEngine.node.ts: 验证对比来源、选用译文、异步偏好写入与恢复。
 tests/selection_engine_e2e.py: 验证换译不重查、不改默认，并覆盖设置恢复和写入失败。
-tests/desktop_e2e.py: MV3 对比、采用和手改译文。Rust 复核同一划线、练习提示和阅读位置。
+tests/desktop_e2e.py: MV3 对比、采用和手改译文。两次用同一条划线打开练习。Rust 复核同一划线、练习提示和阅读位置。
 tests/reading_e2e.py: 隔离 Chromium 运行真实 MV3。复核划线批注和译文摘录。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

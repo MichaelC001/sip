@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 区分选用译文、对比结果和已存译文。按回执显示保存状态。重绘后保持输入框可见。
+ * [OUTPUT]: 区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { practiceButton } from "./highlightPractice.ts";
 import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { SELECTION_ENGINE_LABELS, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import { currentTranslation, isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
@@ -75,8 +76,12 @@ function savedBanner(state: CardUiState, label: string, chosen = ""): string {
   return `<div class="saved-banner">
     <div class="saved-head">
       <span role="status">${label}</span>
-      <button type="button" class="audio-pill" data-act="jump-saved">定位原文</button>
+      <div class="foot-group">
+        <button type="button" class="audio-pill" data-act="jump-saved">定位原文</button>
+        ${practiceButton(state.savedHighlight, "audio-pill")}
+      </div>
     </div>
+    ${state.practiceMessage ? `<span role="status">${escapeHtml(state.practiceMessage)}</span>` : ""}
     ${changed || state.updatingTranslation ? `<div class="saved-choice">
       <span class="muted">${stored ? "已存译文 · " + escapeHtml(stored) : "原划线还没有译文"}</span>
       <button type="button" class="btn-sec" data-act="update-translation" ${state.updatingTranslation ? "disabled" : ""}>
@@ -606,7 +611,12 @@ export const SELECTION_POPOVER_CSS = `
         background: rgba(21, 128, 61, 0.09); border: 1px solid rgba(21, 128, 61, 0.24);
         font-size: 11.5px;
       }
-      .saved-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: #15803d; font-weight: 600; }
+      .saved-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; color: #15803d; font-weight: 600; }
+      .saved-head button { min-height: 22px; font-size: 11px; }
+      [data-act="practice-highlight"][aria-disabled="true"] { cursor: wait; opacity: 0.68; }
+      @media (prefers-color-scheme: dark) {
+        .saved-head { color: #85d9a5; }
+      }
       .foot {
         display: flex; flex-direction: column; gap: 7px;
         padding: 9px 12px; border-top: 1px solid rgba(36, 31, 26, 0.08);

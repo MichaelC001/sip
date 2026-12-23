@@ -1,6 +1,6 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 比较、换译和手改译文后返回文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
+[OUTPUT]: 在首次保存和重开改译后按编号发送练习。返回文章、划线、批注与锚点，供 Rust 对照 SQLite、Markdown 和待打开队列。
 [POS]: 仅显式验收时加载已构建的 MV3 包。只模拟选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -32,9 +32,10 @@ ADD, UPDATE = "/api/ext/highlight/add", "/api/ext/highlight/update"
 CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
 LIST = "/api/ext/highlights/by-url"
 TRANSLATION = "/api/ext/highlight/translation"
+PRACTICE = "/api/ext/highlight/practice"
 CHOSEN = "清楚的记录让变化更易于理解。"
 ALTERNATIVE = "记录清晰，回看变化就容易了。"
-ALLOWED = {ADD, UPDATE, TRANSLATION, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
+ALLOWED = {ADD, UPDATE, TRANSLATION, PRACTICE, LIST, CLIP, OPEN, "/api/ext/handshake", "/api/ext/vocab/index"}
 
 
 @contextmanager
@@ -141,6 +142,13 @@ def check_article(page, cdp, url, committed, opened, evidence):
     highlighted_second(page)
     page.screenshot(path=evidence / "01-saved-note.png")
 
+    def practice(panel, screenshot):
+        panel.get_by_role("button", name="考考我", exact=True).click()
+        expect(panel.get_by_text("已发送到 Sip", exact=True)).to_be_visible()
+        page.screenshot(path=evidence / screenshot)
+
+    practice(card, "01b-targeted-practice.png")
+
     def restored(screenshot):
         page.reload()
         highlighted_second(page)
@@ -167,6 +175,8 @@ def check_article(page, cdp, url, committed, opened, evidence):
                 expect(dialog.get_by_text("划线译文已更新", exact=True)).to_be_visible()
                 expect(dialog.get_by_text(new_text, exact=True)).to_be_visible()
                 expect(note).to_have_value(draft)
+            practice(dialog, "02b-revised-practice.png")
+            expect(note).to_have_value(draft)
         page.screenshot(path=evidence / screenshot)
         page.keyboard.press("Escape")
         expect(dialog).to_be_hidden()
@@ -232,6 +242,10 @@ def run(port, token):
     saved = added["highlight"]
     (updated, _), = exchanges(UPDATE)
     assert updated == {"id": saved["id"], "note": NOTE}
+    attempts = exchanges(PRACTICE)
+    assert len(attempts) == 2
+    for request, receipt in attempts:
+        assert request == {"id": saved["id"]} and receipt["highlightId"] == saved["id"]
     anchor = json.loads(payload["anchorJson"])
     assert anchor["quote"]["exact"] == QUOTE and SECOND in anchor["sentence"]
     first, second = exchanges(CLIP)
