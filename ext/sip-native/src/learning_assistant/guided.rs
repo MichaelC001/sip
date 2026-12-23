@@ -1,5 +1,5 @@
-//! [INPUT]: 界面提供短问题、语言、原句或结构化练习材料。
-//! [OUTPUT]: 区分原文、译文、题目和作答。反馈对照原句，新题单独成段。返回可定位的出处。保留旧练习回执。
+//! [INPUT]: 界面提供短问题、语言、原句或结构化练习材料。passages 从本地正文提取前后文。
+//! [OUTPUT]: 区分原文、译文、题目和作答。反馈和出处卡共用答题时的原句与邻句。新题单独成段。返回可定位的出处。保留旧练习回执。
 //! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -184,7 +184,32 @@ pub(super) fn language(payload: &Value) -> &'static str {
     }
 }
 
-fn practice_material(material: PracticeMaterial) -> Result<(AssistantPickCard, String, String)> {
+fn context_for(state: &SipState, card: &AssistantPickCard) -> Option<super::SourceContext> {
+    let quote = card.start_quote.as_deref()?;
+    let article = {
+        let db = state.rss_read();
+        let article_id = match card.kind.as_str() {
+            "article" => card.id.clone(),
+            "highlight" => {
+                let h = db.get_highlight(&card.id).ok()??;
+                if h.quote_orig.trim() != quote.trim()
+                    || !matches!(h.source_kind.as_str(), "article" | "obsidian" | "web_clip")
+                {
+                    return None;
+                }
+                h.source_id
+            }
+            _ => return None,
+        };
+        db.get_article(&article_id).ok()??
+    };
+    if !card.source_id.is_empty() && article.source_id != card.source_id {
+        return None;
+    }
+    super::passages::context(&article, quote)
+}
+
+fn practice_material(material: PracticeMaterial) -> Result<(AssistantPickCard, String, Value)> {
     ensure!(
         !material.id.trim().is_empty() && !material.quote.trim().is_empty(),
         "缺少练习出处编号或原文"
@@ -241,15 +266,20 @@ fn practice_material(material: PracticeMaterial) -> Result<(AssistantPickCard, S
         ..Default::default()
     };
     // 问题只供历史显示。模型直接看结构化练习，作答只出现一次。
-    Ok((source, instruction, serde_json::to_string_pretty(&content)?))
+    Ok((source, instruction, content))
 }
 
-pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Option<ModelTurn>> {
+pub(super) fn prepare(
+    state: &SipState,
+    payload: &Value,
+    voice: &str,
+    question: &str,
+) -> Result<Option<ModelTurn>> {
     let Some(input) = payload.get("study").filter(|v| !v.is_null()) else {
         return Ok(None);
     };
     let mut sources = Vec::new();
-    let (instruction, content) = match serde_json::from_value::<Study>(input.clone())? {
+    let (mut instruction, mut content) = match serde_json::from_value::<Study>(input.clone())? {
         Study::Passage {
             id,
             title,
@@ -261,7 +291,7 @@ pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Op
                 !id.trim().is_empty() && !quote.trim().is_empty(),
                 "缺少导读原句或文章编号"
             );
-            let content = format!("《{title}》 · {source_name}\n原句：{quote}\n问题：{question}");
+            let content = json!({"标题":title, "出处":source_name, "原句":quote, "问题":question});
             sources.push(AssistantPickCard {
                 id,
                 kind: "article".into(),
@@ -279,13 +309,29 @@ pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Op
         }
         Study::Practice { material: None } => (
             "针对这一次练习给反馈。接受意思相同的表达。若有作答，就指出说对的一点和最值得改进的一点，已经答对就别硬挑错。最后只出一道换情境的练习，等读者回答，别揭晓答案。".to_owned(),
-            question.to_owned(),
+            Value::String(question.to_owned()),
         ),
         Study::Practice { material: Some(material) } => {
             let (source, instruction, content) = practice_material(material)?;
             sources.push(source);
             (instruction, content)
         }
+    };
+    // 上下文与模型收到的材料一起定格。事后修改文章，不改变这次回答的依据。
+    if let Some(card) = sources.first_mut()
+        && let Some(context) = context_for(state, card)
+    {
+        for (name, text) in [("前文", &context.before), ("后文", &context.after)] {
+            if !text.is_empty() {
+                content[name] = json!(text);
+            }
+        }
+        card.source_context = Some(context);
+        instruction.push_str("前文和后文也是同一篇原文的证据。用它们核实读者的补充，说明依据出自哪一句。材料没有交代的细节再标为推测。");
+    }
+    let content = match content {
+        Value::String(text) => text,
+        fields => serde_json::to_string_pretty(&fields)?,
     };
     let locale = language(payload);
     let system = format!(
@@ -305,6 +351,12 @@ pub(super) fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Op
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn prepare(payload: &Value, voice: &str, question: &str) -> Result<Option<ModelTurn>> {
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        super::prepare(&state, payload, voice, question)
+    }
 
     #[test]
     fn study_only_uses_the_selected_passage_and_keeps_its_target() -> Result<()> {

@@ -1,6 +1,6 @@
 //! [INPUT]: 本机临时资料库和临时会话。通过生产写入路径保存合成短答。
 //! [OUTPUT]: 核对重试返回原消息和出处。覆盖旧练习摘要、材料冲突及历史回退。
-//! [POS]: chat 的幂等用例。使用无法解析的模型配置校验回执早于模型请求。
+//! [POS]: chat 的幂等用例。从本机书库解析原句。使用无法解析的模型配置校验回执早于模型请求。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
 use crate::{
@@ -25,7 +25,7 @@ fn passage(turn_id: &str, source: &str) -> Value {
 fn record_completed(state: &SipState, payload: &Value, answer: &str) -> Result<AssistantMessage> {
     let question = payload["question"].as_str().unwrap();
     let turn = guided::StudyTurn::from_payload(payload, question)?;
-    let ModelTurn { sources, .. } = guided::prepare(payload, "", question)?.unwrap();
+    let ModelTurn { sources, .. } = guided::prepare(state, payload, "", question)?.unwrap();
     let request = begin_assistant_chat(state, payload["streamKey"].as_str());
     let _guard = request.activity.lock();
     request.require_active()?;

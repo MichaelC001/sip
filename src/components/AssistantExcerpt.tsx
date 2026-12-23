@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 题卡和聊天气泡提供同一处显示的原句、译文与批注。
- * [OUTPUT]: createStudyExcerpt 判断多行或长摘录。StudyExcerptToggle 在原处展开或收起。
+ * [OUTPUT]: createStudyExcerpt 判断多行或长摘录。StudyExcerptToggle 在原处展开或收起。收起时调用会话定位回调。
  * [POS]: 只改变可见行数。提问、朗读和原文定位始终使用完整材料。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,12 +22,13 @@ export function createStudyExcerpt(text: () => string, round?: () => string) {
   return { long, collapsed, toggle };
 }
 
-export function StudyExcerptToggle(props: { excerpt: ReturnType<typeof createStudyExcerpt>; testID: string }) {
+export function StudyExcerptToggle(props: { excerpt: ReturnType<typeof createStudyExcerpt>; testID: string; onFold?: () => void }) {
   const { long, collapsed, toggle } = props.excerpt;
   return (
     <If when={long()}>
       <View class="flex-row items-center">
-        <SipButton testID={props.testID} size="xs" variant="ghost" onPress={toggle}
+        <SipButton testID={props.testID} size="xs" variant="ghost"
+          onPress={() => { toggle(); if (collapsed()) props.onFold?.(); }}
           label={() => t(collapsed() ? "assistant.expandExcerpt" : "assistant.collapseExcerpt")} />
       </View>
     </If>

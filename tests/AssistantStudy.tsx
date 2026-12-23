@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用书库原文核对练习后返回题卡。提供长双语划线。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -128,6 +128,9 @@ sipApi.askAssistant = async ({ question, quickRead, compareRead, language, provi
     picks: sourceCard ? [{
       kind: sourceCard.kind, id: sourceCard.id, title: sourceCard.title, sourceId: sourceCard.sourceId, sourceName: sourceCard.sourceName,
       summary: "", startQuote: sourceCard.quote, actionKind: "study_source",
+      sourceContext: sourceCard.quote.includes("finished the study") ? {
+        before: "The final survey measured the outcome.", after: "Participants who left early did not complete the survey.",
+      } : undefined,
       publishedTs: 0, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
     }] : quickRead ? [{
       kind: "article", id: source.id, title: source.title, sourceId: source.sourceId, sourceName: source.sourceName,
@@ -188,11 +191,17 @@ async function start() {
       : "第 " + n + " 段。做读书笔记时，留下一点空白供自己复述。阅读的目的决定你想观察的问题。").join("\n\n");
   }
   if (scenario === "feedback") assistantNextStep.set({ ...article, startQuote: timedQuote });
-  if (scenario === "review-source" || scenario === "practice-source") {
+  if (scenario === "percent-review") {
+    highlight.titleZh = "读懂调查中的百分比";
+    highlight.title = "How to read a survey";
+    highlight.recallAnswer = "The 60% figure refers to those who finished the study, not everyone who enrolled.";
+    highlight.recallAnswerZh = "60% 的统计范围是完成研究的人，不能直接推及所有报名者。";
+  }
+  if (scenario === "review-source" || scenario === "practice-source" || scenario === "percent-review") {
     highlight.revisitKind = "article";
     highlight.revisitId = source.id;
     source.contentHtml = "<p>原文中的练习方法</p><p>" + highlight.recallAnswer + "</p>";
-    assistantNextStep.set(scenario === "review-source" ? highlight : article);
+    assistantNextStep.set(scenario === "practice-source" ? article : highlight);
   }
   if (scenario === "long-review") {
     assistantNextStep.set({

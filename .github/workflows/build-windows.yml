@@ -1,5 +1,5 @@
 # [INPUT]: 自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 运行原文分句与定位回归。独立构建原生测试窗口，留存剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
+# [OUTPUT]: 运行原文分句与定位回归。独立构建原生测试窗口，留存剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开收起、四语重答、前后文、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
@@ -221,9 +221,21 @@ jobs:
               !(Test-Path .nsh/assistant-five-narrow.png) -or !(Test-Path .nsh/assistant-study-answer.png) -or
               !(Test-Path .nsh/assistant-study-interrupted.png) -or
               !(Test-Path .nsh/assistant-long-review.png) -or !(Test-Path .nsh/assistant-long-reply.png) -or
+              !(Test-Path .nsh/assistant-long-open.png) -or !(Test-Path .nsh/assistant-long-fold.png) -or
               !(Test-Path .nsh/assistant-hint-zh-CN.png) -or !(Test-Path .nsh/assistant-five-minutes-article.png) -or
               !(Test-Path .nsh/assistant-daily-zh-CN.png) -or !(Test-Path .nsh/assistant-daily-article-zh-CN.png)) {
             throw 'Native Windows assistant actions or screenshot failed'
+          }
+          foreach ($locale in 'zh-TW', 'en', 'ja') {
+            nsh test --target windows -v --filter "$locale 百分比重答" tests/AssistantStudy.test.tsx
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows recall failed for $locale" }
+          }
+          foreach ($locale in 'zh-CN', 'zh-TW', 'en', 'ja') {
+            foreach ($stage in 'retry', 'reflection', 'context') {
+              if (!(Test-Path ".nsh/assistant-$stage-$locale.png")) {
+                throw "Missing native Windows screenshot for $locale $stage"
+              }
+            }
           }
 
       - name: Keep reading interaction screenshots separate from the release
@@ -241,6 +253,11 @@ jobs:
             .nsh/assistant-study-interrupted.png
             .nsh/assistant-long-review.png
             .nsh/assistant-long-reply.png
+            .nsh/assistant-long-open.png
+            .nsh/assistant-long-fold.png
+            .nsh/assistant-retry-*.png
+            .nsh/assistant-reflection-*.png
+            .nsh/assistant-context-*.png
             .nsh/assistant-five-minutes-article.png
             .nsh/assistant-daily-zh-CN.png
             .nsh/assistant-daily-article-zh-CN.png

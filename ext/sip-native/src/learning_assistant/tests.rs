@@ -1,5 +1,5 @@
 //! [INPUT]: 各用例独立的临时书库、会话和提醒配置。
-//! [OUTPUT]: 核验短答出处的保存和推荐去重。验证文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
+//! [OUTPUT]: 核验剪藏出处变更后的退回行为。核验前后文与原句的持久化、缺省兼容和推荐去重。验证文件夹导入 Markdown。复验主动推荐和五分钟选读、主动提醒、会话取消、偏好与工具写入。
 //! [POS]: 覆盖助理各入口共享的状态约束。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::chat::detect_recommend_intent;
@@ -83,12 +83,32 @@ fn guided_answer_restores_quote_without_marking_a_new_recommendation() -> Result
     let dir = tempfile::tempdir()?;
     let article = json!({"kind":"passage", "title":"Field notes","sourceId":"site",
         "sourceName":"Research", "id":"survey","quote":"100 students answered."});
+    let state = make_test_state(dir.path());
+    state
+        .rss_db
+        .lock()
+        .upsert_articles(&[crate::rss_db::RssArticle {
+            id: "survey".into(),
+            source_id: "site".into(),
+            title: "Field notes".into(),
+            link: "https://example.org/survey".into(),
+            origin: "personal".into(),
+            content_html: Some(
+                "<p>We invited 200 students. 100 students answered.</p><p>62 used flashcards.</p>"
+                    .into(),
+            ),
+            ..Default::default()
+        }])?;
     let turn = guided::prepare(
+        &state,
         &json!({"language":"en","study":article}),
         "",
         "Who replied?",
     )?
     .unwrap();
+    let evidence: serde_json::Value = serde_json::from_str(&turn.messages[0].content)?;
+    assert_eq!(evidence["前文"], "We invited 200 students.");
+    assert_eq!(evidence["后文"], "62 used flashcards.");
     let mut answer = assistant_test_message("reply", "assistant", false);
     answer.model = Some("Tutor".into());
     answer.picks = turn.sources;
@@ -96,6 +116,9 @@ fn guided_answer_restores_quote_without_marking_a_new_recommendation() -> Result
     let mut history = load_messages(dir.path());
     let source = &history[0].picks[0];
     assert_eq!(source.id, "survey");
+    let context = source.source_context.as_ref().unwrap();
+    assert_eq!(context.before, evidence["前文"]);
+    assert_eq!(context.after, evidence["后文"]);
     assert!(picks::evidence(source).contains("100 students answered."));
     assert!(picks::collect_recently_pushed_ids(&history).is_empty());
 
@@ -419,6 +442,54 @@ fn five_minutes_offers_a_real_passage_without_a_chat_provider() -> Result<()> {
     let second = state.rt.block_on(ask_assistant(&state, &input))?;
     assert_ne!(second["message"]["picks"][0]["id"], "marsh");
     assert_eq!(load_messages(&state.data_dir).len(), 4);
+    Ok(())
+}
+
+#[test]
+fn practice_checks_the_actual_clip_before_attaching_evidence() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    let vault = tempfile::tempdir()?;
+    let path = vault.path().to_string_lossy();
+    let quote = "The 60% figure refers to those who finished the study.";
+    let after = "Participants who left early did not complete the survey.";
+    std::fs::write(
+        vault.path().join("study.md"),
+        format!(
+            "# Survey\n\nWe invited 200 students.\n\n{quote}\n\n{after}\n\n\
+             <!-- sip:highlights:start -->\n## Sip 划线与批注\n\n\
+             - 「{quote}」 <!-- sip-id:hl:1797984848354:2d9a99c885bd41e7 color:amber -->\n\
+             <!-- sip:highlights:end -->\n"
+        ),
+    )?;
+    let source =
+        state
+            .rss_db
+            .lock()
+            .upsert_obsidian_source("读书笔记", &path, &path, true, "readonly")?;
+    crate::obsidian_source::scan_obsidian_source(&state, &source.id)?;
+    let h = state.rss_read().list_highlights_limit(2)?.pop().unwrap();
+    let mut payload = json!({"language":"zh-TW", "study":{"kind":"practice", "material":{
+        "kind":"highlight","id":h.id, "sourceId":source.id, "sourceName":"读书笔记",
+        "title":"Survey", "quote":quote, "cue":"60% 的分母是什么？","attempt":"完成研究的人。退出者没填问卷。",
+    }}});
+    let turn = guided::prepare(&state, &payload, "", "请帮我看一下。")?.unwrap();
+    let fields: serde_json::Value = serde_json::from_str(&turn.messages[0].content)?;
+    assert_eq!(fields["原句"], quote);
+    assert_eq!(fields["后文"], after);
+    assert_eq!(
+        turn.sources[0].source_context.as_ref().unwrap().after,
+        after
+    );
+    assert_eq!(turn.sources[0].id, h.id);
+    for (field, value) in [("id", "missing"), ("quote", after), ("sourceId", "other")] {
+        let previous = payload["study"]["material"][field].take();
+        payload["study"]["material"][field] = json!(value);
+        let turn = guided::prepare(&state, &payload, "", "请帮我看一下。")?.unwrap();
+        assert!(turn.sources[0].source_context.is_none());
+        assert!(!turn.messages[0].content.contains("We invited"));
+        payload["study"]["material"][field] = previous;
+    }
     Ok(())
 }
 

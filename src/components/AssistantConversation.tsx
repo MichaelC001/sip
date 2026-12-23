@@ -1,10 +1,10 @@
 /**
  * [INPUT]: aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 问题上方保留完整引文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
+ * [OUTPUT]: 问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。展示回复、选读、观点对照和生成状态。追问回复以一行出处跳回原段、划线或词条。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, Image, openUrl, signal, Text, View } from "nsh";
+import { computed, Image, openUrl, signal, Text, View, type ViewRef } from "nsh";
 import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
 import { notify, openAiProviderSettings, sipSettings } from "../store/appStore";
 import { classifyAiError } from "../utils/aiErrorAction";
@@ -19,11 +19,61 @@ import { formatDuration } from "../utils/format";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
+import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
 import { AiArtifactMessage } from "./AiArtifactCard";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
 import { AiUserMessageBubble } from "./AiUserMessageBubble";
 import { BookOpen, Check, EyeOff, Heart, Ico, RotateCcw, Rss, Tv } from "./Icons";
+
+// 展开的是这次回答采用的前后文。右侧入口仍然打开书库中的当前版本。
+function StudySource(props: { card: AssistantPickCard; open: () => void }) {
+  const { card } = props;
+  const title = card.titleZh?.trim() || card.title.trim();
+  const label = card.kind === "vocab" ? t("assistant.nextStepSourceVocab") : t("assistant.compareOpen");
+  const context = card.sourceContext;
+  const expanded = signal(false);
+  const quote = createStudyExcerpt(() => card.startQuote || "");
+  let panel: ViewRef | null = null;
+  let reveal = false;
+  return (
+    <View class="gap-1.5">
+      <View class="flex-row items-center gap-1">
+        <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, title].filter(Boolean).join(" · ")}
+          onPress={props.open} style={{ cursor: "pointer" }}
+          class="flex-1 min-w-0 flex-row items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 hover:bg-accent active:opacity-75">
+          <View style={{ flexShrink: 0 }}><Ico icon={BookOpen} size={13} class="text-sip-accent" /></View>
+          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">{title}</Text>
+          <Text style={{ flexShrink: 0 }} class="text-[12px] font-medium text-sip-accent">{label}</Text>
+        </View>
+        <If when={Boolean(context?.before || context?.after)}>
+          <SipButton testID={"assistant-context-" + card.id} variant="secondary" size="sm"
+            label={() => expanded() ? t("assistant.foldContext") : t("assistant.showContext")}
+            onPress={() => { reveal = !expanded(); expanded.set(reveal); }} />
+        </If>
+      </View>
+      <If when={expanded()}>
+        <View selectable testID={"assistant-evidence-" + card.id} class="rounded-lg bg-secondary/45 px-3 py-2.5 gap-1.5"
+          ref={(r) => { panel = r; }}
+          onLayout={(event) => {
+            if (!reveal || !panel || event.bounds.size.height <= 0) return;
+            reveal = false;
+            panel.reveal({ vertical: event.bounds.size.height > 360 ? "start" : "nearest", animated: false });
+          }}>
+          <If when={Boolean(context?.before)}>
+            <Text class="text-[13px] leading-[20px] text-muted-foreground">{context?.before}</Text>
+          </If>
+          <StudyExcerptToggle excerpt={quote} testID={"assistant-evidence-expand-" + card.id} />
+          <Text class={quote.collapsed() ? "line-clamp-4 text-[14px] leading-[22px] font-medium text-foreground"
+            : "text-[14px] leading-[22px] font-medium text-foreground"}>{card.startQuote}</Text>
+          <If when={Boolean(context?.after)}>
+            <Text class="text-[13px] leading-[20px] text-muted-foreground">{context?.after}</Text>
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
 
 export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
@@ -77,17 +127,7 @@ export function AssistantConversation(props: {
 
   function renderPickCard(card: AssistantPickCard, question: string) {
     if (card.actionKind === "study_source") {
-      const title = card.titleZh?.trim() || card.title.trim();
-      const label = card.kind === "vocab" ? t("assistant.nextStepSourceVocab") : t("assistant.compareOpen");
-      return (
-        <View testID={`assistant-study-open-${card.id}`} role="button" accessibilityLabel={[label, title].filter(Boolean).join(" · ")}
-          onPress={() => void props.onOpenPick(card)} style={{ cursor: "pointer" }}
-          class="flex-row items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 hover:bg-accent active:opacity-75">
-          <View style={{ flexShrink: 0 }}><Ico icon={BookOpen} size={13} class="text-sip-accent" /></View>
-          <Text class="flex-1 min-w-0 text-[12px] text-muted-foreground line-clamp-1">{title}</Text>
-          <Text style={{ flexShrink: 0 }} class="text-[12px] font-medium text-sip-accent">{label}</Text>
-        </View>
-      );
+      return <StudySource card={card} open={() => void props.onOpenPick(card)} />;
     }
     if (card.actionKind === "compare_source") {
       return (
@@ -283,9 +323,10 @@ export function AssistantConversation(props: {
     );
   }
 
-  function renderMessage(msg: AssistantChatRow) {
+  function renderMessage(msg: AssistantChatRow, index: () => number) {
     if (msg.role === "user") {
-      return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote />;
+      return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote
+        onSourceFold={() => chatScroll.scrollToTurn(index(), false)} />;
     }
     const picks = msg.picks?.map(localizedPick);
     const key = singlePickQuestionKey(picks);
@@ -395,7 +436,7 @@ export function AssistantConversation(props: {
             if (idx() === latestUserIdx()) chatScroll.onAnchorLayout(e);
           }}
         >
-          {renderMessage(msg())}
+          {renderMessage(msg(), idx)}
         </View>
       )}
     </Each>

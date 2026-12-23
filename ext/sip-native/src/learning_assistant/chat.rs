@@ -1,4 +1,4 @@
-//! [INPUT]: guided 提供原句和练习。普通问答使用近期日志、知识库命中与离线推荐卡。
+//! [INPUT]: guided 通过书库核对原句、练习和前后文。普通问答使用近期日志、知识库命中与离线推荐卡。
 //! [OUTPUT]: 原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
 //! [POS]: 只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -561,7 +561,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         }
         resolve_persona(&load_config(&state.data_dir), requested_persona)
     };
-    let study = guided::prepare(payload, &persona.voice_prompt, question)?;
+    let study = guided::prepare(state, payload, &persona.voice_prompt, question)?;
     let studying = study.is_some();
     let ModelTurn {
         sources: picks,
