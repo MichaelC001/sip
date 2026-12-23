@@ -1106,7 +1106,7 @@ export function SipShell(props: PosterOptions = {}) {
   );
 
   return (
-    <View class="flex-1 bg-background flex-row overflow-hidden">
+    <View class="flex-1 bg-background text-foreground flex-row overflow-hidden">
       {/* Left Warm Editorial Navigation Rail + Draggable Splitter (hidden in Cinema Fullscreen) */}
       <If when={columns().inline && !mediaFullscreen()}>
         <View class="flex-row shrink-0" style={{ display: hideColumns() ? "none" : "flex" }}>

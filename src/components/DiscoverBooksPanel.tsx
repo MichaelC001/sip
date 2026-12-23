@@ -657,7 +657,7 @@ export function DiscoverBooksPanel() {
                     value={qmCodeInput()}
                     onChange={(e) => { const v = e.value; qmCodeInput.set(v) }}
                     placeholder="QM-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
-                    class="h-9 rounded-lg border border-border bg-card px-3 text-[12.5px]"
+                    class="h-9 rounded-lg border border-border bg-card px-3 text-[12.5px] text-foreground"
                   />
                 </View>
                 <SipButton
