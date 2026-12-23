@@ -1,10 +1,11 @@
 /**
- * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。页面提供会话内的练习状态。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
+ * [INPUT]: AssistantExcerpt 控制长摘录的可见行数。assistantStudySession 保存原题作答和临时练习。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
  * [OUTPUT]: 阅读建议展示可定位原句。保存文章偏好后追加同题原句和对读入口。将追问和出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, signal, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
+import type { AssistantStudySession } from "./assistantStudySession";
 import { Input } from "nsh/base";
 import { actOnAssistantNextStep, assistantBusy, assistantNextStepBusy } from "../store/assistant";
 import { notify } from "../store/appStore";
@@ -25,39 +26,10 @@ import { SipTooltip } from "./SipTooltip";
 const tr: NextStepTranslate = (key, params) =>
   params ? t(key as Parameters<typeof t>[0], params as never) : t(key as Parameters<typeof t>[0]);
 
-// 练习和对话同寿。看完出处返回时沿用原题，换题时清空上一次的作答。
-export function createAssistantStudySession() {
-  const practice = signal<{ step: AssistantNextStep; round: number } | null>(null);
-  const revealedAttempt = signal("");
-  const translationHintAttempt = signal("");
-  const attempt = signal({ id: "", text: "" });
-  const reflection = signal({ id: "", text: "" });
-  let round = 0;
-
-  function clearAnswer() {
-    revealedAttempt.set("");
-    translationHintAttempt.set("");
-    attempt.set({ id: "", text: "" });
-    reflection.set({ id: "", text: "" });
-  }
-
-  function draw(step: AssistantNextStep) {
-    clearAnswer();
-    practice.set({ step, round: ++round });
-  }
-
-  function close() {
-    clearAnswer();
-    practice.set(null);
-  }
-
-  return { practice, revealedAttempt, translationHintAttempt, attempt, reflection, clearAnswer, draw, close };
-}
-
 export function AssistantStudyCard(props: {
   getStep: () => AssistantNextStep;
   opening: () => boolean;
-  session: ReturnType<typeof createAssistantStudySession>;
+  session: AssistantStudySession;
   practiceLoading: () => boolean;
   changePractice: () => void;
   onOpen: (step: AssistantNextStep) => unknown;
@@ -112,13 +84,14 @@ export function AssistantStudyCard(props: {
   async function respond(action: "snooze" | "skip" | "recalled" | "more_like" | "not_interested") {
     if (busy() || (action === "more_like" && liked())) return;
     const target = step();
+    const priorRound = practice()?.round;
     const current = owner();
     const quote = target.targetKind === "article" && target.startQuote?.trim();
     const write = () => actOnAssistantNextStep(target, action, action === "snooze" ? 24 : undefined);
     const saved = action === "more_like" || action === "not_interested"
       ? await choices.save(target.key, action === "more_like" ? (target.startQuote?.trim() || "") : null, write)
       : await write();
-    if (!saved) return;
+    if (!saved || priorRound !== practice()?.round) return;
     if (action === "more_like") {
       if (quote) {
         void related.load(target.key, current, target.targetId, quote, () => owner() === current,
@@ -148,7 +121,7 @@ export function AssistantStudyCard(props: {
             <Text class="text-[11.5px] text-muted-foreground line-clamp-1">{source() === title() ? "" : source()}</Text>
           </View>
           <If when={practicing()}>
-            <SipButton testID="assistant-practice-close" label={() => t("assistant.practiceClose")}
+            <SipButton testID="assistant-practice-close" label={() => props.session.hasPrevious() ? t("assistant.practiceBack") : t("assistant.practiceClose")}
               size="xs" variant="ghost" disabled={busy} onPress={props.session.close} />
           </If>
           <If when={!revealed() && !practicing()}>

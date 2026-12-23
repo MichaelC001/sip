@@ -1,6 +1,6 @@
 /**
- * [INPUT]: scrollFollowIntent 提供会话顶部留白。assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 核对出处后恢复题卡、作答和当前问题位置。快捷操作行右端预留回底位置。推荐文章与续读入口定位到卡片原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
+ * [INPUT]: scrollFollowIntent 提供会话顶部留白。assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。assistantStudySession 连接指定练习与抽题。
+ * [OUTPUT]: 指定划线直达题卡，不阻塞在首访选择页。核对出处后恢复题卡、作答和当前问题位置。快捷操作行右端预留回底位置。推荐文章与续读入口定位到卡片原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
  * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -51,7 +51,8 @@ import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
 import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
-import { AssistantStudyCard, createAssistantStudySession } from "./AssistantStudyCard";
+import { AssistantStudyCard } from "./AssistantStudyCard";
+import { createAssistantStudySession, useHighlightPractice } from "./assistantStudySession";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
 import { SIP_LAYOUT } from "../utils/tokens";
@@ -108,7 +109,7 @@ export function resetAssistantChatScrollForTest(): void {
   singletonAssistantScroll = null;
   pendingStudyPosition = null;
   retainedDraft = "";
-  studySession.close();
+  studySession.reset();
   relatedSession.reset();
 }
 
@@ -118,9 +119,6 @@ export function LearningAssistantView() {
   const compact = () => available() < 630;
   const tiny = () => available() < 395;
   const { practice } = studySession;
-  const practiceLoading = signal(false);
-  const practiceNotice = signal("");
-  const studyStep = () => practice()?.step ?? assistantNextStep();
   const hasStudyLink = () => Boolean(studyStep()) && assistantMessages().length > 0 && !needsOnboarding();
   const composerMode = signal<AiComposerMode>("ask");
   const imgRatio = signal<ImageAspectRatio>("1:1");
@@ -258,29 +256,16 @@ export function LearningAssistantView() {
     void markAssistantSeen();
   });
 
-  const needsOnboarding = computed(() => !assistantConfig().onboarded);
-
-  // 临时题只覆盖视图。退出或换回今日建议时，保留原对话和未发送的草稿。
-  async function practiceHighlight() {
-    if (practiceLoading() || assistantNextStepBusy() || openingStep()) return;
-    practiceLoading.set(true);
-    practiceNotice.set("");
-    const origin = activeChannel();
-    try {
-      const { nextStep } = await sipApi.getHighlightPractice(studyStep()?.key);
-      if (!mounted || activeChannel() !== origin) return;
-      if (!nextStep) {
-        practiceNotice.set(t("assistant.practiceEmpty"));
-        return;
+  const needsOnboarding = computed(() => !assistantConfig().onboarded && !practice());
+  const { practiceLoading, practiceNotice, studyStep, practiceHighlight } =
+    useHighlightPractice(studySession, () => Boolean(openingStep()), selected => {
+      if (selected) {
+        resumePosition = null;
+        previewTarget.set(null);
+        findOpen.set(false);
       }
       jumpToStudy();
-      studySession.draw(nextStep);
-    } catch {
-      if (mounted) practiceNotice.set(t("assistant.practiceFailed"));
-    } finally {
-      if (mounted) practiceLoading.set(false);
-    }
-  }
+    });
 
   async function submitPrompt(override?: string, intent?: "five" | "compare" | AssistantStudy) {
     practiceNotice.set("");

@@ -6,7 +6,7 @@ types.ts: 区分本地未读笔记和网页剪藏。导读和对读用各自的�
 api/client.ts: 助理追问重试区分学习轮次和输出流。约定同主题选读、助理动作和原句反馈、按划线编号回到原文和前后台的剪藏轮询。简报可只读本机译文。previewCatalogFont 下载指定开源字体。addCatalogFont 将预览加入导入列表。发现目录按偏移复用分页接口。按播放位置查询单集画质、字幕选项和预览样本。getSavedCounts 分列站内收藏。listEpisodes 按 onlyFavorites 筛选。换篇传递 issueDate。封装 SipEngine 请求。提供 `reorderFolders`/`saveSubscriptionOrder` 侧栏分组与订阅手动排序接口、本机字体扫描（`listSystemFonts`）与自定义字体导入/移除接口（`importBookFont`、`deleteBookFont`）、动态搜索/预览/订阅（含即刻、Bluesky 连接测试与小红书单篇按需水合 `hydrateXhsArticle`）、批量恢复（`restorePersonalFeeds`）与批量标已读（`batchMarkSourcesRead`）、Hacker News 双轨接口（`fetchHnStories`/`fetchHnDiscussion`/`generateHnDiscussion`/`translateHnComments`）、全文抓取、段落批量双语对照翻译（`translateBilingualParagraphs`，附带文章标题与作者语境）、学习心跳与跨模态统计、本地订阅、选文翻译、查词、生词收藏、逐书同步和海报预览与保存。
 utils/assistantLinks.ts: 区分助理回答中的本地内容、订阅预览和外部链接。
 utils/assistantPickReason.ts: 选读卡和聊天搜索共用四语推荐理由。内置示例书的限时试读按版本给出开篇问题。保留原题、主题和原句。
-utils/assistantNextStep.ts: 导读与对读共用文章原句。给未读笔记标明来源。逐字核对后按原句出追问。保留符号和小数。百分比显示差值。只将新问题的作答交给模型。统一流式和中断回复的可读正文。用原句共有的短语解释显式偏好。主动导读和单篇选读按比例、因果、限制、比较、适用条件和并列作用提问。追问将短问题与练习材料分开传递。复制和朗读保留出处和试读问题。生成回忆题、筛除泄题译文并核对作答。
+utils/assistantNextStep.ts: 短划线要求回忆原词。导读与对读共用文章原句。给未读笔记标明来源。逐字核对后按原句出追问。保留符号和小数。百分比显示差值。只将新问题的作答交给模型。统一流式和中断回复的可读正文。用原句共有的短语解释显式偏好。主动导读和单篇选读按比例、因果、限制、比较、适用条件和并列作用提问。追问将短问题与练习材料分开传递。复制和朗读保留出处和试读问题。生成回忆题、筛除泄题译文并核对作答。
 utils/assistantPersonas.ts: 将内置助理映射到本地头像与口吻。
 utils/folderTree.ts: 把分组路径整理为侧栏可展开的树。
 utils/passageFocus.ts: 将归一化锚点换算成原生正文中的 UTF-16 位置。

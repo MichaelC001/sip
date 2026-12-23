@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 为单篇导读和两段对读提供原句与出处。按并列作用和适用条件追问。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [OUTPUT]: 短划线先回忆原词。为单篇导读和两段对读提供原句与出处。按并列作用和适用条件追问。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -363,7 +363,11 @@ export function formatNextStepQuestion(
       switch (recallCue(step)?.kind) {
         case "cloze": return tr("assistant.nextStepComplete");
         case "note": return tr("assistant.nextStepQuestionHighlightWithNote");
-        default: return tr(recallTranslationHint(step) ? "assistant.nextStepTryRecall" : "assistant.nextStepQuestionHighlight");
+        default: {
+          const quote = step.recallAnswer?.trim();
+          if (quote && Array.from(quote).length < 14 && !/[。！？.!?]/.test(quote)) return tr("assistant.practiceTerm");
+          return tr(recallTranslationHint(step) ? "assistant.nextStepTryRecall" : "assistant.nextStepQuestionHighlight");
+        }
       }
     case "unfinished_media":
       return tr("assistant.nextStepQuestionUnfinishedMedia");
