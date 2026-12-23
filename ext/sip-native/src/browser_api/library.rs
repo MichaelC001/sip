@@ -1,5 +1,5 @@
 //! [INPUT]: 剪藏、笔记、媒体与本地检索。
-//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开。提供问答、文件导入与导出。
+//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开剪藏或网页划线练习。提供问答、文件导入与导出。
 //! [POS]: 浏览器的书库操作。复用桌面端的内容入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::query_param;
@@ -360,6 +360,41 @@ pub(super) async fn highlight_update(state: &Arc<SipState>, body_bytes: &[u8]) -
     };
 }
 
+fn highlight_missing() -> Reply {
+    json_reply(
+        StatusCode::NOT_FOUND,
+        json!({"ok":false, "errorCode":"highlight_missing", "error":"找不到这条网页划线，请重新选中原句。"}),
+    )
+}
+
+pub(super) async fn highlight_practice(state: &Arc<SipState>, body_bytes: &[u8]) -> Reply {
+    let payload = serde_json::from_slice::<Value>(body_bytes).unwrap_or_default();
+    let Some(id) = payload["id"].as_str().filter(|s| !s.trim().is_empty()) else {
+        return json_reply(
+            StatusCode::BAD_REQUEST,
+            json!({"ok":false, "error":"请选择一条已保存的网页划线。"}),
+        );
+    };
+    let st = Arc::clone(state);
+    let target = id.to_owned();
+    match tokio::task::spawn_blocking(move || {
+        crate::web_clipper::open_highlight_practice(&st, &target)
+    })
+    .await
+    {
+        Ok(Ok(true)) => json_reply(StatusCode::OK, json!({"ok":true, "highlightId":id})),
+        Ok(Ok(false)) => highlight_missing(),
+        Ok(Err(e)) => json_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok":false, "error":e.to_string()}),
+        ),
+        Err(e) => json_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"ok":false, "error":e.to_string()}),
+        ),
+    }
+}
+
 pub(super) async fn highlight_translation(state: &Arc<SipState>, body_bytes: &[u8]) -> Reply {
     use crate::browser_reading::{TranslationUpdate, update_translation};
 
@@ -385,10 +420,7 @@ pub(super) async fn highlight_translation(state: &Arc<SipState>, body_bytes: &[u
         Ok(Ok(TranslationUpdate::Saved(item))) => {
             json_reply(StatusCode::OK, json!({"ok":true, "highlight":item}))
         }
-        Ok(Ok(TranslationUpdate::Missing)) => json_reply(
-            StatusCode::NOT_FOUND,
-            json!({"ok":false, "errorCode":"highlight_missing", "error":"找不到这条网页划线，请重新选中原句。"}),
-        ),
+        Ok(Ok(TranslationUpdate::Missing)) => highlight_missing(),
         Ok(Ok(TranslationUpdate::Changed)) => json_reply(
             StatusCode::CONFLICT,
             json!({"ok":false, "errorCode":"translation_changed", "error":"这条划线的译文已更改，请重新选中原句。"}),

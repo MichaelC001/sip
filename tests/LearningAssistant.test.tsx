@@ -1,13 +1,13 @@
 /**
  * [INPUT]: 使用 nsh/test、Sip 主窗口、助理仓库与回忆题纯函数。
- * [OUTPUT]: 验证助理入口、角色和记忆。验证导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
+ * [OUTPUT]: 验证首访三位预览、九位展开、各自名字草稿和本地头像入口。核验性格保存、重置和记忆。区分导入笔记与网页剪藏。核验条件和并列作用的导读问题、短追问与原句出处。核对词条和划线练习材料。命中后仅传理解追问。检查百分比差值、小数、正负号和区间。覆盖示例书试读、偏好解释、跨来源定位、译文防泄题和作答核对。
  * [POS]: 学习助理的整机与规则回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
 import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
-import { classifyAssistantLink, isRawFeedUrl } from "../src/utils/assistantLinks";
+import { classifyAssistantLink, isRawFeedUrl, prepareAssistantMarkdown } from "../src/utils/assistantLinks";
 import {
   assistantAnswerText, singlePickQuestionKey, matchesRecall, recallComparison, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
@@ -22,8 +22,15 @@ import {
   resetAssistantChatScrollForTest,
 } from "../src/components/LearningAssistantView";
 import type { AssistantNextStep } from "../src/types";
+import { limitPersonaText } from "../src/components/AssistantPersonaPicker";
+import { settled, shot, visible } from "./AssistantStudyChecks";
 
-test("learning assistant onboarding, 6 presets, persona switching, and memory modal", async () => {
+test("名字和性格的长度与原生存储按字符限制一致", () => {
+  expect(limitPersonaText("林".repeat(15) + "𠮷野", 16)).toBe("林".repeat(15) + "𠮷");
+  expect(limitPersonaText("请".repeat(599) + "📖好书", 600)).toBe("请".repeat(599) + "📖");
+});
+
+test("助理窄窗首访可开始阅读，展开九位、切换与保存性格时保留选择", async () => {
   using app = await open("../App.tsx", {
     platform: "macos",
     locale: "zh-CN",
@@ -35,30 +42,96 @@ test("learning assistant onboarding, 6 presets, persona switching, and memory mo
   await app.press("id:sidebar-assistant-btn");
   await app.waitFor("id:learning-assistant-view");
 
-  // Onboarding card shows all 6 named presets including 卡皮巴拉
   await app.waitFor("id:assistant-onboarding-card");
-  expect(app.shows("text:柴主编")).toBe(true);
-  expect(app.shows("text:橘博士")).toBe(true);
-  expect(app.shows("text:狐台长")).toBe(true);
-  expect(app.shows("text:夜航")).toBe(true);
-  expect(app.shows("text:卡皮巴拉")).toBe(true);
-  expect(app.shows("text:发条")).toBe(true);
+  await app.setViewport(440, 650);
+  await settled(app, "onboard-confirm-btn");
+  const first = ["shiba-editor", "cat-scholar", "fox-host"];
+  const rest = ["owl-night", "capybara-zen", "clockwork-bot", "panda-kungfu", "corgi-scout", "otter-angler"];
+  for (const id of first) expect(visible(app, "onboard-preset-" + id)).toBeTruthy();
+  for (const id of rest) expect(app.shows("id:onboard-preset-" + id)).toBe(false);
+  const viewport = app.layout("id:assistant-conversation-scroll")!;
+  for (const id of ["onboard-toggle-all-btn", "onboard-name-input", "onboard-avatar-pick-btn", "onboard-confirm-btn"]) {
+    const frame = visible(app, id)!;
+    expect(frame).toBeTruthy();
+    expect(frame.y).toBeGreaterThanOrEqual(viewport.y);
+    expect(frame.y + frame.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+    expect(frame.x + frame.width).toBeLessThanOrEqual(440);
+  }
+  expect(app.shows("id:onboard-avatar-ai-btn")).toBe(false);
+  await shot(app, "first-read-zh-CN");
+  await app.clear("id:onboard-name-input");
+  await app.type("id:onboard-name-input", "书评君");
+  await app.press("id:onboard-preset-cat-scholar");
+  expect(app.value("id:onboard-name-input")).toBe("橘博士");
+  await app.press("id:onboard-preset-shiba-editor");
+  expect(app.value("id:onboard-name-input")).toBe("书评君");
 
-  // Pick 卡皮巴拉 and confirm onboarding
+  await app.setViewport(1320, 840);
+  await app.press("id:onboard-toggle-all-btn");
+  await app.waitFor("id:onboard-preset-otter-angler");
+  for (const id of [...first, ...rest]) expect(app.shows("id:onboard-preset-" + id)).toBe(true);
+  for (const name of ["柴主编", "橘博士", "狐台长", "夜航", "卡皮巴拉", "发条", "熊猫师兄", "柯基探员", "海獭钓客"]) {
+    expect(app.shows("text:" + name)).toBe(true);
+  }
   await app.press("id:onboard-preset-capybara-zen");
+  await app.press("id:onboard-toggle-all-btn");
+  await app.waitFor("id:onboard-preset-capybara-zen");
+  expect(app.accessibility("id:onboard-preset-capybara-zen")?.selected).toBe(true);
+  expect(app.shows("id:onboard-preset-fox-host")).toBe(false);
+  expect(app.value("id:onboard-name-input")).toBe("卡皮巴拉");
   await app.press("id:onboard-confirm-btn");
   await app.waitUntil(() => !app.shows("id:assistant-onboarding-card"));
   expect(app.shows("text:卡皮巴拉")).toBe(true);
+  expect(app.shows("id:assistant-jump-study")).toBe(false);
+  expect(app.shows("id:assistant-pick-now-btn")).toBe(false);
+  expect(app.shows("id:assistant-next-step-card")).toBe(false);
+  expect(app.shows("id:assistant-quick-exercises")).toBe(false);
 
-  // Open persona modal and hot-swap to 狐台长
+  // 角色窗口沿用刚选的助理。展开后能选到另外六位。
   await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-card-capybara-zen");
+  expect(app.shows("id:persona-avatar-prompt-input")).toBe(false);
+  expect(app.shows("id:persona-avatar-ai-btn")).toBe(false);
+  await app.waitFor("id:persona-avatar-pick-btn");
+  expect(app.shows("id:persona-card-fox-host")).toBe(false);
+  await app.press("id:persona-toggle-all-btn");
   await app.waitFor("id:persona-card-fox-host");
+  await app.waitFor("id:persona-card-otter-angler");
   await app.press("id:persona-card-fox-host");
-  await app.keyboard.press("escape");
+
+  await app.waitUntil(() => app.value("id:persona-name-input") === "狐台长");
+  await app.press("id:persona-toggle-all-btn");
+  await app.waitUntil(() => !app.shows("id:persona-card-otter-angler"));
+  expect(app.accessibility("id:persona-card-fox-host")?.selected).toBe(true);
+
+  // 保存、重开并核对三个选项，最后恢复默认。
+  await app.press("id:persona-length-concise");
+  await app.press("id:persona-trait-counter_view");
+  await app.clear("id:persona-prompt-input");
+  await app.type("id:persona-prompt-input", "像老编辑一样先给结论再聊细节。");
+  await app.waitFor("id:persona-customized-badge");
+  await app.press("id:persona-save-btn");
+  await app.waitUntil(() => app.shows("text:已保存"));
+  await app.press("id:persona-done-btn");
   await app.wait(120);
   expect(app.shows("text:狐台长")).toBe(true);
 
-  // Open Memory & Heartbeat modal and verify all 4 layered tabs
+  await app.press("id:assistant-header-persona-btn");
+  await app.waitFor("id:persona-customized-badge");
+  expect(app.value("id:persona-prompt-input")).toBe("像老编辑一样先给结论再聊细节。");
+  expect(app.accessibility("id:persona-length-concise")?.selected).toBe(true);
+  expect(app.accessibility("id:persona-trait-counter_view")?.selected).toBe(true);
+  expect(app.shows("id:persona-style-reset-btn")).toBe(true);
+  await app.press("id:persona-style-reset-btn");
+  await app.waitUntil(() => !app.shows("id:persona-customized-badge"));
+  expect(app.accessibility("id:persona-length-balanced")?.selected).toBe(true);
+  expect(app.accessibility("id:persona-trait-counter_view")?.selected).toBe(false);
+  await app.press("id:persona-save-btn");
+  await app.wait(120);
+  await app.press("id:persona-done-btn");
+  await app.wait(120);
+
+  // 助理之间共用阅读记忆。
   await app.press("id:assistant-memory-btn");
   await app.waitFor("id:assistant-mem-tab-user");
   expect(app.shows("text:读者档案")).toBe(true);
@@ -87,6 +160,12 @@ test("单篇选读和追问回复各有出处，只有选读显示原句和导�
     startQuote: "一次观测无法说明整个季节的水位变化。", publishedTs: 1, progress: 0, reasonTag: "", reasonDetail: "", isExternal: false,
   };
   expect(singlePickQuestionKey([pick])).toBe("assistant.nextStepReadLimit");
+  const ask = (startQuote: string) => singlePickQuestionKey([{ ...pick, startQuote }]);
+  expect(ask("储水池可以蓄水，也可以降低洪峰。")).toBe("assistant.nextStepReadRoles");
+  expect(ask("The rule applies only when both students have returned.")).toBe("assistant.nextStepReadCondition");
+  expect(ask("There were only two reports, both about the same colony.")).toBe("assistant.nextStepApplyQuote");
+  expect(ask("他带去的只有一本写着鸟名的笔记。")).toBe("assistant.nextStepApplyQuote");
+  expect(ask("只有回答问卷的人才算在 70% 里。")).toBe("assistant.nextStepReadPercent");
   expect(singlePickQuestionKey([{ ...pick, isExternal: true }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, startQuote: " " }])).toBeNull();
   expect(singlePickQuestionKey([{ ...pick, actionKind: "compare_source" }])).toBeNull();
@@ -203,6 +282,57 @@ test("assistant link classifier routes feeds, media, social, books, and articles
   });
 });
 
+test("prepareAssistantMarkdown rewrites raw feed/sip/media/social/web links into short sip:// preview links", () => {
+  const rawXml = "https://wechat2rss.bestblogs.dev/feed/25185b01480000008b4416712fb.xml";
+  const canonicalRss = `sip://preview/rss?url=${encodeURIComponent(rawXml)}&title=${encodeURIComponent("小互AI")}`;
+  const md = [
+    `- [AI前线](${rawXml})：工程实操`,
+    `- [小互AI](${canonicalRss})`,
+    `- [某文章](sip://open/article/art%2F1)`,
+    `- [Lex](https://www.youtube.com/@lexfridman)`,
+    `- [乔木](https://x.com/vista8)`,
+    `- [Widgets](https://stratechery.com/2026/widgets/)`,
+    `- 裸链 ${rawXml}，点开试读`,
+    `- ![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)`,
+    `- 行内代码 \`[保留](${rawXml})\``,
+    "```md",
+    `[代码块保留](${rawXml})`,
+    "```",
+  ].join("\n");
+
+  const prepared = prepareAssistantMarkdown(md);
+  expect(prepared.markdown).toContain('[AI前线](sip://preview/rss/1 "在 Sip 内预览订阅源 · AI前线")');
+  expect(prepared.markdown).toContain('[小互AI](sip://preview/rss/2 "在 Sip 内预览订阅源 · 小互AI")');
+  expect(prepared.markdown).toContain('[某文章](sip://open/article/3 "在 Sip 内阅读文章 · 某文章")');
+  expect(prepared.markdown).toContain('[Lex](sip://preview/media/4 "在 Sip 内预览节目 · Lex")');
+  expect(prepared.markdown).toContain('[乔木](sip://preview/social/5 "在 Sip 内预览账号 · 乔木")');
+  expect(prepared.markdown).toContain('[Widgets](sip://preview/article/6 "在 Sip 内预览正文 · Widgets")');
+  expect(prepared.markdown).toContain('裸链 [订阅源预览](sip://preview/rss/7 "在 Sip 内预览订阅源 · 订阅源预览")，点开试读');
+  expect(prepared.markdown).toContain("![封面](https://wechat2rss.bestblogs.dev/feed/cover.xml)");
+  expect(prepared.markdown).toContain(`\`[保留](${rawXml})\``);
+  expect(prepared.markdown).toContain(`[代码块保留](${rawXml})`);
+
+  expect(prepared.links.get("sip://preview/rss/1")).toMatchObject({
+    rawUrl: rawXml,
+    title: "AI前线",
+    copyUrl: rawXml,
+  });
+  expect(prepared.links.get("sip://preview/rss/2")).toMatchObject({
+    rawUrl: canonicalRss,
+    title: "小互AI",
+    copyUrl: rawXml,
+  });
+  expect(prepared.links.get("sip://preview/article/6")).toMatchObject({
+    rawUrl: "https://stratechery.com/2026/widgets/",
+    title: "Widgets",
+    copyUrl: "https://stratechery.com/2026/widgets/",
+  });
+
+  // Streaming mode leaves a trailing bare feed URL untouched to avoid flicker while chunks arrive.
+  const streaming = prepareAssistantMarkdown(`看看 ${rawXml}`, { streaming: true });
+  expect(streaming.markdown).toBe(`看看 ${rawXml}`);
+});
+
 test("assistantNextStep formatters produce concrete reason, source, and guiding question", () => {
   const tr = (key: string, params?: Record<string, string | number>) => {
     const p = params ? JSON.stringify(params) : "";
@@ -292,6 +422,10 @@ test("主动导读随原句变化。追问只发问题，出处使用原句", ()
   };
   expect(formatNextStepPrimaryAction(step, false, tr)).toBe("assistant.nextStepOpenRead");
   expect(formatNextStepQuestion(step, tr)).toBe("assistant.nextStepQuestionExcerpt");
+  const note = { ...step, signalKind: "unread_note", reasonCode: "unread_note", sourceName: "", startQuote: "潮水退去以后，岸鸟沿着水边向前走了几步。" };
+  expect(formatNextStepSource(note, tr)).toBe("assistant.nextStepSourceNote");
+  expect(formatNextStepReason(note, tr)).toBe("assistant.nextStepReasonNote");
+  expect(formatNextStepQuestion(note, tr)).toBe("assistant.nextStepApplyQuote");
   expect(nextStepDiscussion(step, tr)[1]).toBeUndefined();
   for (const targetKind of ["book", "media"] as const) {
     const discussion = nextStepDiscussion({ ...step, targetKind, startQuote: "原句。" }, tr);
@@ -311,6 +445,14 @@ test("主动导读随原句变化。追问只发问题，出处使用原句", ()
     ["The delay was due to strong winds.", "Cause"],
     ["水位上升導致多條道路暫時封閉。", "Cause"],
     ["与过去三周相比，他们看的书更多了。", "Contrast"],
+    ["湿地能让鸟群找到食物，也能让它们停下来过夜。", "Roles"],
+    ["這套量表既可以評估學習，也可以找出盲點。", "Roles"],
+    ["The map can guide walkers and can also help plan bus routes.", "Roles"],
+    ["この機能は音声を記録できるだけでなく、文字にすることもできる。", "Roles"],
+    ["只有两次都来上课的同学，才参加了这次统计。", "Condition"],
+    ["除非有原始記錄，否則這個數字無從核對。", "Condition"],
+    ["The rule works only if both groups start at the same time.", "Condition"],
+    ["二回とも出席した場合に限り、結果を比較できる。", "Condition"],
     ["A count of visits can’t tell you how much anyone learned.", "Limit"],
     ["The model does not apply to tidal rivers.", "Limit"],
     ["总数无法告诉我们，每个人到底读了多少。", "Limit"],

@@ -1,15 +1,14 @@
 /**
- * [INPUT]: assistantPickReason 提供与卡片一致的检索文字。学习助理状态、阅读来源与对话滚动控制器。独立组件渲染首访、会话和学习建议。
- * [OUTPUT]: 核对出处后恢复题卡和作答。快捷操作行右端预留回底位置。推荐文章落到卡片中的原句。原句、练习与普通对话共用发送入口。每次本地抽题开启独立作答。搜索命中后跳转至对应消息。快捷提示向上展开。练习短答重查划线目标或打开原词条。恢复聊天位置及草稿。重试保留新草稿。普通问题仅回填或复制。
- * [POS]: SipShell 的学习助理页面。集中处理导航、工具栏和会话输入。
+ * [INPUT]: assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。
+ * [OUTPUT]: 仅在读者发起后插入练习。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
+ * [POS]: SipShell 的学习助理页面。角色、偏好和输入框独立于对话滚动区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View, type ScrollRef } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, openUrl, Scroll, signal, Text, View, type ScrollRef, type ViewRef } from "nsh";
 import { sipApi } from "../api/client";
 import {
-  activeAssistantPersona,
-  actOnAssistantNextStep,
-  askLearningAssistant,
+  activeAssistantPersona, actOnAssistantNextStep, assistantNextStep, refreshAssistantNextStep,
+  askLearningAssistant, assistantPrediction, dismissAssistantPrediction,
   type AssistantChatRow,
   retryAssistantStudy,
   assistantBusy,
@@ -17,14 +16,10 @@ import {
   assistantHeartbeatBusy,
   assistantMemoryModalOpen,
   assistantMessages,
-  assistantNextStep,
-  assistantNextStepBusy,
   assistantPersonaModalOpen,
   clearLearningAssistant,
   markAssistantSeen,
-  refreshAssistantNextStep,
   stopLearningAssistant,
-  triggerAssistantHeartbeat,
 } from "../store/assistant";
 import {
   escapeDismissTick,
@@ -45,22 +40,18 @@ import {
   sidebarVisible,
 } from "../store/appStore";
 import { openBookReader, parseBookDeepLink } from "../store/bookStore";
-import type {
-  AssistantNextStep,
-  AssistantStudy,
-  AssistantPickCard,
-  DiscoverPreviewTarget,
-} from "../types";
+import type { AssistantNextStep, AssistantStudy, AssistantPickCard, DiscoverPreviewTarget } from "../types";
 import { localizedPick } from "../utils/assistantPickReason";
 import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
+import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
-import { AssistantStudyCard, createAssistantStudySession } from "./AssistantStudyCard";
-import {
-  resolveAssistantAvatarSource,
-} from "../utils/assistantPersonas";
+import { AssistantStudyCard } from "./AssistantStudyCard";
+import { createAssistantStudySession, localStudyRequest, useHighlightPractice } from "./assistantStudySession";
+import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
 import { SIP_LAYOUT } from "../utils/tokens";
+import { TOP_ANCHOR_PADDING_PX } from "../utils/scrollFollowIntent";
 import {
   AiChatFindBar,
   AiScrollToBottomPill,
@@ -78,22 +69,16 @@ import {
   Ico,
   PanelLeftClose,
   PanelLeftOpen,
-  RefreshCw,
 } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { PreviewDrawer } from "./PreviewDrawer";
 
-const quickPrompts = () => [
-  { id: "five", label: t("assistant.quickFive"), prompt: t("assistant.promptFive") },
-  { id: "practice", label: t("assistant.quickPractice") },
-  { id: "compare", label: t("assistant.quickCompare"), prompt: t("assistant.promptCompare") },
-];
-
 type StudyPosition = { messageId: string; offset: number };
 let pendingStudyPosition: StudyPosition | null = null;
 let retainedDraft = "";
 const studySession = createAssistantStudySession();
+const relatedSession = createAssistantRelatedPassageSession();
 
 let singletonAssistantScroll: ChatAutoScrollController | null = null;
 
@@ -112,7 +97,8 @@ export function resetAssistantChatScrollForTest(): void {
   singletonAssistantScroll = null;
   pendingStudyPosition = null;
   retainedDraft = "";
-  studySession.close();
+  studySession.reset();
+  relatedSession.reset();
 }
 
 export function LearningAssistantView() {
@@ -121,10 +107,6 @@ export function LearningAssistantView() {
   const compact = () => available() < 630;
   const tiny = () => available() < 395;
   const { practice } = studySession;
-  const practiceLoading = signal(false);
-  const practiceNotice = signal("");
-  const studyStep = () => practice()?.step ?? assistantNextStep();
-  const hasStudyLink = () => Boolean(studyStep()) && assistantMessages().length > 0 && !needsOnboarding();
   const composerMode = signal<AiComposerMode>("ask");
   const imgRatio = signal<ImageAspectRatio>("1:1");
   const findOpen = signal(false);
@@ -153,13 +135,17 @@ export function LearningAssistantView() {
 
   const chatScroll = getAssistantChatScroll();
   chatScroll.syncScope("assistant:main");
-
   let viewport: ScrollRef | null = null;
   let offsetY = 0;
   const messagePositions = new Map<string, number>();
-  let studyOrigin: StudyPosition | null = null;
   let resumePosition = pendingStudyPosition;
   pendingStudyPosition = null;
+  // 短答需要保留提问下方的留白，否则恢复坐标会被滚动范围截断。
+  if (resumePosition && Math.abs(resumePosition.offset + TOP_ANCHOR_PADDING_PX) <= 1
+      && assistantMessages().findLast(row => row.role === "user")?.id === resumePosition.messageId) {
+    chatScroll.anchorNewTurn();
+    resumePosition = null;
+  }
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => { if (resumeTimer !== undefined) clearTimeout(resumeTimer); });
 
@@ -168,7 +154,6 @@ export function LearningAssistantView() {
     if (!match) return;
     findMessageId.set(match.id);
     resumePosition = null;
-    studyOrigin = null;
     chatScroll.scrollToTurn(match.index, animated);
   }
 
@@ -187,13 +172,10 @@ export function LearningAssistantView() {
   }
 
   function conversationPosition(): StudyPosition | null {
-    const message = assistantMessages().findLast((entry) => (messagePositions.get(entry.id) ?? Infinity) <= offsetY + 10);
+    // 第一轮问题会停在顶部留白下方。以同一留白找回它，保留像素取整的余量。
+    const edge = offsetY + TOP_ANCHOR_PADDING_PX + 1;
+    const message = assistantMessages().findLast((entry) => (messagePositions.get(entry.id) ?? Infinity) <= edge);
     return message ? { messageId: message.id, offset: offsetY - messagePositions.get(message.id)! } : null;
-  }
-
-  function jumpToStudy() {
-    studyOrigin = conversationPosition();
-    chatScroll.scrollToTop(true);
   }
 
   function rememberMessagePosition(id: string, y: number) {
@@ -208,15 +190,6 @@ export function LearningAssistantView() {
       viewport.scrollTo({ y: Math.max(0, (messagePositions.get(id) ?? y) + next.offset), animated: false });
     }, 100);
   }
-
-  let heartbeatScrollTimer: ReturnType<typeof setTimeout> | null = null;
-  cleanup(() => {
-    if (heartbeatScrollTimer) clearTimeout(heartbeatScrollTimer);
-  });
-
-  effect(() => {
-    void refreshAssistantNextStep();
-  });
 
   effect(() => {
     chatScroll.syncTurnCount(assistantMessages().length);
@@ -254,36 +227,86 @@ export function LearningAssistantView() {
     void markAssistantSeen();
   });
 
-  const needsOnboarding = computed(() => !assistantConfig().onboarded);
+  const needsOnboarding = computed(() => !assistantConfig().onboarded && !practice());
+  let studyPanel: ViewRef | null = null;
+  let revealStudy = false;
+  let revealTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => { if (revealTimer !== undefined) clearTimeout(revealTimer); });
 
-  // 临时题只覆盖视图。退出或换回今日建议时，保留原对话和未发送的草稿。
-  async function practiceHighlight() {
-    if (practiceLoading() || assistantNextStepBusy() || openingStep()) return;
-    practiceLoading.set(true);
-    practiceNotice.set("");
-    const origin = activeChannel();
-    try {
-      const { nextStep } = await sipApi.getHighlightPractice(studyStep()?.key);
-      if (!mounted || activeChannel() !== origin) return;
-      if (!nextStep) {
-        practiceNotice.set(t("assistant.practiceEmpty"));
-        return;
-      }
-      jumpToStudy();
-      studySession.draw(nextStep);
-    } catch {
-      if (mounted) practiceNotice.set(t("assistant.practiceFailed"));
-    } finally {
-      if (mounted) practiceLoading.set(false);
+  function showStudy(selected: boolean) {
+    resumePosition = null;
+    if (selected) {
+      previewTarget.set(null);
+      findOpen.set(false);
     }
+    dismissAssistantPrediction();
+    revealStudy = true;
+    studySession.afterMessage.set(assistantMessages().at(-1)?.id ?? "");
+    chatScroll.jumpToBottom(false);
+    // 同一条划线只更新了译文时不会重复触发布局。
+    if (revealTimer !== undefined) clearTimeout(revealTimer);
+    revealTimer = setTimeout(focusStudy, 90);
+  }
+
+  function focusStudy() {
+    if (!revealStudy || !studyPanel || !mounted) return;
+    revealStudy = false;
+    chatScroll.pauseForJump();
+    studyPanel.reveal({ vertical: "start", animated: false });
+  }
+
+  const { practiceLoading, practiceNotice, studyStep, practiceHighlight } =
+    useHighlightPractice(studySession, () => Boolean(openingStep()), showStudy);
+
+  const studyAfter = computed(() => {
+    if (needsOnboarding() || (!studyStep() && !practiceNotice())) return null;
+    const id = studySession.afterMessage();
+    return id && assistantMessages().some(msg => msg.id === id) ? id : "";
+  });
+
+  function renderStudy() {
+    return (
+      <View class="w-full" style={{ maxWidth: 800 }} ref={ref => { studyPanel = ref; }}
+        onLayout={focusStudy}>
+        <If when={Boolean(studyStep())}>
+          <AssistantStudyCard
+            getStep={() => studyStep()!}
+            session={studySession}
+            practiceLoading={practiceLoading}
+            changePractice={() => void practiceHighlight()}
+            opening={() => Boolean(openingStep())}
+            onOpen={openNextStepTarget}
+            onOpenPick={openPickCard} relatedSession={relatedSession}
+            onDiscuss={submitPrompt}
+          />
+        </If>
+        <If when={Boolean(practiceNotice())}>
+          <Text testID="assistant-practice-notice" class="text-[13px] leading-[20px] text-muted-foreground">{practiceNotice()}</Text>
+        </If>
+      </View>
+    );
   }
 
   async function submitPrompt(override?: string, intent?: "five" | "compare" | AssistantStudy) {
-    practiceNotice.set("");
     const q = (override ?? draft()).trim();
     if (!q || assistantBusy()) return;
-    if (!override) draft.set("");
-    studyOrigin = null;
+    if (!override) {
+      const request = localStudyRequest(q);
+      if (request && (openingStep() || practiceLoading())) return;
+      draft.set("");
+      practiceNotice.set("");
+      if (request === "practice") return practiceHighlight();
+      if (request === "today") {
+        if (!assistantNextStep()) await refreshAssistantNextStep();
+        if (!mounted) return;
+        if (assistantNextStep()) studySession.showDaily();
+        else practiceNotice.set(t("assistant.noDaily"));
+        showStudy(false);
+        return;
+      }
+      intent = request;
+    }
+    revealStudy = false;
     chatScroll.anchorNewTurn();
     await askLearningAssistant(q, intent);
   }
@@ -292,7 +315,6 @@ export function LearningAssistantView() {
     const pending = row.interruption;
     if (!pending || assistantBusy()) return;
     if (pending.intent) {
-      studyOrigin = null;
       chatScroll.anchorNewTurn();
       await retryAssistantStudy(row.id);
     } else if (draft()) {
@@ -303,25 +325,8 @@ export function LearningAssistantView() {
         notify(t("common.copyFailed"), "error");
       }
     } else {
+      dismissAssistantPrediction();
       draft.set(pending.question);
-    }
-  }
-
-  async function handlePickNow() {
-    if (assistantHeartbeatBusy()) return;
-    const prevCount = assistantMessages().length;
-    const spoke = await triggerAssistantHeartbeat({ force: true, kind: "daily_pick" });
-    if (!spoke) return;
-    if (assistantMessages().length > prevCount) {
-      if (heartbeatScrollTimer) clearTimeout(heartbeatScrollTimer);
-      heartbeatScrollTimer = setTimeout(() => {
-        heartbeatScrollTimer = null;
-        if (assistantMessages().length > prevCount) {
-          chatScroll.scrollToTurn(prevCount, true);
-        } else {
-          chatScroll.jumpToBottom(true);
-        }
-      }, 60);
     }
   }
 
@@ -344,7 +349,39 @@ export function LearningAssistantView() {
       return;
     }
     if (classified.type === "preview") {
-      previewTarget.set(classified.target);
+      const target = classified.target;
+      if (target.kind === "rss" || target.kind === "media") {
+        const rawTargetUrl = target.kind === "rss" ? target.url : target.input;
+        const normTarget = rawTargetUrl.trim().replace(/\/+$/, "").toLowerCase();
+        for (const msg of assistantMessages()) {
+          for (const pick of msg.picks ?? []) {
+            if (!pick.isExternal) continue;
+            const pickUrl = (pick.actionUrl || pick.url || "").trim().replace(/\/+$/, "").toLowerCase();
+            if (pickUrl && pickUrl === normTarget) {
+              if (target.kind === "rss") {
+                previewTarget.set({
+                  kind: "rss",
+                  url: target.url,
+                  title: pick.titleZh || pick.title || target.title,
+                  subtitle: pick.sourceName,
+                  description: pick.summary,
+                });
+              } else {
+                previewTarget.set({
+                  kind: "media",
+                  input: target.input,
+                  title: pick.titleZh || pick.title || target.title,
+                  subtitle: pick.sourceName,
+                  intro: pick.summary,
+                  cover: pick.cover ?? undefined,
+                });
+              }
+              return;
+            }
+          }
+        }
+      }
+      previewTarget.set(target);
       return;
     }
     if (classified.type === "discover_book") {
@@ -450,8 +487,7 @@ export function LearningAssistantView() {
     const current = () => mounted && activeChannel() === origin && (typeof target === "string" || studyStep()?.key === target.key);
     const keep = { keepReturnStack: true };
     const leaveStudy = () => {
-      pendingStudyPosition = typeof target === "string" ? conversationPosition()
-        : target.mode === "review" ? null : studyOrigin;
+      pendingStudyPosition = conversationPosition();
     };
     openingStep.set(typeof target === "string" ? "highlight:" + target : target.key);
     try {
@@ -516,7 +552,7 @@ export function LearningAssistantView() {
         } else if (kind === "media") {
           if (!await openRecommendationDetail(id, "media", keep)) return;
         } else {
-          const sourceKind = step.signalKind === "recent_clipping" ? "obsidian" : known?.sourceKind;
+          const sourceKind = (step.signalKind === "recent_clipping" || step.signalKind === "unread_note") ? "obsidian" : known?.sourceKind;
           if (!await openRecommendationDetail(id, "article", { ...keep, sourceKind })) return;
           if (step.signalKind === "highlight_review") {
             await focusArticlePassage(id, step.targetId, step.recallAnswer ?? "", known?.anchorJson);
@@ -605,24 +641,6 @@ export function LearningAssistantView() {
         </View>
 
         <View class="flex-row items-center gap-1.5">
-          <If when={hasStudyLink()}>
-            <SipButton testID="assistant-jump-study"
-              label={() => practice() ? t("assistant.nextStepReviewLabel") : t("assistant.quickStudy")}
-              tooltip={() => studyStep()?.titleZh || studyStep()?.title || ""}
-              variant="secondary" size="sm" onPress={jumpToStudy} />
-          </If>
-          <SipButton
-            testID="assistant-pick-now-btn"
-            label={() => tiny() ? "" : compact() ? t("assistant.pickShort") : t("assistant.pickNow")}
-            accessibilityLabel={() => t("assistant.pickNow")}
-            tooltip={() => t("assistant.pickNow")}
-            loadingLabel={t("assistant.picking")}
-            size="sm"
-            icon={tiny() || !compact() ? RefreshCw : undefined}
-            variant="ghost"
-            loading={() => assistantHeartbeatBusy()}
-            onPress={() => void handlePickNow()}
-          />
           <SipButton
             testID="assistant-memory-btn"
             label={() => tiny() ? "" : compact() ? t("assistant.memoryShort") : t("assistant.memoryAndHeartbeat")}
@@ -680,21 +698,8 @@ export function LearningAssistantView() {
             <AssistantOnboarding compact={compact} />
           </If>
 
-          {/* 阅读入口和复习卡共享一个位置。 */}
-          <If when={!needsOnboarding() && Boolean(studyStep())}>
-            <AssistantStudyCard
-              getStep={() => studyStep()!}
-              session={studySession}
-              practiceLoading={practiceLoading}
-              changePractice={() => void practiceHighlight()}
-              opening={() => Boolean(openingStep())}
-              onOpen={openNextStepTarget}
-              onDiscuss={submitPrompt}
-            />
-          </If>
-
           {/* Quiet intro when timeline is empty */}
-          <If when={!needsOnboarding() && !studyStep() && assistantMessages().length === 0 && !assistantBusy() && !assistantHeartbeatBusy()}>
+          <If when={!needsOnboarding() && !studyStep() && !practiceNotice() && assistantMessages().length === 0 && !assistantBusy() && !assistantHeartbeatBusy()}>
             <View class="w-full items-center py-8 gap-4" style={{ maxWidth: 800 }}>
               <View
                 style={{ width: 64, height: 64 }}
@@ -717,7 +722,7 @@ export function LearningAssistantView() {
             </View>
           </If>
 
-          <AssistantConversation chatScroll={chatScroll} onLink={handleAssistantLinkPress}
+          <AssistantConversation studyAfter={studyAfter} renderStudy={renderStudy} chatScroll={chatScroll} onLink={handleAssistantLinkPress} relatedSession={relatedSession}
             hasDraft={() => Boolean(draft())} onRecover={recoverReply}
             onOpenPick={openPickCard} onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
 
@@ -728,48 +733,34 @@ export function LearningAssistantView() {
           />
           <View style={{ height: chatScroll.spacerHeight() }} />
         </Scroll>
+        <AiScrollToBottomPill
+          testID="assistant-scroll-bottom-pill"
+          visible={() => !needsOnboarding() && chatScroll.showJumpPill()}
+          streaming={() => assistantBusy() || assistantHeartbeatBusy()}
+          unreadCount={() => chatScroll.unreadCount(assistantMessages().length)}
+          onPress={() => chatScroll.jumpToBottom(true)}
+        />
       </View>
 
       {/* Bottom Centered Composer (Reusing AiUnifiedComposer) */}
       <View class="items-center px-5 pb-4 pt-2 border-t border-border/60 bg-background">
-        <View class="w-full gap-1.5" style={{ maxWidth: 800 }}>
-          <If when={!needsOnboarding()}>
-            <If when={Boolean(practiceNotice())}>
-              <Text testID="assistant-practice-notice" class="text-[12px] leading-[17px] text-muted-foreground">{practiceNotice()}</Text>
-            </If>
-            <View class="flex-row items-center gap-1">
-              <View testID="assistant-quick-exercises" class="flex-1 min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
-                {quickPrompts().map((qp) => (
-                  <SipButton testID={`assistant-quick-${qp.id}`} size="xs" variant="ghost"
-                    label={qp.label}
-                    loading={() => qp.id === "practice" && practiceLoading()} loadingLabel={t("assistant.practiceLoading")}
-                    disabled={() => assistantBusy() || practiceLoading() || assistantNextStepBusy() || Boolean(openingStep())}
-                    tooltip={qp.prompt} tooltipPlacement="top"
-                    onPress={() => qp.id === "practice" ? practiceHighlight()
-                      : submitPrompt(qp.label, qp.id === "five" ? "five" : "compare")} />
-                ))}
-              </View>
-              <View style={{ width: 26, height: 26 }}>
-                <AiScrollToBottomPill inline
-                  testID="assistant-scroll-bottom-pill"
-                  visible={() => chatScroll.showJumpPill()}
-                  streaming={() => assistantBusy() || assistantHeartbeatBusy()}
-                  unreadCount={() => chatScroll.unreadCount(assistantMessages().length)}
-                  onPress={() => { studyOrigin = null; chatScroll.jumpToBottom(true); }}
-                />
-              </View>
-            </View>
-          </If>
+        <View class="w-full" style={{ maxWidth: 800 }}>
           <AiUnifiedComposer
             scope="all"
             value={() => draft()}
             onChange={(v) => {
+              if (v && v !== draft()) dismissAssistantPrediction();
               draft.set(v);
               chatScroll.clearUnread();
             }}
             onSubmit={() => void submitPrompt()}
             onStop={stopLearningAssistant}
-            placeholder={() => t("assistant.placeholder")}
+            placeholder={() => t("assistant.compose")}
+            prediction={{
+              text: () => needsOnboarding() || findOpen() || assistantMemoryModalOpen() || assistantPersonaModalOpen()
+                || previewTarget() ? "" : assistantPrediction(),
+              dismiss: dismissAssistantPrediction,
+            }}
             busy={() => assistantBusy()}
             mode={() => composerMode()}
             onModeChange={(m) => composerMode.set(m)}
@@ -777,7 +768,14 @@ export function LearningAssistantView() {
             onRatioChange={(r) => imgRatio.set(r)}
             hasTurns={() => assistantMessages().length > 0}
             onOpenFind={() => findOpen.set(true)}
-            onClear={() => void clearLearningAssistant()}
+            onClear={async () => {
+              await clearLearningAssistant();
+              if (!assistantMessages().length) {
+                studySession.reset();
+                relatedSession.reset();
+                practiceNotice.set("");
+              }
+            }}
           />
         </View>
       </View>

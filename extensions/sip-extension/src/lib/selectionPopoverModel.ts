@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选区、来源位置和 Sip 词典与标注响应。
- * [OUTPUT]: 统一原句查询和选用的译文。分开跟踪已存译文与批注。计算卡片位置和稳定划线编号。
+ * [OUTPUT]: 统一原句查询和选用的译文。分开跟踪已存译文、批注和练习回执。计算卡片位置和稳定划线编号。
  * [POS]: 网页划线与选区卡复用几何和来源判断。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -157,6 +157,7 @@ export interface CardUiState {
   savedHighlight?: WebHighlightItem;
   updatingTranslation?: boolean;
   translationMessage?: string;
+  practiceMessage?: string;
   noteSavedMsg?: string;
   savingNote?: boolean;
   savingHighlight?: boolean;

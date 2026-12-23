@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理状态仓库与可控制完成顺序的本地 RPC 替身。
- * [OUTPUT]: 验证中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
+ * [OUTPUT]: 取消迟到预测。验证两段对读的引文与出处顺序、中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
  * [POS]: 助理状态的并发回归。无需模型或真实用户数据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,7 @@ import {
   activeAssistantPersona,
   askLearningAssistant,
   assistantStreamText,
+  assistantPrediction, dismissAssistantPrediction, saveAssistantPredictions,
   loadAssistantState,
   retryAssistantStudy,
   assistantBusy,
@@ -110,6 +111,7 @@ function isolated(run: () => Promise<void>) {
 }
 
 test("助理后台心跳不占用聊天状态，停止后的迟到数据不覆盖新问答", isolated(async () => {
+  expect(await saveAssistantPredictions(true)).toBe(true);
   const heart = pending<HeartbeatReply>();
   const old = pending<AskReply>();
   const fresh = pending<AskReply>();
@@ -135,9 +137,9 @@ test("助理后台心跳不占用聊天状态，停止后的迟到数据不覆�
   expect(cancelled).toEqual([inflight[0]]);
   expect(assistantMessages().map((m) => m.content)).toEqual(["同一问题"]);
 
-  fresh.finish(answer("新问题", "新回答"));
+  fresh.finish({ ...answer("新问题", "新回答"), prediction: "能给新问题举个例子吗？" });
   await newerAsk;
-  old.finish(answer("旧问题", "旧回答"));
+  old.finish({ ...answer("旧问题", "旧回答"), prediction: "旧问题还有哪些证据？" });
   await earlyAsk;
   heart.finish({
     status: "SPOKE", spoke: true, message: msg("旧提醒", "assistant", true),
@@ -147,6 +149,7 @@ test("助理后台心跳不占用聊天状态，停止后的迟到数据不覆�
   expect(assistantMessages().map((m) => m.id)).toEqual(["新问题", "新回答"]);
   expect(assistantConfig().heartbeatEnabled).toBe(true);
   expect(assistantBusy()).toBe(false);
+  expect(assistantPrediction()).toBe("能给新问题举个例子吗？");
 }));
 
 test("助理清空尚未返回时保留新问题，写入失败后允许重试", isolated(async () => {
@@ -321,6 +324,42 @@ test("学习中断后两篇文章用同一句问题，点哪条就重试哪条",
   expect(calls.length).toBe(3);
 }));
 
+test("对读同名文章，中断、重试和历史回看都保留各自的原句", isolated(async () => {
+  const first = { id: "a1", title: "观察日记", sourceId: "s1", sourceName: "甲", quote: "沿海湿地是候鸟休息和过夜的地方。" };
+  const second = { id: "a2", title: "观察日记", sourceId: "s2", sourceName: "乙", quote: "沿海湿地退潮后露出泥滩，岸鸟在浅水里觅食。" };
+  const study = { kind: "pair" as const, first, second };
+  const displayed = "1. " + first.quote + "\n2. " + second.quote;
+  const calls: Parameters<typeof sipApi.askAssistant>[0][] = [];
+  const saved = pending<AskReply>();
+  sipApi.askAssistant = async data => {
+    calls.push(data);
+    if (calls.length > 1) return saved.done;
+    assistantStreamText.set("第二段补充了退潮时的观察。");
+    throw new Error("连接中断");
+  };
+  await askLearningAssistant("第二段补充了什么？", study);
+  const interrupted = assistantMessages()[1]!;
+  expect(assistantMessages()[0]?.studyQuote).toBe(displayed);
+  expect(interrupted.picks?.map(p => [p.id, p.startQuote])).toEqual([
+    [first.id, first.quote], [second.id, second.quote],
+  ]);
+  const attempt = retryAssistantStudy(interrupted.id);
+  expect(assistantMessages().at(-1)?.studyQuote).toBe(displayed);
+  expect(calls[1]?.studyTurnId).toBe(calls[0]?.studyTurnId);
+  expect(calls[1]?.study).toEqual(study);
+  const reply = answer("第二段补充了什么？", "第一段谈过夜，第二段补上了觅食时机。");
+  reply.message.picks = interrupted.picks;
+  saved.finish(reply);
+  await attempt;
+  expect(assistantMessages().length).toBe(2);
+  expect(assistantMessages()[0]?.studyQuote).toBe(displayed);
+  const history = [msg("saved-q", "user"), { ...reply.message, id: "saved-a" }];
+  sipApi.getAssistantState = async () => ({ ...state(false), messages: history });
+  await loadAssistantState();
+  expect(assistantMessages().find(m => m.id === "saved-q")?.studyQuote).toBe(displayed);
+  expect(assistantMessages().at(-1)?.picks?.[1]?.startQuote).toBe(second.quote);
+}));
+
 test("学习中断后再次失败仍保留片段，迟到的完整历史替换临时消息", isolated(async () => {
   const incoming = pending<AskReply>();
   let calls = 0;
@@ -363,4 +402,16 @@ test("学习中断恢复不会重放普通对话，清空后旧入口失效", is
   await retryAssistantStudy(old.id);
   expect(calls).toBe(2);
   expect(assistantMessages()).toEqual([]);
+}));
+
+test("回复前已动笔，清空输入框也不再展示迟到的预测", isolated(async () => {
+  expect(await saveAssistantPredictions(true)).toBe(true);
+  const late = pending<AskReply>();
+  sipApi.askAssistant = () => late.done;
+  const asking = askLearningAssistant("为什么要看对照组？");
+  dismissAssistantPrediction();
+  late.finish({ ...answer("为什么要看对照组？", "排除共同因素。"), prediction: "该怎样排除年龄差异？" });
+  await asking;
+  expect(assistantMessages().at(-1)?.content).toBe("排除共同因素。");
+  expect(assistantPrediction()).toBe("");
 }));

@@ -1,5 +1,5 @@
 //! [INPUT]: 下一步选编、临时本机三库与合成的剪藏和阅读动作。
-//! [OUTPUT]: 复验中文分词边界、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证网页划线出题、换题与回跳。
+//! [OUTPUT]: 复验中文分词边界、初次喜欢前后的剪藏理由、跨语言理由原词、原句偏好、本地日历、主题排序、单条反馈和复习间隔。验证指定划线、短句、失效编号、抽题与回跳。
 //! [POS]: next_step 的离线回归。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -266,9 +266,10 @@ fn ranking_bigrams_stay_internal_but_a_readers_own_short_topic_survives() {
     let mut step = AssistantNextStep::new("recent_clipping", "article", "a", "湿地观察笔记", 1, 1);
     step.reason_code = "recent_learning_topic".into();
     step.reason_detail = Some("察笔".into());
-    explain_article_topic(&mut step, "", &[]);
+    let feedback = super::super::feedback_topics::FeedbackTopics::default();
+    explain_article_topic(&mut step, "", &feedback);
     assert!(step.reason_detail.is_none());
-    explain_article_topic(&mut step, "- 湿地", &[]);
+    explain_article_topic(&mut step, "- 湿地", &feedback);
     assert_eq!(step.reason_detail.as_deref(), Some("湿地"));
 }
 
@@ -296,13 +297,15 @@ fn preference_follows_the_shown_passage_even_when_headlines_match() -> Result<()
         let step = get_next_step(&state)?["nextStep"].clone();
         assert_eq!(step["key"], "article:daily");
         assert_eq!(step["startQuote"], quote);
-        record_next_step_action(
+        let liked = record_next_step_action(
             &state,
             &json!({
                 "key": step["key"], "action": "more_like", "title": step["title"],
                 "sourceId": step["sourceId"], "startQuote": step["startQuote"],
             }),
         )?;
+        assert_eq!(liked["nextStep"], step);
+        assert_eq!(get_next_step(&state)?["nextStep"], step);
         let next =
             record_next_step_action(&state, &json!({"key":"article:daily", "action":"skip"}))?;
         assert_eq!(next["nextStep"]["targetId"], preferred);
@@ -605,6 +608,63 @@ fn practice_uses_browser_note_without_replacing_held_article_and_follows_clip() 
         highlight_practice(&state, &json!({}))?,
         json!({"nextStep":null})
     );
+    Ok(())
+}
+
+#[test]
+fn practice_exact_id_keeps_schedule_and_never_substitutes_another_highlight() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let other = browser_note(&state, "other", "A different note is due.", "", "")?;
+    // 两条原句相同。手选短句即使已排期，仍使用它自己的译文和笔记。
+    let id = browser_note(&state, "short", "Low tide.", "潮退了。", "什么时候？")?;
+    browser_note(&state, "same", "Low tide.", "另一个译法", "另一段")?;
+    let key = format!("highlight:{id}");
+    record_next_step_action(&state, &json!({"key":key,"action":"recalled"}))?;
+    let before = fs::read(next_step_state_path(dir.path()))?;
+    let explicit = |target: Value| -> Result<Value> {
+        highlight_practice(&state, &json!({"highlightId":target,"excludeKey":key}))
+    };
+    let step = &explicit(json!(id))?["nextStep"];
+    assert_eq!(step["key"], key);
+    assert_eq!(step["targetId"], id);
+    assert_eq!(step["revisitKind"], "web");
+    assert_eq!(step["recallPrompt"], "什么时候？");
+    assert_eq!(step["recallAnswer"], "Low tide.");
+    assert_eq!(step["recallAnswerZh"], "潮退了。");
+    assert_eq!(step["recallNote"], "什么时候？");
+    crate::browser_reading::update_translation(&state, &id, "潮退了。", "低潮。")?;
+    assert_eq!(explicit(json!(id))?["nextStep"]["recallAnswerZh"], "低潮。");
+
+    let local = crate::knowledge::add_highlight(
+        &state,
+        &json!({"quoteOrig":"短句", "quoteZh":"短句", "note":"批注里含有短句"}),
+    )?;
+    let local_card = explicit(local["highlight"]["id"].clone())?;
+    assert_eq!(local_card["nextStep"]["recallAnswer"], "短句");
+    assert!(local_card["nextStep"].get("recallPrompt").is_none());
+    assert!(local_card["nextStep"].get("recallAnswerZh").is_none());
+
+    state
+        .rss_db
+        .lock()
+        .conn()
+        .execute("UPDATE highlights SET deleted_at=1 WHERE id=?1", [&id])?;
+    for missing in [
+        json!(id),
+        json!(""),
+        json!(" "),
+        json!("unknown"),
+        json!(null),
+        json!(3),
+    ] {
+        assert_eq!(explicit(missing)?, json!({"nextStep":null}));
+    }
+    assert_eq!(
+        highlight_practice(&state, &json!({}))?["nextStep"]["targetId"],
+        other
+    );
+    assert_eq!(fs::read(next_step_state_path(dir.path()))?, before);
     Ok(())
 }
 

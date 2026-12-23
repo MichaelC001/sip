@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器本地连接设置和 Sip 回环 HTTP 服务。
- * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。打开剪藏只传文章编号。
+ * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。打开剪藏和练习只传目标编号。练习前确认桌面支持。跨标签仅提交最后选中的划线。
  * [POS]: 后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -185,7 +185,7 @@ async function sipFetch<T>(
   }
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({})) as { error?: string; errorCode?: string };
-    if (path === "/api/ext/highlight/translation") {
+    if (path === "/api/ext/highlight/translation" || path === "/api/ext/highlight/practice") {
       if (errBody.errorCode === "translation_changed") throw new Error("译文已在别处更改，请重新选中原句。");
       if (errBody.errorCode === "highlight_missing") throw new Error("找不到这条划线，请刷新网页。");
       if (res.status === 404) throw new Error("请更新 Sip 桌面端后再试。");
@@ -501,6 +501,51 @@ export async function updateHighlightTranslation(
     method: "POST",
     body: JSON.stringify({ id, previousQuoteZh, quoteZh }),
   });
+}
+
+type PracticeReceipt = { ok: true; highlightId: string } | { ok: false; error: string };
+let practice: { id: string; controller: AbortController; reply: Promise<PracticeReceipt> } | undefined;
+
+// 所有标签共用一个桌面窗口。合并同一条请求，取消上一条尚未提交的练习。
+export function practiceHighlight(id: string): Promise<PracticeReceipt> {
+  if (practice?.id === id) return practice.reply;
+  practice?.controller.abort();
+  const controller = new AbortController();
+  const reply = sendPractice(id, controller).finally(() => {
+    if (practice?.controller === controller) practice = undefined;
+  });
+  practice = { id, controller, reply };
+  return reply;
+}
+
+// 协议 4 也包含只支持改译的旧版。仅在读者点击后核对练习能力。
+async function sendPractice(id: string, controller: AbortController): Promise<PracticeReceipt> {
+  const signal = controller.signal;
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  const interrupted = (): PracticeReceipt => ({
+    ok: false, error: practice?.controller === controller ? "Sip 暂时没有回应，请重试。" : "已切换到另一条划线。",
+  });
+  try {
+    const info = await sipFetch<{ ok: boolean; capabilities?: string[] }>("/api/ext/handshake", { signal });
+    if (signal.aborted) return interrupted();
+    if (!info?.ok) return { ok: false, error: "请打开 Sip 后重试。" };
+    if (!Array.isArray(info.capabilities) || !info.capabilities.includes("highlightPractice")) {
+      return { ok: false, error: "请更新 Sip 桌面端后再试。" };
+    }
+    const reply = await sipFetch<{ ok: boolean; highlightId?: string }>("/api/ext/highlight/practice", {
+      method: "POST", body: JSON.stringify({ id }), signal,
+    });
+    if (signal.aborted) return interrupted();
+    if (reply?.ok === true && reply.highlightId === id) return { ok: true, highlightId: id };
+    return { ok: false, error: "未能确认这条划线，请重试。" };
+  } catch (error) {
+    if (signal.aborted) return interrupted();
+    if (error instanceof TypeError) return { ok: false, error: "请打开 Sip 后重试。" };
+    if (error instanceof SyntaxError) return { ok: false, error: "未能确认这条划线，请重试。" };
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export async function deleteHighlight(id: string): Promise<{ ok: boolean }> {

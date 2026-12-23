@@ -1,5 +1,5 @@
-//! [INPUT]: 界面提供短问题、语言、原句或结构化练习材料。passages 从本地正文提取前后文。
-//! [OUTPUT]: 区分原文、译文、题目和作答。反馈和出处卡共用答题时的原句与邻句。新题单独成段。返回可定位的出处。保留旧练习回执。
+//! [INPUT]: dialogue 提供共同语气。界面提供短问题、语言、对读原句或练习材料。passages 从本地正文提取前后文。
+//! [OUTPUT]: 对读复用续读去重规则。两个出处各自核对邻句并按顺序保存。练习区分原文、译文、批注和作答。新题单独成段。重试兼容旧回执。
 //! [POS]: 为 chat 组装模型输入及识别同轮短答。历史保留读者看到的短问题。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -35,10 +35,24 @@ enum Study {
         source_id: String,
         quote: String,
     },
+    Pair {
+        first: PassageMaterial,
+        second: PassageMaterial,
+    },
     Practice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         material: Option<PracticeMaterial>,
     },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PassageMaterial {
+    id: String,
+    title: String,
+    source_id: String,
+    source_name: String,
+    quote: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -104,6 +118,9 @@ impl StudyTurn {
             "学习轮次编号无效"
         );
         let study = serde_json::from_value::<Study>(study.clone())?;
+        if let Study::Pair { first, second } = &study {
+            validate_pair(first, second)?;
+        }
         let material = serde_json::to_vec(&(question, study, language(payload)))?;
         let fingerprint = format!("{:x}", Sha256::digest(material));
         Ok(Some(Self {
@@ -209,6 +226,53 @@ fn context_for(state: &SipState, card: &AssistantPickCard) -> Option<super::Sour
     super::passages::context(&article, quote)
 }
 
+// 回答和出处卡使用同一份邻句。后来修改正文不会改变已经保存的回答依据。
+fn attach_context(state: &SipState, card: &mut AssistantPickCard, content: &mut Value) -> bool {
+    let Some(context) = context_for(state, card) else {
+        return false;
+    };
+    for (name, text) in [("前文", &context.before), ("后文", &context.after)] {
+        if !text.is_empty() {
+            content[name] = json!(text);
+        }
+    }
+    card.source_context = Some(context);
+    true
+}
+
+fn validate_pair(first: &PassageMaterial, second: &PassageMaterial) -> Result<()> {
+    let first_quote = super::passages::quote_key(&first.quote);
+    let second_quote = super::passages::quote_key(&second.quote);
+    let (first_id, second_id) = (first.id.trim(), second.id.trim());
+    ensure!(
+        !first_id.is_empty()
+            && !second_id.is_empty()
+            && !first_quote.is_empty()
+            && !second_quote.is_empty(),
+        "对读需要两篇文章的编号和原句"
+    );
+    ensure!(first_id != second_id, "请选择两篇不同的文章对读");
+    ensure!(first_quote != second_quote, "请选择两句不同的原文对读");
+    Ok(())
+}
+
+fn pair_passage(state: &SipState, material: PassageMaterial) -> (AssistantPickCard, Value) {
+    let mut content =
+        json!({"标题": material.title, "出处": material.source_name, "原句": material.quote});
+    let mut card = AssistantPickCard {
+        id: material.id,
+        kind: "article".into(),
+        title: material.title,
+        source_id: material.source_id,
+        source_name: material.source_name,
+        start_quote: Some(material.quote),
+        action_kind: Some(SOURCE.into()),
+        ..Default::default()
+    };
+    attach_context(state, &mut card, &mut content);
+    (card, content)
+}
+
 fn practice_material(material: PracticeMaterial) -> Result<(AssistantPickCard, String, Value)> {
     ensure!(
         !material.id.trim().is_empty() && !material.quote.trim().is_empty(),
@@ -303,8 +367,18 @@ pub(super) fn prepare(
                 ..Default::default()
             });
             (
-                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。最后给一个可核对的具体问题。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
+                "读者只有几分钟。只根据引文回答问题，先点明决定答案的词或数字。区分原文事实和推断。说明结论适用的范围，证据不足时说尚不能确定，不要断言原结论错误。涉及比例要说清分母。未观测的数值不能当零，下限不能当总体比例。回答清楚就停。确有值得一起核对的疑点时，才追问一句。不要重抄整句。界面自带出处，无需再附链接。".to_owned(),
                 content,
+            )
+        }
+        Study::Pair { first, second } => {
+            validate_pair(&first, &second)?;
+            let (first_card, first_excerpt) = pair_passage(state, first);
+            let (second_card, second_excerpt) = pair_passage(state, second);
+            sources.extend([first_card, second_card]);
+            (
+                "像一起读书的同伴，用自然的短句回答。先用第二段的具体细节说清它给第一段添了什么，或哪一点需要修正。分清研究对象和条件，各段的前后文仅作该段的证据。没有说明是同一对象，就别当成同一个。有影响结论的缺口才说最重要的一处，别硬找分歧。确有值得一起核对的细节时，才问一个能从眼前原文找到证据的问题。别重复原句、标题、来源或链接。".to_owned(),
+                json!({"两段": [first_excerpt, second_excerpt], "问题": question}),
             )
         }
         Study::Practice { material: None } => (
@@ -317,16 +391,9 @@ pub(super) fn prepare(
             (instruction, content)
         }
     };
-    // 上下文与模型收到的材料一起定格。事后修改文章，不改变这次回答的依据。
-    if let Some(card) = sources.first_mut()
-        && let Some(context) = context_for(state, card)
+    if let [card] = sources.as_mut_slice()
+        && attach_context(state, card, &mut content)
     {
-        for (name, text) in [("前文", &context.before), ("后文", &context.after)] {
-            if !text.is_empty() {
-                content[name] = json!(text);
-            }
-        }
-        card.source_context = Some(context);
         instruction.push_str("前文和后文也是同一篇原文的证据。用它们核实读者的补充，说明依据出自哪一句。材料没有交代的细节再标为推测。");
     }
     let content = match content {
@@ -335,8 +402,10 @@ pub(super) fn prepare(
     };
     let locale = language(payload);
     let system = format!(
-        "{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。写两三句，中文或日文约 120 字，英文约 65 词。直接开讲，省略标题、寒暄和工具调用。"
+        "{}\n{voice}\n{instruction}\n用{locale}回答，保留必要的原文词语。尽量用两三句短句讲清。省略标题、寒暄和工具调用。",
+        super::dialogue::COMPANION
     );
+    let max_picks = sources.len();
     Ok(Some(ModelTurn {
         system,
         sources,
@@ -344,6 +413,7 @@ pub(super) fn prepare(
             role: "user".into(),
             content,
         }],
+        max_picks,
     }))
 }
 

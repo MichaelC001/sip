@@ -1,6 +1,6 @@
 //! [INPUT]: 本地划线、原文索引、阅读画像与下一步反馈。
-//! [OUTPUT]: 为日常建议和主动练习生成同一种划线题。历史消息按划线编号重查原文、译文、批注和回跳目标。
-//! [POS]: 主动练习只选划线。避开当前题。不改变日常建议的保留和轮换。
+//! [OUTPUT]: 按编号练习与抽题共用原句、提示和批注。历史消息按划线编号重查回跳目标。
+//! [POS]: 指定划线跳过抽题排序。编号无效时返回空题。不改变日常建议和复习日期。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
     AssistantNextStep, NEXT_STEP_STATE, Ranking, days_elapsed, load_next_step_state, non_empty,
@@ -101,25 +101,31 @@ fn resolve_target(
     };
 }
 
-// 点击旧对话时重查书库。剪藏可能晚于划线，也可能已被移除。
-pub fn highlight_source(state: &SipState, payload: &Value) -> Result<Value> {
-    let id = payload["id"].as_str().unwrap_or_default();
+fn new_step(item: &HighlightItem, now: i64) -> AssistantNextStep {
+    AssistantNextStep::new(
+        "highlight_review",
+        "highlight",
+        &item.id,
+        item.source_title.trim(),
+        normalize_ts_ms(item.created_at),
+        now,
+    )
+}
+
+// 旧对话和指定练习都要重查书库。剪藏可能晚于划线，也可能已被移除。
+fn load_step(state: &SipState, id: &str) -> Result<Option<(AssistantNextStep, HighlightItem)>> {
+    if id.trim().is_empty() {
+        return Ok(None);
+    }
     let (item, articles) = {
         let db = state.rss_read();
         let Some(h) = db.get_highlight(id)? else {
-            return Ok(json!({"source": null}));
+            return Ok(None);
         };
         let sources = db.recommendation_articles(&[&h.source_id])?;
         (h, sources)
     };
-    let mut step = AssistantNextStep::new(
-        "highlight_review",
-        "highlight",
-        id,
-        &item.source_title,
-        normalize_ts_ms(item.created_at),
-        chrono::Utc::now().timestamp_millis(),
-    );
+    let mut step = new_step(&item, chrono::Utc::now().timestamp_millis());
     resolve_target(
         state,
         &item,
@@ -127,8 +133,32 @@ pub fn highlight_source(state: &SipState, payload: &Value) -> Result<Value> {
         &Review::Practice,
         &mut step,
     );
+    Ok(Some((step, item)))
+}
+
+pub fn highlight_source(state: &SipState, payload: &Value) -> Result<Value> {
+    let id = payload["id"].as_str().unwrap_or_default();
+    let Some((mut step, item)) = load_step(state, id)? else {
+        return Ok(json!({"source":null}));
+    };
     step.recall_answer = Some(item.quote_orig);
     Ok(json!({"source":step, "anchorJson":item.anchor_json, "sourceKind":item.source_kind}))
+}
+
+fn prepare_recall(step: &mut AssistantNextStep, h: &HighlightItem) {
+    let quote = h.quote_orig.trim();
+    let note = h.note.trim();
+    let translated = h.quote_zh.trim();
+    step.reason_count = i64::from(!note.is_empty());
+    step.recall_prompt = (!note.is_empty()
+        && !note.contains(quote)
+        && (translated.is_empty() || !note.contains(translated)))
+    .then(|| note.to_string());
+    step.recall_answer = Some(quote.to_string());
+    step.recall_answer_zh = (translated != quote)
+        .then(|| non_empty(translated))
+        .flatten();
+    step.recall_note = non_empty(note);
 }
 
 pub(super) fn add_highlights(
@@ -144,15 +174,8 @@ pub(super) fn add_highlights(
         if quote.chars().nth(MIN_QUOTE_CHARS - 1).is_none() {
             continue;
         }
-        let at = normalize_ts_ms(h.created_at);
-        let mut step = AssistantNextStep::new(
-            "highlight_review",
-            "highlight",
-            &h.id,
-            h.source_title.trim(),
-            at,
-            now,
-        );
+        let mut step = new_step(h, now);
+        let at = step.timestamp;
         // 已排期和已拒绝的题不需要再查书库或单集。
         if rank.preferences.suppresses(&step.key)
             || rank.profile.excludes("highlight", &step.target_id)
@@ -165,18 +188,8 @@ pub(super) fn add_highlights(
         if matches!(kind, "article" | "media" | "book") && rank.profile.excludes(kind, id) {
             continue;
         }
+        prepare_recall(&mut step, h);
         let note = h.note.trim();
-        let translated = h.quote_zh.trim();
-        step.reason_count = i64::from(!note.is_empty());
-        step.recall_prompt = (!note.is_empty()
-            && !note.contains(quote)
-            && (translated.is_empty() || !note.contains(translated)))
-        .then(|| note.to_string());
-        step.recall_answer = Some(quote.to_string());
-        step.recall_answer_zh = (translated != quote)
-            .then(|| non_empty(translated))
-            .flatten();
-        step.recall_note = non_empty(note);
         // 日常推荐保留间隔复习。主动练习优先近期笔记和带独立译文的网页划线。
         let bonus = match review {
             Review::Daily(_) if (2..=45).contains(&days_elapsed(now, at)) => 4.0,
@@ -270,6 +283,16 @@ pub(super) fn select_practice(
 }
 
 pub fn highlight_practice(state: &SipState, payload: &Value) -> Result<Value> {
+    // 即使原句很短或已经排期，也只取读者指定的这一条。仅省略编号时抽题。
+    if let Some(id) = payload.get("highlightId") {
+        let step = load_step(state, id.as_str().unwrap_or_default())?
+            .filter(|(_, h)| !h.quote_orig.trim().is_empty())
+            .map(|(mut step, h)| {
+                prepare_recall(&mut step, &h);
+                step
+            });
+        return Ok(json!({"nextStep":step}));
+    }
     let _guard = NEXT_STEP_STATE.lock();
     let now = chrono::Utc::now().timestamp_millis();
     let exclude = payload["excludeKey"].as_str().unwrap_or_default().trim();

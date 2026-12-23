@@ -5,7 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, Clipboard, colorScheme, Image, signal, Text, View, WebView } from "nsh";
-import { TextView, type TextViewSelectionEvent } from "nsh/base";
+import { TextView, type TextViewContextMenuSelectEvent, type TextViewMenuItem, type TextViewSelectionEvent } from "nsh/base";
 import { notify, openAiArtifactModal, sipSettings } from "../store/appStore";
 import { bookAppearance, bookServer } from "../store/bookStore";
 import {
@@ -395,6 +395,8 @@ export interface AiArtifactMessageProps {
   class?: string;
   onImagePress?: (event: { image: { src: string } }) => void;
   onLinkPress?: (event: { url: string }) => void;
+  contextMenu?: TextViewMenuItem[];
+  onContextMenuSelect?: (event: TextViewContextMenuSelectEvent) => void;
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
   onSeekSeconds?: (seconds: number) => void;
   onEditVideo?: VideoEditHandler;
@@ -511,6 +513,8 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                               selectable
                               onImagePress={props.onImagePress}
                               onLinkPress={props.onLinkPress}
+                              contextMenu={props.contextMenu}
+                              onContextMenuSelect={props.onContextMenuSelect}
                               onSelectionChange={props.onSelectionChange}
                               streamingCaret={
                                 props.streaming?.() && isLastChunk()

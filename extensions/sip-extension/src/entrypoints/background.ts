@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
+ * [OUTPUT]: 按来源标签接收指定划线练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -13,6 +13,7 @@ import {
   autoPair,
   clipPage,
   openClippedArticle,
+  practiceHighlight,
   deleteHighlight,
   explainWebImage,
   exportBilingualEpub,
@@ -305,6 +306,11 @@ async function handleMessage(
         return { ok: false, error: "请重新选中原句。" };
       }
       return await updateHighlightTranslation(msg.id, msg.previousQuoteZh, msg.quoteZh);
+    case "SIP_HIGHLIGHT_PRACTICE":
+      if (!sender?.tab || typeof msg.id !== "string" || !msg.id.trim() || msg.id.length > 256) {
+        return { ok: false, error: "请重新打开这条划线。" };
+      }
+      return await practiceHighlight(msg.id);
     case "SIP_HIGHLIGHT_DELETE":
       return await deleteHighlight(String(msg.id ?? ""));
     case "SIP_MEDIA_TRANSCRIBE_URL":

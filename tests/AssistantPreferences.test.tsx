@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantPreferences 隔离窗口、模拟阅读记忆和设置回执。
- * [OUTPUT]: 验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
+ * [OUTPUT]: 核实预测开关仅在本机保存。验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
  * [POS]: 学习助理偏好与提醒的交互回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -88,4 +88,17 @@ test("超出范围的提醒输入保留在原处，取消不会写设置", async
   await app.press("id:assistant-preferences-cancel");
   await app.waitUntil(() => !app.shows("id:assistant-preferences-dialog"));
   expect(saved(app)).toEqual({});
+});
+
+test("预测开关可关闭再开启，状态只写在这台设备", async () => {
+  using app = await open("./AssistantPreferences.tsx", { locale: "zh-CN", platform: "macos", width: 640, height: 560 });
+  const key = "sip.assistant.predictions";
+  for (const expected of ["off", "on"]) {
+    await openDialog(app);
+    await app.press("id:assistant-prediction-toggle");
+    await app.press("id:assistant-memory-save-btn");
+    await app.waitUntil(() => !app.shows("id:assistant-preferences-dialog"));
+    expect(app.storage()[key]).toBe(expected);
+    expect(app.texts().find(text => text.startsWith("SAVED:"))).toBe("SAVED:");
+  }
 });

@@ -1,7 +1,8 @@
 //! [INPUT]: 文章原文、关注主题与有效反馈。unicode-segmentation 提供句界。Markdown 与阅读器共用 markdown-rs 的 GFM 语法。
-//! [OUTPUT]: 对全文唯一且边界完整的原句，各取一段紧邻的前文和后文。不跨列表、分隔线或标题。与选读共用正文大小上限。为主动推荐、限时选读和观点对照挑一句有新信息的原文。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
+//! [OUTPUT]: 对全文唯一且边界完整的原句，各取一段紧邻的前文和后文。不跨列表、分隔线或标题。与选读共用正文大小上限。核对关注词所在原句。续读和对读用同一规则排除重复原句，保留数值差异。用可见正文区分转载和同名文章。观点对照与它们共用选句。反馈共用原句长度上限。按字面核对偏好和原句共有的短语。中文优先选句首主题。排除推广语和重复句。
 //! [POS]: 只读已入库的正文。不同格式在段落层合流。没有可靠原句时保留文章入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
+use super::{feedback_topics::shared_topic, profile::Focus};
 use crate::{
     recommend_terms::{cosine_sim, tokenize},
     rss_db::RssArticle,
@@ -11,6 +12,25 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) const MAX_QUOTE_CHARS: usize = 170;
 pub(super) const MAX_ARTICLE_BYTES: usize = 800_000;
+
+// 仅用于跨文去重。原文定位仍用整句，不能把 -5% 与 5%、1.2 与 12 混为一谈。
+pub(super) fn quote_key(text: &str) -> String {
+    let mut key = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_alphanumeric() {
+            key.extend(ch.to_lowercase());
+        } else if matches!(
+            ch,
+            '.' | '．' | ',' | '，' | '−' | '-' | '－' | '+' | '＋' | '<' | '>' | '≤' | '≥'
+        ) && chars.peek().is_some_and(|c| c.is_numeric())
+            || matches!(ch, '%' | '％' | '‰') && key.ends_with(char::is_numeric)
+        {
+            key.push(ch);
+        }
+    }
+    key
+}
 
 // 只过滤明确引导跳转或订阅的句首。正文讨论订阅时保留原句。
 fn invitation(quote: &str) -> bool {
@@ -44,70 +64,13 @@ pub(super) fn liked_topic<'a>(
     shared_topic(quote, liked)
 }
 
-// 只在两边都能逐字找到短语时解释偏好。按词界取英文，按连续汉字取中文。
-fn shared_topic<'a, 'b>(quote: &'a str, liked: impl Iterator<Item = &'b str>) -> Option<&'a str> {
-    let history = liked
-        .filter(|s| !s.is_empty())
-        .take(16)
-        .map(|s| s.chars().take(512).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-    if history.is_empty() {
-        return None;
-    }
-    let words: Vec<_> = quote.unicode_word_indices().collect();
-    let mut fallback = None;
-    for size in (2..=8).rev() {
-        for group in words.windows(size) {
-            let (end, last) = group[size - 1];
-            let phrase = &quote[group[0].0..end + last.len()];
-            if phrase.len() > 80
-                || !phrase
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
-            {
-                continue;
-            }
-            if phrase.is_ascii() {
-                if size > 4 || phrase.len() > 40 {
-                    continue;
-                }
-            } else if !(4..=8).contains(&phrase.chars().count()) {
-                continue;
-            }
-            let literal = phrase.to_lowercase();
-            if !super::profile::contains_topic(&history, &literal) {
-                continue;
-            }
-            let terms = tokenize(phrase);
-            if phrase.is_ascii() {
-                if !terms.contains_key(&group[0].1.to_ascii_lowercase())
-                    || !terms.contains_key(&last.to_ascii_lowercase())
-                {
-                    continue;
-                }
-            } else if terms.len() < 3
-                || phrase.starts_with(['的', '在', '与', '和', '是'])
-                || phrase.ends_with(['的', '和', '与', '是', '了'])
-            {
-                continue;
-            }
-            // 中文正文常先给出主题。优先保留句首主题，避免只因状语多一个字就选中状语。
-            if phrase.is_ascii() || group[0].0 == words[0].0 {
-                return Some(phrase);
-            }
-            fallback.get_or_insert(phrase);
-        }
-    }
-    fallback
-}
-
 #[derive(Default)]
 struct Paragraphs {
-    // 只给前 120 段打分。在全文中核对是否重句，避免跳到另一处。
+    // 开篇试读只给前 120 段打分。带主题定位时查完整正文。始终核对是否重句。
     text: String,
     ranges: Vec<std::ops::Range<usize>>,
+    // 列表或图注也可能出现同一句。按原句定位时核对所有可见块。
+    all_blocks: Option<String>,
 }
 
 impl Paragraphs {
@@ -184,18 +147,14 @@ impl Paragraphs {
         Some(())
     }
 
-    fn collect_html(&mut self, html: &str, selected: Option<&str>) -> Option<()> {
+    fn collect_html(&mut self, html: &str, verify: bool) -> Option<()> {
         let doc = dom_query::Document::from(html);
-        if let Some(quote) = selected {
-            // 被选句排除的列表和图注，也会让正文中的同一句话失去唯一性。
-            let all = doc.text().split_whitespace().collect::<Vec<_>>().join(" ");
-            if all.find(quote) != all.rfind(quote) {
-                return None;
-            }
+        if verify {
+            self.all_blocks = Some(doc.text().split_whitespace().collect::<Vec<_>>().join(" "));
         }
         let mut previous = None;
         for block in doc.select("p, h1, h2, h3, h4, h5, h6, pre").iter() {
-            if selected.is_some() {
+            if verify {
                 // 只跨过同一父元素下的空白或注释。列表、分隔线和未收录的正文也会断开邻接。
                 let node = block.nodes().first()?;
                 let mut prev = node.prev_sibling();
@@ -221,17 +180,42 @@ impl Paragraphs {
         Some(())
     }
 
+    fn repeated(&self, quote: &str) -> bool {
+        self.text.find(quote) != self.text.rfind(quote)
+            || self
+                .all_blocks
+                .as_ref()
+                .is_some_and(|all| all.find(quote) != all.rfind(quote))
+    }
+
     fn choose(&self, title: &str, topics: &str) -> Option<String> {
+        self.best_sentence(title, topics, false, |_| false)
+    }
+
+    fn best_sentence(
+        &self,
+        title: &str,
+        topics: &str,
+        require_topic: bool,
+        liked: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         let title_terms = tokenize(title);
         let mut best = None;
         let mut best_score = -1.0;
-        for (index, range) in self.ranges.iter().take(120).enumerate() {
+        for (index, range) in self.ranges.iter().enumerate() {
+            if !require_topic && index >= 120 {
+                break;
+            }
             let paragraph = &self.text[range.clone()];
-            let limit = paragraph
-                .char_indices()
-                .nth(1500)
-                .map_or(paragraph.len(), |(n, _)| n);
-            let text = &paragraph[..limit];
+            let text = if require_topic {
+                paragraph
+            } else {
+                let limit = paragraph
+                    .char_indices()
+                    .nth(1500)
+                    .map_or(paragraph.len(), |(n, _)| n);
+                &paragraph[..limit]
+            };
             let mut start = 0;
             for (offset, fragment) in text.split_sentence_bound_indices() {
                 let end = offset + fragment.len();
@@ -255,7 +239,11 @@ impl Paragraphs {
                 {
                     continue;
                 }
-                let matched = super::profile::matching_topic(topics, "", None, quote).is_some();
+                let matched = !topics.is_empty()
+                    && super::profile::matching_topic(topics, "", None, quote).is_some();
+                if require_topic && !matched && !liked(quote) {
+                    continue;
+                }
                 let terms = tokenize(quote);
                 let similarity = cosine_sim(&title_terms, &terms);
                 // 目录标签常与标题高度相似。按新词占比给相似度加权，兼顾简短的结论。
@@ -267,7 +255,7 @@ impl Paragraphs {
                 // 内容接近时从靠前的解释读起，少把文末的延伸阅读当作结论。
                 let lead = 0.1 / (1.0 + index as f64 / 10.0);
                 let score = (similarity + 0.25) * context + lead + if matched { 1.0 } else { 0.0 };
-                if score <= best_score || self.text.match_indices(quote).take(2).count() != 1 {
+                if score <= best_score || self.repeated(quote) {
                     continue;
                 }
                 best = Some(quote.to_string());
@@ -278,7 +266,7 @@ impl Paragraphs {
     }
 }
 
-fn parse_article(article: &RssArticle, selected: Option<&str>) -> Option<Paragraphs> {
+fn parse_article(article: &RssArticle, verify: bool) -> Option<Paragraphs> {
     let body = article.content_html.as_deref()?;
     if body.is_empty() || body.len() > MAX_ARTICLE_BYTES {
         return None;
@@ -287,13 +275,39 @@ fn parse_article(article: &RssArticle, selected: Option<&str>) -> Option<Paragra
     if article.origin == "obsidian" {
         paragraphs.collect_markdown(body)?;
     } else {
-        paragraphs.collect_html(body, selected)?;
+        paragraphs.collect_html(body, verify)?;
     }
     Some(paragraphs)
 }
 
 pub(super) fn starting_quote(article: &RssArticle, topics: &str) -> Option<String> {
-    parse_article(article, None)?.choose(&article.title, topics)
+    parse_article(article, false)?.choose(&article.title, topics)
+}
+
+// 只有正文里的完整句子可以给推荐加分。没有邻句的独立短文也能定位。
+pub(super) fn topical_quote(article: &RssArticle, focus: Focus<'_>, avoid: bool) -> Option<String> {
+    unseen_quote(article, focus, avoid, &[])
+}
+
+pub(super) fn unseen_quote(
+    article: &RssArticle,
+    focus: Focus<'_>,
+    avoid: bool,
+    previous: &[&str],
+) -> Option<String> {
+    let body = article.content_html.as_deref()?;
+    if body.len() > MAX_ARTICLE_BYTES || !focus.might_match(body, avoid) {
+        return None;
+    }
+    let paragraphs = parse_article(article, true)?;
+    if previous.iter().any(|q| paragraphs.text.contains(q)) {
+        return None;
+    }
+    paragraphs.best_sentence(&article.title, focus.topics(avoid), true, |quote| {
+        focus
+            .feedback
+            .is_some_and(|f| f.matches(&article.id, quote, avoid).is_some())
+    })
 }
 
 // 每侧只取紧邻的一句。保留划线所在句的余文，不把太长的句子截成半个论据。
@@ -320,11 +334,12 @@ pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::Source
     {
         return None;
     }
-    let Paragraphs { text, ranges } = parse_article(article, Some(&needle))?;
-    let start = text.find(&needle)?;
-    if start != text.rfind(&needle)? {
+    let paragraphs = parse_article(article, true)?;
+    if paragraphs.repeated(&needle) {
         return None;
     }
+    let Paragraphs { text, ranges, .. } = paragraphs;
+    let start = text.find(&needle)?;
     let end = start + needle.len();
     let index = ranges.partition_point(|r| r.end <= start);
     let current = ranges.get(index)?;
@@ -364,6 +379,71 @@ pub(super) fn context(article: &RssArticle, quote: &str) -> Option<super::Source
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_sentence_ignores_presentation_but_preserves_quantities() {
+        assert_eq!(
+            quote_key("Coastal wetlands."),
+            quote_key("COASTAL wetlands！")
+        );
+        for other in ["变化为 5%", "变化为 +5%", "变化为 -5"] {
+            assert_ne!(quote_key("变化为 -5%"), quote_key(other));
+        }
+        assert_ne!(quote_key("达到 1.2 倍"), quote_key("达到 12 倍"));
+    }
+
+    #[test]
+    fn focus_requires_a_unique_sentence_in_readable_text() {
+        let find = |origin: &str, body: &str| {
+            topical_quote(
+                &RssArticle {
+                    origin: origin.into(),
+                    content_html: Some(body.to_owned()),
+                    ..Default::default()
+                },
+                ("- rain garden", "").into(),
+                false,
+            )
+        };
+        let target = "One small rain garden can keep the path dry.";
+        for (origin, body) in [
+            (
+                "obsidian",
+                "One small **rain** [garden](https://example.org) can keep the path dry.",
+            ),
+            (
+                "personal",
+                "<p>One small <em>rain</em> garden can keep the path dry.</p>",
+            ),
+        ] {
+            assert_eq!(find(origin, body).as_deref(), Some(target));
+        }
+        let deep = format!(
+            "{}{}{}",
+            "The next week, the class came back.\n\n".repeat(205),
+            "They wrote a report. ".repeat(120),
+            target
+        );
+        assert_eq!(find("obsidian", &deep).as_deref(), Some(target));
+        let copy = format!("<p>{target}</p><ul><li>{target}</li></ul>");
+        assert!(find("personal", &copy).is_none());
+        assert!(
+            find(
+                "obsidian",
+                "    One small rain garden can keep the path dry."
+            )
+            .is_none()
+        );
+        assert!(
+            find(
+                "personal",
+                "<p>Close the <a title='rain garden'>door to the studio</a> before leaving.</p>"
+            )
+            .is_none()
+        );
+        assert!(find("obsidian", "Two new rain gardeners arrived this morning.").is_none());
+    }
+
     #[test]
     fn neighbors_respect_prose_boundaries_and_ambiguous_matches() {
         let quote = "60% of respondents agreed.";
@@ -569,7 +649,7 @@ mod tests {
                 } else {
                     p.collect_html(
                         &format!("<p>{invite}</p><p>{label}</p><p>{claim}</p>"),
-                        None,
+                        false,
                     )
                     .unwrap();
                 }

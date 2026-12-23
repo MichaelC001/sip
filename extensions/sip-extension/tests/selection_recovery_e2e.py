@@ -1,6 +1,6 @@
 """
 [INPUT]: 实际 Chrome MV3 构建、Playwright 和合成的 Sip 回环服务。
-[OUTPUT]: 验证原文保存与补译、跨标签冲突、断网重试和引擎标签。
+[OUTPUT]: 给指定划线练习提供回环响应。验证原文保存与补译、跨标签冲突、断网重试和引擎标签。
 [POS]: 测试浏览器选区卡、扩展后台和桥接响应。拒绝所有外部网络访问。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -27,6 +27,7 @@ NEVER_FOUND = "zzzzvfrg"
 def fixture_server():
     bridge = {"mode": "success", "lookups": [], "batches": [], "writes": [], "saved": {}, "pair_attempts": 0}
     bridge["edits"] = []
+    bridge.update(practice="ready", attempts=[], release=Event())
     body = ARTICLE_HTML + f'<p>Local dictionary: <span id="missing-word">{NEVER_FOUND}</span></p>'
 
     class Handler(BaseHTTPRequestHandler):
@@ -68,7 +69,9 @@ def fixture_server():
                 bridge["batches"].append(payload)
                 self.send(200, {"ok": True, "translations": [PRIMARY for _ in payload["texts"]]})
             elif url.path == "/api/ext/handshake":
-                self.send(200, {"ok": True, "app": "回环夹具", "protocolVersion": 4})
+                capabilities = [] if bridge["practice"] == "legacy" else ["highlightPractice"]
+                self.send(200, {"ok": True, "app": "回环夹具", "protocolVersion": 4,
+                                "capabilities": capabilities})
             elif url.path == "/api/ext/highlights/by-url":
                 self.send(200, {"ok": True, "highlights": list(bridge["saved"].values())})
             elif url.path == "/api/ext/highlight/add":
@@ -77,6 +80,19 @@ def fixture_server():
                     **payload, "id": str(len(bridge["saved"]) + 1), "createdAt": 1,
                 })
                 self.send(200, {"ok": True, "highlight": item})
+            elif url.path == "/api/ext/highlight/practice":
+                bridge["attempts"].append(payload)
+                mode = bridge["practice"]
+                if mode == "offline":
+                    self.close_connection = True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                if mode == "missing":
+                    return self.send(404, {"ok": False, "errorCode": "highlight_missing"})
+                if mode == "late":
+                    assert bridge["release"].wait(8)
+                result = "wrong" if mode == "mismatched" else payload["id"]
+                self.send(200, {"ok": True, "highlightId": result})
             elif url.path == "/api/ext/highlight/translation":
                 bridge["edits"].append(payload)
                 item = next(item for item in bridge["saved"].values() if item["id"] == payload["id"])

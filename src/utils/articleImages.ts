@@ -1,5 +1,5 @@
 /**
- * [INPUT]: articleInk 按阅读底色校验原文字色。depends on TextView / TextViewBlock / TextViewDocument / TextViewImage / TextViewInline from "nsh/base", openImageLightbox from "../store/appStore", and resolveSocialMediaUrl from "./socialMeta"
+ * [INPUT]: articleInk 按阅读底色校验原文字色；wechatLinks 将 wechat2rss `/link-proxy/` 跳转解包为直链原文。depends on TextView / TextViewBlock / TextViewDocument / TextViewImage / TextViewInline from "nsh/base", openImageLightbox from "../store/appStore", and resolveSocialMediaUrl from "./socialMeta"
  * [OUTPUT]: exports ArticleImageItem, PreparedDocumentImages, normalizeArticleImageUrl, isSkippableGalleryImage, looksLikeImageUrl, sanitizeImageCaption, prepareDocumentImages, openDocumentImageLightbox, and openMarkdownImageLightbox
  * [POS]: Pure AST utility normalizing inline document images across RSS, Obsidian, BilingualArticleBody, HnReaderPane, external fulltext, and AI companion Markdown — promoting mixed-paragraph content images to standalone responsive blocks, stripping fixed pixel dimensions that cause overflow/clipping, and bridging every image to the unified MediaLightbox with gallery paging
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -14,6 +14,11 @@ import {
 import { articleInk, type ReadingColors } from "./articleInk";
 import { openImageLightbox } from "../store/appStore";
 import { resolveSocialMediaUrl } from "./socialMeta";
+import {
+  WECHAT_OPEN_IN_BROWSER_LABEL,
+  isWechatMobileOpenText,
+  unwrapWechatLinkProxyUrl,
+} from "./wechatLinks";
 
 export interface ArticleImageItem {
   src: string;
@@ -272,6 +277,31 @@ function splitInlinesByBlockImages(inlines: TextViewInline[]): SplitInlineSegmen
   return segments;
 }
 
+function extractInlinePlainText(inlines: TextViewInline[]): string {
+  let out = "";
+  for (const node of inlines) {
+    if (node.type === "text") {
+      out += node.text;
+    } else if (node.type === "code") {
+      out += node.code;
+    } else if (
+      node.type === "link" ||
+      node.type === "strong" ||
+      node.type === "emphasis" ||
+      node.type === "strikethrough" ||
+      node.type === "underline" ||
+      node.type === "superscript" ||
+      node.type === "subscript" ||
+      node.type === "small" ||
+      node.type === "highlight" ||
+      node.type === "textStyle"
+    ) {
+      out += extractInlinePlainText(node.content);
+    }
+  }
+  return out;
+}
+
 /**
  * Rewrites image URLs across a TextViewDocument AST, unwraps standalone/image-linked `<img>`
  * wrappers so clicks open the unified Lightbox instead of jumping out to the browser,
@@ -339,6 +369,15 @@ export function prepareDocumentImages(
         }
 
         const nextContent = mapInlines(node.content, false, true);
+        const unwrappedUrl = unwrapWechatLinkProxyUrl(node.url, baseUrl);
+        if (unwrappedUrl) {
+          const rewrittenContent = isWechatMobileOpenText(extractInlinePlainText(nextContent))
+            ? [{ type: "text" as const, text: WECHAT_OPEN_IN_BROWSER_LABEL }]
+            : nextContent;
+          changed = true;
+          out.push({ ...node, url: unwrappedUrl, content: rewrittenContent });
+          continue;
+        }
         if (nextContent !== node.content) {
           changed = true;
           out.push({ ...node, content: nextContent });

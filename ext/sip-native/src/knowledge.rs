@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 内嵌压缩 SQLite 英文词典 (en.sqlite.gz)。depends on subcast_core::{vocab, settings, ops, llm, ctx::NoopSink}, state::SipState, rss_db::HighlightItem, flate2, rusqlite
- * [OUTPUT]: 按扩展划线标识复用保存回执。exports unified Highlights CRUD, and SubCast Vocab lookup/SRS review/Anki export handlers
+ * [OUTPUT]: 按扩展划线标识复用保存回执。按网址筛选后返回本页最近 80 条。exports unified Highlights CRUD, and SubCast Vocab lookup/SRS review/Anki export handlers
  * [POS]: Knowledge studio backend unifying RSS article highlights, SubCast media quotes, and spaced-repetition vocabulary
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -182,18 +182,16 @@ pub fn update_highlight_note(state: &SipState, id: &str, note: &str) -> Result<V
 }
 
 pub fn list_highlights_by_url(state: &SipState, raw_url: &str) -> Result<Vec<HighlightItem>> {
-    let target = normalize_match_url(raw_url);
-    if target.is_empty() {
-        return Ok(Vec::new());
+    // 知识本按全库时间分页。网页先核对来源，再取该页最新的划线。
+    let db = state.rss_read();
+    let ids = crate::browser_reading::page_highlight_ids(&db, raw_url, 80)?;
+    let mut items = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(item) = db.get_highlight(&id)? {
+            items.push(item);
+        }
     }
-    let items = state.rss_read().list_highlights(None, None)?;
-    let mut matched: Vec<HighlightItem> = items
-        .into_iter()
-        .filter(|h| !h.source_url.trim().is_empty() && normalize_match_url(&h.source_url) == target)
-        .collect();
-    matched.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    matched.truncate(80);
-    Ok(matched)
+    Ok(items)
 }
 
 pub(crate) fn normalize_match_url(raw: &str) -> String {

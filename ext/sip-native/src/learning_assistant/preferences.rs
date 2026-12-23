@@ -1,11 +1,12 @@
 //! [INPUT]: 助理状态文件、读者档案、提醒与本机设置。
-//! [OUTPUT]: 提供偏好读写、消息撤回与已读、头像保存。重算下一步建议。
+//! [OUTPUT]: 提供偏好读写（含角色性格覆盖、回复篇幅与表达倾向校验）、消息撤回与已读、头像保存。重算下一步建议。
 //! [POS]: 路由的同步入口。配置变更使未完成的主动提醒失效。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
     PRESETS, SipState, assistant_activity, assistant_md_path, atomic_write, avatars_dir,
     ensure_heartbeat_md, find_preset, heartbeat_md_path, load_config, load_messages,
-    render_assistant_md, resolve_persona, save_config, save_messages, unread_count, user_md_path,
+    render_assistant_md, resolve_persona, save_config, save_messages, style_trait_directive,
+    unread_count, user_md_path,
 };
 use super::{
     heartbeat::read_recent_daily_logs,
@@ -29,6 +30,7 @@ fn serialize_presets() -> Vec<Value> {
                 "avatar": p.avatar,
                 "tag": p.tag,
                 "greeting": p.greeting,
+                "defaultPrompt": p.default_style,
             })
         })
         .collect()
@@ -85,12 +87,13 @@ pub fn update_config(state: &SipState, payload: &Value) -> Result<Value> {
 
     // 本次只覆盖指定角色的字段。
     if let Some(ov_obj) = payload.get("personaOverride").and_then(Value::as_object) {
-        let target_id = ov_obj
+        let spec = ov_obj
             .get("id")
             .and_then(Value::as_str)
-            .map(|s| find_preset(s.trim()).id.to_string())
-            .unwrap_or_else(|| cfg.active_persona_id.clone());
-        let entry = cfg.personas.entry(target_id).or_default();
+            .map(|s| find_preset(s.trim()))
+            .unwrap_or_else(|| find_preset(&cfg.active_persona_id));
+        let target_id = spec.id.to_string();
+        let entry = cfg.personas.entry(target_id.clone()).or_default();
         if let Some(name) = ov_obj.get("name").and_then(Value::as_str) {
             let trimmed = name.trim();
             entry.name = if trimmed.is_empty() {
@@ -109,11 +112,33 @@ pub fn update_config(state: &SipState, payload: &Value) -> Result<Value> {
         }
         if let Some(prompt) = ov_obj.get("customPrompt").and_then(Value::as_str) {
             let trimmed = prompt.trim();
-            entry.custom_prompt = if trimmed.is_empty() {
+            entry.custom_prompt = if trimmed.is_empty() || trimmed == spec.default_style {
                 None
             } else {
                 Some(trimmed.chars().take(600).collect())
             };
+        }
+        if let Some(reply_len) = ov_obj.get("replyLength").and_then(Value::as_str) {
+            match reply_len.trim() {
+                "concise" | "detailed" => entry.reply_length = Some(reply_len.trim().to_string()),
+                "balanced" | "" => entry.reply_length = None,
+                _ => {}
+            }
+        }
+        if let Some(traits_arr) = ov_obj.get("styleTraits").and_then(Value::as_array) {
+            let mut cleaned: Vec<String> = Vec::new();
+            for item in traits_arr {
+                if let Some(key) = item.as_str().map(str::trim)
+                    && style_trait_directive(key).is_some()
+                    && !cleaned.iter().any(|existing| existing == key)
+                {
+                    cleaned.push(key.to_string());
+                }
+            }
+            entry.style_traits = cleaned;
+        }
+        if entry.is_empty() {
+            cfg.personas.remove(&target_id);
         }
     }
 

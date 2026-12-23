@@ -1,5 +1,5 @@
 //! [INPUT]: 独立书库、本地监听器和 HTTP 客户端。
-//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。
+//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。核对指定练习的能力与失效回执。
 //! [POS]: 只在测试构建中装载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -160,12 +160,9 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
     assert_eq!(hs_json["protocolVersion"], 4);
     assert_eq!(pair_json["protocolVersion"], hs_json["protocolVersion"]);
     assert_eq!(pair_json["capabilities"], hs_json["capabilities"]);
-    assert!(
-        hs_json["capabilities"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("highlightTranslation"))
-    );
+    let capabilities = hs_json["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("highlightTranslation")));
+    assert!(capabilities.contains(&json!("highlightPractice")));
 
     let read_denied = client
         .post(format!("{base}/api/ext/vocab/add"))
@@ -356,6 +353,33 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
         "highlight_missing"
     );
 
+    // 旧划线或错误编号不能把用户带到其他练习。
+    let practice = |body: Value, token: &str| {
+        client
+            .post(format!("{base}/api/ext/highlight/practice"))
+            .bearer_auth(token)
+            .json(&body)
+    };
+    let denied = practice(json!({"id": hl_id}), "read").send().await?;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    for invalid in [
+        json!({}),
+        json!({"id": " "}),
+        json!({"id":2}),
+        json!([hl_id]),
+    ] {
+        let response = practice(invalid, "write").send().await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    for id in [hl_id.as_str(), "gone"] {
+        let response = practice(json!({"id":id}), "write").send().await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.json::<Value>().await?["errorCode"],
+            "highlight_missing"
+        );
+    }
+
     let hl_list = client
         .get(format!(
             "{base}/api/ext/highlights/by-url?url=https%3A%2F%2Fexample.com%2Fessay%2F"
@@ -500,6 +524,12 @@ async fn check_translation(client: &reqwest::Client, base: &str) -> anyhow::Resu
     assert_eq!(
         post("delete", &json!({"id":id})).send().await?.status(),
         StatusCode::OK
+    );
+    let deleted = post("practice", &json!({"id":id})).send().await?;
+    assert_eq!(deleted.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        deleted.json::<Value>().await?["errorCode"],
+        "highlight_missing"
     );
     let missing = post("translation", &first).send().await?;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
