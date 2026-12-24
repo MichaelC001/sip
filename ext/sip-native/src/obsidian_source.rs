@@ -1,6 +1,6 @@
 /**
  * [INPUT]: managed_highlights 读写可携带的双语划线。depends on notify, regex, sha2, hex, chrono, dirs, serde_json, rfd (Windows), state::SipState, rss_db::{RssArticle, HighlightItem}, obsidian_db::ObsidianSource, query_dsl
- * [OUTPUT]: 重复剪藏仅追加缺失的视频与封面。从本地正文恢复重复原句的位置。导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
+ * [OUTPUT]: 串行写回划线与剪藏附加信息。重复剪藏仅追加缺失的视频与封面。从本地正文恢复重复原句的位置。导入笔记保留原始状态字段并解析 video/cover/created frontmatter（优先按 created 或同日 mtime 排序，content_hash 升级为 md4:）与净化 Markdown 图片摘要。 只在用户添加时建议文件夹，预览仅访问文件名与修改时间。exports Obsidian vault auto-discovery, macOS/Windows native folder picker, cross-platform folder path normalization, Markdown/Frontmatter indexer, FSEvents watcher, non-destructive bidirectional write-back, and Omnivore-style conditional vault exporter
  * [POS]: Core local-first Obsidian & qiaomu-clipper integration engine in ext/sip-native
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,6 +30,9 @@ use managed_highlights::strip_managed_block;
 const EXPORT_START: &str = "<!-- sip:auto:start -->";
 const EXPORT_END: &str = "<!-- sip:auto:end -->";
 
+// 进程内同一篇剪藏可能同时收到批注与补视频。锁住读、改、换文件的完整过程。
+// 先拿此锁，再读取划线快照。下载与网页提取在锁外完成。
+static CLIP_WRITE: Mutex<()> = Mutex::new(());
 static RECENT_SELF_WRITES: Lazy<Mutex<HashMap<PathBuf, Instant>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static VAULT_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -1053,6 +1056,7 @@ pub(crate) fn obsidian_article_id_for_path(file_path: &Path) -> String {
 
 /// Non-destructive atomic write-back of Sip highlights, docNote, labels, and read status into an Obsidian `.md` file.
 pub fn writeback_article_to_obsidian(state: &SipState, article_id: &str) -> Result<bool> {
+    let _write = CLIP_WRITE.lock();
     let (article, source, hls) = {
         let db = state.rss_db.lock();
         let Some(art) = db.get_article(article_id)? else {
@@ -1171,6 +1175,7 @@ pub(crate) fn backfill_clip_media(
     article: &crate::readability::ExtractedArticle,
 ) -> Result<()> {
     let Some(video) = article.video_url.as_deref() else { return Ok(()) };
+    let _write = CLIP_WRITE.lock();
     let raw = std::fs::read_to_string(path)?;
     let (Some(yaml), _) = split_frontmatter(&raw) else { return Ok(()) };
     let fm = parse_frontmatter(yaml);

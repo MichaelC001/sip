@@ -1,5 +1,5 @@
 /**
- * [INPUT]: article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
+ * [INPUT]: images 将正文原图写入附件。article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
  * [OUTPUT]: 普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -19,7 +19,11 @@ use parking_lot::Mutex;
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+
+#[path = "web_clipper_images.rs"]
+mod images;
+use images::localize_markdown_images;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -577,99 +581,6 @@ async fn extract_x_post_for_clip(
     };
 
     Some((extracted, video_url, cover_url))
-}
-
-/// Downloads remote Markdown images into `<clip_dir>/assets/<asset_slug>/` and rewrites links to relative paths.
-async fn localize_markdown_images(
-    state: &SipState,
-    md: &str,
-    referer_url: &str,
-    clip_dir: &Path,
-    asset_slug: &str,
-) -> (String, usize) {
-    static MD_IMG_RE: Lazy<Regex> =
-        Lazy::new(|| Regex::new(r"!\[([^\]]*)\]\((https?://[^)\s]+)(?:\s+[^)]*)?\)").unwrap());
-
-    let mut unique_urls: Vec<String> = Vec::new();
-    for cap in MD_IMG_RE.captures_iter(md) {
-        if let Some(u) = cap.get(2).map(|m| m.as_str().trim().to_string()) {
-            if !unique_urls.contains(&u) {
-                unique_urls.push(u);
-                if unique_urls.len() >= MAX_CLIP_IMAGES {
-                    break;
-                }
-            }
-        }
-    }
-
-    if unique_urls.is_empty() {
-        return (md.to_string(), 0);
-    }
-
-    let asset_dir = clip_dir.join("assets").join(asset_slug);
-    let mut url_to_rel: HashMap<String, String> = HashMap::new();
-    let mut saved_count = 0usize;
-
-    for (idx, img_url) in unique_urls.into_iter().enumerate() {
-        let fetch_url = normalize_clip_image_download_url(&img_url);
-        let req = state
-            .http()
-            .get(&fetch_url)
-            .header("User-Agent", DESKTOP_SAFARI_UA)
-            .header("Referer", referer_url);
-        let Ok(resp) = req.send().await else {
-            continue;
-        };
-        if !resp.status().is_success() {
-            continue;
-        }
-        let ct = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(ToString::to_string);
-        if let Some(ref c) = ct {
-            let low = c.to_ascii_lowercase();
-            if low.contains("text/html") || low.contains("application/json") {
-                continue;
-            }
-        }
-        let Ok(bytes) = resp.bytes().await else {
-            continue;
-        };
-        if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-            continue;
-        }
-        if std::fs::create_dir_all(&asset_dir).is_err() {
-            continue;
-        }
-        let ext = guess_image_ext(&fetch_url, ct.as_deref());
-        let fname = format!("img-{:02}.{ext}", idx + 1);
-        let disk_path = asset_dir.join(&fname);
-        if std::fs::write(&disk_path, &bytes).is_ok() {
-            let rel = format!("assets/{asset_slug}/{fname}");
-            url_to_rel.insert(img_url, rel);
-            saved_count += 1;
-        }
-    }
-
-    if url_to_rel.is_empty() {
-        return (md.to_string(), 0);
-    }
-
-    let rewritten = MD_IMG_RE
-        .replace_all(md, |caps: &regex::Captures| {
-            let alt = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-            let orig_url = caps.get(2).map(|m| m.as_str().trim()).unwrap_or("");
-            if let Some(rel) = url_to_rel.get(orig_url) {
-                format!("![{alt}]({rel})")
-            } else {
-                caps.get(0).map(|m| m.as_str()).unwrap_or("").to_string()
-            }
-        })
-        .into_owned();
-
-    (rewritten, saved_count)
 }
 
 /// Ensures `clip_dir` is mounted (directly or via a recursive parent) as an Obsidian local folder source.
