@@ -9,6 +9,7 @@ import { deleteHighlightById, notify, openPosterForQuote } from "../store/appSto
 import { practiceSavedHighlight } from "../store/assistant";
 import type { HighlightItem } from "../types";
 import { t } from "../utils/i18n";
+import { HighlightDeleteAction } from "./HighlightManageControls";
 import { Copy, ExternalLink, GraduationCap, ImageIcon, Trash2 } from "./Icons";
 import { SipButton } from "./SipButton";
 
@@ -78,9 +79,23 @@ export function HighlightActions(props: {
             tooltip={() => compact() ? sourceLabel() : ""} onPress={() => props.onOpen(h())} />
         </If>
       </View>
-      <SipButton testID={"quote-delete-" + h().id} size="xs" variant="ghost" icon={Trash2} label=""
-        tooltip={() => t("highlights.deleteNote")} accessibilityLabel={() => t("highlights.deleteNote")}
-        onPress={() => deleteHighlightById(h().id)} />
+      <If
+        when={props.isDocument()}
+        else={
+          <If when={h().sourceKind !== "weread"}>
+            <HighlightDeleteAction
+              highlight={h}
+              iconSize={13}
+              buttonClass="p-1.5 rounded-md opacity-55 hover:opacity-100 hover:bg-destructive/10 active:opacity-75"
+              testIDPrefix={`kv-hl-del-${h().id}`}
+            />
+          </If>
+        }
+      >
+        <SipButton testID={"quote-delete-" + h().id} size="xs" variant="ghost" icon={Trash2} label=""
+          tooltip={() => t("highlights.deleteNote")} accessibilityLabel={() => t("highlights.deleteNote")}
+          onPress={() => deleteHighlightById(h().id)} />
+      </If>
     </View>
   );
 }

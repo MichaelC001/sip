@@ -397,6 +397,7 @@ fn webdav_end_to_end_two_devices_merge_on_demand_and_discovery() {
             anchor_json: "{\"cfi\":\"epubcfi(/6/8!/4/2)\"}".into(),
             position_order: 0.42,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
     state_a
@@ -518,6 +519,7 @@ fn webdav_end_to_end_two_devices_merge_on_demand_and_discovery() {
             anchor_json: "{\"cfi\":\"a2\"}".into(),
             position_order: 0.5,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
     state_a.book_db.lock().mark_sync_dirty();
@@ -548,6 +550,7 @@ fn webdav_end_to_end_two_devices_merge_on_demand_and_discovery() {
             anchor_json: "{\"cfi\":\"b1\"}".into(),
             position_order: 0.78,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
     state_b
@@ -790,6 +793,7 @@ fn full_app_two_devices_sync_all_domains_merge_and_tombstones() {
             anchor_json: "{}".into(),
             position_order: 0.1,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
 
@@ -1182,6 +1186,7 @@ fn all_domains_resubscribe_and_recreate_clear_tombstones() {
             anchor_json: "{}".into(),
             position_order: 0.0,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
         rss.upsert_known_word_raw("serendipity", now - 10_000).unwrap();
@@ -1292,6 +1297,7 @@ fn all_domains_resubscribe_and_recreate_clear_tombstones() {
             anchor_json: "{}".into(),
             position_order: 0.0,
             external_id: String::new(),
+            color_updated_at: 0,
         })
         .unwrap();
         rss.upsert_known_word_raw("serendipity", newer).unwrap();
@@ -1434,4 +1440,160 @@ fn two_level_folder_parents_sync_and_unnest_across_devices() {
         assert!(!parents.contains_key("播客"), "unnested folder must not resurrect");
         assert_eq!(parents.get("论文").map(String::as_str), Some("AI"));
     }
+}
+
+#[test]
+fn single_side_recolor_survives_cross_device_app_sync_and_book_merge() {
+    // 1. book_webdav::merge_book_state: both devices start with amber, A recolors to sky
+    let base_hl = HighlightItem {
+        id: "hl-book-sync-1".into(),
+        source_kind: "book".into(),
+        source_id: "book-1".into(),
+        source_title: "Book".into(),
+        source_author: "Author".into(),
+        source_url: "sip://book/book-1?cfi=epubcfi(/6/4)&page=2".into(),
+        quote_orig: "Shared quote".into(),
+        quote_zh: String::new(),
+        note: "Shared thought".into(),
+        time_label: "第 2 页".into(),
+        timestamp_sec: None,
+        created_at: 1000,
+        color: "amber".into(),
+        tags: vec![],
+        anchor_json: "{}".into(),
+        position_order: 2.0,
+        external_id: String::new(),
+        color_updated_at: 0,
+    };
+    let mut recolored_hl = base_hl.clone();
+    recolored_hl.color = "sky".into();
+    recolored_hl.color_updated_at = 5000;
+
+    let state_local_old = RemoteBookState {
+        file_hash: "hash-1".into(),
+        status: "reading".into(),
+        progress_fraction: 0.2,
+        last_cfi: String::new(),
+        last_page: 2,
+        total_pages: 100,
+        current_chapter: String::new(),
+        reading_seconds: 10,
+        last_read_at: 1000,
+        title: "Book".into(),
+        author: "Author".into(),
+        language: "zh".into(),
+        description: String::new(),
+        tags: String::new(),
+        publisher: String::new(),
+        isbn: String::new(),
+        rating: 0.0,
+        meta_updated_at: 1000,
+        bookmarks: vec![],
+        deleted_bookmarks: HashMap::new(),
+        highlights: vec![base_hl.clone()],
+        deleted_highlights: HashMap::new(),
+        chats: vec![],
+        deleted_chats: HashMap::new(),
+        draft_text: String::new(),
+        draft_updated_at: 0,
+        updated_at: 1000,
+    };
+    let state_remote_new = RemoteBookState {
+        highlights: vec![recolored_hl.clone()],
+        updated_at: 5000,
+        ..state_local_old.clone()
+    };
+
+    // B (old amber) merges A (recolored sky) -> sky wins
+    let merged_b = merge_book_states(&state_local_old, &state_remote_new);
+    assert_eq!(merged_b.highlights[0].color, "sky");
+    assert_eq!(merged_b.highlights[0].color_updated_at, 5000);
+
+    // A (recolored sky) merges B (old amber) -> sky still wins
+    let merged_a = merge_book_states(&state_remote_new, &state_local_old);
+    assert_eq!(merged_a.highlights[0].color, "sky");
+    assert_eq!(merged_a.highlights[0].color_updated_at, 5000);
+
+    // Same color with newer color_updated_at (e.g. amber -> sky -> amber) must change state_signature
+    // so neither the local fast-path nor remote write check skips uploading the newer version.
+    let mut same_color_newer_ver = base_hl.clone();
+    same_color_newer_ver.color = "amber".into();
+    same_color_newer_ver.color_updated_at = 9000;
+    let state_same_color_newer = RemoteBookState {
+        highlights: vec![same_color_newer_ver],
+        ..state_local_old.clone()
+    };
+    assert_ne!(
+        state_signature(&state_local_old),
+        state_signature(&state_same_color_newer),
+        "state_signature must include color_updated_at for same-color version bumps"
+    );
+
+    // 2. app_sync end-to-end two-device folder sync: A & B both have amber; A recolors to sky,
+    //    syncs, then B syncs without editing -> B adopts sky and does not overwrite A with amber.
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let sync_root = tempfile::tempdir().unwrap();
+    let state_a = crate::test_state::make_test_state(dir_a.path());
+    let state_b = crate::test_state::make_test_state(dir_b.path());
+    for st in [&state_a, &state_b] {
+        webdav_save_config(
+            st,
+            &serde_json::json!({
+                "enabled": true,
+                "mode": "folder",
+                "localFolder": sync_root.path().to_string_lossy(),
+                "localFolderLabel": "iCloud 云盘",
+                "autoSync": true,
+                "onDemandDownload": true
+            }),
+        )
+        .unwrap();
+    }
+
+    let art_hl = HighlightItem {
+        id: "hl-app-sync-1".into(),
+        source_kind: "article".into(),
+        source_id: "art-1".into(),
+        source_title: "Article".into(),
+        source_author: "Author".into(),
+        source_url: "https://example.invalid/art-1".into(),
+        quote_orig: "Sync quote".into(),
+        quote_zh: String::new(),
+        note: "Keep note".into(),
+        time_label: String::new(),
+        timestamp_sec: None,
+        created_at: 2000,
+        color: "amber".into(),
+        tags: vec![],
+        anchor_json: "{}".into(),
+        position_order: 0.0,
+        external_id: String::new(),
+        color_updated_at: 0,
+    };
+    state_a.rss_db.lock().insert_highlight(&art_hl).unwrap();
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(
+        state_b.rss_db.lock().get_highlight(&art_hl.id).unwrap().unwrap().color,
+        "amber"
+    );
+
+    // Device A recolors to sky and syncs
+    crate::knowledge::update_highlight_color(&state_a, &art_hl.id, "sky").unwrap();
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+
+    // Device B syncs (normal sync, no local edits) -> must adopt sky
+    state_b.rt.block_on(webdav_sync_now(&state_b, true)).unwrap();
+    assert_eq!(
+        state_b.rss_db.lock().get_highlight(&art_hl.id).unwrap().unwrap().color,
+        "sky"
+    );
+
+    // Device A syncs again -> must still be sky (not reverted to amber by B)
+    state_a.rt.block_on(webdav_sync_now(&state_a, true)).unwrap();
+    assert_eq!(
+        state_a.rss_db.lock().get_highlight(&art_hl.id).unwrap().unwrap().color,
+        "sky"
+    );
 }

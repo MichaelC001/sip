@@ -1419,8 +1419,11 @@ async fn sync_highlights(
                         m.tags.push(tag.clone());
                     }
                 }
-                if rh.created_at > m.created_at {
+                if rh.color_updated_at > m.color_updated_at
+                    || (rh.color_updated_at == m.color_updated_at && rh.created_at > m.created_at)
+                {
                     m.color = rh.color.clone();
+                    m.color_updated_at = rh.color_updated_at;
                 }
                 m
             }
@@ -1441,6 +1444,7 @@ async fn sync_highlights(
             Some(lh) => {
                 lh.note != winner.note
                     || lh.color != winner.color
+                    || lh.color_updated_at != winner.color_updated_at
                     || lh.tags != winner.tags
                     || lh.quote_zh != winner.quote_zh
             }

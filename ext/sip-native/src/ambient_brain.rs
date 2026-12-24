@@ -2457,6 +2457,7 @@ mod tests {
             anchor_json: "{}".to_string(),
             position_order: 0.0,
             external_id: String::new(),
+            color_updated_at: 0,
         }
     }
 

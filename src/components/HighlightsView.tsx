@@ -25,6 +25,7 @@ import { isDocNoteHighlight } from "../utils/tagSuggestions";
 import { formatRelativeTime } from "../utils/format";
 import { HighlightActions } from "./HighlightActions";
 import { MarkdownNoteView } from "./MarkdownNoteView";
+import { HighlightColorDotPicker } from "./HighlightManageControls";
 import {
   BookMarked, ChevronDown, Copy, Download, FileText, FolderSync, Highlighter,
   Ico, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, X,
@@ -672,9 +673,10 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                         <If
                           when={isDocNote()}
                           else={
-                            <View
-                              class="rounded-full"
-                              style={{ width: 6, height: 6, backgroundColor: pal().dot, flexShrink: 0 }}
+                            <HighlightColorDotPicker
+                              highlight={h}
+                              size={8}
+                              testIDPrefix={`kv-hl-color-${h().id}`}
                             />
                           }
                         >

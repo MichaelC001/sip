@@ -280,6 +280,7 @@ pub(super) fn parse(
             anchor_json: anchor.unwrap_or_else(|| "{}".into()),
             position_order: items.len() as f64,
             external_id: format!("obs_managed:{id}"),
+            color_updated_at: 0,
         });
     }
     (doc_note, items)

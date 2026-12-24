@@ -40,7 +40,7 @@
   },
   "release052": {
     "unread": "「全部訂閱」會記住你是否開啟了「僅未讀」。",
-    "switch": "在深色主題下，開關的滑塊和底色更容易區分。朗讀回答換句時，停止按鈕保持原位。",
+    "switch": "一鍵畫線會記住上次使用的顏色，改色時保留註記和線型。深色主題下的輸入文字與開關更清楚。",
     "video": "訂閱和剪藏的原文可播放直接嵌入的影片。縮圖連到原圖時，閱讀器會顯示大圖。解說影片中的標題會避開圖名，並隨原圖一起淡出。",
     "study": "助理會適時聊起你學過的內容。點麥克風或按住說話，改好文字再傳送。用「考考我」練習原句，對讀時點出處看上下文。按 Tab 填入建議的追問。",
     "reading": "書架支援匯入 DOCX、ODT 和 RTF。切換欄目後可用浮動播放器控制朗讀。對話表格在窄欄中會逐列顯示為卡片。"
@@ -835,7 +835,24 @@
     "retry": "重試",
     "translating": "正在翻譯…",
     "addVocab": "加入生字本",
-    "pickWordSave": "選詞收藏"
+    "pickWordSave": "選詞收藏",
+    "chooseHighlightColor": "選擇劃線顏色"
+  },
+  "highlight": {
+    "remove": "取消劃線",
+    "removed": "已取消劃線",
+    "removedWithThought": "已刪除劃線與想法",
+    "deletedNote": "已刪除筆記",
+    "deleteFailed": "刪除失敗：%{error}",
+    "colorUpdated": "已更改劃線顏色",
+    "colorUpdateFailed": "更改劃線顏色失敗：%{error}",
+    "deleteWithThoughtConfirm": "刪除劃線會同時刪除關聯想法？",
+    "deleteWithThoughtShort": "連同想法刪除？",
+    "confirmDelete": "確認刪除",
+    "changeColor": "更改劃線顏色",
+    "addThought": "寫想法",
+    "thought": "想法",
+    "viewInNotes": "在筆記欄查看"
   },
   "bookNav": {
     "contents": "目錄",

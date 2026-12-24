@@ -40,7 +40,7 @@
   },
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
-    "switch": "It’s easier to tell whether a switch is on or off in dark themes. The stop button stays in place between sentences when you listen to an answer.",
+    "switch": "Highlight in one click using your last color. Recoloring keeps your notes and line style. Text fields and switches are easier to read in dark themes.",
     "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
     "study": "Your assistant can bring up a past reading when it fits. Tap the mic or hold to talk, then edit before sending. Practice a passage with Quiz me, open either source while comparing, or press Tab to fill in a suggested follow-up.",
     "reading": "Import DOCX, ODT and RTF files into your library. Control read-aloud playback from the floating player as you switch sections. In narrow chats, each table row becomes a card."
@@ -835,7 +835,24 @@
     "retry": "Retry",
     "translating": "Translating…",
     "addVocab": "Add to Vocab",
-    "pickWordSave": "Save Word"
+    "pickWordSave": "Save Word",
+    "chooseHighlightColor": "Choose highlight color"
+  },
+  "highlight": {
+    "remove": "Remove Highlight",
+    "removed": "Highlight removed",
+    "removedWithThought": "Highlight and thought deleted",
+    "deletedNote": "Note deleted",
+    "deleteFailed": "Failed to delete: %{error}",
+    "colorUpdated": "Highlight color updated",
+    "colorUpdateFailed": "Failed to update highlight color: %{error}",
+    "deleteWithThoughtConfirm": "Removing this highlight will also delete its thought?",
+    "deleteWithThoughtShort": "Delete with thought?",
+    "confirmDelete": "Delete",
+    "changeColor": "Change highlight color",
+    "addThought": "Add Thought",
+    "thought": "Thought",
+    "viewInNotes": "View in notes"
   },
   "bookNav": {
     "contents": "Contents",

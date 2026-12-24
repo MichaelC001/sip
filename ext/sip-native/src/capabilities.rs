@@ -400,9 +400,19 @@ fn schema_manage_highlight() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["update_note", "delete"], "default": "update_note" },
-            "id": { "type": "string" },
-            "note": { "type": "string" }
+            "action": {
+                "type": "string",
+                "enum": ["update_note", "update_color", "delete"],
+                "default": "update_note",
+                "description": "Action to perform: update_note, update_color, or delete"
+            },
+            "id": { "type": "string", "description": "Highlight ID" },
+            "note": { "type": "string", "description": "Updated commentary text (used with update_note)" },
+            "color": {
+                "type": "string",
+                "enum": ["amber", "rose", "violet", "sky", "emerald"],
+                "description": "Highlight color (used with update_color): amber, rose, violet, sky, or emerald"
+            }
         },
         "required": ["action", "id"]
     })
@@ -1019,13 +1029,13 @@ static CAPABILITIES: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name: "sip_manage_highlight",
-        title: "Update or Delete Highlight",
+        title: "Manage Highlight",
         route: "/knowledge/highlight/note",
         access: CapabilityAccess::Write,
         destructive_hint: true,
         idempotent_hint: true,
         open_world_hint: false,
-        description: "Update a highlight/doc-note commentary or delete a highlight by ID.",
+        description: "Update a highlight/doc-note commentary, change a highlight color (amber/rose/violet/sky/emerald), or delete a highlight by ID.",
         input_schema: schema_manage_highlight,
         output_schema: schema_generic_object_output,
     },
