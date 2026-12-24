@@ -1,6 +1,6 @@
 //! [INPUT]: 带日期和归属的记录、当前问题。recommend_terms 提供基础词表。
 //! [OUTPUT]: 返回一个主题的前后依据。主动场景需要新动作、相隔一周和明确共词。
-//! [POS]: 先排除撤回的话题，再核对主题和时序。模型判断两件事是否真有关联。相似度不写成成长结论。
+//! [POS]: 同一作品的两条笔记只比正文。撤回的话题先排除。模型判断两件事是否真有关联。相似度不写成成长结论。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Kind, SipState, Trace, passages};
 use crate::recommend_terms::tokenize;
@@ -83,7 +83,7 @@ pub(super) fn personal(text: &str) -> bool {
         r"(?i)我(?:想|打算|准|準|要|计划|計劃|在(?:试|試|练|練|做|学|學|读|讀|研究|思考)|试|試|开始|開始|终于|終於|发现|發現|自己|刚|剛|已经|已經|最近|还|還|没|沒|做|学|學|练|練|把|正|一直|总|總|明天|今天|昨天)|我的(?:目标|目標|计划|計劃|困惑)|\b(?:i|i'm|i’m|i've|i’ve|my goal|we)\b|(?:私|練習|試した|作った|したい|苦手|してみた|できた|できない|している)"
     ).unwrap()
     });
-    FIRST_PERSON.is_match(text) && !super::super::dialogue::immediate_request(text)
+    FIRST_PERSON.is_match(text) && !super::super::dialogue::skip_recall(text)
 }
 
 // 先限定读者点名的范围。开放问题才跨媒介串起经历。
@@ -251,7 +251,7 @@ impl Intent {
             || text.len() > 3000
             || DIRECT.is_match(text)
             || refuses(text)
-            || super::super::dialogue::immediate_request(text)
+            || super::super::dialogue::skip_recall(text)
         {
             return None;
         }
@@ -391,16 +391,34 @@ pub(super) fn choose(
     for (priority, i) in anchors.into_iter().take(24) {
         let a = &rows[i];
         let bag = &index.words[i];
+        let annotation = |t: &Trace| matches!(t.kind, Kind::Note | Kind::Highlight);
+        let body =
+            annotation(a).then(|| bag.difference(&terms(&a.title)).cloned().collect::<Terms>());
         let mut older = Vec::new();
         for (j, b) in rows.iter().enumerate() {
             let gap = (a.day - b.day).num_days();
-            if gap < minimum_gap
-                || a.origin == b.origin
-                || (a.kind == b.kind && a.title == b.title && a.detail == b.detail)
+            if gap < minimum_gap || (a.kind == b.kind && a.title == b.title && a.detail == b.detail)
             {
                 continue;
             }
-            let score = index.overlap(bag, &index.words[j]);
+            let score = if a.origin == b.origin {
+                // 同一本书也会读出不同的东西。只有不同标注、出现附注且去掉标题后仍相关才相连。
+                let Some(body) = &body else { continue };
+                if a.id == b.id
+                    || !annotation(b)
+                    || (a.kind != Kind::Note && b.kind != Kind::Note)
+                    || a.detail == b.detail
+                {
+                    continue;
+                }
+                let other = index.words[j]
+                    .difference(&terms(&b.title))
+                    .cloned()
+                    .collect();
+                index.overlap(body, &other)
+            } else {
+                index.overlap(bag, &index.words[j])
+            };
             if score < 2 {
                 continue;
             }
@@ -462,9 +480,8 @@ pub(super) fn choose(
                 break;
             }
             let b = &rows[j];
-            if chosen
-                .iter()
-                .any(|t| t.origin == b.origin || t.words() == b.words())
+            if chosen.iter().skip(1).any(|t| t.origin == b.origin)
+                || chosen.iter().any(|t| t.words() == b.words())
             {
                 continue;
             }

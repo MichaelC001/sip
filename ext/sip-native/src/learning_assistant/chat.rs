@@ -1,4 +1,4 @@
-//! [INPUT]: prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、知识库命中与离线推荐卡。
+//! [INPUT]: prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、核对过话题的知识库命中与离线推荐卡。
 //! [OUTPUT]: 预测只随本次回执返回。普通对话按读者意图和篇幅偏好作答，推荐默认最多 1 条并按引用顺序裁剪。原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
 //! [POS]: 个人回顾只用选中的材料。需要检索或统计时保留工具。只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -27,6 +27,9 @@ use std::{
 use subcast_core::{llm, ops, settings};
 
 fn format_brain_context(state: &SipState, query: &str) -> String {
+    let Some(related) = continuity::library_filter(query) else {
+        return String::new();
+    };
     let Ok(val) = crate::ambient_brain::hybrid_search_knowledge(state, query, None, 6) else {
         return String::new();
     };
@@ -40,7 +43,7 @@ fn format_brain_context(state: &SipState, query: &str) -> String {
         let url = h.get("url").and_then(Value::as_str).unwrap_or("");
         let title = h.get("title").and_then(Value::as_str).unwrap_or("");
         let snippet = h.get("snippet").and_then(Value::as_str).unwrap_or("");
-        if title.is_empty() && snippet.is_empty() {
+        if !related(title, snippet) {
             continue;
         }
         let open_link = if !id.is_empty() {
@@ -306,7 +309,7 @@ fn conversation(
             &memory_md,
         ));
     }
-    let brain_ctx = if history.is_empty() && !continuity::refuses(question) {
+    let brain_ctx = if history.is_empty() {
         format_brain_context(state, question)
     } else {
         String::new()

@@ -1,4 +1,4 @@
-//! [INPUT]: 聊天窗口和将要移出窗口的消息。上层持有会话写锁。
+//! [INPUT]: 聊天窗口和将要移出窗口的消息。dialogue 排除寒暄与临时选择。写入方持有会话锁。
 //! [OUTPUT]: 带时间与角色的问答摘录。保留一年内最近 480 轮。
 //! [POS]: 提供超出可见窗口的原话。只记录读者说过的话和同轮回复，不保存推断。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -91,7 +91,7 @@ fn pairs(messages: &[AssistantMessage]) -> impl Iterator<Item = Turn> + '_ {
             return None;
         }
         let question = clean(&ask.content, 256);
-        if question.chars().count() < 4 || super::super::dialogue::immediate_request(&question) {
+        if question.chars().count() < 4 || super::super::dialogue::skip_recall(&question) {
             return None;
         }
         Some(Turn {

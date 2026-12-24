@@ -752,10 +752,46 @@ fn interviews_need_a_subject_and_small_samples_do_not_impersonate_statistics() {
             )
         })
         .collect();
-    let reply = periods(&sample, today, 30, &mut HashSet::new()).join(" ");
+    let reply = periods(&sample, today, 30, &[]).join(" ");
     assert!(
         reply.contains("单集26") && reply.contains("单集14") && reply.contains("单集0"),
         "{reply}"
     );
     assert!(!reply.contains("播放5天"));
+}
+
+#[test]
+fn separate_notes_in_one_book_need_more_than_the_same_title() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+    let now = Local::now();
+    let choose = || {
+        matching::choose(
+            &state,
+            &timeline(&state, &[], &now),
+            &matching::Intent::outreach(),
+            now.date_naive(),
+        )
+    };
+    mark(
+        &state,
+        "a",
+        (now - Duration::days(35)).timestamp(),
+        "快门速度决定进光时间。",
+        "",
+    )?;
+    mark(&state, "b", now.timestamp(), "构图先看边缘。", "试试竖幅")?;
+    state.rss_db.lock().conn().execute_batch(
+        "UPDATE highlights SET source_kind='book',source_id='same',source_title='摄影入门练习手册'",
+    )?;
+    assert!(choose().is_empty());
+    state
+        .rss_db
+        .lock()
+        .conn()
+        .execute_batch("UPDATE highlights SET note='放慢快门速度再试一次' WHERE id='b'")?;
+    assert_eq!(choose().len(), 2);
+    let h = chat(&state, &[], "我最近的笔记有什么变化？", &now);
+    assert!(h.contains("放慢快门") && h.contains("进光时间"), "{h}");
+    Ok(())
 }

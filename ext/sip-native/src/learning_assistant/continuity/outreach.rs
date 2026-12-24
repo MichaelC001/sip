@@ -1,5 +1,5 @@
 //! [INPUT]: 已通过安静时段和额度检查的心跳、带日期的本机材料、最近一次尝试。
-//! [OUTPUT]: 生成可放弃的短聊请求。过滤复述、无依据的结论和命令。提交前重查原记录。
+//! [OUTPUT]: 生成可放弃的短聊请求。过滤复述、行动臆测、作品归属错误与命令。提交前重查原记录。
 //! [POS]: 每个书库共享冷却时间。只保存尝试日期和摘要值，不缓存私密材料或模型推断。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::super::{AssistantConfig, AssistantRequest, load_config, save_config};
@@ -99,7 +99,12 @@ fn proposal(
             parts.push(line);
             continue;
         }
-        parts.push(format!("{} 读者说「{}」", t.day, t.detail));
+        let label = if future(t) {
+            "读者提过的计划（进展未知）"
+        } else {
+            "读者说"
+        };
+        parts.push(format!("{} {label}「{}」", t.day, t.detail));
         if !t.reply.is_empty() {
             already_said.push(t.reply.clone());
         }
@@ -109,7 +114,8 @@ fn proposal(
     }
     if future(&chosen[0]) {
         parts.push(
-            "只知道他有过计划。假如计划后来取消了，你要说的话还站得住吗？别想象现场和结果。可以说说你自己从材料里读到了什么。".into(),
+            "只知道他有这个打算。想象它还没开始，什么话在这时对他有用？不问结果，不替他想象现场。"
+                .into(),
         );
     }
     // 不把其他助理的建议当成读者的计划。
@@ -127,9 +133,11 @@ fn proposal(
     }
     let key = format!("{:x}", hash.finalize());
     let prompt = format!(
-        "{}\\n\\n他没问你什么。回头看他那时在意的事，哪一个细节让你今天又想起它？把你自己想到的那一点，直接说给他听。\\n\\
-         像平常聊天，一两句就好。具体到能让他想起是哪件事。可以用作品里的原话，也可以有不同意见。真有好奇的事再问。别报日期、记流水账，别揣摩他的职业、性格或一贯做法。只写纯文本。\\n\\
-         如果只是词语碰巧重合，事情已经过时，先前说过，或眼下不值得打扰，就只回 [SKIP]。",
+        r#"{}
+
+他没问你什么。读到这些，你有没有一句话，格外想在今天说给他听？
+可以从一个具体的细节说起，告诉他你自己想到的那一点。你也可以反驳他，或者只问一个你真想听他回答的问题。像平常聊天，一两句就好。别报日期、列记录，别揣摩他的职业、性格或一贯做法。
+只输出要发的纯文本。如果只是词语碰巧重合，先前说过，或眼下不值得打扰，就只回 [SKIP]。"#,
         context(now, parts)
     );
     Some(Plan {

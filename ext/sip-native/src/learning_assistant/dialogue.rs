@@ -1,5 +1,5 @@
 //! [INPUT]: 当前读者发言与候选卡链接。角色与篇幅取自已有助理设置。
-//! [OUTPUT]: 日常对话和学习回顾共用临时需求判断。对话、导读和主动消息共用交流原则。仅明确索取阅读内容才预选候选，区分单条/多条与显式主题过滤，按引用顺序与上限裁剪展示。
+//! [OUTPUT]: 短应答、闲聊和临时选择跳过额外资料。对话、导读和主动消息共用交流原则。仅明确索取阅读内容才预选候选，区分单条/多条与显式主题过滤，按引用顺序与上限裁剪展示。
 //! [POS]: 给模型留出判断语气和深浅的空间。此处不读取书库或写入记忆。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantPickCard, best_markdown_link};
@@ -27,6 +27,19 @@ pub(super) fn immediate_request(question: &str) -> bool {
         )).unwrap()
     });
     NON_READING.is_match(question)
+}
+
+// 纯应答仍要保留前文和工具。它可能是上一轮所需的确认，不拿它去搜整座书库。
+pub(super) fn skip_recall(question: &str) -> bool {
+    static STANDALONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)^(?:(?:好[的啊呀吧啦哇]?|行[啊吧]?|嗯+|对|對|知道了|明白了|懂了|收到|谢谢你?|謝謝你?|多谢|你好|早安|晚安|再见|再見|辛苦了|哈+)|",
+            r"(?:(?:我|我今天|今天我?|我现在|我現在)?(?:有点|有點|好|很|太)?(?:累|困|倦|想休息|想歇会儿|想睡觉)[了啊呀]?)|",
+            r"(?:ok(?:ay)?|yes|no|thanks?(?:\s+you)?|thank\s+you|hi|hello|good\s+(?:morning|night)|bye|はい|わかった|ありがとう(?:ございます)?|おやすみ|こんにちは))[\s,.!?，。！？～~]*$|",
+            r"^(?:翻[译譯](?:一下)?|translate|翻訳)[：:,，]\s*\S"
+        )).unwrap()
+    });
+    immediate_request(question) || STANDALONE.is_match(question.trim())
 }
 
 // -- 只有明确索取阅读内容才自动附卡。非阅读类请求与其余问题由模型直接回答或按需调用工具。 --
@@ -440,5 +453,30 @@ mod tests {
         let multi = retain_cited_picks(&answer, vec![a, b, c], 3);
         let ids: Vec<&str> = multi.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["b", "a", "c"]);
+    }
+
+    #[test]
+    fn casual_replies_keep_the_thread_without_consulting_the_library() {
+        for q in [
+            "好的",
+            "我今天有点累",
+            "謝謝你！",
+            "OK.",
+            "ありがとう",
+            "翻译一下，Hello world",
+        ] {
+            assert!(skip_recall(q), "{q}");
+        }
+        for q in [
+            "我今天有点累，有短一点的文章吗？",
+            "谢谢你。对了，水彩晕染怎么练？",
+            "I am trying to learn cyanotype",
+        ] {
+            assert!(!skip_recall(q), "{q}");
+        }
+        let matched =
+            super::super::continuity::library_filter("下次拍长曝光该怎么选快门？").unwrap();
+        assert!(matched("慢速快门与长曝光", "夜间摄影"));
+        assert!(!matched("下次再聊", "周末出行"));
     }
 }

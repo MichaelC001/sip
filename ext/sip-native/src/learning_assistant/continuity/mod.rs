@@ -1,6 +1,6 @@
 //! [INPUT]: 当前问题、读者问答和本机三库。时间由调用者提供。
 //! [OUTPUT]: 返回带日期、角色和可核对出处的少量材料。单轮问题不强行附加回顾。
-//! [POS]: 所有学习助理共用。临时寻找同一件事在不同时期的来往，不写入读者画像。
+//! [POS]: 所有学习助理共用。核对跨期材料与知识库候选，不写读者画像。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 mod history;
 mod matching;
@@ -167,8 +167,9 @@ fn timeline(state: &SipState, messages: &[AssistantMessage], now: &DateTime<Loca
 }
 
 // 样本不能推算总量。先保留笔记或划线，再向区间内其他日期取材，避免连续几天掩盖整个时段。
-fn periods(rows: &[Trace], today: NaiveDate, span: i64, used: &mut HashSet<String>) -> Vec<String> {
+fn periods(rows: &[Trace], today: NaiveDate, span: i64, selected: &[Trace]) -> Vec<String> {
     let mut result = Vec::new();
+    let mut used: HashSet<_> = selected.iter().map(|t| t.origin.clone()).collect();
     for start in [0, span] {
         let end = (start + span).min(365);
         let mut period: Vec<_> = rows
@@ -178,9 +179,9 @@ fn periods(rows: &[Trace], today: NaiveDate, span: i64, used: &mut HashSet<Strin
         if period.iter().any(|t| t.kind != Kind::Talk) {
             period.retain(|t| t.kind != Kind::Talk);
         }
-        let mut dates: Vec<_> = period
+        let mut dates: Vec<_> = selected
             .iter()
-            .filter(|t| used.contains(&t.origin))
+            .filter(|t| (start..end).contains(&(today - t.day).num_days()))
             .map(|t| t.day)
             .collect();
         let mut sample = Vec::new();
@@ -231,6 +232,32 @@ fn context(now: &DateTime<Local>, parts: Vec<String>) -> String {
     )
 }
 
+// 知识库的混合检索会补齐候选数。自动附加时只保留含有具体主题的片段，主动搜索仍可查全库。
+pub(super) fn library_filter(question: &str) -> Option<impl Fn(&str, &str) -> bool> {
+    if refuses(question) || super::dialogue::skip_recall(question) {
+        return None;
+    }
+    let literal = question
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    if literal.chars().count() < 2 {
+        return None;
+    }
+    let focus = matching::terms(question);
+    Some(move |title: &str, snippet: &str| {
+        let excerpt = format!("{title} {snippet}");
+        if excerpt.to_lowercase().contains(&literal) {
+            return true;
+        }
+        let words = matching::terms(&excerpt);
+        let mut overlap = focus.intersection(&words);
+        let Some(first) = overlap.next() else {
+            return false;
+        };
+        focus.len() == 1 || (first.is_ascii() && first.len() >= 7) || overlap.next().is_some()
+    })
+}
+
 // 读者要的是一个观察时，不引入产品说明、全库统计和无关的最近聊天。
 // 明确索取清单、数字、检索或设置仍交给普通有工具的对话。
 pub(super) fn reflection(question: &str) -> bool {
@@ -279,7 +306,7 @@ pub(super) fn reflect(
         parts.push(history);
     }
     parts.push(super::dialogue::CHAT.into());
-    parts.push("他想听你的观察。把不同日子里两次具体的选择放在一起，有什么是只看其中一次看不出来的？先找找有没有反例。几条例子说不了整体趋势，不能推断比例、频率、动机或已经做了什么。可以坦白还看不出变化，聊一句你自己对这两件事的想法。平常聊两三句就好，想深入再展开。别盘点，别凑结论，话说完就停。只输出给他看的话。".into());
+    parts.push("他把这个问题留给你，想听点他自己也许没注意到的东西。你可以有不同看法。挑两件具体的事放在一起，哪一点让你重新想了想？先看看有没有反例。若看不出变化，可以只聊一个值得多想一会儿的细节。不要先介绍记录有多少，也别挨个报标题。几条例子说明不了整体趋势、频率、动机或他已经做了什么。日常用两三句聊透一件事就好，不用例行追问。只输出给他看的话。".into());
     super::chat::ModelTurn {
         system: parts.join("\n\n"),
         messages: vec![subcast_core::llm::Message {
@@ -303,22 +330,17 @@ pub(super) fn chat(
     };
     let mut rows = timeline(state, messages, now);
     rows.retain(|row| intent.includes(row, now.date_naive()));
-    let mut used = HashSet::new();
-    let mut parts = Vec::new();
-    for idx in matching::choose(state, &rows, &intent, now.date_naive()) {
-        if used.insert(idx.origin.clone()) {
-            parts.push(idx.line(true));
-        }
-    }
-    if parts.len() < 2
+    let mut selected = matching::choose(state, &rows, &intent, now.date_naive());
+    if selected.len() < 2
         && let Some(words) = intent.current_terms(question)
         && let Some(clip) = passages::find(state, &rows, now.date_naive(), "", words)
-        && used.insert(clip.origin.clone())
+        && selected.iter().all(|t| t.origin != clip.origin)
     {
-        parts.push(clip.line(true));
+        selected.push(clip);
     }
+    let mut parts: Vec<_> = selected.iter().map(|t| t.line(true)).collect();
     if let Some(span) = intent.span {
-        parts.extend(periods(&rows, now.date_naive(), span, &mut used));
+        parts.extend(periods(&rows, now.date_naive(), span, &selected));
         if !parts.is_empty()
             && !rows
                 .iter()
