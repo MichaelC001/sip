@@ -292,6 +292,7 @@ fn treats_plan_as_fact(answer: &str) -> bool {
         Regex::new(
         concat!(
         r"(?i)(?:你|您)(?:今天|刚才|前天|昨天|已经|已經|这次|這次|当时|當時|在[^意乎想]|正|准备的|準備的)|",
+        r"(?:你|您)(?:现在|現在|目前)(?:做|在|已经|已經|正|把|用|去|有了)|\byou(?:’re|'re| are) (?:now|already|doing)\b|",
         r"你[^，。！？]{0,8}(?:过了|做了|去了|参加了|參加了)|完了|完[^，。！？]{0,5}(?:之后|之後|以后|以後|的时候)|结束了|結束了|回来后|回來後|前天|刚刚|剛剛|那次|那一次|那天|事后|事後|回想当时|回想當時|(?:有没有|有沒有|是否).{0,10}过|你.{1,10}的(?:时候|時候)|",
         r"\b(?:you (?:have|already|went|did|just|finished|made)|after you|how did|how was|when you were|afterwards)\b|しましたね|終わった"
     )
@@ -318,6 +319,34 @@ fn invents_experience(text: &str) -> bool {
         )).unwrap()
     });
     REPORT.is_match(text)
+}
+
+// 只核对明确归给读者的那一小句。材料特有的词可以出现在助理自己的发现里。
+fn borrows_author_words(text: &str, rows: &[Trace]) -> bool {
+    static ATTRIBUTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:你(?:曾经|曾經|之前|上次|当时|當時)?(?:说过|說過|提过|提過|提到|说|說|写过|寫過)|",
+            r"\byou (?:said|mentioned|wrote)\b|あなたが言った)[：: ]*([^，。！？；—,.!?;\n]{2,64})"
+        )).unwrap()
+    });
+    let mut speech = matching::Terms::new();
+    let mut material = matching::Terms::new();
+    if !ATTRIBUTION.is_match(text) {
+        return false;
+    }
+    for t in rows {
+        if t.kind == Kind::Talk {
+            speech.extend(matching::terms(&t.detail));
+        } else {
+            material.extend(matching::terms(&t.words()));
+        }
+        material.extend(matching::terms(&t.reply));
+    }
+    ATTRIBUTION.captures_iter(text).any(|caps| {
+        matching::terms(&caps[1])
+            .intersection(&material)
+            .any(|w| !speech.contains(w))
+    })
 }
 
 // 若一句话的具体细节只出现在助理旧答中，它既不是新发现，也不能归给读者。
@@ -374,6 +403,7 @@ impl Plan {
         if !(6..=limit).contains(&text.chars().count())
             || text.lines().count() > 3
             || INVALID.is_match(text)
+            || borrows_author_words(text, &self.rows)
             || unsupported_detail(text, &self.rows)
             || (self.rows.iter().any(|t| t.kind != Kind::Talk) && invents_experience(text))
             || (future(&self.rows[0]) && treats_plan_as_fact(text))
@@ -449,6 +479,7 @@ mod tests {
         assert!(treats_plan_as_fact("跑完了？今天的配速怎么样？"));
         assert!(treats_plan_as_fact("跑完马拉松之后，有什么新感受吗？"));
         assert!(treats_plan_as_fact("你自己去的时候有没有遇到过？"));
+        assert!(treats_plan_as_fact("你现在做的练习刚好验证了这个说法。"));
         assert!(!treats_plan_as_fact("你在意的是海水的颜色。"));
         assert!(!treats_plan_as_fact("你现在最想先弄懂哪一点？"));
         assert!(!treats_plan_as_fact("你当时问的是选哪条路线。"));
@@ -490,6 +521,11 @@ mod tests {
             key: String::new(),
             prompt: String::new(),
         };
+        assert!(!plan.accepts("你提到要用纸纹表现晨光，我会考虑给云朵留白。", &[]));
+        assert!(plan.accepts(
+            "你提过云朵留白。这本书里用纸纹表现晨光，我觉得值得一试。",
+            &[]
+        ));
         assert!(!plan.accepts("晨光与纸纹，两个词放在一起真美。", &[]));
         assert!(!plan.accepts("你总是先给云朵留白，再去画晨光。", &[]));
         assert!(!plan.accepts("书里说“云朵留白才是水彩画的灵魂”。", &[]));

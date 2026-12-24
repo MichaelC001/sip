@@ -1,5 +1,5 @@
 //! [INPUT]: 当前问题、读者问答和本机三库。时间由调用者提供。
-//! [OUTPUT]: 返回带日期、角色和可核对出处的少量材料。单轮问题不强行附加回顾。
+//! [OUTPUT]: 返回带日期、角色和可核对出处的少量材料。区分标题、引文和发言。单轮问题不强行附加回顾。
 //! [POS]: 所有学习助理共用。核对跨期材料与知识库候选，不写读者画像。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 mod history;
@@ -104,8 +104,9 @@ impl Trace {
             return line;
         }
         let (label, kind) = match self.kind {
-            Kind::Article => ("文章阅读停留", "article"),
+            Kind::Article => ("文章阅读停留（仅标题）", "article"),
             Kind::Book => ("书籍阅读记录", "book"),
+            Kind::Play if self.excerpt.is_none() => ("音视频播放（仅标题）", "media"),
             Kind::Play => ("音视频播放", "media"),
             _ => ("保存的摘录", "highlight"),
         };
@@ -199,9 +200,15 @@ fn periods(rows: &[Trace], today: NaiveDate, span: i64, selected: &[Trace]) -> V
             .filter(|t| (start..end).contains(&(today - t.day).num_days()))
             .map(|t| t.day)
             .collect();
+        // 已有同题的跨期材料时，保留它们的上下文。避免零散标题被模型串成趋势。
+        let linked = selected.len() >= 2;
+        if linked && !dates.is_empty() {
+            period.retain(|t| t.active());
+        }
         let mut sample = Vec::new();
         // 为读者留下的原句保留位置，同时至少一次优先拉开日期。
-        for slot in 0..3 {
+        let slots = if linked && !dates.is_empty() { 1 } else { 3 };
+        for slot in 0..slots {
             let choice = period
                 .iter()
                 .copied()
@@ -225,11 +232,7 @@ fn periods(rows: &[Trace], today: NaiveDate, span: i64, selected: &[Trace]) -> V
             sample.push(t.line(true));
         }
         if !sample.is_empty() {
-            result.push(format!(
-                "{} 至 {} 另选的例子。不能据此推断频率、占比或主次。",
-                today - chrono::Duration::days(end - 1),
-                today - chrono::Duration::days(start)
-            ));
+            result.push("另选的例子。不能据此推断频率、占比或主次。".into());
             result.extend(sample);
         }
     }
@@ -321,7 +324,7 @@ pub(super) fn reflect(
         parts.push(history);
     }
     parts.push(super::dialogue::CHAT.into());
-    parts.push("他把这个问题留给你，想听点他自己也许没注意到的东西。你可以有不同看法。挑两件具体的事放在一起，哪一点让你重新想了想？先看看有没有反例。若看不出变化，可以只聊一个值得多想一会儿的细节。不要先介绍记录有多少，也别挨个报标题。几条例子说明不了整体趋势、频率、动机或他已经做了什么。日常用两三句聊透一件事就好，不用例行追问。只输出给他看的话。".into());
+    parts.push("他想听你说点他自己也许没注意到的东西。挑一处最让你停下来的细节，为什么偏偏想把它说给他听？先找找反例，你也可以不同意他。只有标题时，能比较的是两部作品看问题的角度，不能断言他听到哪儿、划了什么、变得更频繁或转了兴趣。看不出变化就直说，照样可以聊聊两件事之间有意思的联系。平常用两三句聊透这一点就好。别列清单、讲统计或例行追问。只输出给他看的话。".into());
     super::chat::ModelTurn {
         system: parts.join("\n\n"),
         messages: vec![subcast_core::llm::Message {
@@ -445,4 +448,35 @@ pub(super) fn for_picks(
         }
     }
     String::new()
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    #[test]
+    fn linked_examples_keep_notes_but_skip_unrelated_titles() {
+        let now = Local::now().date_naive();
+        let item = |days, kind, title: &str| {
+            Trace::new(
+                now - chrono::Duration::days(days),
+                kind,
+                title.into(),
+                title,
+            )
+        };
+        let linked = [
+            item(2, Kind::Play, "树木年轮"),
+            item(37, Kind::Play, "树木与年轮"),
+        ];
+        let rows = [
+            item(8, Kind::Article, "晚霞"),
+            item(33, Kind::Play, "烘焙"),
+            item(18, Kind::Note, "森林"),
+        ];
+        let text = periods(&rows, now, 30, &linked).join(" ");
+        assert!(text.contains("森林"));
+        assert!(!text.contains("晚霞") && !text.contains("烘焙"));
+        assert!(linked[0].line(true).contains("仅标题"));
+    }
 }
