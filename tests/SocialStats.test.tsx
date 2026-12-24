@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -500,7 +500,7 @@ test("prepareDocumentImages 归一化相对与防盗链图片、解包独立图�
   const prepared = prepareDocumentImages(parsed, { baseUrl: "https://example.com/articles/1" });
 
   expect(prepared.images.length).toBe(2);
-  expect(prepared.images[0].src).toBe("https://example.com/assets/hero.png");
+  expect(prepared.images[0].src).toBe("https://example.com/posts/hero-full.png");
   expect(prepared.images[0].caption).toBe("正文架构图");
   expect(prepared.images[1].src).toBe("https://cdn.example.com/chart.webp");
   // Generic alt="image" is filtered out
@@ -519,6 +519,46 @@ test("prepareDocumentImages 归一化相对与防盗链图片、解包独立图�
   if (p3.type === "paragraph") {
     expect(p3.content[0].type).toBe("link");
   }
+});
+
+test("RSS 和剪藏提升链接缩略图，保留普通链接、装饰图和有意缩小的图", () => {
+  const baseUrl = "https://fixture.invalid/read/article";
+  const full = "https://fixture.invalid/read/figure.png?size=1200";
+  const thumbnail = "https://fixture.invalid/read/thumb.png";
+  for (const doc of [
+    TextView.parseHtml('<p><a href="figure.png?size=1200"><img src="thumb.png" width="120" height="80" alt="Map" /></a></p>'),
+    TextView.parse('[![Map](thumb.png)](figure.png?size=1200)'),
+  ]) {
+    const prepared = prepareDocumentImages(doc, { baseUrl });
+    const block = prepared.doc.blocks[0];
+    expect(block).toMatchObject({ type: "paragraph", content: [{ type: "image", src: full, alt: "Map" }] });
+    if (block.type === "paragraph" && block.content[0].type === "image") {
+      expect(block.content[0].width).toBe("100%");
+      expect(block.content[0].height).toBeUndefined();
+    }
+    expect(prepared.images).toEqual([{ src: full, caption: "Map", thumbnailSources: [thumbnail] }]);
+  }
+
+  const ordinary = TextView.parseHtml([
+    '<p><a href="/another-article"><img src="/diagram.png" width="160" height="120" alt="Diagram" /></a></p>',
+    '<p><a href="/redirect?target=/figure.png"><img src="/redirect-preview.png" alt="Preview" /></a></p>',
+    '<p><a href="/figure.png"><img src="/icon.png" width="16" height="16" alt="Icon" /></a></p>',
+    '<p><a href="/ads/tracking.png"><img src="/preview.png" alt="Preview" /></a></p>',
+    '<p><img src="/small.png" width="160" height="120" alt="Sketch" /></p>',
+    '<p><a href="/small.png"><img src="/small.png" width="160" height="120" alt="Sketch" /></a></p>',
+    '<p><a href="/figure.png">Read the report</a></p>',
+  ].join(""));
+  const prepared = prepareDocumentImages(ordinary, { baseUrl });
+  for (const index of [0, 1, 2, 3, 6]) {
+    expect(prepared.doc.blocks[index]).toMatchObject({ type: "paragraph", content: [{ type: "link" }] });
+  }
+  for (const index of [4, 5]) {
+    expect(prepared.doc.blocks[index]).toMatchObject({
+      type: "paragraph", content: [{ type: "image", width: 160, height: 120 }],
+    });
+  }
+  expect(prepared.images.map((image) => image.src)).not.toContain("https://fixture.invalid/ads/tracking.png");
+  expect(prepared.images.map((image) => image.src)).not.toContain("https://fixture.invalid/icon.png");
 });
 
 test("prepareDocumentImages 拆分图文混排段落并移除固定宽高，避免文章配图超宽裁切或缩成行内小图", () => {

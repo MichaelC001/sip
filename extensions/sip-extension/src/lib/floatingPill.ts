@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 页面翻译状态、标注和内容脚本回调。
- * [OUTPUT]: FloatingPill 提供贴边菜单和页面操作入口。
+ * [INPUT]: sipMark 图标、页面翻译状态、标注和内容脚本回调。
+ * [OUTPUT]: FloatingPill 显示贴边图标、翻译状态和摘录数。支持拖动与键盘。
  * [POS]: 剪藏交给本页共享回执，避免菜单再计时或重复提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { sipMark } from "./sipMark.ts";
 import type { BilingualDisplayMode, WebHighlightItem } from "./types.ts";
 
 export interface FloatingPillCallbacks {
@@ -51,10 +52,16 @@ export class FloatingPill {
     });
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && this.menuOpen) {
+        const restore = !!this.shadow?.activeElement;
         this.menuOpen = false;
         this.render();
+        if (restore) this.focusHandle();
       }
     });
+  }
+
+  private focusHandle(): void {
+    this.shadow?.querySelector<HTMLButtonElement>(".handle")?.focus({ preventScroll: true });
   }
 
   mount(topPct = 42): void {
@@ -73,8 +80,10 @@ export class FloatingPill {
         button:focus-visible { outline: 2px solid #e96f1a; outline-offset: 2px; }
         .wrap { pointer-events: auto; position: relative; display: flex; align-items: center; }
         .handle {
-          display: flex; align-items: center; gap: 5px;
-          padding: 6px 8px 6px 10px;
+          display: flex; align-items: center; justify-content: center; gap: 6px;
+          height: 36px; min-width: 38px; padding: 0 8px 0 10px;
+          touch-action: none; font: 600 12px/1 system-ui, sans-serif;
+          font-variant-numeric: tabular-nums;
           border-radius: 999px 0 0 999px;
           border: 1px solid rgba(36, 31, 26, 0.14);
           border-right: none;
@@ -82,27 +91,29 @@ export class FloatingPill {
           backdrop-filter: blur(8px);
           color: #241f1a;
           cursor: pointer;
-          opacity: 0.56;
-          box-shadow: 0 4px 16px rgba(24, 18, 12, 0.1);
+          opacity: 0.84;
+          box-shadow: 0 2px 8px rgba(24, 18, 12, 0.08);
           user-select: none;
           transition: opacity 0.15s ease, background-color 0.14s ease, border-color 0.14s ease;
         }
+        .handle:focus-visible { outline-offset: -3px; }
         .handle:hover, .handle:focus-visible, .handle.open {
           opacity: 1;
           background: #fff8f0;
           border-color: rgba(233, 111, 26, 0.45);
         }
         .handle:active { opacity: 0.82; }
-        .dot {
-          width: 8px; height: 8px; border-radius: 999px;
-          background: #cbbeb0; flex-shrink: 0;
-          transition: background-color 0.15s ease;
+        .mark { position: relative; display: flex; pointer-events: none; }
+        .on::after {
+          content: ""; position: absolute; right: -3px; top: -3px;
+          width: 6px; height: 6px; border-radius: 50%;
+          background: #16804e; box-shadow: 0 0 0 1.5px #fffdf9;
         }
-        .dot.on { background: #e96f1a; }
-        .label { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
         .menu {
-          position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%);
-          width: 224px; max-height: 70vh; overflow-y: auto; padding: 8px; border-radius: 13px;
+          position: absolute; right: calc(100% + 8px); top: 50%;
+          transform: translateY(clamp(8px - var(--anchor), -50%, 100vh - var(--anchor) - 100% - 8px));
+          width: min(224px, 100vw - 100% - 16px); max-height: min(70vh, 100vh - 16px);
+          overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 13px;
           border: 1px solid rgba(36, 31, 26, 0.12);
           background: #fffdf9; color: #241f1a;
           box-shadow: 0 14px 36px rgba(20, 15, 10, 0.18);
@@ -110,6 +121,7 @@ export class FloatingPill {
         }
         @media (prefers-color-scheme: dark) {
           .handle { background: rgba(32, 29, 25, 0.9); color: #f5f2ed; border-color: rgba(255, 255, 255, 0.14); }
+          .on::after { background: #7adaaa; box-shadow: 0 0 0 1.5px #201d19; }
           .handle:hover, .handle.open { background: #2f2a24; }
           .menu { background: #1e1c19; color: #f5f2ed; border-color: rgba(255, 255, 255, 0.14); }
           .seg { background: rgba(255, 255, 255, 0.08) !important; }
@@ -117,6 +129,9 @@ export class FloatingPill {
           .seg button.active { background: rgba(255, 255, 255, 0.16) !important; color: #fff !important; }
           .item:hover, .hl-item:hover { background: rgba(255, 255, 255, 0.08) !important; }
           .divider { background: rgba(255, 255, 255, 0.09) !important; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .wrap, .wrap * { transition: none !important; }
         }
         .seg {
           display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
@@ -188,6 +203,8 @@ export class FloatingPill {
 
     const wrap = document.createElement("div");
     wrap.className = "wrap";
+    wrap.style.setProperty("--anchor", `calc(${this.topPct}vh + 18px)`);
+    const modeLabel = currentMode === "off" ? "原文" : currentMode === "bilingual" ? "双语" : "仅译";
     wrap.innerHTML = `
       ${
         this.menuOpen
@@ -240,9 +257,9 @@ export class FloatingPill {
             </div>`
           : ""
       }
-      <button type="button" class="handle ${this.menuOpen ? "open" : ""}" data-act="toggle" aria-expanded="${this.menuOpen}" aria-label="Sip 快捷菜单">
-        <span class="dot ${st.active ? "on" : ""}"></span>
-        <span class="label">${highlights.length > 0 ? `Sip · ${highlights.length}` : "Sip"}</span>
+      <button type="button" class="handle ${this.menuOpen ? "open" : ""}" data-act="toggle" aria-expanded="${this.menuOpen}" aria-haspopup="menu" aria-label="Sip 快捷菜单" aria-description="${modeLabel}，${highlights.length} 条摘录">
+        <span class="mark${st.active ? " on" : ""}">${sipMark(20)}</span>
+        ${highlights.length ? Math.min(99, highlights.length) + (highlights.length > 99 ? "+" : "") : ""}
       </button>
     `;
 
@@ -252,18 +269,17 @@ export class FloatingPill {
       let startY = 0;
       let startPct = this.topPct;
       let moved = false;
-      let handledPointerUp = false;
 
       handle.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || !ev.isPrimary) return;
         dragging = true;
         moved = false;
-        handledPointerUp = false;
         startY = ev.clientY;
         startPct = this.topPct;
         try {
           handle.setPointerCapture(ev.pointerId);
         } catch {
-          // Ignore synthetic pointer events without an active pointer
+          // 合成事件没有可捕获的指针。
         }
       });
       handle.addEventListener("pointermove", (ev) => {
@@ -274,11 +290,11 @@ export class FloatingPill {
         const pct = Math.min(85, Math.max(12, startPct + (dy / window.innerHeight) * 100));
         this.topPct = pct;
         if (this.host) this.host.style.top = `${pct}%`;
+        wrap.style.setProperty("--anchor", `calc(${pct}vh + 18px)`);
       });
       handle.addEventListener("pointerup", () => {
         if (!dragging) return;
         dragging = false;
-        handledPointerUp = true;
         if (moved) {
           this.callbacks.onTopChange(Math.round(this.topPct));
         } else {
@@ -286,23 +302,32 @@ export class FloatingPill {
           this.render();
         }
       });
-      // Support keyboard activation (Enter/Space) and native .click() without pointer events
-      handle.addEventListener("click", () => {
-        if (handledPointerUp) {
-          handledPointerUp = false;
-          return;
-        }
+      handle.addEventListener("pointercancel", () => {
+        dragging = false;
+        this.topPct = startPct;
+        if (this.host) this.host.style.top = `${startPct}%`;
+        wrap.style.setProperty("--anchor", `calc(${startPct}vh + 18px)`);
+      });
+      handle.addEventListener("click", (ev) => {
+        // 指针在抬起时处理。键盘和辅助技术单独触发 click。
+        if (ev.detail !== 0) return;
         this.menuOpen = !this.menuOpen;
         this.render();
+        if (this.menuOpen) {
+          this.shadow?.querySelector<HTMLButtonElement>("[data-mode]")?.focus({ preventScroll: true });
+        } else {
+          this.focusHandle();
+        }
       });
     }
 
     wrap.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (ev) => {
         const mode = btn.dataset.mode as "off" | "bilingual" | "translation-only";
-        this.callbacks.onSetMode(mode);
         this.menuOpen = false;
+        this.callbacks.onSetMode(mode);
         this.render();
+        if (ev.detail === 0) this.focusHandle();
       });
     });
 

@@ -1,5 +1,5 @@
 //! [INPUT]: 临时 Sip 书库、独立 Markdown 副本和合成浏览器划线。
-//! [OUTPUT]: 验证跨书库复习、重复原句定位、旧块兼容和外部编辑。
+//! [OUTPUT]: 验证同时保存批注与媒体。覆盖跨书库复习、重复原句定位、旧块兼容和外部编辑。
 //! [POS]: 通过真实索引与写回入口检验管理块。测试不读取日常数据。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -52,6 +52,50 @@ fn index(state: &SipState, file: &Path) -> Result<String> {
         "managed_block",
     )?;
     index_single_markdown_file(state, &source, file)?.ok_or_else(|| anyhow!("未索引剪藏"))
+}
+
+#[test]
+fn concurrent_clip_media_and_annotation_keep_both_edits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = make_test_state(&root.path().join("library"));
+    let clip = root.path().join("review.md");
+    let url = "https://example.invalid/clip";
+    let raw = format!("---\ntitle: 观察记录\nsource: {url}\ncustom: keep\n---\n\n我的原文。\n");
+    std::fs::write(&clip, &raw)?;
+    let id = index(&state, &clip)?;
+    let linked = knowledge::add_highlight(
+        &state,
+        &json!({
+            "sourceUrl":url, "externalId":"ext-hl:concurrent-clip",
+            "quoteOrig":"我的原文。", "note":"关注例外", "quoteZh":"我的译文。"
+        }),
+    )?;
+    assert_eq!(linked["highlight"]["sourceId"], id);
+    let media = crate::readability::extract_from_html(
+        r#"<article><video src="/film.mp4" poster="/cover.jpg"></video></article>"#,
+        url,
+    )?;
+    // 从同一份无标注的文件起跑。两种写入顺序都必须保留另一次修改。
+    for _ in 0..8 {
+        std::fs::write(&clip, &raw)?;
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| -> Result<()> {
+            let other = scope.spawn(|| {
+                start.wait();
+                backfill_clip_media(&clip, &media)
+            });
+            start.wait();
+            writeback_article_to_obsidian(&state, &id)?;
+            other.join().unwrap()?;
+            Ok(())
+        })?;
+        let saved = std::fs::read_to_string(&clip)?;
+        assert!(saved.contains("custom: keep") && saved.contains("我的原文。"));
+        assert!(saved.contains("关注例外") && saved.contains("我的译文。"));
+        assert_eq!(saved.matches("https://example.invalid/film.mp4").count(), 1);
+        assert_eq!(saved.matches("https://example.invalid/cover.jpg").count(), 1);
+    }
+    Ok(())
 }
 
 #[test]

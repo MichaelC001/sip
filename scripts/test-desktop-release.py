@@ -1,6 +1,6 @@
 """
-[INPUT]: 独立目录、模拟的 GitHub 任务、NSH 编译记录和微型安装包。
-[OUTPUT]: 验证原生缓存、公证复核、临时下载隔离、版本、源码提交和跨进程续跑。
+[INPUT]: 独立目录、模拟的 GitHub 任务和 Apple 工具、NSH 编译记录和微型安装包。
+[OUTPUT]: 用 Bash 验证制镜、签名和公证失败立即停止。核验缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -330,6 +331,101 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
             get(2)
             self.assertEqual(download.call_count, 3)
+
+
+@unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
+class MacFinishTests(unittest.TestCase):
+    # 仅允许操作临时文件的系统命令。签名、公证、制镜、归档和缓存都只记调用。
+    harness = r"""
+set -euo pipefail
+source "$1"
+ROOT_DIR="$PWD"
+OUT_DIR="$PWD/out"
+NEW_VER=1.0
+NOTARY_PROFILE=mock
+SIGN_ID=mock
+DO_NOTARIZE=1
+SIP_REUSE_NOTARIZED=0
+SIP_MACOS_ARCHES=x86_64
+MAC_ARCHES=(x86_64)
+mkdir -p .nsh/out-x86_64/Sip.app "$OUT_DIR"
+elapsed() { :; }
+step() { echo "$1" >> "$ROOT_DIR/steps"; [[ "$1" != "$FAIL" ]]; }
+ditto() { : > "${!#}"; step zip; }
+tar() { for f in "$@"; do if [[ "$f" == *.part ]]; then echo mock > "$f"; [[ "$FAIL" != archive ]]; return; fi; done; return 2; }
+hdiutil() { echo mock > "${!#}"; step create; }
+codesign() { step sign; }
+spctl() { if [[ "${!#}" == *.dmg ]]; then step assess-dmg; else step assess-app; fi; }
+python3() { [[ "$3" == save ]] && step cache; }
+xcrun() {
+  local kind=app
+  if [[ "$3" == *.dmg ]]; then kind=dmg; fi
+  case "$1 $2" in
+    "notarytool submit")
+      if ! step "submit-$kind"; then
+        echo "Error: No Keychain password item found for profile: mock" >&2
+        return 69
+      fi
+      if [[ "$kind" == dmg && "$FAIL" == invalid ]]; then echo "status: Invalid"; return 0; fi
+      echo "status: Accepted"
+      [[ "$kind" != dmg || "$FAIL" != nonzero ]] ;;
+    "stapler staple"|"stapler validate") step "$2-$kind" ;;
+    *) step unexpected; return 2 ;;
+  esac
+}
+finish_macos_arch x86_64 "$OUT_DIR/Sip.tar.gz" &
+MAC_WORKERS=("$!")
+finish_macos_packages
+step handoff
+"""
+    steps = ("zip submit-app staple-app validate-app assess-app create sign submit-dmg "
+             "staple-dmg validate-dmg assess-dmg cache handoff").split()
+
+    def finish(self, fail=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "bin"
+            tools.mkdir()
+            for name in "awk cp dirname du grep ln mkdir mktemp mv rm rmdir".split():
+                (tools / name).symlink_to(shutil.which(name, path="/bin:/usr/bin"))
+            script = Path(__file__).resolve().with_name("release-macos.sh")
+            result = subprocess.run(
+                ["/bin/bash", "--noprofile", "--norc", "-c", self.harness, "test", script],
+                cwd=root, capture_output=True, text=True, timeout=10,
+                env={"PATH": str(tools), "HOME": tmp, "TMPDIR": tmp, "FAIL": fail},
+            )
+            trace = (root / "steps").read_text().splitlines()
+            self.assertEqual(result.returncode, 1 if fail else 0, (trace, result.stderr))
+            self.assertFalse((root / "out/dmg-stage-x86_64").exists())
+            self.assertFalse((root / "out/Sip.tar.gz.part").exists())
+            if fail == "archive":
+                self.assertFalse((root / "out/Sip.tar.gz").exists())
+            self.assertEqual((root / "out/Sip-macos-x86_64.dmg").exists(), not fail)
+            self.assertEqual((root / "out/Sip-1.0-macos-x86_64.dmg").exists(), not fail)
+            return trace, result.stderr
+
+    def test_locked_keychain_stops_before_stapling(self):
+        trace, error = self.finish("submit-dmg")
+        self.assertEqual(trace, self.steps[:self.steps.index("submit-dmg") + 1])
+        self.assertIn("No Keychain password", error)
+        self.assertIn("解锁", error)
+        self.assertIn("sip-ci retry", error)
+
+    def test_first_error_stops_worker_and_blocks_handoff(self):
+        for stage in [*self.steps[:-2], "nonzero", "invalid"]:
+            with self.subTest(stage=stage):
+                trace, _ = self.finish(stage)
+                failed = "submit-dmg" if stage in ("nonzero", "invalid") else stage
+                self.assertEqual(trace, self.steps[:self.steps.index(failed) + 1])
+
+    def test_broken_archive_blocks_cache_and_handoff(self):
+        trace, _ = self.finish("archive")
+        self.assertNotIn("cache", trace)
+        self.assertNotIn("handoff", trace)
+
+    def test_success_keeps_order_and_handoff(self):
+        trace, _ = self.finish()
+        self.assertEqual(trace, self.steps)
 
 
 class NotarizedTests(unittest.TestCase):

@@ -8,7 +8,7 @@
 2. **Safari（macOS）**：解压已公证的 `SipExtension.zip`。将 `Sip Extension.app` 拖入「应用程序」并打开。在「Safari → 设置 → 扩展」启用「Sip · 细品」，并允许它访问要阅读的网站。伴读在网页内打开抽屉，Chrome 则使用侧边栏。
 3. **连接桌面端**：启动 Sip，在浏览器工具栏打开扩展并点击「连接本机 Sip」。如果自动连接失败，在 Sip「设置 → 外部连接」点击「复制连接码」，再在扩展弹窗中选择「连接码」，粘贴后点击「绑定」。安装或更新后，刷新已经打开的阅读页。
 
-扩展版本来自本目录的 `package.json`，当前为 **0.3.5**。Sip 桌面端单独编号。按编号打开剪藏需要桥接协议 **4**。同为协议 4 的旧桌面端不一定支持改译或「考考我」。如果卡片提示升级，请先更新 Sip 桌面端，再回到同一张卡片重试。
+扩展版本来自本目录的 `package.json`，当前为 **0.3.6**。Sip 桌面端单独编号。按编号打开剪藏需要桥接协议 **4**。同为协议 4 的旧桌面端不一定支持改译或「考考我」。如果卡片提示升级，请先更新 Sip 桌面端，再回到同一张卡片重试。
 
 扩展与 Sip 通过本机回环 HTTP 连接，默认地址为 `127.0.0.1:41937`。关闭 Sip 后，查词和翻译不会自动改用浏览器内的外部服务。连接时，翻译和 AI 使用 Sip 中选定的服务。
 
@@ -49,6 +49,8 @@ macOS 的 `Alt` 是 `Option`。在浏览器处于前台时使用快捷键。Chro
 
 ## 源码构建与测试
 
+工具栏、扩展管理页、弹窗和网页侧边共用折带 S。网页图标上的绿点表示已开启翻译，数字为当前页的摘录数。拖动图标可调整位置。图标随源码提交。只有改图标时才需要安装 librsvg，运行 `npm run icons` 重新导出。Chrome 工具栏在 100%、125%、150%、175%、200% 下分别使用 16、20、24、28、32 像素图。弹窗按 24 CSS 像素选取图源。
+
 在 `extensions/sip-extension/` 使用 Node.js 24 和 npm。
 
 ```sh
@@ -65,6 +67,7 @@ npm run build
 ```sh
 python3 -m playwright install chromium
 npm run build:chrome
+SIP_EXT_EVIDENCE="$(mktemp -d)" python3 tests/icons_e2e.py
 python3 tests/reading_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 python3 tests/selection_keyboard_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 python3 tests/selection_recovery_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"

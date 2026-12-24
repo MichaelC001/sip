@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 扩展连接状态、浏览器当前标签与本地偏好。
+ * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
  * [OUTPUT]: 展示页面工具、实际连接状态、配对和剪藏重试。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -127,7 +127,9 @@ function render(): void {
     <div class="wrap">
       <div class="header">
         <div class="brand">
-          <img src="/icon/32.png" alt="Sip" />
+          <img src="/icon/24.png" width="24" height="24" alt="" sizes="24px"
+               srcset="/icon/24.png 24w, /icon/32.png 32w, /icon/40.png 40w,
+                       /icon/48.png 48w, /icon/64.png 64w, /icon/128.png 128w" />
           <span class="brand-title">Sip · 细品</span>
         </div>
         <span class="status-pill ${status.connected ? "ok" : "err"}">

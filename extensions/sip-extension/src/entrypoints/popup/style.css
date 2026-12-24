@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 弹窗主视图的操作区、提示和深浅主题。
- * [OUTPUT]: 提供弹窗布局、按钮可用状态和错误消息换行。
+ * [OUTPUT]: 为图标预留固定尺寸。定义弹窗布局、按钮状态和错误消息换行。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -69,9 +69,8 @@ body {
 }
 
 .brand img {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  display: block;
+  flex: none;
 }
 
 .brand-title {

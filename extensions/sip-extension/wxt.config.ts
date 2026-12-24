@@ -1,10 +1,14 @@
 /**
  * [INPUT]: WXT 根据目标浏览器选取入口。package.json 提供扩展版本。
- * [OUTPUT]: 按浏览器声明权限、命令、弹窗和网页可访问脚本。
+ * [OUTPUT]: 按浏览器声明权限、命令、弹窗、图标倍率和网页可访问脚本。
  * [POS]: Chrome 使用侧边栏。Safari 交给 WXT 转换为 MV2。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { defineConfig } from "wxt";
+
+const toolbarIcons = Object.fromEntries(
+  [16, 20, 24, 28, 32, 40, 48].map((size) => [size, `icon/${size}.png`]),
+);
 
 export default defineConfig({
   srcDir: "src",
@@ -16,9 +20,8 @@ export default defineConfig({
       description:
         "双语对照翻译、图鉴级语境划词与长难句拆解、全网生词本高亮、YouTube/B站/Netflix 双语字幕与时间轴、伴读大脑与一键剪藏（Safari & Chrome）。",
       icons: {
-        16: "icon/16.png",
-        32: "icon/32.png",
-        48: "icon/48.png",
+        ...toolbarIcons,
+        64: "icon/64.png",
         128: "icon/128.png",
       },
       permissions: isSafari
@@ -66,10 +69,7 @@ export default defineConfig({
       },
       action: {
         default_title: "Sip · 细品",
-        default_icon: {
-          16: "icon/16.png",
-          32: "icon/32.png",
-        },
+        default_icon: toolbarIcons,
       },
     };
   },

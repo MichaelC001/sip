@@ -1,6 +1,6 @@
 {
   "name": "sip-extension",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": true,
   "type": "module",
   "description": "Sip · 细品 browser extension for Safari and Chrome (bilingual web translation, contextual lookup, CSS.highlights vocab recall, YouTube dual subtitles, and clipping).",
@@ -12,6 +12,7 @@
     "build": "npm run build:chrome && npm run build:safari",
     "package:chrome": "npm run build:chrome && node scripts/package-chrome.mjs",
     "package:safari": "bash scripts/package-safari.sh",
+    "icons": "node --experimental-strip-types scripts/icons.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"tests/*.node.ts\"",
     "postinstall": "wxt prepare"

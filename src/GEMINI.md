@@ -17,9 +17,9 @@ utils/discoverSearch.ts: 翻译链接操作和账号标签。为键盘、预览�
 utils/manualSignIn.ts: 定义站点表单和外部浏览器入口。保存前拒绝导出文件。只返回本地化提示。
 utils/socialMeta.ts: 刷新剪藏视频和图片的本地访问地址。保留路径里的加号。统一可扩展平台注册表（`SOCIAL_PLATFORM_REGISTRY` 含图标字标与深浅自适应品牌色）与小红书 UI 开关（`SHOW_XHS_UI_ENTRY`）、跨平台识别（`isMacPlatform`/`isWindowsPlatform`）、WebView 登录错误过滤与代理诊断（`isBenignWebViewError`/`formatLoginLoadError`）、6 级列表缩略图提取（`extractSocialThumbnail` / `extractArticleThumbnail` 含正文 HTML 首图兜底）、多媒体角标提取（`extractArticleMediaFlags`）、`social_meta_json` 解析、代理地址重签/解包（`unwrapSocialProxyUrl`）、清理 `<img>` 占位（`stripHtmlImages`）与历史引用污染并去重短长动态/X书签正文。
 utils/articleInk.ts: 校验原文内联字色。低对比度正文继承主题。调亮或加深彩色强调字。
-utils/articleImages.ts: 准备图片时同步校验原文字色并将 wechat2rss `/link-proxy/` 跳转解包为 `mp.weixin.qq.com` 原文链接。纯 `TextViewDocument` AST 图片归一化与灯箱桥接工具（`prepareDocumentImages` / `openDocumentImageLightbox` / `openMarkdownImageLightbox`），解析相对/防盗链图片 URL、解包独立图片链接与微信/富文本被 `<span>`/`&nbsp;`/`\u200b` 包裹的配图、拆分图文混排及多图段落为独立响应式块级图片并移除易引发超宽裁切/拉伸的固定 `width`/`height`、过滤像素追踪/徽标，并采集整篇画廊顺序与图注。
+utils/articleImages.ts: 校验原文字色并解包 wechat2rss 原文跳转。对明确的 HTTP(S) 原图链接提升缩图。原图按栏宽排版。加载时保留点击区域。灯箱识别旧缩图地址。保留普通链接和小图有效尺寸。拆分图文混排，按正文顺序收集图注和灯箱图片。
 utils/wechatLinks.ts: 将 wechat2rss `/link-proxy/?u=...` 或 `weixin://` 跳转解包为桌面浏览器可直接打开的 `mp.weixin.qq.com` 原文链接，改写「跳转微信打开」文案，并清理摘要末尾残留提示。
-utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文与首屏译文。切篇时取消调度。预取不改已读状态。
+utils/articlePrefetch.ts: 停留 800ms 后预取后两篇正文、媒体和首屏译文。切篇停止后续预取，已发请求回填原篇。预取不改已读状态。
 utils/hudPlacement.ts: 按 NSH 坐标选屏。根据屏幕可用区域定位桌面提示。
 utils/globalClipper.ts: 一次剪藏固定使用同一块屏幕。剪贴板全局快捷动作引擎（静默剪藏网页全文/音视频/文字闪念 `triggerGlobalClipboardClip` 与唤起直读 `triggerGlobalClipboardOpen`，默认仅启用 `⌥⌘O`，全分支提供应用内 Toast + 后台浮动 HUD + 系统通知点击直达的「查看」反馈）。
 utils/globalShortcuts.ts: 统一系统级全局快捷键注册中心（5 项核心全局动作，默认仅绑定 `⌥⌘O` 静默剪藏以规避冲突、其余留空按需录制；规范化与平台键帽格式化、GPUI macOS Option 键逆映射录制器、冲突检测与互换补丁、录制期间自动挂起 OS 热键）。
@@ -55,7 +55,7 @@ utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列�
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用比例与默认/显式信息图风格并传给后端提示词导演、失败内联重试且不锁对话输入）。
 utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
 utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 按版本和构建号决定更新提示。0.5.2 列出划线练习、对读、Tab 追问和浏览器操作。关于页隐藏后续版本。
+utils/whatsNew.ts: 按版本和构建号决定更新提示。0.5.2 列出划线练习、对读、Tab 追问、回答朗读、浏览器操作与原文媒体。关于页隐藏后续版本。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
@@ -88,7 +88,7 @@ utils/uiTypography.ts: 定义全局界面字体预设（现代精密 / 人文书
 utils/ttsText.ts: 清理朗读文本。按合成引擎分句。
 utils/highlightAnchor.ts: 同版正文按需构建折叠和宽松索引。生成选文锚点。原文修改后按位置和上下文重定位。
 utils/ttsController.ts: 用本机路径往返封装音频地址。协调文章、精读和书籍的语音播放。
-utils/articleFulltext.ts: 判断文章完整度。决定是否接受补全结果。
+utils/articleFulltext.ts: 判断文章完整度。正文与媒体分别合并。已有视频和封面优先。HN 使用专用全文入口。
 utils/clipsHub.ts: 识别剪藏来源并生成路径提示。
 utils/noteMarkdown.ts: 规范显示时的换行和项目符号，保留代码块及存储原文。
 utils/aiChatNotes.ts: 校验勾选消息身份。保存回执绑定原来源与会话。逐条保存保留失败项。AI 伴读微信式多选状态与笔记排版工具（过滤 `<think>`、压缩内置提示词、抓取 `[mm:ss]` 时间戳、单轮/合并/逐条保存格式）。
