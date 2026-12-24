@@ -158,6 +158,24 @@ function isSocialProfileUrl(host: string, path: string): boolean {
   if (host === "bsky.app") {
     return cleanPath.startsWith("/profile/") && !cleanPath.includes("/post/");
   }
+  if (host === "xiaohongshu.com") {
+    return cleanPath.startsWith("/user/profile/");
+  }
+  if (host === "threads.net" || host === "threads.com") {
+    const segs = cleanPath.split("/").filter(Boolean);
+    return segs.length === 1 && segs[0]!.startsWith("@");
+  }
+  if (host === "t.me" || host === "telegram.me") {
+    const segs = cleanPath.split("/").filter(Boolean);
+    return segs.length === 1 || (segs.length === 2 && segs[0] === "s");
+  }
+  if (host === "medium.com") {
+    const segs = cleanPath.split("/").filter(Boolean);
+    return segs.length === 1 && segs[0]!.startsWith("@");
+  }
+  if (host === "reddit.com") {
+    return cleanPath.startsWith("/r/") && !cleanPath.includes("/comments/");
+  }
   return false;
 }
 

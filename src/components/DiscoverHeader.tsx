@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverView 提供范围、目录、输入和链接动作。appStore 提供订阅计数和侧栏。
- * [OUTPUT]: DiscoverHeader 固定跨平台搜索和统一轻胶囊栏目入口。向 SipShell 注册查找与清空。
+ * [OUTPUT]: DiscoverHeader 固定跨平台搜索、已配置 EveryInfra 时的零前缀快捷入口和统一轻胶囊栏目入口。向 SipShell 注册查找与清空。
  * [POS]: 输入法组字只更新输入框。提交、预览和订阅是三个独立动作。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -22,6 +22,17 @@ import { SipButton } from "./SipButton";
 import { isMacPlatform, SipTooltip } from "./SipTooltip";
 import { tedAuth } from "./TedLoginDialog";
 import { youtubeSignedIn } from "./YouTubeLoginDialog";
+
+const EVERYINFRA_QUICK_SCOPES: { id: DiscoverSearchScope; label: string }[] = [
+  { id: "web", label: "全网" },
+  { id: "news", label: "新闻" },
+  { id: "scholar", label: "学术" },
+  { id: "xiaohongshu", label: "小红书" },
+  { id: "telegram", label: "Telegram" },
+  { id: "threads", label: "Threads" },
+  { id: "substack", label: "Substack" },
+  { id: "medium", label: "Medium" },
+];
 
 export type DiscoverTab = "overview" | "books" | "media" | "social" | "qiaomu" | "wechat" | "blogs" | "manage";
 
@@ -169,6 +180,43 @@ export function DiscoverHeader(props: HeaderProps) {
             </View>
           </If>
         </View>
+        <If when={Boolean(props.config()?.everyinfraConfigured) && !link()}>
+          <View testID="discover-everyinfra-quickbar" class="flex-row flex-wrap items-center gap-1.5">
+            <Each of={EVERYINFRA_QUICK_SCOPES}>
+              {(chip) => {
+                const active = () => props.scope() === chip().id;
+                return (
+                  <View
+                    testID={`discover-ei-chip-${chip().id}`}
+                    role="button"
+                    accessibilityLabel={chip().label}
+                    accessibilityState={{ selected: active() }}
+                    onPress={() => {
+                      props.setScope(active() ? "all" : chip().id);
+                      focus();
+                    }}
+                    style={{ cursor: "pointer", height: 24 }}
+                    class={
+                      active()
+                        ? "flex-row items-center rounded-full border border-transparent bg-primary px-2.5 active:opacity-75"
+                        : "flex-row items-center rounded-full border border-border bg-card px-2.5 hover:bg-accent active:opacity-75"
+                    }
+                  >
+                    <Text
+                      class={
+                        active()
+                          ? "text-[11.5px] font-medium text-primary-foreground"
+                          : "text-[11.5px] text-muted-foreground"
+                      }
+                    >
+                      {chip().label}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
         <If when={!searching()} else={<View style={{height:2}}/>}>
           <View class="flex-row flex-wrap items-center gap-1 pb-2.5">
             <Tab id="overview" label={t("discover.tabFeatured")}/>

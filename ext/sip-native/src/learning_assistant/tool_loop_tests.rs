@@ -346,3 +346,78 @@ fn research_topic_and_legacy_query_keep_scope_and_report_empty_results() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn live_search_capability_guide_switches_with_everyinfra_state() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = make_test_state(dir.path());
+
+    let off = live_search_capability_guide(&state);
+    assert!(off.contains("免登录公开模式（未配置 EveryInfra）"));
+    assert!(off.contains("禁止调用 `web` / `news` / `scholar`"));
+    assert!(off.contains("帮我找下小红书上的 xxx"));
+
+    state.set_local_api_key(crate::everyinfra::KEY_EVERYINFRA_KEY, "ei_test_key_123456")?;
+    let on = live_search_capability_guide(&state);
+    assert!(on.contains("已接入 EveryInfra"));
+    assert!(on.contains("platform:\\\"xiaohongshu\\\"") || on.contains("platform:\"xiaohongshu\""));
+    assert!(on.contains("platform:\\\"web\\\"") || on.contains("platform:\"web\""));
+    assert!(on.contains("platform:\\\"scholar\\\"") || on.contains("platform:\"scholar\""));
+    Ok(())
+}
+
+#[test]
+fn discover_web_normalizes_xiaohongshu_alias_and_warns_without_key() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+
+    let res = crate::mcp_handlers::handle_discover_web(
+        &state,
+        &json!({
+            "platform": "小红书",
+            "target": "content",
+            "query": "手冲咖啡"
+        }),
+    )?;
+    assert_eq!(res["platform"], "xiaohongshu");
+    let notice = res["notice"].as_str().unwrap_or("");
+    assert!(
+        notice.contains("EveryInfra"),
+        "expected helpful notice when unconfigured, got: {notice}"
+    );
+    Ok(())
+}
+
+#[test]
+fn discover_web_formatter_preserves_content_items_over_many_creators() {
+    let creators: Vec<Value> = (0..30)
+        .map(|i| {
+            json!({
+                "name": format!("Creator {i}"),
+                "handle": format!("@creator_{i}"),
+                "bio": "长简介".repeat(40),
+                "inputUrl": format!("https://example.com/u/{i}"),
+                "followers": "10万"
+            })
+        })
+        .collect();
+    let payload = json!({
+        "platform": "xiaohongshu",
+        "creators": { "results": creators },
+        "content": {
+            "items": [{
+                "platform": "xiaohongshu",
+                "title": "手冲咖啡入门水温指南",
+                "author": "咖啡笔记",
+                "snippet": "建议水温 90-93 度。",
+                "url": "https://www.xiaohongshu.com/explore/abc123",
+                "sipLink": "sip://preview/social?url=https%3A%2F%2Fwww.xiaohongshu.com%2Fexplore%2Fabc123",
+                "mediaKind": "post"
+            }]
+        }
+    });
+    let formatted = format_tool_output_for_llm("sip_discover_web", &payload);
+    assert!(formatted.contains("手冲咖啡入门水温指南"));
+    assert!(formatted.contains("abc123"));
+    assert!(formatted.chars().count() <= 6_000);
+}

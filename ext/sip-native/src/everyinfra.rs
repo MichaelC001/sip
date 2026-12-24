@@ -640,11 +640,16 @@ fn build_social_article(
         hn: None,
     };
 
+    let origin = if matches!(platform, "wechat" | "web") {
+        "personal"
+    } else {
+        "social"
+    };
     Some(RssArticle {
         id: format!("ei:{platform}:{}", sha256_short(&item_key)),
         source_id: feed_id.to_string(),
         source_name: source_name.to_string(),
-        origin: "personal".to_string(),
+        origin: origin.to_string(),
         title: title.clone(),
         title_zh: None,
         summary: make_summary(&title, text),
@@ -1396,6 +1401,8 @@ pub async fn search_platform_posts(
                         .map(|u| format!("https://www.threads.net/@{}", u.trim_start_matches('@'))),
                     "reddit" => str_field(row, &["community"])
                         .map(|c| format!("https://www.reddit.com/r/{}", c.trim_start_matches("r/"))),
+                    "xiaohongshu" => str_field(row, &["author_id", "user_id"])
+                        .map(|uid| format!("https://www.xiaohongshu.com/user/profile/{uid}")),
                     _ => None,
                 }
             });
@@ -1496,6 +1503,14 @@ pub async fn clip_url(state: &SipState, platform: &str, url: &str) -> Result<Val
         .to_string();
     let author_feed_url = str_field(&normalized, &["author_url", "publication_url"])
         .map(str::to_string)
+        .or_else(|| {
+            if platform == "xiaohongshu" {
+                str_field(&normalized, &["author_id", "user_id"])
+                    .map(|uid| format!("https://www.xiaohongshu.com/user/profile/{uid}"))
+            } else {
+                None
+            }
+        })
         .unwrap_or_else(|| clean.to_string());
 
     Ok(json!({
@@ -1814,5 +1829,39 @@ mod tests {
             // 1 twitter + 1 telegram + 1 reddit(402 not cached) + 1 web search = 4 requests total
             assert_eq!(count.load(Ordering::SeqCst), 4);
         });
+    }
+
+    #[test]
+    fn xiaohongshu_article_origin_is_social_and_synthesizes_profile_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_state::make_test_state(dir.path());
+        let row = json!({
+            "id": "note-1",
+            "title": "咖啡手冲笔记",
+            "text": "水温 92 度。",
+            "url": "https://www.xiaohongshu.com/explore/note-1",
+            "author_name": "L.",
+            "author_id": "5f3f534a0000000001007a1a"
+        });
+        let art = build_social_article(&state, "xiaohongshu", "clip:xiaohongshu", "L.", "xhs:L", &row)
+            .expect("xiaohongshu row should build article");
+        assert_eq!(art.origin, "social");
+        assert!(art.social_meta_json.is_some());
+
+        let wechat_art = build_social_article(&state, "wechat", "clip:wechat", "公众号", "wx", &row)
+            .expect("wechat row should build article");
+        assert_eq!(wechat_art.origin, "personal");
+
+        let author_feed_url = str_field(&row, &["author_url", "publication_url"])
+            .map(str::to_string)
+            .or_else(|| {
+                str_field(&row, &["author_id", "user_id"])
+                    .map(|uid| format!("https://www.xiaohongshu.com/user/profile/{uid}"))
+            })
+            .unwrap();
+        assert_eq!(
+            author_feed_url,
+            "https://www.xiaohongshu.com/user/profile/5f3f534a0000000001007a1a"
+        );
     }
 }

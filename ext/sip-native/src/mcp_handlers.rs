@@ -743,12 +743,26 @@ pub fn handle_manage_highlight(state: &Arc<SipState>, args: &Value) -> Result<Va
 // ── 3. Live Cross-Platform Web Discovery & Preview ──────────────────────────
 
 pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value> {
-    let platform = args
+    let raw_platform = args
         .get("platform")
         .and_then(Value::as_str)
         .unwrap_or("all")
         .trim()
         .to_ascii_lowercase();
+    let platform = match raw_platform.as_str() {
+        "xhs" | "小红书" => "xiaohongshu",
+        "全网" | "google" => "web",
+        "新闻" => "news",
+        "学术" | "论文" => "scholar",
+        "tg" => "telegram",
+        "tw" | "twitter" => "x",
+        "微博" => "weibo",
+        "知乎" => "zhihu",
+        "b站" | "bili" => "bilibili",
+        "公众号" | "wx" => "wechat",
+        other => other,
+    }
+    .to_string();
     let target = args
         .get("target")
         .and_then(Value::as_str)
@@ -988,7 +1002,21 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
             }
         }),
         "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" => state.rt.block_on(async {
-            let want_content = target != "creators" && platform != "jike" && crate::everyinfra::is_configured(state);
+            let has_ei = crate::everyinfra::is_configured(state);
+            let want_content = target != "creators" && platform != "jike" && has_ei;
+            let has_xhs_cookie =
+                crate::social::get_secret(state, crate::social::KEY_XHS_COOKIE).is_some();
+            let notice = if platform == "xiaohongshu"
+                && !has_ei
+                && (target == "content" || !has_xhs_cookie)
+            {
+                Some(
+                    "当前未配置 EveryInfra 或小红书登录，暂无法直接检索小红书站内笔记；可在「设置 › 社交平台」登录或配置 EveryInfra 解锁，或改用 B 站 / YouTube / Reddit / HN 等免登录公开源。"
+                        .to_string(),
+                )
+            } else {
+                None
+            };
             let (creators, content) = tokio::join!(
                 crate::social::search_people(state, q, Some(&platform), Some(lim)),
                 async {
@@ -1008,6 +1036,7 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                     "platform": "x",
                     "creators": creators,
                     "content": content,
+                    "notice": notice,
                     "readwiseLeaderboard": leaderboard,
                 }))
             } else {
@@ -1015,6 +1044,7 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                     "platform": platform,
                     "creators": creators,
                     "content": content,
+                    "notice": notice,
                 }))
             }
         }),

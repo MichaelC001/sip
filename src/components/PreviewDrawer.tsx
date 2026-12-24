@@ -33,7 +33,8 @@ import type {
 import { openBilibiliLogin } from "./BilibiliLoginDialog";
 import { openTedLogin } from "./TedLoginDialog";
 import { openYouTubeLogin } from "./YouTubeLoginDialog";
-import { formatDuration, formatRelativeTime } from "../utils/format";
+import { isRawFeedUrl } from "../utils/assistantLinks";
+import { formatDuration, formatRelativeTime, isLikelySocialUrl } from "../utils/format";
 import {
   extractSocialPlainText,
   extractSocialThumbnail,
@@ -71,11 +72,23 @@ export function PreviewDrawer(props: {
   embedded?: boolean;
   onOpenContent?: () => void;
 }) {
-  let cachedTarget: DiscoverPreviewTarget =
-    props.target() ?? { kind: "rss", url: "", title: "" };
+  const normalizePreviewTarget = (t: DiscoverPreviewTarget): DiscoverPreviewTarget => {
+    if (t.kind === "rss" && t.url && isLikelySocialUrl(t.url) && !isRawFeedUrl(t.url)) {
+      return {
+        kind: "social",
+        input: t.url,
+        title: t.title,
+        bio: t.description,
+      };
+    }
+    return t;
+  };
+  let cachedTarget: DiscoverPreviewTarget = normalizePreviewTarget(
+    props.target() ?? { kind: "rss", url: "", title: "" }
+  );
   const target = (): DiscoverPreviewTarget => {
     const cur = props.target();
-    if (cur) cachedTarget = cur;
+    if (cur) cachedTarget = normalizePreviewTarget(cur);
     return cachedTarget;
   };
   const loading = signal(true);
