@@ -887,6 +887,7 @@ impl RssDb {
             ",
         )?;
         crate::activity_history::ensure_schema(&conn)?;
+        crate::ai_card_state::ensure_schema(&conn)?;
         // Smooth backward-compatible column migrations on highlights, personal_feeds, articles
         for ddl in [
             "ALTER TABLE highlights ADD COLUMN color TEXT NOT NULL DEFAULT 'amber'",
@@ -5457,6 +5458,16 @@ fn migrate_legacy_t5t6_wechat_feeds_switches_to_bestblogs_and_clears_error() -> 
                 Option::<String>::None
             ],
         )?;
+        db.conn.execute(
+            "INSERT INTO personal_feeds(id, title, url, group_name, last_error) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                "feed:unmatched",
+                "未收录测试公众号-XYZ",
+                "https://rss.t5t6.com/weread/MP_WXS_0000000001.xml",
+                "微信公众号",
+                Option::<String>::None
+            ],
+        )?;
         // Also insert an already-existing BestBlogs feed for 赛博禅心 and a duplicate legacy t5t6 feed
         db.conn.execute(
             "INSERT INTO personal_feeds(id, title, url, group_name) VALUES (?1, ?2, ?3, ?4)",
@@ -5487,9 +5498,16 @@ fn migrate_legacy_t5t6_wechat_feeds_switches_to_bestblogs_and_clears_error() -> 
     );
     assert!(agentju.last_error.is_none());
 
-    // Account without BestBlogs entry remains untouched
+    // 葬AI is now present in BestBlogs 674-feed catalog and migrates cleanly
     let zangai = feeds.iter().find(|f| f.id == "feed:zangai").unwrap();
-    assert_eq!(zangai.url, "https://rss.t5t6.com/weread/MP_WXS_3988614169.xml");
+    assert_eq!(
+        zangai.url,
+        "https://wechat2rss.bestblogs.dev/feed/1246d10fc107e600ae8897ec3dcb9be31cda79d7.xml"
+    );
+
+    // Account without BestBlogs entry remains untouched
+    let unmatched = feeds.iter().find(|f| f.id == "feed:unmatched").unwrap();
+    assert_eq!(unmatched.url, "https://rss.t5t6.com/weread/MP_WXS_0000000001.xml");
 
     // Duplicate legacy row is skipped cleanly without UNIQUE constraint error
     let cyber_old = feeds.iter().find(|f| f.id == "feed:cyberzen-old").unwrap();

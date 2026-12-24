@@ -102,6 +102,7 @@ import { walk } from "../store/walk";
 import { isFromWalk, WalkView } from "./WalkView";
 import { ArticleReader } from "./ArticleReader";
 import { BookMetaScraperModal } from "./BookMetaScraperModal";
+import { BookSourceManagerModal } from "./BookSourceManagerModal";
 import { SystemFontModal } from "./FontPicker";
 import { BookReaderWorkspace } from "./BookReaderWorkspace";
 import type { ShelfFinder } from "./shelfSession";
@@ -131,7 +132,7 @@ import { PosterModal, type PosterOptions } from "./PosterModal";
 import { ActivityCenterDialog } from "./ActivityCenterDialog";
 import { AiMemoryDialog } from "./AiMemoryDialog";
 import { AiArtifactModal } from "./AiArtifactModal";
-import { BriefingMiniPlayer } from "./BriefingMiniPlayer";
+import { GlobalMiniPlayer } from "./GlobalMiniPlayer";
 import { BriefingPictorialDialog } from "./BriefingPictorialDialog";
 import { openActivityCenter } from "../store/activity";
 import {
@@ -1235,6 +1236,7 @@ export function SipShell(props: PosterOptions = {}) {
       <CalibreImportModal />
       <KindleSendModal />
       <WebDavBrowserModal />
+      <BookSourceManagerModal />
       <BookMetaScraperModal />
       <SystemFontModal />
       <ArticleDeleteDialog />
@@ -1343,7 +1345,7 @@ export function SipShell(props: PosterOptions = {}) {
       </If>
 
       {/* Persistent Daily Briefing Mini Player (continues playing across views) */}
-      <BriefingMiniPlayer walking={walking} />
+      <GlobalMiniPlayer walking={walking} />
       <BriefingPictorialDialog />
 
       <AgentCliUpdateFailedDialog />

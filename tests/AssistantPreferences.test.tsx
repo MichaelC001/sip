@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantPreferences 隔离窗口、模拟阅读记忆和设置回执。
- * [OUTPUT]: 核实预测开关仅在本机保存。验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
+ * [OUTPUT]: 学习回顾可独立开关。核实预测开关仅在本机保存。验证窄窗、午夜、仅写改动字段、快捷主题合并及保护高级草稿。
  * [POS]: 学习助理偏好与提醒的交互回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -100,5 +100,15 @@ test("预测开关可关闭再开启，状态只写在这台设备", async () =>
     await app.waitUntil(() => !app.shows("id:assistant-preferences-dialog"));
     expect(app.storage()[key]).toBe(expected);
     expect(app.texts().find(text => text.startsWith("SAVED:"))).toBe("SAVED:");
+  }
+});
+
+test("跨月学习回顾可独立保存，切换标签不重置草稿", async () => {
+  using app = await open("./AssistantPreferences.tsx", { locale: "zh-CN", platform: "macos", width: 420, height: 540 });
+  for (const enabled of [false, true]) {
+    await openDialog(app);
+    await app.press("id:assistant-history-toggle");
+    await app.press("id:assistant-mem-tab-heartbeat");
+    expect(await save(app)).toEqual({ learningHistoryEnabled: enabled });
   }
 });

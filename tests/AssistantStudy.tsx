@@ -1,10 +1,11 @@
 /**
- * [INPUT]: 和 SipShell 注册同一练习入口。openArrivedClip 和知识本操作栏发起具名练习。装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 用不同的抽题和指定题检查错配。分开回传预测与正文。对读回执按原句顺序携带两处前后文。按需提供同主题文章的两个落点。用少推回执释放延迟的选读结果。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [INPUT]: voiceFixture 按测试步骤返回迟到的听写结果。模拟录音。和 SipShell 注册同一练习入口。openArrivedClip 和知识本操作栏发起具名练习。装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
+ * [OUTPUT]: 可手动触发自动提醒，记录启动与暂停。用不同的抽题和指定题检查错配。分开回传预测与正文。对读回执按原句顺序携带两处前后文。按需提供同主题文章的两个落点。用少推回执释放延迟的选读结果。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import "../src/store/firstTouch";
+import { deliverVoiceReply } from "./voiceFixture";
 import "../src/store/briefingVideo";
 import { locale, mount, Storage, View, Text } from "nsh";
 import { Window } from "nsh/desktop";
@@ -13,7 +14,7 @@ import { LearningAssistantView } from "../src/components/LearningAssistantView";
 import { HighlightActions } from "../src/components/HighlightActions";
 import { ArticleReader } from "../src/components/ArticleReader";
 import { activeChannel, sidebarVisible, openArrivedClip, registerHighlightPractice } from "../src/store/appStore";
-import { activeAssistantPersona, assistantConfig, assistantMessages, assistantNextStep, practiceSavedHighlight } from "../src/store/assistant";
+import { activeAssistantPersona, assistantConfig, assistantMessages, assistantNextStep, assistantLoaded, triggerAssistantHeartbeat, practiceSavedHighlight } from "../src/store/assistant";
 import type { HighlightItem, AssistantMessage, AssistantNextStep, RssArticle } from "../src/types";
 import { applySipUiLanguage } from "../src/utils/i18n";
 
@@ -310,6 +311,27 @@ async function start() {
     });
   }
   if (scenario === "review") assistantNextStep.set(highlight);
+  const delayedVoice = (await Storage.getItem("voice.mode"))?.startsWith("late");
+  const checkReminders = await Storage.getItem("assistant.testReminders") === "yes";
+  if (checkReminders) {
+    assistantLoaded.set(true);
+    assistantConfig.set({ ...assistantConfig(), heartbeatEnabled: true });
+    let started = 0;
+    let release: (() => void) | undefined;
+    sipApi.runAssistantHeartbeat = async req => {
+      if (req?.kind === "pause_auto") {
+        release?.();
+        await Storage.setItem("auto.paused", "yes");
+      } else {
+        ++started;
+        const wait = new Promise<void>(done => { release = done; });
+        await Storage.setItem("auto.started", String(started));
+        if (started === 1) await wait;
+      }
+      return { status: "HEARTBEAT_OK", spoke: false, config: assistantConfig(), unreadCount: 0 };
+    };
+    void triggerAssistantHeartbeat({ kind: "auto" });
+  }
   const knowledge = scenario === "knowledge";
   const browser = scenario === "browser";
   if (knowledge || browser) {
@@ -334,6 +356,14 @@ async function start() {
   mount(() => (
     <Window id="main" title="Sip" defaultSize={{ width: 900, height: 740 }}>
       <View class="flex-1 bg-background">
+        <If when={delayedVoice}>
+          <View testID="voice-deliver" focusable={false} onPress={deliverVoiceReply}><Text>返回听写结果</Text></View>
+        </If>
+        <If when={checkReminders}>
+          <View testID="auto-tick" role="button" onPress={() => void triggerAssistantHeartbeat({ kind: "auto" })}>
+            <Text>模拟定时提醒</Text>
+          </View>
+        </If>
         <If when={browser}><BrowserRequest /></If>
         <If when={activeChannel().mode === "highlights"} else={
           <If when={activeChannel().mode === "assistant"} else={<ArticleReader hideSidebarToggle />}>

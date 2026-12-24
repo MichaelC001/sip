@@ -226,6 +226,12 @@ pub(crate) fn allowed_proxy_referer(url: &str) -> Option<&'static str> {
     {
         return Some("https://www.zhihu.com/");
     }
+    if ["xyzcdn.net", "xiaoyuzhoufm.com"]
+        .iter()
+        .any(|d| host_matches(&host, d))
+    {
+        return Some("https://www.xiaoyuzhoufm.com/");
+    }
     if ["redd.it", "redditmedia.com", "redditstatic.com"]
         .iter()
         .any(|d| host_matches(&host, d))
@@ -959,6 +965,49 @@ async fn handle_conn(
         return write_bytes_response(&mut stream, "404 Not Found", "text/plain", b"No cover", "").await;
     }
 
+    if path_only == "/ocr" {
+        let book_id = parse_query_param(query, "bookId").unwrap_or_default();
+        let page_num = parse_query_param(query, "page")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1);
+        let prefetch = parse_query_param(query, "prefetch")
+            .map(|v| v != "0" && v != "false")
+            .unwrap_or(true);
+        if book_id.is_empty() || page_num == 0 {
+            return write_bytes_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json",
+                br#"{"error":"invalid params"}"#,
+                "",
+            )
+            .await;
+        }
+        match crate::book_ocr::ocr_pdf_page_by_db(&book_db, &book_id, page_num, prefetch).await {
+            Ok(val) => {
+                let body = serde_json::to_vec(&val).unwrap_or_else(|_| b"{}".to_vec());
+                return write_bytes_response(
+                    &mut stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &body,
+                    "",
+                )
+                .await;
+            }
+            Err(_) => {
+                return write_bytes_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "application/json",
+                    br#"{"supported":true,"text":"","lines":[]}"#,
+                    "",
+                )
+                .await;
+            }
+        }
+    }
+
     if let Some(enc_id) = path_only.strip_prefix("/cover/") {
         let book_id = urlencoding::decode(enc_id).unwrap_or_default();
         let cover_path = {
@@ -1293,6 +1342,10 @@ mod tests {
         assert_eq!(
             allowed_proxy_referer("https://picx.zhimg.com/v2-abc_r.jpg"),
             Some("https://www.zhihu.com/")
+        );
+        assert_eq!(
+            allowed_proxy_referer("https://image.xyzcdn.net/test.jpg"),
+            Some("https://www.xiaoyuzhoufm.com/")
         );
         assert_eq!(
             allowed_proxy_referer("https://i.redd.it/demo.png"),

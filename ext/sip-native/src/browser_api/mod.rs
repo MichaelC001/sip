@@ -1,5 +1,5 @@
 //! [INPUT]: mcp_http 完成请求解析与权限检查。
-//! [OUTPUT]: 按方法和路径分派浏览器操作。握手与自动配对共用能力表。按能力开放划线换译和指定划线练习。
+//! [OUTPUT]: 按写权限开放本机语音。按方法和路径分派浏览器操作。握手与自动配对共用能力表。按能力开放划线换译和指定划线练习。
 //! [POS]: 语言、生词和书库操作共用的扩展入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Reply, SipState, StatusCode, empty, json_reply, query_param};
@@ -8,6 +8,7 @@ use std::sync::Arc;
 mod language;
 mod library;
 mod study;
+mod voice;
 // 自动连接与手动连接共用一份能力表。扩展据此判断能否打开原文。
 pub(super) const EXT_PROTOCOL: u32 = 4;
 pub(super) const EXT_CAPABILITIES: &[&str] = &[
@@ -27,6 +28,7 @@ pub(super) const EXT_CAPABILITIES: &[&str] = &[
     "highlightTranslation",
     "highlightPractice",
     "mediaTranscribe",
+    "localVoice",
     "vision",
     "spotlight",
     "epubExport",
@@ -41,6 +43,11 @@ pub(super) async fn dispatch(
     target: &str,
     body_bytes: &[u8],
 ) -> Reply {
+    if method == "POST" {
+        if let Some(action) = path_only.strip_prefix("/api/ext/voice/") {
+            return voice::dispatch(state, action, body_bytes).await;
+        }
+    }
     match (method, path_only) {
         ("GET", "/api/ext/handshake") => {
             let stats = crate::knowledge::get_vocab_book(state)

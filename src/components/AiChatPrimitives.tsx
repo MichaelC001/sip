@@ -1,6 +1,6 @@
 /**
- * [INPUT]: AnswerSpeechButton 负责回答朗读。i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, streamingReveal, appStore.notify
- * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。以正文末端测量清除已可见的新回复。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [INPUT]: voiceInput 向输入框插入听写草稿。AnswerSpeechButton 朗读回答。NSH 提供布局、滚动和剪贴板。
+ * [OUTPUT]: 问答共用选择、操作栏、消息导航和输入框。听写时回车只结束录音。空框接收 Tab 预测。滚动控制器按正文末端判断未读。回底时跟随流式回答，手动上翻时暂停。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -60,6 +60,8 @@ import {
   Zap,
   Ico,
 } from "./Icons";
+import { createVoiceInput } from "./voiceInput";
+import { CancelVoice, VoiceButton, VoiceStatus } from "./VoiceControls";
 import { ChatModelPicker } from "./ChatModelPicker";
 import { openPopupCount, Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
@@ -134,11 +136,14 @@ const NON_IMAGE_GENERATION_OBJECTS =
 const QUESTION_HOW_WHY_PREFIX =
   /^(?:为什么|为何|怎么|如何|怎样|能否|能不能|可不可以|是否|支不支持|请问为什么|请问怎么|请问如何|why\b|how\s+(?:to|do|does|can)\b)/i;
 
+const VECTOR_DIAGRAM_RE =
+  /(?:思维导图|脑图|心智图|流程图|架构图|时序图|序列图|状态图|类图|er\s*图|甘特图|桑基图|象限图|四象限|看板图|鱼骨图|韦恩图|雷达图|树状图|关系图|拓扑图|结构图|饼图|折线图|柱状图|mermaid|mindmap|flowchart|sequence\s+diagram|gantt|diagram)/i;
+
 /**
  * Detect natural-language image generation intent in any Q&A input:
  * - `direct`: user explicitly wants an image right away (e.g. "生成一个小狗", "调用图片模型生成一个小狗", "画一张信息图")
  * - `with_answer`: user asks for text explanation + accompanying visual (e.g. "解释这个原理并配一张图")
- * - `none`: ordinary text Q&A
+ * - `none`: ordinary text Q&A or vector diagram (mindmap/flowchart/etc. handled by obsidianmd/pele)
  */
 export function detectImageIntent(raw: string): ImageIntentResult {
   const text = raw.trim();
@@ -160,9 +165,14 @@ export function detectImageIntent(raw: string): ImageIntentResult {
     return { mode: "direct", prompt: text };
   }
 
+  // 3b. Vector diagrams & mindmaps belong to obsidianmd/pele, NOT raster image generation
+  if (VECTOR_DIAGRAM_RE.test(text)) {
+    return { mode: "none" };
+  }
+
   // 4. Combined text explanation + accompanying image request
   const asksWithVisual =
-    /(?:并|并且|顺便|同时|然后|再|附带|顺手)\s*(?:帮我|给我)?\s*(?:配|画|生成|附|做)(?:一张|一幅|个|张)?(?:图|配图|图解|示意图|信息图|插图|插画|思维导图)/i.test(
+    /(?:并|并且|顺便|同时|然后|再|附带|顺手)\s*(?:帮我|给我)?\s*(?:配|画|生成|附|做)(?:一张|一幅|个|张)?(?:图|配图|图解|示意图|信息图|插图|插画)/i.test(
       text
     ) || /(?:图文并茂|配图说明|画图解释|配一张图|画一张图解)/i.test(text);
   if (
@@ -172,11 +182,17 @@ export function detectImageIntent(raw: string): ImageIntentResult {
     return { mode: "with_answer", promptHint: text };
   }
 
-  // 5. Direct Chinese / English imperative image requests
-  const directDrawVerb =
-    /^(?:请|帮我|给我|麻烦|直接|试着)?\s*(?:画|绘制|生图|画图|作画|出图|配图)(?:一张|一幅|一个|一只|一条|一朵|一座|几张|张|幅|个|只)?\s*[\s\S]+$/i;
-  if (directDrawVerb.test(text)) {
-    return { mode: "direct", prompt: text };
+  // 5. Direct Chinese / English imperative image requests (require a real object >= 2 chars after classifier)
+  const drawMatch = text.match(
+    /^(?:请|帮我|给我|麻烦|直接|试着)?\s*(?:画|绘制|生图|画图|作画|出图|配图)(?:一张|一幅|一个|一只|一条|一朵|一座|几张|张|幅|个|只)?\s*([\s\S]*)$/i
+  );
+  if (drawMatch) {
+    const residual = (drawMatch[1] ?? "")
+      .replace(/^(?:一张|一幅|一个|一只|一条|一朵|一座|几张|张|幅|个|只)\s*/, "")
+      .trim();
+    if (residual.length >= 2) {
+      return { mode: "direct", prompt: text };
+    }
   }
 
   const directGenerateImg =
@@ -2119,6 +2135,7 @@ export function AiAnswerActionBar(props: {
   onEnterMultiSelect?: () => void;
   onSaveAllChat?: () => void;
   readAloudOwnerId?: () => string;
+  speechContent?: () => string;
 }) {
   const copied = signal(false);
   const moreAnchor = popupAnchor();
@@ -2208,7 +2225,10 @@ export function AiAnswerActionBar(props: {
         </If>
 
         <If when={Boolean(props.readAloudOwnerId)}>
-          <AnswerSpeechButton ownerId={() => props.readAloudOwnerId?.() ?? ""} content={props.content} />
+          <AnswerSpeechButton
+            ownerId={() => props.readAloudOwnerId?.() ?? ""}
+            content={() => props.speechContent?.() ?? props.content()}
+          />
         </If>
 
         <If when={Boolean(props.onRegenerate)}>
@@ -2850,6 +2870,7 @@ export interface ComposerQuickPrompt {
  * - Integrated bottom toolbar: `+` popover menu (Draw mode / Quick Prompts / PDF / Clear) + quiet borderless ChatModelPicker on left, circular Send button on right
  */
 export function AiUnifiedComposer(props: {
+  voiceTarget: () => string;
   value: () => string;
   onChange: (val: string) => void;
   onSubmit: () => void;
@@ -2875,6 +2896,7 @@ export function AiUnifiedComposer(props: {
   onOpenFind?: () => void;
   onToggleVideoConfig?: () => void;
   videoConfigOpen?: () => boolean;
+  supportsImageGen?: boolean;
   attachedQuote?: () => string | null;
   onClearQuote?: () => void;
   pastedBlocks?: () => readonly PastedTextBlock[];
@@ -2892,6 +2914,7 @@ export function AiUnifiedComposer(props: {
   const slashDismissedVal = signal<string | null>(null);
   const slashSelectedIdx = signal(0);
   const inputHeight = signal(28);
+  const compactModel = signal(false);
   const steerModHeld = signal(false);
   const previewPasteId = signal<string | null>(null);
   const pastePreviewAnchor = popupAnchor();
@@ -2899,8 +2922,19 @@ export function AiUnifiedComposer(props: {
   let localInputRef: InputRef | null = null;
   let lastEsc = escapeDismissTick();
   let lastEscStopAt = 0;
-  const focused = signal(false);
-  const composing = signal(false);
+  const voice = createVoiceInput({
+    target: props.voiceTarget,
+    value: props.value,
+    input: () => localInputRef,
+    beforeStart: () => {
+      plusOpen.set(false);
+      slashDismissedVal.set(props.value());
+      steerModHeld.set(false);
+      promptNav.reset();
+      lastEscStopAt = 0;
+    },
+  });
+  const { focused, composing } = voice;
 
   effect(() => {
     const t = escapeDismissTick();
@@ -2920,12 +2954,13 @@ export function AiUnifiedComposer(props: {
     return filterSlashMenuItems(q, {
       scope: props.scope ?? "all",
       hasVideoMode: Boolean(props.onToggleVideoConfig),
+      hideDrawModes: props.supportsImageGen === false,
       hasTurns: Boolean(props.hasTurns?.() && props.onEnterMultiSelect),
     });
   });
   const slashMenuOpen = computed(
     () =>
-      !props.busy() &&
+      !voice.active() && !props.busy() &&
       slashQuery() !== null &&
       slashDismissedVal() !== props.value() &&
       slashItems().length > 0
@@ -3004,7 +3039,7 @@ export function AiUnifiedComposer(props: {
 
   // -- 只有空白的普通问答框接受整句。占位文字不会启用发送按钮。 --
   const suggestion = computed(() => {
-    if (!props.prediction || props.value() || props.busy() || props.mode() !== "ask"
+    if (voice.active() || !props.prediction || props.value() || props.busy() || props.mode() !== "ask"
       || composing() || plusOpen() || openPopupCount() || slashMenuOpen()
       || props.attachedQuote?.() || props.pastedBlocks?.().length) return "";
     return props.prediction.text();
@@ -3026,12 +3061,19 @@ export function AiUnifiedComposer(props: {
     }, { when: "always", forFocus: true });
   });
 
-  const liveImageIntent = computed(() => detectImageIntent(props.value()));
+  const supportsImg = () => props.supportsImageGen !== false;
+  const liveImageIntent = computed(() =>
+    supportsImg() ? detectImageIntent(props.value()) : { mode: "none" as const }
+  );
   const liveRatioHint = computed(() => extractImageRatioFromText(props.value()));
   const showImageBar = computed(
+    () => supportsImg() && props.mode() === "draw"
+  );
+  const showImageOptIn = computed(
     () =>
-      props.mode() === "draw" ||
-      (props.mode() === "ask" && liveImageIntent().mode !== "none")
+      supportsImg() &&
+      props.mode() === "ask" &&
+      liveImageIntent().mode !== "none"
   );
   const effectiveDisplayRatio = computed<ImageAspectRatio>(
     () => liveRatioHint().ratio ?? props.ratio()
@@ -3184,31 +3226,48 @@ export function AiUnifiedComposer(props: {
       </If>
 
       <View class="rounded-2xl border border-border bg-card px-3 pt-2.5 pb-2 gap-1.5 shadow-sm">
-        {/* Inline Active Draw Mode OR Live NL Image-Intent Strip (Zero Chrome in Normal Q&A) */}
+        {/* Opt-in checkbox strip when NL text looks like an image request (never hijacks automatically) */}
+        <If when={showImageOptIn()}>
+          <View class="flex-row items-center justify-between gap-2 pb-1">
+            <View
+              testID="ai-composer-opt-in-draw"
+              role="checkbox"
+              accessibilityState={{ checked: false }}
+              onPress={() => props.onModeChange("draw")}
+              style={{ cursor: "pointer" }}
+              class="flex-row items-center gap-1.5 rounded-full bg-secondary/70 border border-border px-2.5 py-0.5 hover:bg-accent active:opacity-75"
+            >
+              <View class="w-3.5 h-3.5 rounded-[4px] border border-muted-foreground/70 bg-card items-center justify-center" />
+              <Ico icon={ImageIcon} size={11} class="text-muted-foreground" />
+              <Text class="text-[11px] font-medium text-foreground">
+                本条使用 AI 生图
+              </Text>
+            </View>
+            <Text class="text-[10.5px] text-muted-foreground">
+              不勾选则按文字 / 矢量图解回答
+            </Text>
+          </View>
+        </If>
+
+        {/* Inline Active Draw Mode Bar (explicit opt-in only) */}
         <If when={showImageBar()}>
           <View class="gap-1.5 pb-1">
             <View class="flex-row items-center justify-between gap-1.5 flex-wrap">
               <View class="flex-row items-center gap-1.5 rounded-full bg-secondary border border-border px-2.5 py-0.5">
                 <Ico icon={ImageIcon} size={11} class={SIP_ACCENT.icon} />
                 <Text class="text-[11px] font-medium text-foreground">
-                  {props.mode() === "draw"
-                    ? "画图模式"
-                    : liveRatioHint().matchedLabel
-                      ? `自动生图 · ${liveRatioHint().matchedLabel}`
-                      : liveImageIntent().mode === "with_answer"
-                        ? "回答并配图"
-                        : "自动生图"}
+                  {liveRatioHint().matchedLabel
+                    ? `画图模式 · ${liveRatioHint().matchedLabel}`
+                    : "画图模式"}
                 </Text>
-                <If when={props.mode() === "draw"}>
-                  <View
-                    onPress={() => props.onModeChange("ask")}
-                    role="button"
-                    style={{ cursor: "pointer" }}
-                    class="rounded-full p-0.5 hover:bg-accent"
-                  >
-                    <Ico icon={X} size={10} class="text-muted-foreground" />
-                  </View>
-                </If>
+                <View
+                  onPress={() => props.onModeChange("ask")}
+                  role="button"
+                  style={{ cursor: "pointer" }}
+                  class="rounded-full p-0.5 hover:bg-accent"
+                >
+                  <Ico icon={X} size={10} class="text-muted-foreground" />
+                </View>
               </View>
 
               <View class="flex-row items-center gap-1 flex-wrap">
@@ -3437,6 +3496,7 @@ export function AiUnifiedComposer(props: {
         <View class="px-0.5 py-0.5 flex-row items-start gap-2">
           <Input
             testID="ai-composer-input"
+            onSelectionChange={voice.onSelection}
             ref={(r) => {
               localInputRef = r;
               props.inputRef?.(r);
@@ -3446,7 +3506,7 @@ export function AiUnifiedComposer(props: {
             submitBehavior="submit"
             pasteBehavior="report"
             placeholder={
-              props.busy() && props.onQueueSubmit
+              voice.active() ? "" : props.busy() && props.onQueueSubmit
                 ? "正在回复… 输入可排队，⌘Enter 立即改问"
                 : props.mode() === "draw"
                   ? "描述想生成的图解、概念图或配图…"
@@ -3483,6 +3543,7 @@ export function AiUnifiedComposer(props: {
               }
             }}
             onKeyDown={(e) => {
+              if (voice.active()) return;
               if (e.key === "Meta" || e.key === "Control") {
                 steerModHeld.set(true);
               }
@@ -3535,6 +3596,7 @@ export function AiUnifiedComposer(props: {
               }
             }}
             onChange={(e) => {
+              voice.onEdit();
               slashDismissedVal.set(null);
               if (e.value !== props.value()) {
                 props.prediction?.dismiss();
@@ -3548,6 +3610,7 @@ export function AiUnifiedComposer(props: {
               if (nextH !== inputHeight()) inputHeight.set(nextH);
             }}
             onSubmit={() => {
+              if (voice.onSubmit()) return;
               if (slashMenuOpen()) {
                 const items = slashItems();
                 const picked = items[Math.min(slashSelectedIdx(), items.length - 1)];
@@ -3579,7 +3642,9 @@ export function AiUnifiedComposer(props: {
 
         {/* Integrated Bottom Toolbar Inside the Same Card */}
         <View class="flex-row items-center justify-between gap-2 pt-0.5">
-          <View class="flex-row items-center gap-1 flex-1 min-w-0">
+          <If when={!voice.active()} else={<VoiceStatus voice={voice} id="ai-voice" />}>
+          <View class="flex-row items-center gap-1 flex-1 min-w-0"
+            onLayout={e => compactModel.set(e.bounds.size.width < 218)}>
             {/* Qiaomu-agent / ChatGPT Style `+` Action Menu */}
             <View class="relative" style={{ flexShrink: 0 }}>
               <View
@@ -3610,6 +3675,7 @@ export function AiUnifiedComposer(props: {
                       <Text class="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold text-muted-foreground">
                         工具与模式
                       </Text>
+                      <If when={supportsImg()}>
                       <View
                         onPress={() => {
                           plusOpen.set(false);
@@ -3629,6 +3695,7 @@ export function AiUnifiedComposer(props: {
                           <Ico icon={Check} size={12} class={SIP_ACCENT.icon} />
                         </If>
                       </View>
+                      </If>
                       <If when={Boolean(props.onToggleVideoConfig)}>
                         <View
                           onPress={() => {
@@ -3762,14 +3829,16 @@ export function AiUnifiedComposer(props: {
             />
 
             {/* Magpie-Style Model & Reasoning Effort Switcher */}
-            <ChatModelPicker />
+            <ChatModelPicker compact={compactModel} />
 
             {/* Orca-Style Context Usage Ring */}
             <AiContextUsageRing usage={props.contextUsage} onClearChat={props.onClear} />
           </View>
-
+          </If>
           {/* Circular Send / Queue / Steer + Stop Controls */}
           <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
+            <VoiceButton voice={voice} id="ai-voice" />
+            <If when={!voice.active()} else={<CancelVoice voice={voice} id="ai-voice" />}>
             <If when={canQueue()}>
               <View
                 testID={steerModHeld() && props.onSteerSubmit ? "ai-composer-steer-send" : "ai-composer-queue-send"}
@@ -3850,6 +3919,7 @@ export function AiUnifiedComposer(props: {
               >
                 <Ico icon={Square} size={10} class="text-background" />
               </View>
+            </If>
             </If>
           </View>
         </View>

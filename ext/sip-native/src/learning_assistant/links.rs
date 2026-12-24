@@ -506,4 +506,43 @@ mod tests {
                 .starts_with("sip://preview/book?title=")
         );
     }
+
+    #[test]
+    fn play_media_links_are_preserved_and_local_episodes_prefer_open_link() {
+        let md = "重点在 [11:48](sip://play/media/ep-1?t=708)，以及区间 [05:12–20:32](sip://play/media/ep-1?t=312)。";
+        assert_eq!(normalize_assistant_markdown_links(md), md);
+
+        let mut payload = json!({
+            "items": [
+                {
+                    "kind": "episode",
+                    "id": "ep-1",
+                    "url": "https://www.xiaoyuzhoufm.com/episode/123"
+                },
+                {
+                    "id": "ep-2",
+                    "showId": "show-1",
+                    "title": "哦",
+                    "link": "https://www.xiaoyuzhoufm.com/episode/456"
+                },
+                {
+                    "kind": "episode",
+                    "id": "ext-1",
+                    "isExternal": true,
+                    "url": "https://www.xiaoyuzhoufm.com/episode/789",
+                    "title": "External Podcast"
+                }
+            ]
+        });
+        tools::annotate_tool_output_sip_links(&mut payload);
+        let items = payload["items"].as_array().unwrap();
+        assert_eq!(items[0]["sipLink"], "sip://open/media/ep-1");
+        assert_eq!(items[1]["sipLink"], "sip://open/media/ep-2");
+        assert!(
+            items[2]["sipLink"]
+                .as_str()
+                .unwrap()
+                .starts_with("sip://preview/media?url=")
+        );
+    }
 }

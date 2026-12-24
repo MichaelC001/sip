@@ -5,6 +5,7 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { AssistantMessage, AssistantNextStep, AssistantPracticeMaterial, AssistantStudy } from "../types";
+import { projectMarkdownWithSipUi } from "./sipUi";
 
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -50,8 +51,13 @@ function unwrapReply(text: string): string {
 }
 
 // 复制和朗读不能只留下“先看这一段”。同一段已经出现在回复正文时不重复念。
-export function assistantAnswerText(message: Pick<AssistantMessage, "content" | "picks">, question = ""): string {
-  const parts = [message.content];
+export function assistantAnswerText(
+  message: Pick<AssistantMessage, "content" | "picks">,
+  question = "",
+  mode: "markdown" | "speech" = "markdown"
+): string {
+  const projected = projectMarkdownWithSipUi(message.content, mode);
+  const parts = [projected];
   for (const card of message.picks ?? []) {
     const quote = card.startQuote?.trim();
     const title = card.titleZh?.trim() || card.title.trim();

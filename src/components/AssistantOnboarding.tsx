@@ -10,7 +10,7 @@ import {
   activeAssistantPersona, assistantAvatarPicking, assistantConfig,
   pickLocalAssistantAvatar, updateAssistantConfig,
 } from "../store/assistant";
-import { notify } from "../store/appStore";
+import { companionPrefs, notify } from "../store/appStore";
 import { findAssistantPreset } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
 import { AssistantPersonaPicker, limitPersonaText } from "./AssistantPersonaPicker";
@@ -44,7 +44,7 @@ export function AssistantOnboarding(props: { compact: () => boolean }) {
   }
 
   return (
-    <View class="w-full" style={{ maxWidth: 800 }}>
+    <View class="w-full" style={{ maxWidth: companionPrefs().assistantMaxWidth }}>
       <View testID="assistant-onboarding-card"
         class={`rounded-2xl border border-border bg-card ${props.compact() ? "p-3 gap-3" : "p-5 gap-4"}`}>
         <AssistantPersonaPicker onboarding selected={selected} expanded={expanded} disabled={busy}

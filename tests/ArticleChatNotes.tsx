@@ -1,9 +1,10 @@
 /**
- * [INPUT]: ArticleReader、两篇合成文章与可延迟的笔记写入。
+ * [INPUT]: voiceFixture 按测试步骤返回迟到的听写结果。模拟听写。ArticleReader、两篇合成文章与可延迟的笔记写入。
  * [OUTPUT]: 暂停首篇追加。记录每次保存的目标文章和正文。
  * [POS]: aiChatNotes.test.ts 驱动真实阅读器切换文章。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { deliverVoiceReply } from "./voiceFixture";
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
 import { mount, signal, Text, View } from "nsh";
@@ -71,6 +72,7 @@ mount(() => (
           articleChat.set([]);
         }}><Text>切换文章</Text></View>
         <View testID="release-append" onPress={() => release?.()}><Text>完成追加</Text></View>
+        <View testID="voice-deliver" focusable={false} onPress={deliverVoiceReply}><Text>返回听写</Text></View>
         <Text testID="append-status">{appending() ? "追加中" : "写入就绪"}</Text>
         <Text testID="article-saved">{saves().some((entry) => entry.startsWith(first.id)) ? "首篇已写入" : ""}</Text>
         <Text testID="second-saved">{saves().find((entry) => entry.startsWith(second.id)) ?? ""}</Text>

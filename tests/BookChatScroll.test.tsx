@@ -1,6 +1,6 @@
 /**
  * [INPUT]: BookChatScroll 的分段首答、真实滚动容器和回底按钮。
- * [OUTPUT]: 确认回底操作不遮住回答。核对流式跟随、手动上翻、首答保存和结束后的自由滚动。
+ * [OUTPUT]: 核对听写取消后的原稿。确认回底操作不遮住回答。核对流式跟随、手动上翻、首答保存和结束后的自由滚动。
  * [POS]: 电子书伴读回归。只读取界面布局，不依赖滚动控制器的内部状态。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -38,7 +38,13 @@ test("电子书伴读 · 上翻后首答保存不回弹，主动回底继续跟�
     expect(distance()).toBeGreaterThan(180);
   };
 
+  await app.waitFor("id:ai-voice-mic");
+  await app.press("id:ai-voice-mic");
+  await app.waitFor("id:ai-voice-recording");
+  await app.press("id:ai-voice-cancel");
   await app.waitFor("id:ai-composer-send");
+  expect(app.value("id:ai-composer-input")).toBe("请提炼本章要点");
+  expect(app.storage()["voice.finished"]).toBeUndefined();
   await app.press("id:ai-composer-send");
   await app.waitFor(jump);
   await until("initial", () => distance() > 240);

@@ -166,15 +166,34 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                     class="h-7 flex-row items-center justify-between gap-1 px-1 rounded hover:bg-accent"
                     style={{ cursor: "pointer" }}
                   >
-                    <Text class="text-[11.5px] text-muted-foreground line-clamp-1 shrink">{shelfProgress(book())}</Text>
+                    <Text class="text-[11.5px] text-muted-foreground line-clamp-1 shrink">
+                      {(() => {
+                        const b = book();
+                        if (!("bookId" in b) && b.format === "legado") {
+                          return b.serialMeta?.unreadNewChapters
+                            ? `+${b.serialMeta.unreadNewChapters} 章 · 第 ${b.serialMeta.currentChapterIdx + 1} 章`
+                            : `第 ${(b.serialMeta?.currentChapterIdx ?? 0) + 1} 章`;
+                        }
+                        return shelfProgress(b);
+                      })()}
+                    </Text>
                     <Text
-                      class={
-                        selected()
+                      class={(() => {
+                        const b = book();
+                        const hasNew = !("bookId" in b) && (b.serialMeta?.unreadNewChapters ?? 0) > 0;
+                        return selected() || hasNew
                           ? "text-[11.5px] font-medium text-sip-accent line-clamp-1"
-                          : "text-[11.5px] text-muted-foreground line-clamp-1"
-                      }
+                          : "text-[11.5px] text-muted-foreground line-clamp-1";
+                      })()}
                     >
-                      {count() > 0 ? `${count()} ${"bookId" in book() ? "笔记" : "划线"}` : tag() || "书摘"}
+                      {(() => {
+                        const b = book();
+                        if (count() > 0) return `${count()} ${"bookId" in b ? "笔记" : "划线"}`;
+                        if (!("bookId" in b) && b.format === "legado") {
+                          return b.serialMeta?.unreadNewChapters ? "新更" : "追更中";
+                        }
+                        return tag() || "书摘";
+                      })()}
                     </Text>
                   </View>
                 </View>

@@ -61,7 +61,7 @@ import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { bilibiliAuth, openBilibiliLogin, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { openYouTubeLogin, refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
-import { isLabEnabled, LAB_ITEMS, labsUnlocked, setLabEnabled, unlockLabs } from "../utils/labs";
+import { isLabEnabled, LAB_ITEMS, labsUnlocked, lockLabs, setLabEnabled, unlockLabs } from "../utils/labs";
 
 function ReadingCache(){
   const sizes=signal<{images:number;books:number}|null>(null);
@@ -531,7 +531,8 @@ export function SettingsAboutSection() {
         unlockLabs();
         notify("已开启实验功能（Labs）");
       } else {
-        notify("实验功能已处于开启状态");
+        lockLabs();
+        notify("已隐藏实验功能（Labs）");
       }
     }
   }

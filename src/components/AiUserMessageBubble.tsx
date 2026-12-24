@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantExcerpt 在助理引文内展开长划线。收起时通知会话定位当前问题。depends on nsh primitives (signal, Text, View), Lucide icons from ./Icons, starter prompt registries from ./AiChatEmptyIntro, and DEFAULT_QUICK_PROMPTS / readQuickPrompts from ../utils/quickPrompts
- * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble)
+ * [OUTPUT]: 学习助理完整展示短引文。长划线折叠时仍可查看末尾。其他引用默认保留两行。exports summarizeBuiltInPrompt (maps any built-in or saved quick prompt to a crisp short title + semantic icon) and AiUserMessageBubble (soft neutral, collapsible narrow-sidebar user message bubble with optional fontFamily sync)
  * [POS]: Shared user-turn bubble reused by AssistantConversation, MediaCompanionPanel, ArticleReader, and BookReaderInspector to replace heavy dark bubbles and hide verbose internal prompt templates
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -137,6 +137,7 @@ export function AiUserMessageBubble(props: {
   onJumpSource?: () => void;
   fontSize?: () => number;
   lineHeight?: () => number;
+  fontFamily?: () => string;
 }) {
   const expanded = signal(false);
 
@@ -147,6 +148,12 @@ export function AiUserMessageBubble(props: {
   const isLit = () => Boolean(props.jumped?.() || props.highlighted?.());
   const fontSize = () => props.fontSize?.() ?? 13;
   const lineHeight = () => props.lineHeight?.() ?? Math.round(fontSize() * 1.54);
+  const textStyle = () => {
+    const ff = props.fontFamily?.();
+    return ff
+      ? { fontSize: fontSize(), lineHeight: lineHeight(), fontFamily: ff }
+      : { fontSize: fontSize(), lineHeight: lineHeight() };
+  };
 
   return (
     <View
@@ -164,7 +171,7 @@ export function AiUserMessageBubble(props: {
       <If when={hasQuote()}>
         <View class="rounded-lg bg-background/80 border border-border/70 px-2.5 py-2 gap-1">
           <StudyExcerptToggle excerpt={excerpt} testID="assistant-quote-expand" onFold={props.onSourceFold} />
-          <Text testID="ai-user-source-quote" class={props.fullSourceQuote
+          <Text testID="ai-user-source-quote" style={props.fullSourceQuote ? textStyle() : undefined} class={props.fullSourceQuote
             ? excerpt.collapsed() ? "line-clamp-4 text-[13px] leading-[20px] text-foreground/85"
               : "text-[13px] leading-[20px] text-foreground/85"
             : "line-clamp-2 text-[11.5px] leading-[17px] text-muted-foreground"}>
@@ -193,7 +200,7 @@ export function AiUserMessageBubble(props: {
                   ? "text-foreground line-clamp-4"
                   : "text-foreground"
               }
-              style={{ fontSize: fontSize(), lineHeight: lineHeight() }}
+              style={textStyle()}
             >
               {props.content()}
             </Text>

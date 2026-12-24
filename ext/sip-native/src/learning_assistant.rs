@@ -1,7 +1,7 @@
 /**
  * [INPUT]: SipState 提供本地资料、模型和流式取消。feedback_topics 索引反馈原句。passages 从 HTML 或 Markdown 提取原句。links 生成站内入口。
  * [OUTPUT]: 汇合问答、同主题续读、对读、划线练习与主动提醒。出处保留原句和核对后的邻句。角色支持性格、篇幅、表达倾向和称呼。
- * [POS]: dialogue 为九位助理提供共用交流原则。统一会话取消与本地文件写入。对话与主动提醒复用消息协议。
+ * [POS]: 九位助理共用 dialogue 与 continuity。按日期核对问答与学习行为。区分自动和手动心跳。统一会话取消与本地文件写入。对话与主动提醒复用消息协议。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::SipState;
@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use subcast_core::{agents, settings};
 
 mod chat;
+mod continuity;
 mod dialogue;
 mod feedback_topics;
 mod guided;
@@ -32,12 +33,15 @@ mod perspectives;
 mod picks;
 mod preferences;
 mod profile;
+mod refs;
+mod structured_ui;
 #[cfg(test)]
 mod tests;
 mod tools;
 
 pub use chat::ask_assistant;
 pub use heartbeat::run_heartbeat;
+pub use refs::{AssistantResourceRef, enrich_external_refs};
 use links::{
     best_markdown_link, encode_query_value, is_media_url, is_raw_feed_url, is_social_profile_url,
     normalize_assistant_markdown_links, sip_open_link, sip_preview_link,
@@ -63,6 +67,7 @@ static ASSISTANT_ACTIVITY: Lazy<Mutex<HashMap<PathBuf, ActivityLock>>> =
 struct AssistantActivity {
     chat: Option<Arc<AtomicBool>>,
     heartbeat: Option<Arc<AtomicBool>>,
+    heartbeat_is_auto: bool,
     last_chat: Option<Instant>,
 }
 
@@ -328,6 +333,14 @@ pub struct AssistantConfig {
     pub personas: HashMap<String, PersonaOverride>,
     #[serde(default = "default_true")]
     pub heartbeat_enabled: bool,
+    #[serde(default = "default_true")]
+    pub learning_history_enabled: bool,
+    #[serde(default)]
+    pub last_learning_attempt_date: String,
+    #[serde(default)]
+    pub last_learning_attempt_key: String,
+    #[serde(default)]
+    pub last_learning_nudge_at: i64,
     #[serde(default = "default_quiet_start")]
     pub quiet_hours_start: u8,
     #[serde(default = "default_quiet_end")]
@@ -373,6 +386,10 @@ impl Default for AssistantConfig {
             active_persona_id: default_persona_id(),
             personas: HashMap::new(),
             heartbeat_enabled: true,
+            learning_history_enabled: true,
+            last_learning_attempt_date: String::new(),
+            last_learning_attempt_key: String::new(),
+            last_learning_nudge_at: 0,
             quiet_hours_start: default_quiet_start(),
             quiet_hours_end: default_quiet_end(),
             daily_proactive_cap: default_daily_cap(),
@@ -467,6 +484,8 @@ pub struct AssistantMessage {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<AssistantPickCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<AssistantResourceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<AssistantToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,6 +697,12 @@ fn load_messages(data_dir: &Path) -> Vec<AssistantMessage> {
 
 fn save_messages(data_dir: &Path, messages: &[AssistantMessage]) -> Result<()> {
     let start = messages.len().saturating_sub(MAX_MESSAGES);
+    if messages.is_empty() {
+        continuity::erase(data_dir)?;
+    } else if start > 0 && load_config(data_dir).learning_history_enabled {
+        // 历史摘录写入失败不能丢掉今天的完整回答。
+        let _ = continuity::roll_off(data_dir, messages, start);
+    }
     let trimmed = &messages[start..];
     let body = serde_json::to_string_pretty(trimmed)?;
     atomic_write(&messages_path(data_dir), &body)

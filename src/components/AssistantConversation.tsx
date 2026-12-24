@@ -1,28 +1,34 @@
 /**
  * [INPUT]: assistantLinks 生成站内预览地址。assistantThinking 提供等待文案。aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 练习只插在指定消息之后。推荐反馈使用卡片右上角图标。问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。回到对话时保留各段的展开状态。展示回复、选读、观点对照和生成状态。原卡展示续读原句和对读问题。双出处按原段顺序编号。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
+ * [OUTPUT]: 显示工具调用的实际结果摘要。主动短聊按普通消息显示。练习只插在指定消息之后。推荐反馈使用卡片右上角图标。问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。回到对话时保留各段的展开状态。已完成与流式回复、提问气泡与原句引用统一跟随独立助理排版与主题样式，消除流式结束跳变。展示回复、选读、观点对照和生成状态。原卡展示续读原句和对读问题。双出处按原段顺序编号。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Clipboard, computed, Image, openUrl, signal, Text, View, type JSX, type ViewRef } from "nsh";
-import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
-import { notify, openAiProviderSettings, sipSettings } from "../store/appStore";
+import { Clipboard, colorScheme, computed, Image, openUrl, signal, Text, View, type JSX, type ViewRef } from "nsh";
+import { type AssistantChatRow, activeAssistantPersona, assistantBusy, assistantHeartbeatBusy, assistantMessages, assistantNextStep, assistantStatusText, assistantStreamMessageId, assistantStreamText, refreshAssistantNextStep } from "../store/assistant";
+import { companionPrefs, episodes, notify, openAiProviderSettings, sipSettings, type AssistantDensity } from "../store/appStore";
 import { classifyAiError } from "../utils/aiErrorAction";
 import { recommendationKey, savePreference, savingPreference } from "../store/recommendation";
-import type { AssistantPickCard, AssistantStudy } from "../types";
+import type { AssistantPickCard, AssistantResourceRef, AssistantStudy } from "../types";
 import { assistantAnswerText, passageStudy, singlePickQuestionKey } from "../utils/assistantNextStep";
 import { localizedPick } from "../utils/assistantPickReason";
-import { isRawFeedUrl, prepareAssistantMarkdown } from "../utils/assistantLinks";
+import {
+  type AssistantMediaTimestampContext,
+  isRawFeedUrl,
+  prepareAssistantMarkdown,
+  resolveAssistantMessageMediaContext,
+} from "../utils/assistantLinks";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { pickAssistantThinkingLine } from "../utils/assistantThinking";
 import { resolveFontFamily } from "../utils/fonts";
-import { formatDuration } from "../utils/format";
+import { formatClock, formatDuration } from "../utils/format";
 import { resolvedUiLocale, t } from "../utils/i18n";
-import { SIP_ACCENT } from "../utils/tokens";
+import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
 import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
 import { AssistantRelatedPassage, type AssistantRelatedPassageSession, createAssistantRelatedPassage } from "./AssistantRelatedPassage";
+import { AssistantResourceCards } from "./AssistantResourceCards";
 import { AiArtifactMessage } from "./AiArtifactCard";
 import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiAnswerActionBar, AiThinkingPill, type ChatAutoScrollController } from "./AiChatPrimitives";
@@ -31,6 +37,13 @@ import { BookOpen, Check, EyeOff, Heart, Ico, RotateCcw, Rss, Tv } from "./Icons
 
 // 记住本轮的证据对象。相同文章在不同回答中可独立展开，清空历史后自动释放。
 const openContexts = new WeakSet<NonNullable<AssistantPickCard["sourceContext"]>>();
+const brokenPickCovers = signal<Record<string, boolean>>({});
+
+const ASSISTANT_DENSITY_PRESETS: Record<AssistantDensity, { lineHeight: number; paraSpacing: number; letterSpacing: number }> = {
+  compact: { lineHeight: 1.58, paraSpacing: 0.55, letterSpacing: 0 },
+  comfortable: { lineHeight: 1.74, paraSpacing: 0.85, letterSpacing: 0 },
+  relaxed: { lineHeight: 1.92, paraSpacing: 1.15, letterSpacing: 0.35 },
+};
 
 // 展开的是这次回答采用的前后文。右侧入口仍然打开书库中的当前版本。
 function StudySource(props: { card: AssistantPickCard; open: () => void; number?: number }) {
@@ -77,8 +90,16 @@ function StudySource(props: { card: AssistantPickCard; open: () => void; number?
             <Text class="text-[13px] leading-[20px] text-muted-foreground">{context?.before}</Text>
           </If>
           <StudyExcerptToggle excerpt={quote} testID={"assistant-evidence-expand-" + card.id} />
-          <Text class={quote.collapsed() ? "line-clamp-4 text-[14px] leading-[22px] font-medium text-foreground"
-            : "text-[14px] leading-[22px] font-medium text-foreground"}>{card.startQuote}</Text>
+          <Text
+            class={quote.collapsed() ? "line-clamp-4 font-medium text-foreground" : "font-medium text-foreground"}
+            style={{
+              fontFamily: resolveFontFamily(companionPrefs().assistantFont),
+              fontSize: Math.max(13, companionPrefs().assistantFontSize - 0.5),
+              lineHeight: Math.round(Math.max(13, companionPrefs().assistantFontSize - 0.5) * 1.6),
+            }}
+          >
+            {card.startQuote}
+          </Text>
           <If when={Boolean(context?.after)}>
             <Text class="text-[13px] leading-[20px] text-muted-foreground">{context?.after}</Text>
           </If>
@@ -92,6 +113,8 @@ export function AssistantConversation(props: {
   chatScroll: ChatAutoScrollController;
   onLink: (url: string, title?: string) => unknown;
   onOpenPick: (card: AssistantPickCard) => unknown;
+  onOpenRef?: (ref: AssistantResourceRef) => unknown;
+  onPlayRef?: (ref: AssistantResourceRef) => unknown;
   relatedSession: AssistantRelatedPassageSession;
   onDiscuss: (prompt: string, study?: AssistantStudy) => unknown;
   hasDraft: () => boolean;
@@ -109,6 +132,69 @@ export function AssistantConversation(props: {
       if (list[i]?.role === "user") return i;
     }
     return -1;
+  });
+
+  const assistantMarkdownStyles = computed(() => {
+    const prefs = companionPrefs();
+    const d = ASSISTANT_DENSITY_PRESETS[prefs.assistantDensity];
+    const fs = prefs.assistantFontSize;
+    const ff = resolveFontFamily(prefs.assistantFont);
+    const pal = activeThemePalette(colorScheme());
+    return {
+      root: {
+        fontSize: fs,
+        lineHeight: Math.round(fs * d.lineHeight),
+        fontFamily: ff,
+        letterSpacing: d.letterSpacing,
+      },
+      paragraph: {
+        marginBottom: Math.round(fs * d.paraSpacing),
+      },
+      heading: {
+        fontFamily: ff,
+        marginTop: Math.round(fs * 0.9),
+        marginBottom: Math.round(fs * 0.35),
+      },
+      heading1: { fontSize: Math.round(fs * 1.28), lineHeight: Math.round(fs * 1.68) },
+      heading2: { fontSize: Math.round(fs * 1.16), lineHeight: Math.round(fs * 1.55) },
+      heading3: { fontSize: Math.round(fs * 1.07), lineHeight: Math.round(fs * 1.46) },
+      blockquote: {
+        borderLeftWidth: 0,
+        borderWidth: 0,
+        backgroundColor: pal.list,
+        color: pal.muted,
+        borderRadius: 10,
+        paddingLeft: 13,
+        paddingRight: 13,
+        paddingTop: 9,
+        paddingBottom: 9,
+        marginTop: 6,
+        marginBottom: Math.round(fs * d.paraSpacing),
+      },
+      link: {
+        color: SIP_ACCENT.link(colorScheme()),
+      },
+      code: {
+        backgroundColor: pal.card,
+        paddingHorizontal: 4,
+        paddingVertical: 1,
+        borderRadius: 4,
+      },
+      codeBlock: {
+        backgroundColor: pal.list,
+        borderWidth: 1,
+        borderColor: pal.border,
+        borderRadius: 8,
+        padding: 10,
+        marginTop: 6,
+        marginBottom: Math.round(fs * d.paraSpacing),
+      },
+      rule: {
+        borderTopColor: pal.border,
+        marginTop: 12,
+        marginBottom: 12,
+      },
+    };
   });
 
   function asRec(card: AssistantPickCard) {
@@ -162,7 +248,16 @@ export function AssistantConversation(props: {
           onPress={() => void props.onOpenPick(card)}
           style={{ cursor: "pointer" }} class="rounded-xl border border-border bg-card p-3 gap-1.5 active:opacity-80">
           <Text class="text-[12px] leading-[18px] font-medium text-muted-foreground line-clamp-2">{card.titleZh || card.title}</Text>
-          <Text class="text-[14px] leading-[22px] text-foreground">{card.startQuote}</Text>
+          <Text
+            class="text-foreground"
+            style={{
+              fontFamily: resolveFontFamily(companionPrefs().assistantFont),
+              fontSize: Math.max(13, companionPrefs().assistantFontSize - 0.5),
+              lineHeight: Math.round(Math.max(13, companionPrefs().assistantFontSize - 0.5) * 1.6),
+            }}
+          >
+            {card.startQuote}
+          </Text>
           <View class="flex-row flex-wrap gap-2 items-center justify-between">
             <Text class="text-[11px] leading-[16px] text-muted-foreground line-clamp-1">{card.sourceName}</Text>
             <Text class="text-[12px] leading-[17px] font-medium text-sip-accent">{t("assistant.compareOpen")}</Text>
@@ -251,20 +346,53 @@ export function AssistantConversation(props: {
             onPress={() => void props.onOpenPick(card)}
             role="button"
             style={{ cursor: "pointer" }}
-            class="gap-1 active:opacity-80"
+            class="flex-row items-start gap-2.5 active:opacity-80"
           >
-            <Text class="text-[13.5px] font-semibold leading-[20px] text-foreground line-clamp-2">
-              {card.titleZh || card.title}
-            </Text>
-            <If when={Boolean(card.startQuote || (card.summary && card.summary !== card.reasonDetail))}>
-              <Text testID={"assistant-pick-text-" + card.id}
-                class={question ? "text-[13px] leading-[20px] text-foreground/85" : "text-[12.5px] leading-[19px] text-muted-foreground line-clamp-2"}>
-                {card.startQuote || card.summary}
+            <If
+              when={Boolean(
+                sipSettings().showThumbnails !== false &&
+                card.cover?.trim() &&
+                !brokenPickCovers()[card.cover.trim()]
+              )}
+            >
+              <View
+                style={{
+                  width: card.kind === "book" ? 36 : 48,
+                  height: card.kind === "book" ? 50 : 48,
+                  borderRadius: card.kind === "book" ? 6 : 8,
+                  flexShrink: 0,
+                  overflow: "hidden",
+                }}
+                class="bg-muted border border-border/45"
+              >
+                <Image
+                  src={card.cover!.trim()}
+                  onError={() => {
+                    const src = card.cover?.trim();
+                    if (src) brokenPickCovers.set({ ...brokenPickCovers(), [src]: true });
+                  }}
+                  style={{
+                    width: card.kind === "book" ? 36 : 48,
+                    height: card.kind === "book" ? 50 : 48,
+                    objectFit: "cover",
+                  }}
+                />
+              </View>
+            </If>
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class="text-[13.5px] font-semibold leading-[20px] text-foreground line-clamp-2">
+                {card.titleZh || card.title}
               </Text>
-            </If>
-            <If when={Boolean(card.reasonDetail && card.reasonDetail !== card.reasonTag)}>
-              <Text class="text-[11.5px] leading-[17px] text-muted-foreground line-clamp-1">{card.reasonDetail}</Text>
-            </If>
+              <If when={Boolean(card.startQuote || (card.summary && card.summary !== card.reasonDetail))}>
+                <Text testID={"assistant-pick-text-" + card.id}
+                  class={question ? "text-[13px] leading-[20px] text-foreground/85" : "text-[12.5px] leading-[19px] text-muted-foreground line-clamp-2"}>
+                  {card.startQuote || card.summary}
+                </Text>
+              </If>
+              <If when={Boolean(card.reasonDetail && card.reasonDetail !== card.reasonTag)}>
+                <Text class="text-[11.5px] leading-[17px] text-muted-foreground line-clamp-1">{card.reasonDetail}</Text>
+              </If>
+            </View>
           </View>
 
           <If when={Boolean(question)}>
@@ -358,9 +486,14 @@ export function AssistantConversation(props: {
     { id: "copy" },
   ]);
 
-  function prepareMessageLinks(raw: string, streaming: boolean) {
+  function prepareMessageLinks(
+    raw: string,
+    streaming: boolean,
+    mediaContext?: AssistantMediaTimestampContext
+  ) {
     return prepareAssistantMarkdown(raw, {
       streaming,
+      mediaContext,
       bareFeedLabel: t("assistant.linkBareFeedLabel"),
       formatHint: (classified, title) => {
         if (classified.type === "preview") {
@@ -370,6 +503,12 @@ export function AssistantConversation(props: {
         }
         if (classified.type === "discover_book") {
           return t("assistant.linkHintDiscoverBook", { title });
+        }
+        if (classified.type === "play_media") {
+          return t("assistant.linkHintPlayMedia", {
+            time: formatClock(classified.seconds),
+            title: title || "",
+          });
         }
         if (classified.type === "open") {
           if (classified.kind === "media") return t("assistant.linkHintOpenMedia", { title });
@@ -382,16 +521,36 @@ export function AssistantConversation(props: {
     });
   }
 
-  const preparedStream = computed(() =>
-    assistantBusy() ? prepareMessageLinks(assistantStreamText(), true) : null
-  );
+  const preparedStream = computed(() => {
+    if (!assistantBusy()) return null;
+    const text = assistantStreamText();
+    const msgs = assistantMessages();
+    const mediaContext = resolveAssistantMessageMediaContext(
+      msgs,
+      msgs.length,
+      episodes(),
+      text
+    );
+    return prepareMessageLinks(text, true, mediaContext);
+  });
 
   function renderMessage(msg: AssistantChatRow, index: () => number) {
     if (msg.role === "user") {
-      return <AiUserMessageBubble content={() => msg.content} sourceQuote={() => msg.studyQuote} fullSourceQuote
-        onSourceFold={() => chatScroll.scrollToTurn(index(), false)} />;
+      return <AiUserMessageBubble
+        content={() => msg.content}
+        sourceQuote={() => msg.studyQuote}
+        fullSourceQuote
+        fontSize={() => Math.max(13, companionPrefs().assistantFontSize - 1)}
+        lineHeight={() => Math.round(Math.max(13, companionPrefs().assistantFontSize - 1) * 1.6)}
+        fontFamily={() => resolveFontFamily(companionPrefs().assistantFont)}
+        onSourceFold={() => chatScroll.scrollToTurn(index(), false)}
+      />;
     }
-    const preparedMsg = computed(() => prepareMessageLinks(msg.content, false));
+    const preparedMsg = computed(() => {
+      const msgs = assistantMessages();
+      const mediaContext = resolveAssistantMessageMediaContext(msgs, index(), episodes());
+      return prepareMessageLinks(msg.content, false, mediaContext);
+    });
     const picks = msg.picks?.map(localizedPick);
     const pairedSources = picks?.length === 2 && picks.every((card) => card.actionKind === "study_source");
     const key = singlePickQuestionKey(picks);
@@ -400,10 +559,7 @@ export function AssistantConversation(props: {
       msg.personaAvatar || activeAssistantPersona().avatar
     );
     const speakerName = msg.personaName || activeAssistantPersona().name;
-    const isHeartbeat =
-      msg.kind === "heartbeat_pick" ||
-      msg.kind === "heartbeat_summary" ||
-      msg.kind === "heartbeat_nudge";
+    const showBadge = msg.kind === "heartbeat_pick" || msg.kind === "heartbeat_summary";
 
     return (
       <View class="self-stretch gap-2 py-1">
@@ -415,7 +571,7 @@ export function AssistantConversation(props: {
             <Image src={avatarSrc} style={{ width: 24, height: 24 }} class="object-cover" />
           </View>
           <Text class="text-[12.5px] font-semibold text-foreground">{speakerName}</Text>
-          <If when={isHeartbeat}>
+          <If when={showBadge}>
             <View class="rounded-md bg-secondary border border-border px-1.5 py-0.5">
               <Text class="text-[10.5px] text-muted-foreground">
                 {msg.kind === "heartbeat_summary" ? t("assistant.summaryBadge") : t("assistant.pickBadge")}
@@ -442,7 +598,9 @@ export function AssistantConversation(props: {
                     class={tc.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"}
                   />
                   <Text class="text-[11px] text-muted-foreground">
-                    {tc.label}
+                    {tc.summary && tc.summary !== tc.label
+                      ? `${tc.label} · ${tc.summary}`
+                      : tc.label}
                   </Text>
                 </View>
               ))}
@@ -453,6 +611,14 @@ export function AssistantConversation(props: {
             <AiArtifactMessage
               markdown={() => preparedMsg().markdown}
               selectable
+              cardScope={{
+                surface: "assistant",
+                scopeId: "main",
+                messageId: msg.id,
+                sourceTitle: speakerName,
+                preview: Boolean(msg.interruption),
+              }}
+              onDiscussItem={(prompt) => props.onDiscuss(prompt)}
               onLinkPress={({ url }) => {
                 const entry = preparedMsg().links.get(url);
                 void props.onLink(entry?.rawUrl ?? url, entry?.title);
@@ -466,15 +632,16 @@ export function AssistantConversation(props: {
                   }
                 }
               }}
-              styles={{
-                root: {
-                  fontSize: 14.5,
-                  lineHeight: 24,
-                  fontFamily: resolveFontFamily(sipSettings().fontFamily),
-                },
-                paragraph: { marginBottom: 10 },
-              }}
+              fontFamily={() => companionPrefs().assistantFont}
+              styles={assistantMarkdownStyles()}
               class="text-foreground"
+            />
+          </If>
+          <If when={Boolean(msg.refs?.length && props.onOpenRef)}>
+            <AssistantResourceCards
+              refs={() => msg.refs ?? []}
+              onOpenRef={(ref) => props.onOpenRef?.(ref)}
+              onPlayRef={(ref) => props.onPlayRef?.(ref)}
             />
           </If>
           <If when={Boolean(picks?.length)}>
@@ -489,7 +656,8 @@ export function AssistantConversation(props: {
           <If when={!msg.interruption} else={interruptionControls(msg)}>
             <AiAnswerActionBar
               modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
-              content={() => assistantAnswerText({ content: msg.content, picks }, question)}
+              content={() => assistantAnswerText({ content: msg.content, picks }, question, "markdown")}
+              speechContent={() => assistantAnswerText({ content: msg.content, picks }, question, "speech")}
               readAloudOwnerId={() => `assistant:${msg.id}`}
             />
           </If>
@@ -507,7 +675,7 @@ export function AssistantConversation(props: {
         <View
           testID={`assistant-turn-${msg().id}`}
           class="w-full"
-          style={{ maxWidth: 800 }}
+          style={{ maxWidth: companionPrefs().assistantMaxWidth }}
           ref={(r) => {
             if (idx() === latestUserIdx()) chatScroll.anchorRef(r);
           }}
@@ -526,7 +694,7 @@ export function AssistantConversation(props: {
 
     {/* Streaming Response */}
     <If when={assistantBusy()}>
-      <View class="w-full" style={{ maxWidth: 800 }}>
+      <View class="w-full" style={{ maxWidth: companionPrefs().assistantMaxWidth }}>
         <If
           when={assistantStreamText().length > 0}
           else={
@@ -573,6 +741,14 @@ export function AssistantConversation(props: {
                 streaming={() => true}
                 streamingCaret={<AiStreamCaret />}
                 selectable
+                cardScope={{
+                  surface: "assistant",
+                  scopeId: "main",
+                  messageId: assistantStreamMessageId() || "stream",
+                  sourceTitle: activeAssistantPersona().name,
+                  preview: true,
+                }}
+                onDiscussItem={(prompt) => props.onDiscuss(prompt)}
                 onLinkPress={({ url }) => {
                   const entry = preparedStream()?.links.get(url);
                   void props.onLink(entry?.rawUrl ?? url, entry?.title);
@@ -586,6 +762,8 @@ export function AssistantConversation(props: {
                     }
                   }
                 }}
+                fontFamily={() => companionPrefs().assistantFont}
+                styles={assistantMarkdownStyles()}
                 class="text-foreground"
               />
             </View>
@@ -596,7 +774,7 @@ export function AssistantConversation(props: {
 
     {/* Inline Heartbeat Picking Status */}
     <If when={assistantHeartbeatBusy() && !assistantBusy()}>
-      <View class="w-full" style={{ maxWidth: 800 }}>
+      <View class="w-full" style={{ maxWidth: companionPrefs().assistantMaxWidth }}>
         <AiThinkingPill
           testID="assistant-picking-pill"
           label={(sec, seed) =>

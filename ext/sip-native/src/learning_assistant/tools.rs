@@ -1,5 +1,5 @@
 //! [INPUT]: 解析对话里的工具请求，复用 capability 分派与设置白名单。
-//! [OUTPUT]: 返回工具结果（附带 sipLink 内部预览/打开链接）、设置差异和订阅或书库刷新标识。
+//! [OUTPUT]: 返回工具结果（附带 sipLink 内部预览/打开链接）、中文工具名与结果摘要、读写分类、去重键、按工具类型分级裁剪的模型输出，以及设置差异和刷新标识。
 //! [POS]: 对话与本机功能的边界。单独维护可修改的设置项。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::profile::{append_markdown_section, build_reader_dossier, merge_user_md, split_user_md};
@@ -10,7 +10,7 @@ use super::{
 };
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::{fs, sync::Arc};
+use std::{collections::BTreeMap, fs, sync::Arc};
 
 pub(super) fn extract_tool_calls(raw: &str) -> Vec<(String, Value)> {
     let mut out = Vec::new();
@@ -49,8 +49,25 @@ pub(super) fn tool_display_label(tool: &str) -> String {
         "sip_discover_web" => "跨平台搜索发现".to_string(),
         "sip_preview_source" => "预览内容源".to_string(),
         "sip_search_knowledge" => "检索本机知识库".to_string(),
+        "sip_list_articles" => "查看文章列表".to_string(),
+        "sip_get_document" => "读取正文详情".to_string(),
+        "sip_list_shows" => "查看订阅节目".to_string(),
+        "sip_list_episodes" => "查看播客单集".to_string(),
+        "sip_get_episode" => "读取单集内容".to_string(),
+        "sip_episode_ai_action" => "生成单集导读".to_string(),
+        "sip_list_books" => "查看电子书架".to_string(),
+        "sip_get_book" => "读取书籍详情".to_string(),
+        "sip_download_book" => "下载电子书".to_string(),
+        "sip_export_epub" => "导出 EPUB".to_string(),
         "sip_list_highlights" => "读取划线笔记".to_string(),
         "sip_add_highlight" => "保存笔记".to_string(),
+        "sip_get_daily_briefing" => "读取今日简报".to_string(),
+        "sip_get_recommendations" => "获取阅读推荐".to_string(),
+        "sip_lookup_word" => "查离线词典".to_string(),
+        "sip_add_vocab" => "加入生词本".to_string(),
+        "sip_list_vocab" => "查看生词本".to_string(),
+        "sip_get_hn" => "查看 HN 讨论".to_string(),
+        "sip_get_ambient_connections" => "查找关联知识".to_string(),
         "sip_save_url" => "剪藏网页".to_string(),
         "sip_clip_social" => "剪藏社交动态".to_string(),
         "sip_research" => "跨平台调研".to_string(),
@@ -59,6 +76,319 @@ pub(super) fn tool_display_label(tool: &str) -> String {
         "sip_get_learning_stats" => "查看学习统计".to_string(),
         "sip_trigger_sync" => "触发云端同步".to_string(),
         other => other.to_string(),
+    }
+}
+
+pub(super) fn is_write_tool(tool: &str) -> bool {
+    if matches!(tool, "sip_update_settings" | "sip_update_user_profile") {
+        return true;
+    }
+    crate::capabilities::find_capability(tool)
+        .is_some_and(|spec| spec.access == crate::capabilities::CapabilityAccess::Write)
+}
+
+fn canonicalize_json(val: &Value) -> Value {
+    match val {
+        Value::Object(map) => {
+            let mut sorted = BTreeMap::new();
+            for (k, v) in map {
+                sorted.insert(k.clone(), canonicalize_json(v));
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in sorted {
+                out.insert(k, v);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize_json).collect()),
+        other => other.clone(),
+    }
+}
+
+pub(super) fn canonical_tool_call_key(tool: &str, args: &Value) -> String {
+    let canonical = serde_json::to_string(&canonicalize_json(args)).unwrap_or_default();
+    format!("{}|{}", tool.trim(), canonical)
+}
+
+fn count_from_keys(val: &Value, keys: &[&str]) -> Option<usize> {
+    if let Some(c) = val.get("count").and_then(Value::as_u64) {
+        return Some(c as usize);
+    }
+    for k in keys {
+        if let Some(arr) = val.get(*k).and_then(Value::as_array) {
+            return Some(arr.len());
+        }
+    }
+    None
+}
+
+fn count_discover_results(val: &Value) -> usize {
+    let mut total = 0usize;
+    for k in ["items", "results", "feeds", "podcasts", "books", "videos", "readwiseLeaderboard"] {
+        if let Some(arr) = val.get(k).and_then(Value::as_array) {
+            total += arr.len();
+        }
+    }
+    if let Some(arr) = val.get("content").and_then(|c| c.get("items")).and_then(Value::as_array) {
+        total += arr.len();
+    }
+    if let Some(arr) = val.get("featured").and_then(|f| f.get("items")).and_then(Value::as_array) {
+        total += arr.len();
+    }
+    if let Some(creators) = val.get("creators") {
+        if let Some(arr) = creators.as_array() {
+            total += arr.len();
+        } else if let Some(arr) = creators.get("items").and_then(Value::as_array) {
+            total += arr.len();
+        } else if let Some(arr) = creators.get("accounts").and_then(Value::as_array) {
+            total += arr.len();
+        } else if let Some(arr) = creators.get("people").and_then(Value::as_array) {
+            total += arr.len();
+        }
+    }
+    if let Some(media) = val.get("media") {
+        if let Some(arr) = media.as_array() {
+            total += arr.len();
+        } else {
+            for mk in ["items", "results", "shows", "episodes", "videos", "podcasts"] {
+                if let Some(arr) = media.get(mk).and_then(Value::as_array) {
+                    total += arr.len();
+                }
+            }
+        }
+    }
+    total
+}
+
+fn value_has_non_empty_content(val: Option<&Value>) -> bool {
+    match val {
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Object(m)) => !m.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        _ => false,
+    }
+}
+
+fn summarize_capability_output(tool: &str, val: &Value) -> String {
+    match tool {
+        "sip_list_episodes" => match count_from_keys(val, &["episodes"]).unwrap_or(0) {
+            0 => "未找到匹配单集".to_string(),
+            n => format!("找到 {n} 期单集"),
+        },
+        "sip_list_shows" => match count_from_keys(val, &["shows"]).unwrap_or(0) {
+            0 => "未找到匹配节目".to_string(),
+            n => format!("找到 {n} 档节目"),
+        },
+        "sip_list_articles" => match count_from_keys(val, &["articles"]).unwrap_or(0) {
+            0 => "未找到匹配文章".to_string(),
+            n => format!("找到 {n} 篇文章"),
+        },
+        "sip_list_books" => {
+            let local = val
+                .get("books")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            let weread = val
+                .get("wereadBooks")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            match local + weread {
+                0 => "书架未命中".to_string(),
+                n => format!("找到 {n} 本书"),
+            }
+        }
+        "sip_list_highlights" => {
+            match count_from_keys(val, &["highlights", "items"]).unwrap_or(0) {
+                0 => "暂无划线笔记".to_string(),
+                n => format!("读取 {n} 条划线"),
+            }
+        }
+        "sip_list_subscriptions" => "已读取订阅列表".to_string(),
+        "sip_search_knowledge" => {
+            match count_from_keys(val, &["hits", "results"]).unwrap_or(0) {
+                0 => "知识库未命中".to_string(),
+                n => format!("命中 {n} 条记录"),
+            }
+        }
+        "sip_discover_web" => match count_discover_results(val) {
+            0 => "未发现匹配内容".to_string(),
+            n => format!("发现 {n} 条结果"),
+        },
+        "sip_get_episode" => {
+            let has_guide = value_has_non_empty_content(val.get("guide"))
+                || value_has_non_empty_content(val.get("deepArticle"));
+            let has_transcript = val
+                .get("transcriptMeta")
+                .and_then(|m| m.get("hasTranscript"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || value_has_non_empty_content(val.get("transcriptChunk"));
+            match (has_guide, has_transcript) {
+                (true, true) => "已读取导读与字幕".to_string(),
+                (true, false) => "已读取单集导读".to_string(),
+                (false, true) => "已读取单集字幕".to_string(),
+                (false, false) => "已读取简介（暂无字幕）".to_string(),
+            }
+        }
+        "sip_get_document" | "sip_fetch_content" => "已读取正文内容".to_string(),
+        "sip_research" => "已完成跨平台调研".to_string(),
+        "sip_get_daily_briefing" => "已读取今日简报".to_string(),
+        "sip_get_recommendations" => match count_from_keys(val, &["items", "picks"]).unwrap_or(0) {
+            0 => "暂无新推荐".to_string(),
+            n => format!("获取 {n} 条推荐"),
+        },
+        "sip_lookup_word" => "已查询词典".to_string(),
+        "sip_subscribe" | "sip_add_rss_subscription" => "已添加订阅".to_string(),
+        "sip_unsubscribe" => "已取消订阅".to_string(),
+        "sip_refresh_feeds" => "已刷新订阅".to_string(),
+        "sip_add_highlight" => "已保存笔记".to_string(),
+        "sip_save_url" | "sip_clip_social" => "已剪藏内容".to_string(),
+        "sip_add_vocab" => "已加入生词本".to_string(),
+        "sip_trigger_sync" => "已触发同步".to_string(),
+        _ => "已完成".to_string(),
+    }
+}
+
+fn strip_noise_keys(val: &mut Value, keys: &[&str], depth: usize) {
+    if depth > 8 {
+        return;
+    }
+    match val {
+        Value::Object(map) => {
+            for k in keys {
+                map.remove(*k);
+            }
+            for v in map.values_mut() {
+                strip_noise_keys(v, keys, depth + 1);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                strip_noise_keys(item, keys, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn truncate_json_string(val: Option<&Value>, max_chars: usize) -> Option<Value> {
+    match val {
+        Some(Value::String(s)) => {
+            if s.trim().is_empty() {
+                None
+            } else {
+                Some(json!(truncate_chars(s, max_chars)))
+            }
+        }
+        Some(v @ Value::Object(_)) if value_has_non_empty_content(Some(v)) => {
+            let mut cloned = v.clone();
+            strip_noise_keys(&mut cloned, &["cover", "thumbnail", "avatar", "audioUrl", "imageData", "artwork"], 0);
+            Some(cloned)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn format_tool_output_for_llm(tool: &str, val: &Value) -> String {
+    if val.get("error").is_some() {
+        let serialized = serde_json::to_string(val).unwrap_or_default();
+        return truncate_chars(&serialized, 1_200);
+    }
+    match tool {
+        "sip_get_episode" => {
+            let mut compact = serde_json::Map::new();
+            if let Some(ep) = val.get("episode").and_then(Value::as_object) {
+                let mut ep_out = serde_json::Map::new();
+                for k in ["id", "title", "titleZh", "publishedIso", "duration", "url", "sipLink"] {
+                    if let Some(v) = ep.get(k) {
+                        ep_out.insert(k.to_string(), v.clone());
+                    }
+                }
+                if let Some(desc) = ep.get("description").and_then(Value::as_str) {
+                    if !desc.trim().is_empty() {
+                        ep_out.insert("description".to_string(), json!(truncate_chars(desc, 1200)));
+                    }
+                }
+                compact.insert("episode".to_string(), Value::Object(ep_out));
+            }
+            if let Some(show) = val.get("show").and_then(Value::as_object) {
+                let mut show_out = serde_json::Map::new();
+                for k in ["id", "title", "author"] {
+                    if let Some(v) = show.get(k) {
+                        show_out.insert(k.to_string(), v.clone());
+                    }
+                }
+                compact.insert("show".to_string(), Value::Object(show_out));
+            }
+            if let Some(notes) = truncate_json_string(val.get("notes"), 800) {
+                compact.insert("notes".to_string(), notes);
+            }
+            let guide = truncate_json_string(val.get("guide"), 4000);
+            let deep = truncate_json_string(val.get("deepArticle"), 4000);
+            let tr_chunk = truncate_json_string(val.get("transcriptChunk"), 5000);
+            let has_any_body = guide.is_some() || deep.is_some() || tr_chunk.is_some();
+            if let Some(g) = guide {
+                compact.insert("guide".to_string(), g);
+            }
+            if let Some(d) = deep {
+                compact.insert("deepArticle".to_string(), d);
+            }
+            if let Some(tm) = val.get("transcriptMeta") {
+                compact.insert("transcriptMeta".to_string(), tm.clone());
+            }
+            if let Some(tc) = tr_chunk {
+                compact.insert("transcriptChunk".to_string(), tc);
+            }
+            if let Some(hls) = val.get("highlights").and_then(Value::as_array) {
+                if !hls.is_empty() {
+                    let sliced: Vec<Value> = hls.iter().take(10).cloned().collect();
+                    compact.insert("highlights".to_string(), Value::Array(sliced));
+                }
+            }
+            if let Some(link) = val.get("sipLink") {
+                compact.insert("sipLink".to_string(), link.clone());
+            }
+            if !has_any_body {
+                compact.insert(
+                    "contentStatus".to_string(),
+                    json!("no_transcript_or_guide_yet"),
+                );
+            }
+            let serialized = serde_json::to_string(&Value::Object(compact)).unwrap_or_default();
+            truncate_chars(&serialized, 10_000)
+        }
+        "sip_get_document"
+        | "sip_fetch_content"
+        | "sip_research"
+        | "sip_get_book"
+        | "sip_get_daily_briefing" => {
+            let mut cloned = val.clone();
+            strip_noise_keys(
+                &mut cloned,
+                &["cover", "thumbnail", "avatar", "audioUrl", "imageData", "artwork"],
+                0,
+            );
+            let serialized = serde_json::to_string(&cloned).unwrap_or_default();
+            truncate_chars(&serialized, 8_000)
+        }
+        _ => {
+            let mut cloned = val.clone();
+            strip_noise_keys(
+                &mut cloned,
+                &[
+                    "cover",
+                    "thumbnail",
+                    "avatar",
+                    "audioUrl",
+                    "contentHtml",
+                    "imageData",
+                    "artwork",
+                ],
+                0,
+            );
+            let serialized = serde_json::to_string(&cloned).unwrap_or_default();
+            truncate_chars(&serialized, 3_600)
+        }
     }
 }
 
@@ -266,7 +596,30 @@ fn annotate_sip_links_recursive(val: &mut Value, depth: usize) {
                 })
                 .map(str::to_string);
 
-            let sip_link = if let Some(u) = url.as_deref() {
+            let sip_link = if !is_external {
+                if matches!(
+                    kind.as_str(),
+                    "article" | "media" | "episode" | "book" | "highlight"
+                ) {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|id| sip_open_link(&kind, id))
+                } else if map.contains_key("showId") && map.contains_key("id") {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|id| sip_open_link("media", id))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                let u = url.as_deref()?;
                 if action_kind == "preview_rss"
                     || matches!(kind.as_str(), "feed" | "rss")
                     || is_raw_feed_url(u)
@@ -279,23 +632,10 @@ fn annotate_sip_links_recursive(val: &mut Value, depth: usize) {
                 } else {
                     None
                 }
-            } else {
-                None
-            }
+            })
             .or_else(|| {
                 if action_kind == "discover_book" && !title.is_empty() {
                     Some(format!("sip://preview/book?title={}", encode_query_value(&title)))
-                } else if !is_external
-                    && matches!(
-                        kind.as_str(),
-                        "article" | "media" | "episode" | "book" | "highlight"
-                    )
-                {
-                    map.get("id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|id| sip_open_link(&kind, id))
                 } else {
                     None
                 }
@@ -435,7 +775,7 @@ pub(super) fn execute_assistant_tool(
                 );
                 ToolExecOutcome {
                     ok: true,
-                    summary: "执行成功".to_string(),
+                    summary: summarize_capability_output(other, &val),
                     output: val,
                     settings_patch: None,
                     refresh_subscriptions,

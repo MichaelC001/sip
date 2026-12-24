@@ -2252,6 +2252,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         }
         "/ai/video-export" => crate::video_gen::export_video_to_downloads(&payload)?,
         "/ai/video-reveal" => crate::video_gen::reveal_video_in_finder(&payload)?,
+        "/ai/card-state/batch" => crate::ai_card_state::batch_get(&state, &payload)?,
+        "/ai/card-state/save" => crate::ai_card_state::save_state(&state, &payload)?,
+        "/ai/card-binding/add" => crate::ai_card_state::add_binding(&state, &payload)?,
+        "/ai/card-evolve" => state
+            .rt
+            .block_on(crate::ai_card_state::evolve_card(&state, &payload))?,
 
         // ── Ebook Library, Reader, Bookmarks, AI Companion, Lookup, Anki ─────
         "/books/list" => {
@@ -2717,6 +2723,21 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             kindle_sync::kindle_sync_push_progress(&state, book_id)?
         }
         "/tts/system-voices" | "/tts/macos-voices" => book_tools::list_system_voices(),
+        "/tts/now-playing" => book_tools::update_tts_now_playing(&payload),
+        "/books/ocr-page" => {
+            let book_id = payload
+                .get("bookId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let page = payload.get("page").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let prefetch = payload
+                .get("prefetch")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            state
+                .rt
+                .block_on(crate::book_ocr::ocr_pdf_page(&state, book_id, page, prefetch))?
+        }
         "/books/tts-synthesize" => state.rt.block_on(book_tools::synthesize_book_tts(&state, &payload))?,
 
         // ── For You Local Privacy-First Recommender & Behavior Signals ───────
@@ -2857,6 +2878,9 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/assistant/ask" => state
             .rt
             .block_on(crate::learning_assistant::ask_assistant(&state, &payload))?,
+        "/assistant/enrich-refs" => state
+            .rt
+            .block_on(crate::learning_assistant::enrich_external_refs(&state, &payload))?,
         "/assistant/clear" => crate::learning_assistant::clear_chat(&state)?,
         "/assistant/rewind" => {
             let keep = payload

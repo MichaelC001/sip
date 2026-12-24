@@ -38,6 +38,13 @@ import {
   parseSlashMenuQuery,
 } from "../src/utils/quickPrompts";
 import { SIP_THEMES } from "../src/utils/tokens";
+import {
+  MAX_INLINE_WEBVIEWS,
+  claimInlineWebViewSlot,
+  isInlineWebViewSlotActive,
+  releaseInlineWebViewSlot,
+  resetInlineWebViewSlotsForTest,
+} from "../src/components/AiArtifactCard";
 
 test("parseMindMapMarkdown 解析层级标题、无序列表与播客时间戳", () => {
   const md = [
@@ -356,4 +363,49 @@ test("videoArtifacts 默认采用智能时长(0)并兼容显式时长档位", ()
   expect(readVideoDefaultsFromSettings(null).durationSec).toBe(0);
   expect(readVideoDefaultsFromSettings({ videoDurationSec: 0 }).durationSec).toBe(0);
   expect(readVideoDefaultsFromSettings({ videoDurationSec: 75 }).durationSec).toBe(75);
+});
+
+test("行内 WebView 槽位采用最新优先 LRU 淘汰并支持 Mermaid 行内点击放大", () => {
+  resetInlineWebViewSlotsForTest();
+  expect(MAX_INLINE_WEBVIEWS).toBe(4);
+
+  for (const id of ["s1", "s2", "s3", "s4", "s5", "s6"]) {
+    claimInlineWebViewSlot(id);
+  }
+  expect(isInlineWebViewSlotActive("s1")).toBe(false);
+  expect(isInlineWebViewSlotActive("s2")).toBe(false);
+  expect(isInlineWebViewSlotActive("s3")).toBe(true);
+  expect(isInlineWebViewSlotActive("s4")).toBe(true);
+  expect(isInlineWebViewSlotActive("s5")).toBe(true);
+  expect(isInlineWebViewSlotActive("s6")).toBe(true);
+
+  // 点击较早图表重新展开行内预览时，应立即抢占槽位并淘汰最久未使用的 s3
+  claimInlineWebViewSlot("s1");
+  expect(isInlineWebViewSlotActive("s1")).toBe(true);
+  expect(isInlineWebViewSlotActive("s3")).toBe(false);
+  expect(isInlineWebViewSlotActive("s6")).toBe(true);
+
+  releaseInlineWebViewSlot("s1");
+  expect(isInlineWebViewSlotActive("s1")).toBe(false);
+  resetInlineWebViewSlotsForTest();
+
+  const segs = splitAiArtifactSegments(
+    "```mermaid\nmindmap\n  root((恐龙))\n    蜥臀目\n    鸟臀目\n```",
+    false
+  );
+  const art = segs.find((s) => s.kind === "artifact");
+  expect(Boolean(art)).toBe(true);
+  if (art && art.kind === "artifact") {
+    const inlineHtml = buildArtifactCanvasHtml(
+      art.artifact,
+      SIP_THEMES[0].light,
+      false,
+      undefined,
+      undefined,
+      { mode: "inline" }
+    );
+    expect(inlineHtml).toContain("INLINE_MODE = true");
+    expect(inlineHtml).toContain('postHost({ type: "openFullscreen" })');
+    expect(inlineHtml).toContain("window.nsh && window.nsh.postMessage");
+  }
 });

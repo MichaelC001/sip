@@ -628,7 +628,7 @@ pub async fn ask_web_page(state: &SipState, payload: &Value) -> Result<Value> {
     let truncated: String = raw_text.chars().take(9000).collect();
 
     let resolved = resolve_study_provider(state)?;
-    let system_prompt = "你是 Sip 伴读助手，只基于用户当前阅读的网页内容回答问题，简明直接、分点清晰，不编造原文没有的事实。如果原文未提及相关内容，请直说“原文未提及”。";
+    let system_prompt = "你是 Sip 伴读助手，只基于用户当前阅读的网页内容回答问题，简明直接、分点清晰，不编造原文没有的事实。如果原文未提及相关内容，请直说“原文未提及”。回答展示在窄侧栏中，用小标题和列表分段，不要使用 Markdown 表格（除非用户明确要求表格）。";
 
     let mut messages = vec![llm::Message {
         role: "user".into(),

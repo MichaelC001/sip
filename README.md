@@ -37,13 +37,8 @@
 
 <!-- /sip:notes -->
 
-### 用 Sip 浏览器扩展读外文，再回到原句练习
+### 用学习助理回到原句练习，顺着兴趣继续读
 
-这组功能需要本次源码构建或支持协议 4 的新版桌面端。0.5.1 尚未提供这组接口。[Sip 扩展安装与连接指南](extensions/sip-extension/)涵盖 Chrome 和 Safari。
-
-- **读懂这一段**。鼠标指向正文，轻按 `Shift`。选中原文可以批注，选中译文可以把整段双语一起存好。用键盘选字后按 `Alt/Option + Enter` 打开选区卡。
-- **留下自己认可的译文**。点「对比」看另一种译法。点「用这版」后，按 `C` 复制或按 `H` 把它和原文一起存下。打开已保存的划线，点「改译」也能自己写。点「考考我」，助理就用这一句出题，提示用你保存的译文。重新打开网页或知识本里的这条划线，也能再练。
-- **回到这一句**。按 `Alt/Option + S` 保存网页，在回执上点「在 Sip 中读」。有划线的网页会定位到保存的原句。重复剪藏会保留已写的笔记。
 - **换个书库继续学**。剪藏文件夹开启写回后，原句、批注和译文会一起写进 Markdown。把文件放进另一台电脑的书库，抽题时仍能看到自己的译文。老剪藏在下次写回时补上已有译文。
 - **抽一道题**。在「学习助理」输入「考考我」，从已有划线里抽题。题卡出现在最新的对话下方。先写下自己的理解，卡住了可以点「看译文提示」。提示来自保存的译文。点「核对原句」再看原文和批注。长划线可以点「展开摘录」读完原句和译文。看完出处返回，题卡会保留你的作答。填错百分比时能看到相差几个百分点，点「再试一次」不改变复习时间。
 - **再想一步**。填对 60% 后，助理会追问它的基数。写下自己的理解，点「帮我看看」，也可以留空直接「换个场景」。原句在本地正文里能唯一定位时，点回答旁的「看前后文」核对依据。
@@ -141,7 +136,9 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 ### AI 伴读、图文卡片与 1080p 讲解视频
 
-从「读懂」到「表达」，全部在同一张桌子上闭环完成。
+**用语音提问。** 在学习助理、练习题或文章、电子书、播客和视频的伴读框里，点麦克风开始，点 ✓ 完成。也可按住说话，松开结束。文字会填入光标处，选中文字时只替换选区。可以先修改，确认后再发。转写期间继续打字时，点 ✓ 才插入识别结果。
+
+桌面端每次可说两分钟。首次使用请允许麦克风访问。在语音设置里可下载本机模型，也可选用云服务。本机模式下录音留在设备上。选用云端时，会先显示服务名称，确认后该服务才会收到完成的录音。
 
 - **可溯源 AI 伴读与交互 Artifact**：回答内置 `[S1]` 原文编号点击回跳脉冲高亮、`<think>` 推理过程自动折叠、行首 `/` 斜杠快捷指令、20 条自定义 Prompt；内联生成可全屏缩放拖拽的 **离线思维导图、SVG、HTML 沙盒、AntV 信息图** 与对话生图。
 - **多比例图文知识卡片**：把长文、社交动态、电子书或播客一键提炼为 **3:4 / 4:5 / 1:1 / 16:9 / 9:16** 多页小红书风知识卡片，支持多款版式、自定义页脚品牌、全屏灯箱预览与批量 PNG 导出。
@@ -222,6 +219,7 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 给助理听写 | 在输入框按 `⌘⇧M` 开始或完成。录音时按回车只结束听写，按 `Esc` 取消。 |
 | 专心读一篇长文 | 按 `F` 收起导航和文章列表，按 `Esc` 退出。播放页的 `F` 切换全屏。 |
 | 把精读或问答移到中间 | 点伴读栏顶部的双向箭头，与播放器交换位置。下次打开会保留顺序。 |
 | 专心读一集节目 | 点伴读栏顶部的专注按钮。底部可以播放、拖动进度、调速和展开视频。按 `Esc` 先收起画面，再退出专注。 |
@@ -340,19 +338,19 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 
 **Clip from Chrome.** Open Sip 0.4.1 or later and pair [Qiaomu Clipper](https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo) 1.20.0 or later in extension settings. Enable X bookmark sync to save new bookmarks locally. If the store lists an earlier version, wait for the update.
 
-**Read and practise with Sip.** Pair the [Sip extension for Chrome or Safari](extensions/sip-extension/) with a desktop build supporting protocol 4. The published 0.5.1 desktop app predates this integration. Hover over a paragraph and tap Shift to translate. Select text to annotate it or save the bilingual paragraph. Press Alt/Option + S to clip the original, then follow the receipt back to your highlight in Sip.
-
 **Set your lookup preference.** In Settings, search for “Double-click a word in a book” to pick the offline dictionary, quick translation or AI context. The word card remembers changes in both EPUB and PDF.
 
 **Read long answers at your pace.** Scroll back in a book conversation to pause automatic scrolling. Use the up arrow to revisit the question and the down arrow to follow new text again.
 
 **Take your highlights with you.** With write-back enabled for the clip folder, Sip saves the passage, your note and your translation in Markdown. Open the file in a fresh library to review it with the same hint. Older clips gain saved translations on their next write-back.
 
+**Dictate a question.** In assistant chats, practice cards and reading panels, click the microphone or hold it while speaking. In the input, press `Cmd+Shift+M` (Windows/Linux `Ctrl+Shift+M`) to toggle dictation. Enter finishes recording, Esc cancels. Edit the text before sending. Desktop dictation runs for up to two minutes using a local model or a cloud service you confirm.
+
 **Start with a question.** A suggested article, web clip or Markdown note can open at the highlighted sentence. The assistant prompts you to check a percentage, explanation or comparison. Continue the conversation with the passage and question together.
 
 **Follow an idea into another article.** Choose **More like this** on an article in your daily suggestion or five-minute pick. When another unread article shares a topic with that sentence, Sip shows the next passage and its source below the original card. Select the passage to read it in context.
 
-**Try a short study session.** Choose **Quiz me** on a saved highlight in the Sip extension or notebook to practise that exact passage. The card appears after the latest message. In Learning Assistant, type “Quiz me” for a random highlight, “I have five minutes” for one reading suggestion, or “Find a counterpoint” to compare two passages. Tab fills a suggested follow-up for editing before you send it. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
+**Try a short study session.** Choose **Quiz me** on a saved highlight in your notebook to practise that exact passage. The card appears after the latest message. In Learning Assistant, type “Quiz me” for a random highlight, “I have five minutes” for one reading suggestion, or “Find a counterpoint” to compare two passages. Tab fills a suggested follow-up for editing before you send it. Tap a passage to see it in context. If a full read takes longer, Sip looks for a passage you can start with, something to resume or a topic you follow. Each of the six bundled books comes with an opening question on its first preview. All three actions work without a chat model. If you get stuck, use a saved translation as a hint. Reveal the original. For long passages, select **Show full excerpt** to see the whole highlight and translation. Check the source. Your answer stays on the card when you return. Schedule another attempt or ask for feedback and try a new example. Adjust topics and quiet hours in Preferences & reminders.
 
 **Go one step deeper.** If you miss a percentage, Sip shows the gap in percentage points. **Try again** keeps your review date. After a match, explain the baseline or choose **New example**. Where the original passage has an unambiguous match, choose **Show context** to read the nearby lines used in the answer.
 

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_server 提供本机监听器、鉴权规则和 JSON-RPC 分派。Hyper 负责 HTTP/1 消息边界。
- * [OUTPUT]: 将已解析的浏览器请求交给 browser_api。划线换译与打开练习要求写权限。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
+ * [OUTPUT]: 将已解析的浏览器请求交给 browser_api。本机语音、划线换译与打开练习要求写权限。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
  * [POS]: MCP、剪藏和书签共享本机 HTTP 服务。解析与读写鉴权按请求执行。连接结束时先关闭发送端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -303,7 +303,8 @@ impl Endpoint {
 }
 
 pub(super) fn requires_write(path: &str) -> bool {
-    path.starts_with("/api/x-bookmarks/")
+    path.starts_with("/api/ext/voice/")
+        || path.starts_with("/api/x-bookmarks/")
         || path.starts_with("/api/clip/")
         || matches!(
             path,

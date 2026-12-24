@@ -1,5 +1,5 @@
 //! [INPUT]: 当前读者发言与候选卡链接。角色与篇幅取自已有助理设置。
-//! [OUTPUT]: 对话、导读和主动消息共用交流原则。仅明确索取阅读内容才预选候选，区分单条/多条与显式主题过滤，按引用顺序与上限裁剪展示。
+//! [OUTPUT]: 短应答、闲聊和临时选择跳过额外资料。对话、导读和主动消息共用交流原则。仅明确索取阅读内容才预选候选，区分单条/多条与显式主题过滤，按引用顺序与上限裁剪展示。
 //! [POS]: 给模型留出判断语气和深浅的空间。此处不读取书库或写入记忆。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{AssistantPickCard, best_markdown_link};
@@ -15,15 +15,8 @@ pub(super) const CHAT: &str = r#"【这次交谈】
 有明确问题就先答他卡住的那一点。他说没懂，换个角度，找个贴切的例子。你也可以有不同意见，把理由说清楚。理解错了就改口，别让他从头解释。
 他想深聊、需要推导或事情本身复杂，就讲到他能用得上。篇幅听他这一轮的要求，其次尊重他设置的偏好。按内容决定怎么讲，已经讲清的不用再列一遍提纲或总结。话说到就停。"#;
 
-// -- 只有明确索取阅读内容才自动附卡。非阅读类请求与其余问题由模型直接回答或按需调用工具。 --
-pub(super) fn detect_recommend_intent(question: &str) -> Option<&'static str> {
-    static DECLINE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?i)(?:不想|不用|不需要|不要|无需|無需|别|別|停止|取消|少)(?:再|给我|給我|你|帮我|幫我|向我)*",
-            r"(?:推荐|推薦|推送|找|挑)|推[荐薦](?:算法|演算法|系统|系統|机制|機制|引擎|理由|过的|過的|的|了)",
-            r"|\b(?:don't|don’t|do not|stop|never)\s+(?:\w+\s+){0,2}recommend\b|おすすめ(?:はいらない|しないで)"
-        )).unwrap()
-    });
+// 临时消费选择不纳入跨期学习话题。
+pub(super) fn immediate_request(question: &str) -> bool {
     static NON_READING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?ix)",
@@ -31,6 +24,31 @@ pub(super) fn detect_recommend_intent(question: &str) -> Option<&'static str> {
             r"|(?:^|[\s，。！？,!?])(?:推荐|推薦)我(?:吃|喝|买|買|去)",
             r"|\b(?:recommend|suggest|find)\b[^.,!?]{0,24}\b(?:food|restaurant|eat|breakfast|lunch|dinner|coffee|hotel|travel|trip|gift|phone|laptop|keyboard|movie|game|clothes)\b",
             r"|(?:おすすめ|勧めて)[^。！？!?]{0,8}(?:店|お店|レストラン|ご飯|ランチ|ディナー|料理|旅行|ホテル|映画|プレゼント)"
+        )).unwrap()
+    });
+    NON_READING.is_match(question)
+}
+
+// 纯应答仍要保留前文和工具。它可能是上一轮所需的确认，不拿它去搜整座书库。
+pub(super) fn skip_recall(question: &str) -> bool {
+    static STANDALONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)^(?:(?:好[的啊呀吧啦哇]?|行[啊吧]?|嗯+|对|對|知道了|明白了|懂了|收到|谢谢你?|謝謝你?|多谢|你好|早安|晚安|再见|再見|辛苦了|哈+)|",
+            r"(?:(?:我|我今天|今天我?|我现在|我現在)?(?:有点|有點|好|很|太)?(?:累|困|倦|想休息|想歇会儿|想睡觉)[了啊呀]?)|",
+            r"(?:ok(?:ay)?|yes|no|thanks?(?:\s+you)?|thank\s+you|hi|hello|good\s+(?:morning|night)|bye|はい|わかった|ありがとう(?:ございます)?|おやすみ|こんにちは))[\s,.!?，。！？～~]*$|",
+            r"^(?:翻[译譯](?:一下)?|translate|翻訳)[：:,，]\s*\S"
+        )).unwrap()
+    });
+    immediate_request(question) || STANDALONE.is_match(question.trim())
+}
+
+// -- 只有明确索取阅读内容才自动附卡。非阅读类请求与其余问题由模型直接回答或按需调用工具。 --
+pub(super) fn detect_recommend_intent(question: &str) -> Option<&'static str> {
+    static DECLINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:不想|不用|不需要|不要|无需|無需|别|別|停止|取消|少)(?:再|给我|給我|你|帮我|幫我|向我)*",
+            r"(?:推荐|推薦|推送|找|挑)|推[荐薦](?:算法|演算法|系统|系統|机制|機制|引擎|理由|过的|過的|的|了)",
+            r"|\b(?:don't|don’t|do not|stop|never)\s+(?:\w+\s+){0,2}recommend\b|おすすめ(?:はいらない|しないで)"
         )).unwrap()
     });
     static ASK_READ_CONSUME: LazyLock<Regex> = LazyLock::new(|| {
@@ -72,11 +90,12 @@ pub(super) fn detect_recommend_intent(question: &str) -> Option<&'static str> {
     });
 
     let q = question.trim().to_lowercase();
-    if DECLINE.is_match(&q) || NON_READING.is_match(&q) {
+    if DECLINE.is_match(&q) || immediate_request(&q) {
         return None;
     }
-    let matched =
-        ASK_READ_CONSUME.is_match(&q) || (ASK_VERB.is_match(&q) && DOMAIN.is_match(&q)) || ASK_BARE.is_match(&q);
+    let matched = ASK_READ_CONSUME.is_match(&q)
+        || (ASK_VERB.is_match(&q) && DOMAIN.is_match(&q))
+        || ASK_BARE.is_match(&q);
     if !matched {
         return None;
     }
@@ -168,13 +187,19 @@ pub(super) fn topic_query(question: &str) -> Option<String> {
 
     let mut cleaned = raw
         .trim()
-        .trim_matches(|c: char| matches!(c, '?' | '？' | '!' | '！' | '。' | '.' | '，' | ',' | ' '))
+        .trim_matches(|c: char| {
+            matches!(c, '?' | '？' | '!' | '！' | '。' | '.' | '，' | ',' | ' ')
+        })
         .to_string();
     loop {
         let lower = cleaned.to_lowercase();
         let next = ["一篇", "一下", "点", "些", "a ", "an ", "the "]
             .iter()
-            .find_map(|prefix| lower.starts_with(prefix).then(|| cleaned[prefix.len()..].trim().to_string()));
+            .find_map(|prefix| {
+                lower
+                    .starts_with(prefix)
+                    .then(|| cleaned[prefix.len()..].trim().to_string())
+            });
         match next {
             Some(stripped) => cleaned = stripped,
             None => break,
@@ -182,7 +207,9 @@ pub(super) fn topic_query(question: &str) -> Option<String> {
     }
     let cleaned = cleaned
         .trim()
-        .trim_matches(|c: char| matches!(c, '?' | '？' | '!' | '！' | '。' | '.' | '，' | ',' | ' '))
+        .trim_matches(|c: char| {
+            matches!(c, '?' | '？' | '!' | '！' | '。' | '.' | '，' | ',' | ' ')
+        })
         .to_string();
     let lower = cleaned.to_lowercase();
     if cleaned.chars().count() < 2 || STOPWORDS.contains(&lower.as_str()) {
@@ -227,7 +254,11 @@ pub(super) fn link(card: &AssistantPickCard) -> String {
 
 // -- 备选内容不等于实际推荐。按完整链接核对并记录首次引用位置，避免同名文章被一并展示。 --
 pub(super) fn cited_position(answer: &str, card: &AssistantPickCard) -> Option<usize> {
-    let linked = |url: &str| (!url.is_empty()).then(|| answer.find(&format!("]({url})"))).flatten();
+    let linked = |url: &str| {
+        (!url.is_empty())
+            .then(|| answer.find(&format!("]({url})")))
+            .flatten()
+    };
     let primary = linked(&link(card));
     let fallback = card
         .url
@@ -422,5 +453,30 @@ mod tests {
         let multi = retain_cited_picks(&answer, vec![a, b, c], 3);
         let ids: Vec<&str> = multi.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["b", "a", "c"]);
+    }
+
+    #[test]
+    fn casual_replies_keep_the_thread_without_consulting_the_library() {
+        for q in [
+            "好的",
+            "我今天有点累",
+            "謝謝你！",
+            "OK.",
+            "ありがとう",
+            "翻译一下，Hello world",
+        ] {
+            assert!(skip_recall(q), "{q}");
+        }
+        for q in [
+            "我今天有点累，有短一点的文章吗？",
+            "谢谢你。对了，水彩晕染怎么练？",
+            "I am trying to learn cyanotype",
+        ] {
+            assert!(!skip_recall(q), "{q}");
+        }
+        let matched =
+            super::super::continuity::library_filter("下次拍长曝光该怎么选快门？").unwrap();
+        assert!(matched("慢速快门与长曝光", "夜间摄影"));
+        assert!(!matched("下次再聊", "周末出行"));
     }
 }

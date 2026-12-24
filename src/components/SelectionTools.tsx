@@ -8,6 +8,7 @@ import {Clipboard,cleanup,computed,effect,Scroll,signal,Text,View} from "nsh";
 import {Input} from "nsh/base";
 import {sipApi} from "../api/client";
 import {hasAiReady,highlights,notify,openPosterForQuote,saveHighlight,unifiedSettings,vocabBook} from "../store/appStore";
+import {bookAppearance,updateBookAppearance} from "../store/bookStore";
 import {configuringTools,names,prefs,resetTools,toolLabel,tools,wordSource,type Passage,type Place,type Tool} from "../store/selection";
 import type {BookLookupResponse,SentenceAnalysisResult} from "../types";
 import {t} from "../utils/i18n";
@@ -18,7 +19,7 @@ import {SipDialog} from "./SipDialog";
 import {SipSpinner} from "./SipArt";
 import {sipButtonTransition,sipColorTransition,sipEnterMotion,sipIconPressStyle,sipPressStyle} from "../utils/motion";
 import {SIP_ACCENT} from "../utils/tokens";
-import {HIGHLIGHT_PALETTE} from "../utils/textHighlights";
+import {encodeHighlightColor,HIGHLIGHT_PALETTE,HIGHLIGHT_STYLES,type HighlightStyle} from "../utils/textHighlights";
 import {BookOpen,Bookmark,Copy,Ellipsis,Feather,GitBranch,Highlighter,Ico,ImageIcon,Languages,PenLine,RefreshCw,Settings,Volume2} from "./Icons";
 
 const ink="text-[#322F2B] dark:text-[#F1EDE7]";
@@ -212,7 +213,8 @@ export function selectionAction(id:Tool,a:Actions){
   }
   if(id==="poster"){
     a.close();openPosterForQuote({quoteOrig:q.quoteOrig,quoteZh:q.quoteZh||"",showTitle:q.sourceAuthor,
-      episodeTitle:q.sourceKind==="book"?"《"+q.sourceTitle+"》":q.sourceTitle,timeLabel:q.timeLabel||"",shareUrl:q.sourceUrl});return;
+      episodeTitle:q.sourceKind==="book"?"《"+q.sourceTitle+"》":q.sourceTitle,timeLabel:q.timeLabel||"",shareUrl:q.sourceUrl,
+      contextBefore:p.contextBefore,contextAfter:p.contextAfter});return;
   }
   if(id==="copy"){
     const text=q.sourceKind==="media"&&q.quoteZh?q.quoteZh+"\n"+q.quoteOrig:q.quoteOrig;
@@ -283,15 +285,30 @@ export function SelectionBar(p:Actions&{prefix:string;canLookup:boolean;inline?:
           </View>
         </If>
         <If when={panel()==="color"}>
-          <View class="flex-row items-center justify-around px-1">
-            <Each of={HIGHLIGHT_PALETTE}>{c=>
-              <View class={"items-center gap-1 px-2 py-1.5 "+hover} role="button" accessibilityLabel={c().label}
-                activeStyle={sipPressStyle(false, 0.94)}
-                style={{cursor:"pointer",...sipButtonTransition()}} testID={p.prefix+"-"+c().id} onPress={()=>void save("color",c().id)}>
-                <View class="w-4 h-4 rounded-full border border-border" style={{backgroundColor:c().bg}}/>
-                <Text class={muted}>{c().label}</Text>
-              </View>}
-            </Each>
+          <View class="gap-1.5 px-1 py-0.5">
+            <View class="flex-row items-center gap-1 rounded-lg bg-secondary/70 p-0.5">
+              <Each of={HIGHLIGHT_STYLES}>{s=>
+                <View
+                  role="button"
+                  testID={p.prefix+"-hl-style-"+s().id}
+                  style={{cursor:"pointer",...sipColorTransition(120)}}
+                  class={"flex-1 items-center justify-center rounded-md py-1 "+((bookAppearance().highlightStyle??"marker")===s().id?"bg-card shadow-sm":"hover:opacity-75")}
+                  onPress={()=>void updateBookAppearance({highlightStyle:s().id as HighlightStyle})}
+                >
+                  <Text class={"text-[11px] "+((bookAppearance().highlightStyle??"marker")===s().id?"font-semibold "+ink:"text-muted-foreground")}>{s().label}</Text>
+                </View>}
+              </Each>
+            </View>
+            <View class="flex-row items-center justify-around">
+              <Each of={HIGHLIGHT_PALETTE}>{c=>
+                <View class={"items-center gap-1 px-2 py-1.5 "+hover} role="button" accessibilityLabel={c().label}
+                  activeStyle={sipPressStyle(false, 0.94)}
+                  style={{cursor:"pointer",...sipButtonTransition()}} testID={p.prefix+"-"+c().id} onPress={()=>void save("color",encodeHighlightColor(c().id,bookAppearance().highlightStyle??"marker"))}>
+                  <View class="w-4 h-4 rounded-full border border-border" style={{backgroundColor:c().bg}}/>
+                  <Text class={muted}>{c().label}</Text>
+                </View>}
+              </Each>
+            </View>
           </View>
         </If>
         <If when={panel()==="note"}>

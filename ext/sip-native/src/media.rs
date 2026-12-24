@@ -1,7 +1,7 @@
 /**
  * [INPUT]: Windows 后台扫描只读本机工具路径。TED 音频沿用当前资料目录中的工具。系统朗读兼容旧版 macos 引擎配置。episode_query 统一节目筛选、分页和预览收藏标记。study 提供时间轴与章节。transcript_history 提供上一版标识。transcription 控制转写。cohere 提供独立模型。walk_translation 提供批量标题 AI 翻译。depends on subcast_core::{ai, asr, db, llm, model, ops, settings}, state::{SipState, TaskSink}
  * [OUTPUT]: 阅读记忆保存后刷新推荐画像。保留 CLI 的列表入口。按发布时间分页列出订阅和独立单集，并在单集迁移后自动跟随解析规范 ID。校验 SubCast 本机模型 ID。云端服务独立读取模型。规范化 Gemini 模型 ID 并支持本地 Agent 模型拉取、真实对话级连通性测试（`test_llm_provider`）、`resolve_scenario_provider` 未就绪服务商自动降级默认引擎、`translate_titles` 支持 `titleTranslateMode`/`titleProvider` 可配置 AI 批量标题翻译、按引擎签名（`title-zh-sig`）自动失效旧缓存、`force` 强制重译及 B 站/微软/谷歌免费多引擎回退、并发池状态查询/重置与任务取消；`resolve_video_stream` 支持按流模式（`native-hls`/`proxy-hls`/`mp4`）分步容灾解析。exports SubCast media subscription, multi-engine transcription, translation, AI Guide, AI Q&A, Article AI Q&A, and settings handlers
- * [POS]: 详情与列表共用 episode_favorites。ops 在收藏写事务内解析迁移 ID。Native Rust bridge unifying SubCast's video/podcast/ASR/LLM engine into Sip
+ * [POS]: 浏览器本机转写禁用共享与精校。详情与列表共用 episode_favorites。ops 在收藏写事务内解析迁移 ID。Native Rust bridge unifying SubCast's video/podcast/ASR/LLM engine into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::state::{SipState, TaskSink};
@@ -1149,7 +1149,7 @@ pub fn start_local_file_transcribe(
     let path=std::fs::canonicalize(file_path.trim()).map_err(|_|anyhow!("找不到本地音视频文件"))?;
     if !path.is_file(){return Err(anyhow!("请选择音视频文件"))}
     let id=subcast_core::model::short_hash(&format!("local:{}",path.display()),20);
-    start_job(state,id,engine,model,language,true,Some(path),fast_mode,auto_proofread)
+    start_job(state,id,engine,model,language,true,Some(path),fast_mode,auto_proofread,None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1168,19 +1168,25 @@ pub fn start_transcribe_job(
         };
         (ep, local_file)
     };
-    start_job(state, ep.id, engine, model, language, skip_shared, local_file, fast_mode, auto_proofread)
+    start_job(state, ep.id, engine, model, language, skip_shared, local_file, fast_mode, auto_proofread,None)
+}
+
+pub(crate) fn start_browser_job(state: Arc<SipState>, id: String, model: String, ticket: String) -> Result<Value> {
+    start_job(state, id, "local".into(), model, "auto".into(), true, None, None, Some(false), Some(ticket))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn start_job(
     state: Arc<SipState>, id: String, engine: String, model: String, language: String,
-    skip_shared: bool, file:Option<PathBuf>, fast_mode: Option<bool>, auto_proofread: Option<bool>,
+    skip_shared: bool, file:Option<PathBuf>, fast_mode: Option<bool>, auto_proofread: Option<bool>, browser_ticket: Option<String>,
 ) -> Result<Value> {
     let model = local_asr_id(&state.subcast.data, &model)?.to_owned();
     let job=crate::transcription::Job::start(&id)?;
     if state.list_tasks().iter().any(|t|t.id==format!("translate:{id}")&&!t.done){
         return Err(anyhow!("正在翻译这期字幕，请在翻译完成后重新识别"))
     }
+    let browser = browser_ticket.is_some();
+    if let Some(ticket) = browser_ticket { job.watch(ticket); }
     let task_id = format!("transcribe:{id}");
     state.update_task(&task_id,"transcribe","starting",0.,"正在准备识别…",false,None);
     let bg=state.clone();
@@ -1271,6 +1277,9 @@ fn start_job(
             if let Some(path)=file {
                 return ops::transcribe_local_file_with_align(&bg.subcast,&path,&model,lang,cloud,align_override,sink.as_ref()).await.map(|(_,t)|t)
             }
+            if browser {
+                return ops::transcribe_private(&bg.subcast, &id, &model, lang, sink).await
+            }
             ops::transcribe_with_align(&bg.subcast,&id,&model,lang,cloud,false,skip_shared,align_override,sink).await
         }).await;
         match result {
@@ -1294,6 +1303,7 @@ fn start_job(
             Err(_) if job.stopped()=>bg.update_task(&key,"transcribe","stopped",0.,"已停止识别",true,None),
             Err(e)=>bg.update_task(&key,"transcribe","error",0.,format!("识别失败：{e}"),true,Some(e.to_string())),
         }
+        if browser { job.finish_browser(&bg); }
     });
     Ok(json!({"taskId":task_id}))
 }
@@ -1702,7 +1712,7 @@ pub async fn ask_article(
     }
     let trimmed_body = crate::social::build_article_ai_material(state, &article, 24_000);
     let system = format!(
-        "你是 Sip（细品）AI 阅读学习助手。请基于以下文章或动态内容，用清晰、克制、有深度的中文回答用户问题；不要编造内容中没有的事实。\n\n标题：{}\n来源：{}\n\n内容：\n{}",
+        "你是 Sip（细品）AI 阅读学习助手。请基于以下文章或动态内容，用清晰、克制、有深度的中文回答用户问题；不要编造内容中没有的事实。回答将展示在窄侧边栏中，默认使用小标题、编号列表或分段加粗要点排版，不要使用 Markdown 表格（除非用户明确要求表格）。\n\n标题：{}\n来源：{}\n\n内容：\n{}",
         article.title_zh.as_deref().unwrap_or(&article.title),
         article.source_name,
         trimmed_body

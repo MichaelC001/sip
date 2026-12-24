@@ -1,6 +1,6 @@
 /**
  * [INPUT]: study 定义单集时间和章节。 (pure domain types matching ext/sip-native JSON serialization)
- * [OUTPUT]: 单篇导读、两段对读与练习追问分开传递。出处卡可携带已核对的前文和后文。练习材料含出处、题面、作答和已有译文。推荐保留原因编号和原始主题。主动建议和限时推荐带可定位的原句。区分网页剪藏与本地笔记。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
+ * [OUTPUT]: 学习回顾和主动提醒开关独立。单篇导读、两段对读与练习追问分开传递。出处卡可携带已核对的前文和后文。练习材料含出处、题面、作答和已有译文。推荐保留原因编号和原始主题。主动建议和限时推荐带可定位的原句。区分网页剪藏与本地笔记。audioSubtitles 独立于视频字幕。PdfFonts 锁定导出时的中英文字体。简报 missingTranslations 计入未翻译的标题和导读。 VideoDownloadFeatures 描述片源与已校时的字幕样本。TaskStatus.download 保存实测字节和已绘字幕句数。MediaEpisode.isFavorite 标记列表中的收藏状态。MediaEpisode.matchedTitle 表示命中的译名。频道别名显示在 showTitle。日报 creativeHint 仅用于本次新建。reuseAction.creativeHint 仅用于重绘。previousTranscript 表示可交换的上一版标识。showRates 与 readRate 分开记录倍速。useCohere 是 Sip 独有的转写偏好。包含 SidebarSortMode/sidebarExpandedFolders、SocialVideoMeta/SocialLinkCard/HnMeta/HnDiscussionBundle/BilingualDisplayMode/BilingualOrder/BilingualStyle/autoBilingual、PersonalFeed 入库时间与内容活跃度字段（createdAt/articleCount/latestPublishedTs）、本地文件夹预览、多目录导入、单书同步策略、海报预览（含离线回退 `PosterResult.fallbackFont`）与偏好、漫步来源标记。exports TypeScript interfaces for RSS, HN, SubCast Media, Transcripts, AI, Highlights, Posters, Vocab, Discovery, Tasks, and Settings
  * [POS]: Shared type contract between src/api/client.ts, src/store/appStore.ts, and all UI components
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -435,6 +435,8 @@ export interface SocialConfigStatus {
   wechatDajialaConfigured?: boolean;
   wechatDajialaMask?: string;
   wechatDajialaVerifycodeConfigured?: boolean;
+  everyinfraConfigured?: boolean;
+  everyinfraMask?: string;
   wechatBridgeBaseUrl?: string;
   wechatCircuitOpen?: boolean;
   wechatCircuitRemainingSecs?: number;
@@ -795,6 +797,10 @@ export interface PosterDraft {
   episodeTitle: string;
   timeLabel: string;
   shareUrl: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  note?: string;
+  showContext?: boolean;
 }
 
 export interface PosterResult {
@@ -1362,6 +1368,121 @@ export interface BookServerInfo {
   token: string;
 }
 
+export interface SerialBookMeta {
+  activeSourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  tocUrl: string;
+  latestChapterTitle: string;
+  totalChapters: number;
+  cachedChapters: number;
+  unreadNewChapters: number;
+  currentChapterIdx: number;
+  avgLatencyMs?: number | null;
+  purifyEnabled: boolean;
+  lastCheckedAt: number;
+  altSourceCount: number;
+}
+
+export interface LegadoSourceItem {
+  sourceUrl: string;
+  name: string;
+  group: string;
+  subscriptionUrl: string;
+  enabled: boolean;
+  concurrentRate: string;
+  hasExplore: boolean;
+  hasJs: boolean;
+  needsVerify: boolean;
+  healthTier: "fast" | "stable" | "verify" | "muted";
+  healthScore: number;
+  avgLatencyMs?: number | null;
+  consecutiveFailures: number;
+  lastOkAt: number;
+  lastErrMsg: string;
+}
+
+export interface LegadoSourceSummary {
+  total: number;
+  fast: number;
+  stable: number;
+  verify: number;
+  muted: number;
+}
+
+export interface LegadoSourceImportPreview {
+  preview: true;
+  total: number;
+  newCount: number;
+  updateCount: number;
+  skipped: number;
+  exploreCount: number;
+  jsCount: number;
+  verifyCount: number;
+  groups: string[];
+  rawJson: string;
+  label?: string;
+  url?: string;
+}
+
+export interface LegadoSearchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  name: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  latencyMs: number;
+}
+
+export interface LegadoSearchGroup {
+  key: string;
+  title: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  bestLatencyMs: number;
+  inLibraryBookId?: string | null;
+  sources: LegadoSearchCandidate[];
+}
+
+export interface LegadoExploreSource {
+  sourceUrl: string;
+  name: string;
+  needsVerify: boolean;
+  healthTier?: "fast" | "stable" | "verify" | "muted" | string;
+  avgLatencyMs?: number | null;
+  categories: { title: string; url: string; isSection?: boolean }[];
+}
+
+export interface LegadoSwitchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  latencyMs: number;
+  lastChapter: string;
+  isActive: boolean;
+  targetChapterTitle: string;
+}
+
+export interface LegadoPurifyRule {
+  id: string;
+  scope: string;
+  name: string;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  enabled: boolean;
+  createdAt: number;
+}
+
 export interface BookItem {
   id: string;
   filePath: string;
@@ -1396,6 +1517,7 @@ export interface BookItem {
   syncStatus?: "" | "local" | "synced" | "cloud_only";
   remotePath?: string;
   metaUpdatedAt?: number;
+  serialMeta?: SerialBookMeta;
 }
 
 export type WebDavPresetId = "nutstore" | "nextcloud" | "synology" | "alist" | "custom";
@@ -1598,6 +1720,8 @@ export interface BookAppearance {
   watchFolders?: string[];
   watchAutoScrape?: boolean;
   showReadingTimer?: boolean;
+  ttsSpotlight?: boolean;
+  highlightStyle?: "marker" | "underline" | "wavy";
 }
 
 export interface BookAudioCue {
@@ -1739,6 +1863,7 @@ export interface KindleConfig {
 export interface MacOsVoiceItem {
   id: string;
   name: string;
+  friendlyName?: string;
   lang: string;
   quality: "premium" | "enhanced" | "standard";
   sample: string;
@@ -2149,7 +2274,7 @@ export type ChannelSelection =
   | { mode: "obsidian"; sourceId?: string; label: string }
   | { mode: "x_bookmarks"; folder?: string; label: string }
   | { mode: "bookmarks"; label: string }
-  | { mode: "books"; filter?: "all" | "reading" | "unread" | "finished" | "highlighted"; label: string }
+  | { mode: "books"; filter?: "all" | "reading" | "serial" | "unread" | "finished" | "highlighted"; label: string }
   | { mode: "book-reader"; bookId: string; targetCfi?: string; targetPage?: number; label: string }
   | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local" | "imported"; label: string }
   | { mode: "highlights"; label: string }
@@ -2189,6 +2314,7 @@ export interface AssistantConfig {
   activePersonaId: string;
   personas: Record<string, AssistantPersonaOverride>;
   heartbeatEnabled: boolean;
+  learningHistoryEnabled?: boolean;
   quietHoursStart: number;
   quietHoursEnd: number;
   dailyProactiveCap: number;
@@ -2275,6 +2401,26 @@ export interface AssistantAskEffects {
   refreshHighlights?: boolean;
 }
 
+export interface AssistantResourceRef {
+  key: string;
+  kind: "media" | "book" | string;
+  id?: string | null;
+  url?: string | null;
+  sipLink: string;
+  platform: string;
+  aspect: "square" | "video" | "book" | string;
+  title: string;
+  titleZh?: string | null;
+  subtitle: string;
+  cover?: string | null;
+  durationSec?: number | null;
+  progress: number;
+  isExternal: boolean;
+  inLibrary: boolean;
+  playableAudio: boolean;
+  needsEnrich: boolean;
+}
+
 export interface AssistantMessage {
   id: string;
   role: "user" | "assistant";
@@ -2286,6 +2432,7 @@ export interface AssistantMessage {
   personaAvatar?: string | null;
   kind?: "chat" | "heartbeat_pick" | "heartbeat_summary" | "heartbeat_nudge" | string | null;
   picks?: AssistantPickCard[];
+  refs?: AssistantResourceRef[];
   toolCalls?: AssistantToolCall[];
   memoryDiff?: string | null;
   unread?: boolean;

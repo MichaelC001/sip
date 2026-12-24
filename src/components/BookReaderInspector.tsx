@@ -1,10 +1,11 @@
 /**
- * [INPUT]: 工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
+ * [INPUT]: 输入框用当前会话标识隔离听写。工作区指定目录或搜索。i18n 提供导航文案。desktopFiles 提供本机路径或文件操作文案。videoSource 提供原文。useChatVideoGen 隔离单次联网与视频编辑。SIP_ACCENT 提供品牌橙。MarkdownNoteView 负责多行 Markdown 批注渲染。depends on nsh primitives, Input/TextView from "nsh/base", sipApi, appStore, bookStore.bookNotes, fonts, ChatModelPicker, AiChatEmptyIntro, textHighlights, Icons, SipButton
  * [OUTPUT]: 会话栏放置回底与问题跳转。首答沿用请求时的会话编号。手动翻阅后保存不触发回底。目录保留分组。带链接的章节回传跳转目标。保存前冻结书籍、会话及逐条回跳位置。迟到回执不改当前会话。区分尚未搜索与搜索无结果。本书笔记支持多行 Markdown 编辑、回车换行、自适应高度、WeRead 与本地批注富排版渲染。移除 AI 伴读顶部 Q1/Q2/Q3 导航条，采用方案 A「提问顶置（发送瞬间乐观展示提问气泡）+ 屏外静默生成 + 会话栏回底」，升级为零弹窗瞬存笔记 + 微信式多选消息（提问/回答独立 checkbox、Shift 连选、右键菜单、`/笔记`、`Cmd+Shift+S`）合并/逐条/AI 提炼并保留页码/CFI 原文回跳。exports BookReaderInspector 4-tab right reading companion (AI 伴读 with full Markdown TextView rendering + 20 custom prompts + slash menu + drafts + multi-select save-as-note | 目录与书签与书内搜索 | 本书笔记 | 遵循 `cardsProvider`/`defaultProvider` 场景路由与张数设置的知识卡片)
  * [POS]: Right resizable inspector column paired with BookReaderWorkspace
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { t } from "../utils/i18n";
+import { isNetBookSourcesEnabled } from "../utils/labs";
 import { toFileUrl } from "../utils/desktopFiles";
 import { colorScheme } from "nsh";
 import { sipButtonTransition, sipColorTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
@@ -48,6 +49,8 @@ import type {
 import { HIGHLIGHT_PALETTE, parseHighlightColor, stripHighlightColorTag } from "../utils/textHighlights";
 import { AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiArtifactMessage } from "./AiArtifactCard";
+import { hydrateSipUiStates } from "../store/sipUiState";
+import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import { bookVideoSource } from "../utils/videoSource";
 import { useChatVideoGen } from "../utils/useChatVideoGen";
 import { type VideoAction, detectVideoIntent, extractPublicTopicHint, shouldSuggestVideoForAnswer } from "../utils/videoArtifacts";
@@ -130,6 +133,7 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  Clock,
   Copy,
   Feather,
   Highlighter,
@@ -202,6 +206,11 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
   // 初次打开跟随载入的首个会话。点「新对话」后保持空白。
   const selectedSessionId = signal<string | null>(null);
   const activeSessionId = computed(() => selectedSessionId() ?? props.chats()[0]?.id ?? "");
+  effect(() => {
+    const bookId = props.book().id;
+    const sessId = activeSessionId() || "default";
+    if (bookId) void hydrateSipUiStates("book", `${bookId}:${sessId}`);
+  });
   const draft = signal("");
   const sending = signal(false);
   const streamText = signal("");
@@ -849,7 +858,11 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
       return;
     }
     const intent = detectImageIntent(q);
-    if (aiChatMode() === "draw" || intent.mode === "direct") {
+    const explicitImageRequest =
+      aiChatMode() === "draw" ||
+      Boolean(parseImageCommand(q)) ||
+      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+    if (explicitImageRequest) {
       draft.set("");
       bookAttachedQuote.set(null);
       bookPastedBlocks.set([]);
@@ -1429,6 +1442,59 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
             bookComposerInputRef?.insertText(e.key);
           }}
         >
+          {/* Spoiler-Safe Companion Strip for Legado 3.0 Serialized Books */}
+          <If when={isNetBookSourcesEnabled() && props.book().format === "legado"}>
+            <View class="mx-3 mt-2 rounded-xl border border-sip-dot/25 bg-sip-dot/[0.06] px-2.5 py-2 flex-row items-center justify-between gap-2 flex-wrap">
+              <View class="flex-row items-center gap-1.5">
+                <Ico icon={Check} size={12.5} class="text-sip-accent" />
+                <Text class="text-[11px] font-medium text-sip-accent">
+                  零剧透围栏 · 仅检索第 1–{(() => {
+                    const m = props.currentCfi().match(/\/6\/(\d+)!/);
+                    const idx = m ? Math.max(0, Math.floor(Number(m[1]) / 2) - 1) : (props.book().serialMeta?.currentChapterIdx ?? 0);
+                    return idx + 1;
+                  })()} 章
+                </Text>
+              </View>
+              <View class="flex-row items-center gap-1">
+                <SipButton
+                  label="前情提要"
+                  size="xs"
+                  variant="secondary"
+                  icon={Clock}
+                  onPress={() => {
+                    const b = props.book();
+                    const m = props.currentCfi().match(/\/6\/(\d+)!/);
+                    const idx = m ? Math.max(0, Math.floor(Number(m[1]) / 2) - 1) : (b.serialMeta?.currentChapterIdx ?? 0);
+                    void sipApi.getLegadoRecapContext(b.id, idx, "recap").then((res) => {
+                      if (!res.includedChapters) {
+                        notify("暂无已缓存章节正文可供回顾", "error");
+                        return;
+                      }
+                      void sendQuestion(`${res.prompt}\n${res.contextText}`);
+                    }).catch((e) => notify(`生成前情提要失败：${String(e)}`, "error"));
+                  }}
+                />
+                <SipButton
+                  label="人物谱"
+                  size="xs"
+                  variant="secondary"
+                  icon={Feather}
+                  onPress={() => {
+                    const b = props.book();
+                    const m = props.currentCfi().match(/\/6\/(\d+)!/);
+                    const idx = m ? Math.max(0, Math.floor(Number(m[1]) / 2) - 1) : (b.serialMeta?.currentChapterIdx ?? 0);
+                    void sipApi.getLegadoRecapContext(b.id, idx, "characters").then((res) => {
+                      if (!res.includedChapters) {
+                        notify("暂无已缓存章节正文可供分析", "error");
+                        return;
+                      }
+                      void sendQuestion(`${res.prompt}\n${res.contextText}`);
+                    }).catch((e) => notify(`整理人物谱失败：${String(e)}`, "error"));
+                  }}
+                />
+              </View>
+            </View>
+          </If>
           {/* Session Bar */}
           <View class="px-3 pt-2.5 pb-1 flex-row items-center justify-between gap-1.5" style={{ minHeight: 40 }}>
             <Scroll horizontal class="flex-1" contentStyle={{ gap: 6, flexDirection: "row", alignItems: "center" }}>
@@ -1592,6 +1658,27 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           />
                           <AiArtifactMessage
                             markdown={() => splitThinkingAndBody(turn().content).body || turn().content}
+                            cardScope={{
+                              surface: "book",
+                              scopeId: `${props.book().id}:${activeSession()?.id ?? "default"}`,
+                              messageId: `book-${idx()}`,
+                              sourceTitle: props.book().title,
+                              sourceAuthor: props.book().author,
+                              anchorValidator: {
+                                maxSourceIndex: turn().sources?.length || undefined,
+                              },
+                            }}
+                            onOpenSourceIndex={(sourceIdx) => {
+                              const hit = turn().sources?.[sourceIdx - 1];
+                              if (hit) {
+                                props.onJumpTo({
+                                  page: hit.page ?? undefined,
+                                  quote: hit.quote,
+                                  saveReturnPoint: true,
+                                });
+                              }
+                            }}
+                            onDiscussItem={(prompt) => void sendQuestion(prompt)}
                             onEditVideo={runBookVideoGen}
                             onOpenImageRedraw={openBookImageRedraw}
                             onImageToVideo={handleBookImageToVideo}
@@ -1669,7 +1756,18 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                           modelLabel={() =>
                             `${turn().interrupted ? "已中断 · " : ""}${turn().model || "AI"}`
                           }
-                          content={() => splitThinkingAndBody(turn().content).body || turn().content}
+                          content={() =>
+                            projectMarkdownWithSipUi(
+                              splitThinkingAndBody(turn().content).body || turn().content,
+                              "markdown"
+                            )
+                          }
+                          speechContent={() =>
+                            projectMarkdownWithSipUi(
+                              splitThinkingAndBody(turn().content).body || turn().content,
+                              "speech"
+                            )
+                          }
                           drawing={() => aiDrawingTurnIdx() === idx()}
                           imageRatio={() => bookImageGen.ratio()}
                           imageStyle={() => bookImageGen.style()}
@@ -1800,6 +1898,27 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                       markdown={() => splitThinkingAndBody(streamText()).body}
                       streaming={() => true}
                       streamingCaret={<AiStreamCaret />}
+                      cardScope={{
+                        surface: "book",
+                        scopeId: `${props.book().id}:${activeSession()?.id ?? "default"}`,
+                        messageId: `book-${activeSession()?.turns?.length ?? 0}`,
+                        sourceTitle: props.book().title,
+                        sourceAuthor: props.book().author,
+                        preview: true,
+                        anchorValidator: {
+                          maxSourceIndex: liveSources().length || undefined,
+                        },
+                      }}
+                      onOpenSourceIndex={(sourceIdx) => {
+                        const hit = liveSources()[sourceIdx - 1];
+                        if (hit) {
+                          props.onJumpTo({
+                            page: hit.page ?? undefined,
+                            quote: hit.quote,
+                            saveReturnPoint: true,
+                          });
+                        }
+                      }}
                       styles={chatMarkdownStyles()}
                       class="text-foreground"
                     />
@@ -2147,6 +2266,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                   }}
                 />
                 <AiUnifiedComposer
+                  voiceTarget={() => JSON.stringify([props.book().id, activeSessionId()])}
                   scope="book"
                   value={() => draft()}
                   onChange={(v) => onDraftChange(v)}

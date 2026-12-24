@@ -80,6 +80,8 @@ export type Quote=Parameters<typeof sipApi.addHighlight>[0];
 export type Passage={
   quote:Quote;
   sentence:string;
+  contextBefore?:string;
+  contextAfter?:string;
   end?:number;
   engine?: "auto" | "bilibili" | "microsoft" | "google" | "google2" | "yandex" | "deepl" | "ai";
   target?:string;
@@ -96,12 +98,17 @@ export function articlePassage(art:RssArticle,title:string,text:string,sentence:
     sourceId:art.id,sourceTitle:art.title||title,sourceAuthor:art.sourceName,sourceUrl:art.link,
     anchorJson:anchored.anchorJson,quoteOrig:text,positionOrder:pos}};
 }
-export function bookPassage(book:BookItem,sel:{text:string;sentence:string;cfi:string;page:number},chapter:string):Passage{
+export function bookPassage(book:BookItem,sel:{text:string;sentence:string;contextBefore?:string;contextAfter?:string;cfi:string;page:number},chapter:string):Passage{
   const epub=sel.cfi.startsWith("epubcfi(");
   const page=sel.page>0&&!(epub&&chapter)?"第 "+sel.page+(epub?" 节":" 页"):"";
-  return {sentence:sel.sentence||sel.text,quote:{sourceKind:"book",sourceId:book.id,sourceTitle:book.title,
-    sourceAuthor:book.author||"电子书",sourceUrl:`sip://book/${encodeURIComponent(book.id)}?cfi=${encodeURIComponent(sel.cfi)}&page=${sel.page}`,
-    quoteOrig:sel.text,timeLabel:[chapter,page].filter(Boolean).join(" · "),positionOrder:sel.page}};
+  return {
+    sentence:sel.sentence||sel.text,
+    contextBefore:sel.contextBefore,
+    contextAfter:sel.contextAfter,
+    quote:{sourceKind:"book",sourceId:book.id,sourceTitle:book.title,
+      sourceAuthor:book.author||"电子书",sourceUrl:`sip://book/${encodeURIComponent(book.id)}?cfi=${encodeURIComponent(sel.cfi)}&page=${sel.page}`,
+      quoteOrig:sel.text,timeLabel:[chapter,page].filter(Boolean).join(" · "),positionOrder:sel.page},
+  };
 }
 function episodeSource(d:EpisodeDetail){
   const ep=d.episode;

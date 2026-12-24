@@ -1,6 +1,6 @@
 /**
- * [INPUT]: assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。
- * [OUTPUT]: 仅在读者发起后插入练习。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
+ * [INPUT]: appStore 提供排版偏好。voiceInputActive 标明听写占用。输入框用当前会话标识隔离听写。assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。
+ * [OUTPUT]: 顶栏可调整字体、字号和宽度。仅在读者发起后插入练习。听写、编辑和题卡作答时取消在途自动提醒。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
  * [POS]: SipShell 的学习助理页面。角色、偏好和输入框独立于对话滚动区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,7 @@ import {
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
+  setAssistantWriting,
   assistantMemoryModalOpen,
   assistantMessages,
   assistantPersonaModalOpen,
@@ -31,22 +32,28 @@ import {
   activeChannel,
   activeArticle,
   activeEpisodeDetail,
+  companionPrefs,
   openEpisodeFromCommand,
   openPreviewArticle,
   openRecommendationDetail,
   pendingAssistantPreview,
   pushReaderReturn,
+  resetTypographyScope,
   selectChannel,
   sidebarVisible,
+  updateCompanionPrefs,
+  type AssistantDensity,
 } from "../store/appStore";
 import { openBookReader, parseBookDeepLink } from "../store/bookStore";
-import type { AssistantNextStep, AssistantStudy, AssistantPickCard, DiscoverPreviewTarget } from "../types";
+import { playEpisodeInMiniPlayer } from "../store/globalAudio";
+import type { AssistantNextStep, AssistantStudy, AssistantPickCard, AssistantResourceRef, DiscoverPreviewTarget } from "../types";
 import { localizedPick } from "../utils/assistantPickReason";
 import { classifyAssistantLink } from "../utils/assistantLinks";
 import { AssistantConversation } from "./AssistantConversation";
 import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
 import { AssistantStudyCard } from "./AssistantStudyCard";
+import { voiceInputActive } from "./voiceInput";
 import { createAssistantStudySession, localStudyRequest, useHighlightPractice } from "./assistantStudySession";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
@@ -63,6 +70,9 @@ import {
 } from "./AiChatPrimitives";
 import { AssistantMemoryModal } from "./AssistantMemoryModal";
 import { AssistantPersonaModal } from "./AssistantPersonaModal";
+import { FontChipStrip } from "./FontPicker";
+import { Popup, popupAnchor } from "./Popup";
+import { sipButtonTransition, sipIconPressStyle, sipPressStyle } from "../utils/motion";
 import {
   ChevronDown,
   Feather,
@@ -71,6 +81,7 @@ import {
   PanelLeftOpen,
 } from "./Icons";
 import { SipButton } from "./SipButton";
+import { SipSegmentedControl } from "./SipChrome";
 import { SipTooltip } from "./SipTooltip";
 import { PreviewDrawer } from "./PreviewDrawer";
 
@@ -110,6 +121,15 @@ export function LearningAssistantView() {
   const composerMode = signal<AiComposerMode>("ask");
   const imgRatio = signal<ImageAspectRatio>("1:1");
   const findOpen = signal(false);
+  const aaAnchor = popupAnchor();
+  const aaOpen = signal(false);
+  const maxWidth = () => companionPrefs().assistantMaxWidth;
+  const surface = () =>
+    companionPrefs().assistantPaper === "paper"
+      ? "bg-[#FBF8F1] dark:bg-[#141311]"
+      : companionPrefs().assistantPaper === "mist"
+        ? "bg-muted"
+        : "bg-background";
   const findQuery = signal("");
   const findMessageId = signal<string | null>(null);
   const findMatches = computed(() => {
@@ -129,6 +149,7 @@ export function LearningAssistantView() {
   const openingStep = signal<string | null>(null);
   let mounted = true;
   cleanup(() => {
+    setAssistantWriting(false);
     mounted = false;
     retainedDraft = draft();
   });
@@ -219,6 +240,8 @@ export function LearningAssistantView() {
       lastAssistantEsc = tick;
       if (previewTarget()) {
         previewTarget.set(null);
+      } else if (aaOpen()) {
+        aaOpen.set(false);
       }
     }
   });
@@ -258,6 +281,11 @@ export function LearningAssistantView() {
   const { practiceLoading, practiceNotice, studyStep, practiceHighlight } =
     useHighlightPractice(studySession, () => Boolean(openingStep()), showStudy);
 
+  // -- 听写尚未转成文字时，助理也要等读者说完。只看当前题，忽略已收起的作答。 --
+  effect(() => {
+    setAssistantWriting(voiceInputActive() || Boolean(draft().trim()) || studySession.hasAnswerDraft(studyStep()));
+  });
+
   const studyAfter = computed(() => {
     if (needsOnboarding() || (!studyStep() && !practiceNotice())) return null;
     const id = studySession.afterMessage();
@@ -266,7 +294,7 @@ export function LearningAssistantView() {
 
   function renderStudy() {
     return (
-      <View class="w-full" style={{ maxWidth: 800 }} ref={ref => { studyPanel = ref; }}
+      <View class="w-full" style={{ maxWidth: maxWidth() }} ref={ref => { studyPanel = ref; }}
         onLayout={focusStudy}>
         <If when={Boolean(studyStep())}>
           <AssistantStudyCard
@@ -333,6 +361,19 @@ export function LearningAssistantView() {
   async function handleAssistantLinkPress(rawUrl: string, fallbackTitle?: string) {
     const classified = classifyAssistantLink(rawUrl, fallbackTitle);
     if (classified.type === "ignore") return;
+    if (classified.type === "play_media") {
+      await playEpisodeInMiniPlayer(classified.id, {
+        startSec: classified.seconds,
+        onFallbackOpenVideo: async (detail, seconds) => {
+          pushAssistantReturn();
+          await openEpisodeFromCommand(detail.episode.id, {
+            keepReturnStack: true,
+            detail: { ...detail, episode: { ...detail.episode, progress: seconds } },
+          });
+        },
+      });
+      return;
+    }
     if (classified.type === "open") {
       if (classified.kind === "article") {
         pushAssistantReturn();
@@ -379,6 +420,21 @@ export function LearningAssistantView() {
               return;
             }
           }
+          if (target.kind === "media") {
+            for (const ref of msg.refs ?? []) {
+              const refUrl = (ref.url || "").trim().replace(/\/+$/, "").toLowerCase();
+              if (refUrl && refUrl === normTarget) {
+                previewTarget.set({
+                  kind: "media",
+                  input: target.input,
+                  title: ref.titleZh || ref.title || target.title,
+                  subtitle: ref.subtitle || undefined,
+                  cover: ref.cover ?? undefined,
+                });
+                return;
+              }
+            }
+          }
         }
       }
       previewTarget.set(target);
@@ -422,6 +478,36 @@ export function LearningAssistantView() {
     } finally {
       previewingUrl.set(false);
     }
+  }
+
+  async function openResourceRef(ref: AssistantResourceRef) {
+    if (ref.kind === "media" && ref.inLibrary && ref.id) {
+      pushAssistantReturn();
+      await openRecommendationDetail(ref.id, "media", { keepReturnStack: true });
+      return;
+    }
+    if (ref.kind === "book" && ref.inLibrary && ref.id) {
+      pushAssistantReturn();
+      await openBookReader(ref.id, { keepReturnStack: true });
+      return;
+    }
+    if (ref.url) {
+      previewTarget.set({
+        kind: "media",
+        input: ref.url,
+        title: ref.titleZh || ref.title,
+        subtitle: ref.subtitle || undefined,
+        cover: ref.cover ?? undefined,
+      });
+    }
+  }
+
+  async function playResourceRef(ref: AssistantResourceRef) {
+    if (ref.kind === "media" && ref.inLibrary && ref.id) {
+      await playEpisodeInMiniPlayer(ref.id);
+      return;
+    }
+    await openResourceRef(ref);
   }
 
   async function openPickCard(card: AssistantPickCard) {
@@ -581,12 +667,12 @@ export function LearningAssistantView() {
         />
       }
     >
-    <View testID="learning-assistant-view" class="flex-1 bg-background flex-col overflow-hidden"
+    <View testID="learning-assistant-view" class={`flex-1 flex-col overflow-hidden ${surface()}`}
       onLayout={(e) => available.set(e.bounds.size.width)}>
       {/* Top Bar */}
       <View
         desktop={{ windowDrag: true }}
-        class="flex-row items-center justify-between px-5 border-b border-border bg-background"
+        class={`flex-row items-center justify-between px-5 border-b border-border ${surface()}`}
         style={{
           height: SIP_LAYOUT.TOP_BAR_H,
           paddingLeft: sidebarVisible() ? (compact() ? 8 : 20) : SIP_LAYOUT.TRAFFIC_LIGHT_SAFE_LEFT,
@@ -641,6 +727,24 @@ export function LearningAssistantView() {
         </View>
 
         <View class="flex-row items-center gap-1.5">
+          <View
+            ref={aaAnchor.ref}
+            testID="assistant-typography-btn"
+            role="button"
+            accessibilityLabel={t("assistant.typographyTooltip")}
+            accessibilityState={{ selected: aaOpen() }}
+            tooltip={<SipTooltip label={() => t("assistant.typographyTooltip")} disabled={aaOpen} />}
+            onPress={() => aaOpen.update((v) => !v)}
+            activeStyle={sipIconPressStyle(false)}
+            style={{ cursor: "pointer", height: SIP_LAYOUT.TOOLBAR_BTN_H, minWidth: 30, ...sipButtonTransition() }}
+            class={
+              aaOpen()
+                ? "items-center justify-center rounded-md border border-border/60 bg-card px-1.5"
+                : "items-center justify-center rounded-md border border-transparent hover:bg-accent px-1.5"
+            }
+          >
+            <Text class={aaOpen() ? "text-[12px] font-semibold text-foreground" : "text-[12px] font-semibold text-muted-foreground"}>Aa</Text>
+          </View>
           <SipButton
             testID="assistant-memory-btn"
             label={() => tiny() ? "" : compact() ? t("assistant.memoryShort") : t("assistant.memoryAndHeartbeat")}
@@ -653,6 +757,130 @@ export function LearningAssistantView() {
           />
         </View>
       </View>
+
+      <If when={aaOpen()}>
+        <Popup anchor={aaAnchor} close={() => aaOpen.set(false)}>
+          <View
+            testID="assistant-typography-popover"
+            class="rounded-2xl border border-border bg-card p-3.5 gap-3 shadow-lg"
+            style={{ width: 288 }}
+          >
+            <View class="flex-row items-center justify-between pb-1 border-b border-border">
+              <View class="flex-row items-center gap-1.5">
+                <Text class="text-[12px] font-semibold text-foreground">{t("assistant.typographyTitle")}</Text>
+                <Text class="text-[10px] text-muted-foreground">{t("assistant.typographyIndependent")}</Text>
+              </View>
+              <View
+                testID="assistant-typography-reset"
+                onPress={() => void resetTypographyScope("assistant")}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="rounded-md px-1.5 py-0.5 hover:bg-accent active:opacity-75"
+              >
+                <Text class="text-[10.5px] text-sip-accent">{t("assistant.typographyReset")}</Text>
+              </View>
+            </View>
+
+            <FontChipStrip
+              title={t("assistant.typographyFont")}
+              modalTitle={t("assistant.typographyFontModal")}
+              compact={true}
+              value={() => companionPrefs().assistantFont}
+              onChange={(assistantFont) => void updateCompanionPrefs({ assistantFont })}
+              onBeforeOpenModal={() => aaOpen.set(false)}
+            />
+
+            <View class="flex-row items-center justify-between">
+              <Text class="text-[11px] font-medium text-muted-foreground">{t("assistant.typographySize")}</Text>
+              <View class="flex-row items-center gap-2">
+                <View
+                  testID="assistant-font-dec"
+                  onPress={() => {
+                    const next = Math.max(13, companionPrefs().assistantFontSize - 1);
+                    if (next !== companionPrefs().assistantFontSize) void updateCompanionPrefs({ assistantFontSize: next });
+                  }}
+                  role="button"
+                  activeStyle={sipPressStyle(false, 0.94)}
+                  style={{ cursor: companionPrefs().assistantFontSize <= 13 ? "not-allowed" : "pointer", ...sipButtonTransition() }}
+                  class={
+                    companionPrefs().assistantFontSize <= 13
+                      ? "rounded-md border border-border px-2.5 py-0.5 items-center justify-center opacity-40"
+                      : "rounded-md border border-border hover:bg-accent px-2.5 py-0.5 items-center justify-center"
+                  }
+                >
+                  <Text class="text-[12px] font-medium text-foreground">A-</Text>
+                </View>
+                <Text
+                  testID="assistant-font-value"
+                  class="text-[12px] font-mono text-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {companionPrefs().assistantFontSize}px
+                </Text>
+                <View
+                  testID="assistant-font-inc"
+                  onPress={() => {
+                    const next = Math.min(22, companionPrefs().assistantFontSize + 1);
+                    if (next !== companionPrefs().assistantFontSize) void updateCompanionPrefs({ assistantFontSize: next });
+                  }}
+                  role="button"
+                  activeStyle={sipPressStyle(false, 0.94)}
+                  style={{ cursor: companionPrefs().assistantFontSize >= 22 ? "not-allowed" : "pointer", ...sipButtonTransition() }}
+                  class={
+                    companionPrefs().assistantFontSize >= 22
+                      ? "rounded-md border border-border px-2.5 py-0.5 items-center justify-center opacity-40"
+                      : "rounded-md border border-border hover:bg-accent px-2.5 py-0.5 items-center justify-center"
+                  }
+                >
+                  <Text class="text-[12px] font-medium text-foreground">A+</Text>
+                </View>
+              </View>
+            </View>
+
+            <View class="flex-row items-center justify-between">
+              <Text class="text-[11px] font-medium text-muted-foreground">{t("assistant.typographyDensity")}</Text>
+              <SipSegmentedControl<AssistantDensity>
+                size="xs"
+                options={() => [
+                  { id: "compact", label: t("assistant.typographyDensityCompact"), testID: "assistant-density-compact" },
+                  { id: "comfortable", label: t("assistant.typographyDensityComfortable"), testID: "assistant-density-comfortable" },
+                  { id: "relaxed", label: t("assistant.typographyDensityRelaxed"), testID: "assistant-density-relaxed" },
+                ]}
+                value={() => companionPrefs().assistantDensity}
+                onChange={(assistantDensity) => void updateCompanionPrefs({ assistantDensity })}
+              />
+            </View>
+
+            <View class="flex-row items-center justify-between">
+              <Text class="text-[11px] font-medium text-muted-foreground">{t("assistant.typographyWidth")}</Text>
+              <SipSegmentedControl<string>
+                size="xs"
+                options={() => [
+                  { id: "680", label: t("assistant.typographyWidthNarrow"), testID: "assistant-width-680" },
+                  { id: "800", label: t("assistant.typographyWidthStandard"), testID: "assistant-width-800" },
+                  { id: "940", label: t("assistant.typographyWidthWide"), testID: "assistant-width-940" },
+                ]}
+                value={() => String(companionPrefs().assistantMaxWidth)}
+                onChange={(id) => void updateCompanionPrefs({ assistantMaxWidth: Number(id) })}
+              />
+            </View>
+
+            <View class="flex-row items-center justify-between">
+              <Text class="text-[11px] font-medium text-muted-foreground">{t("assistant.typographyPaper")}</Text>
+              <SipSegmentedControl<"default" | "paper" | "mist">
+                size="xs"
+                options={() => [
+                  { id: "default", label: t("assistant.typographyPaperDefault"), testID: "assistant-paper-default" },
+                  { id: "paper", label: t("assistant.typographyPaperPaper"), testID: "assistant-paper-paper" },
+                  { id: "mist", label: t("assistant.typographyPaperMist"), testID: "assistant-paper-mist" },
+                ]}
+                value={() => companionPrefs().assistantPaper}
+                onChange={(assistantPaper) => void updateCompanionPrefs({ assistantPaper })}
+              />
+            </View>
+          </View>
+        </Popup>
+      </If>
 
       <If when={findOpen()}>
         <View class="relative shrink-0 z-10" style={{ height: 46 }}>
@@ -700,7 +928,7 @@ export function LearningAssistantView() {
 
           {/* Quiet intro when timeline is empty */}
           <If when={!needsOnboarding() && !studyStep() && !practiceNotice() && assistantMessages().length === 0 && !assistantBusy() && !assistantHeartbeatBusy()}>
-            <View class="w-full items-center py-8 gap-4" style={{ maxWidth: 800 }}>
+            <View class="w-full items-center py-8 gap-4" style={{ maxWidth: maxWidth() }}>
               <View
                 style={{ width: 64, height: 64 }}
                 class="rounded-full overflow-hidden border border-border bg-card"
@@ -724,7 +952,8 @@ export function LearningAssistantView() {
 
           <AssistantConversation studyAfter={studyAfter} renderStudy={renderStudy} chatScroll={chatScroll} onLink={handleAssistantLinkPress} relatedSession={relatedSession}
             hasDraft={() => Boolean(draft())} onRecover={recoverReply}
-            onOpenPick={openPickCard} onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
+            onOpenPick={openPickCard} onOpenRef={openResourceRef} onPlayRef={playResourceRef}
+            onDiscuss={submitPrompt} onMessageLayout={rememberMessagePosition} />
 
           <View
             ref={chatScroll.bottomRef}
@@ -743,10 +972,12 @@ export function LearningAssistantView() {
       </View>
 
       {/* Bottom Centered Composer (Reusing AiUnifiedComposer) */}
-      <View class="items-center px-5 pb-4 pt-2 border-t border-border/60 bg-background">
-        <View class="w-full" style={{ maxWidth: 800 }}>
+      <View class={`items-center px-5 pb-4 pt-2 border-t border-border/60 ${surface()}`}>
+        <View class="w-full" style={{ maxWidth: maxWidth() }}>
           <AiUnifiedComposer
+            voiceTarget={() => needsOnboarding() || findOpen() || assistantMemoryModalOpen() || assistantPersonaModalOpen() || previewTarget() ? "" : activeAssistantPersona().id}
             scope="all"
+            supportsImageGen={false}
             value={() => draft()}
             onChange={(v) => {
               if (v && v !== draft()) dismissAssistantPrediction();
@@ -757,7 +988,7 @@ export function LearningAssistantView() {
             onStop={stopLearningAssistant}
             placeholder={() => t("assistant.compose")}
             prediction={{
-              text: () => needsOnboarding() || findOpen() || assistantMemoryModalOpen() || assistantPersonaModalOpen()
+              text: () => needsOnboarding() || findOpen() || aaOpen() || assistantMemoryModalOpen() || assistantPersonaModalOpen()
                 || previewTarget() ? "" : assistantPrediction(),
               dismiss: dismissAssistantPrediction,
             }}

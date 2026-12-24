@@ -16,6 +16,7 @@ import {
   pendingHighlightFocus, saveHighlight, sidebarVisible, sipSettings,
 } from "../store/appStore";
 import type { HighlightItem } from "../types";
+import { playEpisodeInMiniPlayer } from "../store/globalAudio";
 import { playbackTime } from "../store/study";
 import { resolveFontFamily } from "../utils/fonts";
 import { openBookFromDeepLink } from "../store/bookStore";
@@ -26,7 +27,7 @@ import { HighlightActions } from "./HighlightActions";
 import { MarkdownNoteView } from "./MarkdownNoteView";
 import {
   BookMarked, ChevronDown, Copy, Download, FileText, FolderSync, Highlighter,
-  Ico, PanelLeftClose, PanelLeftOpen, Plus, Search, X,
+  Ico, PanelLeftClose, PanelLeftOpen, Play, Plus, Search, X,
 } from "./Icons";
 import { Popup, popupAnchor } from "./Popup";
 import { SipButton } from "./SipButton";
@@ -64,6 +65,32 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
       return;
     }
     if (h.sourceUrl) void openUrl(h.sourceUrl);
+  }
+
+  async function playMediaHighlight(h: HighlightItem) {
+    if (h.sourceKind !== "media" || !h.sourceId) return;
+    let sec = h.timestampSec ?? 0;
+    let detail = undefined;
+    if (h.anchorJson?.includes('"start"')) {
+      try {
+        const raw = JSON.parse(h.anchorJson).start;
+        if (Number.isFinite(raw)) {
+          detail = await sipApi.getEpisodeDetail(h.sourceId);
+          sec = playbackTime(raw, detail.study);
+        }
+      } catch {
+        // Fall back to saved timestampSec
+      }
+    }
+    await playEpisodeInMiniPlayer(h.sourceId, {
+      startSec: Math.max(0, sec),
+      detail,
+      onFallbackOpenVideo: async (d, s) => {
+        await openEpisodeFromCommand(d.episode.id, {
+          detail: { ...d, episode: { ...d.episode, progress: s } },
+        });
+      },
+    });
   }
 
   const filterKind = signal<"all" | "article" | "media" | "book" | "obsidian" | "weread">("all");
@@ -687,9 +714,29 @@ export function HighlightsView(props: { embedded?: boolean } = {}) {
                       </View>
                       <View class="flex-row items-center gap-2 shrink-0">
                         <If when={h().timeLabel !== ""}>
-                          <Text class="text-[11px] font-mono text-sip-accent">
-                            {h().timeLabel}
-                          </Text>
+                          <If
+                            when={h().sourceKind === "media" && Boolean(h().sourceId) && h().timestampSec != null}
+                            else={
+                              <Text class="text-[11px] font-mono text-sip-accent">
+                                {h().timeLabel}
+                              </Text>
+                            }
+                          >
+                            <View
+                              testID={`highlight-play-${h().id}`}
+                              role="button"
+                              accessibilityLabel={t("player.playFromHere")}
+                              tooltip={<SipTooltip label={() => t("player.playFromHere")} placement="top" />}
+                              onPress={() => void playMediaHighlight(h())}
+                              style={{ cursor: "pointer" }}
+                              class="flex-row items-center gap-1 rounded px-1.5 py-0.5 hover:bg-sip-dot/15 active:opacity-75"
+                            >
+                              <Ico icon={Play} size={10} class="text-sip-accent" />
+                              <Text class="text-[11px] font-mono text-sip-accent">
+                                {h().timeLabel}
+                              </Text>
+                            </View>
+                          </If>
                         </If>
                         <Text class="text-[11px] text-muted-foreground/80">
                           {formatRelativeTime(h().createdAt)}

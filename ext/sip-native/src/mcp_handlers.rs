@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, ambient_brain, book_ai, book_discovery, book_tools, book_webdav, bilibili, daily_briefing, diagnostics, discovery, epub_digest, hackerbooks, hn, hn_discussion, knowledge, media, obsidian_source, recommender, rss_api, social, social_discover, stats, stream_ranker, ted, web_archive, web_clipper, wechat_mp, weread_sync, weibo, x_client, x_sync_sources, xiaohongshu, youtube, ai_memory, subcast_core
- * [OUTPUT]: 导出分域 MCP 入口与 slice_chars。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
+ * [OUTPUT]: 导出分域 MCP 入口与 slice_chars。节目/单集/书架支持忽略空格标点的归一化匹配，未命中节目时返回 availableShows。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
  * [POS]: Unified execution layer powering Sip's full-control omnimodal MCP server (read, cross-platform discovery, subscribe/unsubscribe, clipping, media deep-reads, ebooks, EPUB/Kindle/Obsidian/Anki export, vocab FSRS, briefing, stats, grounded AI Q&A)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -949,8 +949,47 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 }
             }
         }),
+        "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+        | "douyin" | "sspai" | "arxiv" | "google_news" => state.rt.block_on(async {
+            let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+            Ok(json!({ "platform": platform, "content": content }))
+        }),
+        "telegram" | "substack" => state.rt.block_on(async {
+            match target.as_str() {
+                "content" => {
+                    let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+                    Ok(json!({ "platform": platform, "content": content }))
+                }
+                "creators" => {
+                    let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+                    Ok(json!({ "platform": platform, "creators": creators }))
+                }
+                _ => {
+                    let (c_res, p_res) = tokio::join!(
+                        crate::social_discover::search_platform_content(state, &platform, q, lim),
+                        crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                    );
+                    Ok(json!({
+                        "platform": platform,
+                        "content": c_res.ok(),
+                        "creators": p_res.ok(),
+                    }))
+                }
+            }
+        }),
         "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" => state.rt.block_on(async {
-            let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+            let want_content = target != "creators" && platform != "jike" && crate::everyinfra::is_configured(state);
+            let (creators, content) = tokio::join!(
+                crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                async {
+                    if want_content {
+                        crate::social_discover::search_platform_content(state, &platform, q, lim).await.ok()
+                    } else {
+                        None
+                    }
+                }
+            );
+            let creators = creators?;
             if platform == "x" && q.is_empty() {
                 let leaderboard = crate::social::list_readwise_leaderboard(state, "threads", "", lim, false)
                     .await
@@ -958,12 +997,14 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 Ok(json!({
                     "platform": "x",
                     "creators": creators,
+                    "content": content,
                     "readwiseLeaderboard": leaderboard,
                 }))
             } else {
                 Ok(json!({
                     "platform": platform,
                     "creators": creators,
+                    "content": content,
                 }))
             }
         }),
@@ -1991,13 +2032,33 @@ pub fn handle_clip_social(state: &Arc<SipState>, args: &Value) -> Result<Value> 
 
 // ── 6. Podcast & Video Engine ───────────────────────────────────────────────
 
+fn normalized_lookup_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn fuzzy_matches(haystack: &str, needle: &str) -> bool {
+    let trimmed = needle.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let hay_lower = haystack.to_lowercase();
+    let needle_lower = trimmed.to_lowercase();
+    if hay_lower.contains(&needle_lower) {
+        return true;
+    }
+    let norm_needle = normalized_lookup_key(trimmed);
+    !norm_needle.is_empty() && normalized_lookup_key(haystack).contains(&norm_needle)
+}
+
 pub fn handle_list_shows(state: &Arc<SipState>, args: &Value) -> Result<Value> {
     let q = args
         .get("query")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim()
-        .to_lowercase();
+        .trim();
     let kind_filter = non_empty_arg(args, "kind").map(str::to_ascii_lowercase);
     let raw = crate::media::list_shows(state)?;
     let collections = raw.get("collections").cloned().unwrap_or_else(|| json!({}));
@@ -2017,9 +2078,9 @@ pub fn handle_list_shows(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .to_ascii_lowercase();
         let ok_kind = kind_filter.as_deref().is_none_or(|k| k == "all" || kind == k);
         let ok_q = q.is_empty()
-            || title.to_lowercase().contains(&q)
-            || author.to_lowercase().contains(&q)
-            || id.to_lowercase().contains(&q);
+            || fuzzy_matches(title, q)
+            || fuzzy_matches(author, q)
+            || fuzzy_matches(id, q);
         ok_kind && ok_q
     });
     Ok(json!({
@@ -2053,27 +2114,38 @@ pub fn handle_list_episodes(state: &Arc<SipState>, args: &Value) -> Result<Value
     let resolved_show_id: Option<String> = if let Some(sid) = show_id_arg {
         Some(sid.to_string())
     } else if let Some(sq) = show_query {
-        let ql = sq.to_lowercase();
         let raw_shows = crate::media::list_shows(state)?;
         let list = raw_shows
             .get("shows")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        for s in list {
-            let title = s.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            let author = s.get("author").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            let id = s.get("id").and_then(Value::as_str).unwrap_or("").to_lowercase();
-            if title.contains(&ql) || author.contains(&ql) || id == ql {
-                matched_shows.push(s);
+        for s in &list {
+            let title = s.get("title").and_then(Value::as_str).unwrap_or("");
+            let author = s.get("author").and_then(Value::as_str).unwrap_or("");
+            let id = s.get("id").and_then(Value::as_str).unwrap_or("");
+            if fuzzy_matches(title, sq) || fuzzy_matches(author, sq) || fuzzy_matches(id, sq) {
+                matched_shows.push(s.clone());
             }
         }
         if matched_shows.is_empty() {
+            let available_shows: Vec<Value> = list
+                .iter()
+                .take(20)
+                .map(|s| {
+                    json!({
+                        "id": s.get("id").and_then(Value::as_str).unwrap_or(""),
+                        "title": s.get("title").and_then(Value::as_str).unwrap_or(""),
+                        "kind": s.get("kind").and_then(Value::as_str).unwrap_or(""),
+                    })
+                })
+                .collect();
             return Ok(json!({
                 "episodes": [],
                 "count": 0,
                 "hasMore": false,
                 "matchedShows": [],
+                "availableShows": available_shows,
             }));
         }
         matched_shows
@@ -2362,8 +2434,7 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
         .get("query")
         .and_then(Value::as_str)
         .unwrap_or("")
-        .trim()
-        .to_lowercase();
+        .trim();
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
@@ -2390,9 +2461,9 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .as_deref()
             .is_none_or(|f| f == "all" || b.format.to_ascii_lowercase() == f);
         let ok_q = q.is_empty()
-            || b.title.to_lowercase().contains(&q)
-            || b.author.to_lowercase().contains(&q)
-            || b.tags.to_lowercase().contains(&q);
+            || fuzzy_matches(&b.title, q)
+            || fuzzy_matches(&b.author, q)
+            || fuzzy_matches(&b.tags, q);
         ok_status && ok_fmt && ok_q
     });
     books.truncate(limit);
@@ -2402,9 +2473,7 @@ pub fn handle_list_books(state: &Arc<SipState>, args: &Value) -> Result<Value> {
             .unwrap_or_default()
             .into_iter()
             .filter(|wb| {
-                q.is_empty()
-                    || wb.title.to_lowercase().contains(&q)
-                    || wb.author.to_lowercase().contains(&q)
+                q.is_empty() || fuzzy_matches(&wb.title, q) || fuzzy_matches(&wb.author, q)
             })
             .take(limit)
             .filter_map(|wb| serde_json::to_value(wb).ok())

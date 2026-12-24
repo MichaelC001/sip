@@ -40,10 +40,12 @@ fn record_completed(state: &SipState, payload: &Value, answer: &str) -> Result<A
             model_label: Some("Initial model".into()),
             clean_answer: answer.into(),
             picks: sources,
+            refs: vec![],
             executed_tools: vec![],
             diff_parts: vec![],
         },
         turn.as_ref(),
+        None,
     )
 }
 

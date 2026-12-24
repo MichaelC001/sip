@@ -1,6 +1,6 @@
 /**
  * [INPUT]: TED 音频沿用当前资料目录中的工具。Sip 数据目录、transcription 暂停标记、Zap 现有权重和 SubCast 的音频缓存与子进程协议。
- * [OUTPUT]: 提供 Apple 芯片 Mac 与 Windows x64 的 Cohere 模型清单、校验下载（Windows 拉取官方 cpu-vulkan 运行时归档并在失败时回退 CPU）、节目与文件转写（含双路并行失败自动退回单进程兜底）。
+ * [OUTPUT]: 语音输入复用已装模型，临时文件不进入节目库。提供 Apple 芯片 Mac 与 Windows x64 的 Cohere 模型清单、校验下载（Windows 拉取官方 cpu-vulkan 运行时归档并在失败时回退 CPU）、节目与文件转写（含双路并行失败自动退回单进程兜底）。
  * [POS]: Sip 单独保存模型选择。转写结果写入共享字幕库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -366,7 +366,7 @@ fn checked(path: &Path) -> Option<bool> {
         .map(|(_, ok)| *ok)
 }
 
-fn installed(state: &SipState) -> Option<PathBuf> {
+pub(crate) fn installed(state: &SipState) -> Option<PathBuf> {
     if !SUPPORTED {
         return None;
     }
@@ -695,6 +695,26 @@ async fn run_cohere_worker(
             segments
         },
     })
+}
+
+/// 口述草稿不创建节目，也不写字幕缓存。子进程单独接收本次取消信号。
+pub(crate) async fn dictate(
+    state: &SipState,
+    model: PathBuf,
+    pcm: &[f32],
+    language: &str,
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
+    let model = verify(model).await?;
+    ensure_runtime(state, &subcast_core::NoopSink).await?;
+    ensure!(!cancel.load(Ordering::Relaxed), "已停止识别");
+    let work = tempfile::tempdir()?;
+    let wav = work.path().join("said.wav");
+    asr::write_wav(&wav, pcm)?;
+    let result = run_cohere_worker(
+        &state.data_dir, &wav, &model, language, Path::new(""), None, false, cancel, |_| {},
+    ).await?;
+    Ok(subcast_core::shadow::utterance_text(result.segments.into_iter().map(|s| s.text)))
 }
 
 fn shift_segment(mut seg: subcast_core::model::Segment, offset_sec: f64) -> subcast_core::model::Segment {
