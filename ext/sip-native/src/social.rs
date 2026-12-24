@@ -1,5 +1,5 @@
 /**
- * [INPUT]: depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
+ * [INPUT]: pinterest 将公开主页和画板映射到社交 RSS。depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
  * [OUTPUT]: Reddit 凭据更新要求登录仍有效。后台查询在退出后丢弃旧结果。社交登录和通用重置保持公众号冷却。exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
  * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -309,6 +309,7 @@ impl SocialTarget {
                 "mastodon" => "mastodon",
                 "x" => "x",
                 "weibo" => "weibo",
+                "pinterest" => "pinterest",
                 "bluesky" => "bluesky",
                 "jike" => "jike",
                 "zhihu" => "zhihu",
@@ -599,6 +600,8 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
         || low.starts_with("twitter.com/")
         || low.starts_with("weibo.com/")
         || low.starts_with("m.weibo.cn/")
+        || low.starts_with("pinterest.com/")
+        || low.starts_with("www.pinterest.com/")
         || low.starts_with("bsky.app/")
         || low.starts_with("web.okjike.com/")
         || low.starts_with("m.okjike.com/")
@@ -639,6 +642,9 @@ pub fn resolve_social_target(raw: &str) -> Option<SocialTarget> {
                 .map(|it| it.filter(|s| !s.is_empty()).collect())
                 .unwrap_or_default();
 
+            if matches!(host.as_str(), "pinterest.com" | "www.pinterest.com") {
+                return crate::pinterest::target(&segs);
+            }
             if host == "x.com"
                 || host == "www.x.com"
                 || host == "twitter.com"
@@ -961,6 +967,17 @@ pub fn list_platform_specs(state: &SipState) -> Vec<SocialPlatformSpec> {
             connected: has_wb,
             account_mask: wb_mask,
             supports_search: true,
+        },
+        SocialPlatformSpec {
+            id: "pinterest".to_string(),
+            name: "Pinterest".to_string(),
+            short_label: "Pinterest".to_string(),
+            auth_kind: "public".to_string(),
+            login_url: None,
+            placeholder: "https://www.pinterest.com/contemporist/architecture/".to_string(),
+            connected: true,
+            account_mask: "公开画板".to_string(),
+            supports_search: false,
         },
         SocialPlatformSpec {
             id: "bluesky".to_string(),
@@ -1536,6 +1553,7 @@ pub(crate) fn social_platform_label(platform: &str) -> &str {
     match platform.trim().to_ascii_lowercase().as_str() {
         "x" | "twitter" => "X",
         "weibo" => "微博",
+        "pinterest" => "Pinterest",
         "bluesky" => "Bluesky",
         "jike" => "即刻",
         "zhihu" => "知乎",
@@ -4633,30 +4651,21 @@ pub(crate) async fn fetch_social_rss_xml(
     }
     let xml = resp.text().await?;
     let (title, site_url, mut articles) = parse_feed_xml(feed_id, url, handle, &xml)?;
-    let label = match platform {
-        "x" => "X",
-        "weibo" => "微博",
-        "bluesky" => "Bluesky",
-        "jike" => "即刻",
-        "zhihu" => "知乎",
-        "reddit" => "Reddit",
-        "github" => "GitHub",
-        "hn" => "Hacker News",
-        "mastodon" => "Mastodon",
-        "substack" => "Substack",
-        "v2ex" => "V2EX",
-        "xiaohongshu" => "小红书",
-        "threads" => "Threads",
-        "bilibili" => "B 站",
-        _ => "网页",
-    };
+    if platform == "pinterest" && !xml.trim_start_matches('\u{feff}').trim_start().contains("<rss") {
+        return Err(anyhow!("Pinterest 未返回公开订阅源"));
+    }
+    let label = social_platform_label(platform);
     for art in &mut articles {
         art.origin = "social".to_string();
         let html = art.content_html.as_deref().unwrap_or(&art.summary);
         let plain = strip_tags_keep_breaks(html);
         let imgs: Vec<String> = extract_all_images(html)
             .into_iter()
-            .map(|u| proxy_if_needed(state, &u))
+            .map(|u| if platform == "pinterest" {
+                crate::pinterest::large_image(&u)
+            } else {
+                proxy_if_needed(state, &u)
+            })
             .collect();
         static VID_RE: Lazy<Regex> = Lazy::new(|| {
             Regex::new(r#"(?i)<(?:video|source)[^>]+src=["'](https?://[^"']+)["']"#).unwrap()
@@ -8586,6 +8595,10 @@ pub(crate) fn normalize_pasted_url(raw: &str) -> String {
         Regex::new(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%\u{FF1F}\u{FF06}]+").unwrap()
     });
     let s = raw.trim();
+    // 纯链接保留未编码的中文画板名，分享文本仍从原有规则提取。
+    if !s.contains(char::is_whitespace) && (s.starts_with("https://www.pinterest.com/") || s.starts_with("https://pinterest.com/")) {
+        return s.to_string();
+    }
     let extracted = SHARE_URL_RE
         .find(s)
         .map(|m| m.as_str())

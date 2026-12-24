@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 覆盖 Pinterest 图库、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -690,4 +690,40 @@ test("单张图片失败后提供重试，保留相邻图片和当前阅读位�
   expect(app.shows("id:media-lightbox-image")).toBe(false);
   await app.press(other);
   await app.waitFor("text:图片预览 · 2 / 2");
+});
+
+test("Pinterest 公开画板与账号窗口各自独立", async () => {
+  expect(classifyClipboardUrl("https://www.pinterest.com/joe/摄影/")?.platform).toBe("pinterest");
+  expect(classifyClipboardUrl("https://pinterest.com/pin/123/")).toBeNull();
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1380, 860);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-social");
+  await app.press("id:discover-platform-pinterest");
+  await app.waitFor("text:500px · 2");
+  await app.press("id:pinterest-image-0");
+  await app.waitFor("text:图片预览 · 1 / 2");
+  await app.keyboard.press("right");
+  await app.waitFor("text:打开 Pinterest 原帖");
+  await app.waitFor("text:图片预览 · 2 / 2");
+  await app.press("id:media-lightbox-close");
+  await app.press("id:pinterest-food");
+  await app.waitFor("id:pinterest-retry");
+  expect(app.shows("id:pinterest-image-0")).toBe(false);
+  await app.press("id:pinterest-craft");
+  await app.waitFor("text:这个来源还没有可显示的公开图片。");
+  await app.press("id:pinterest-photo");
+  await app.press("id:pinterest-follow");
+  await app.waitFor("id:pinterest-follow >> text:已订阅");
+  await app.type("id:discover-search-input", "https://www.pinterest.com/example/board/");
+  await app.press("id:discover-link-preview-btn");
+  await app.waitFor("text:Studio · 2");
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:settings-tab-pinterest");
+  await app.press("id:pinterest-login");
+  await app.press("id:pinterest-check");
+  await app.waitFor("id:pinterest-session");
+  await app.press("id:pinterest-logout");
+  await app.waitFor("text:登录 Pinterest");
+  expect(app.shows("id:pinterest-session")).toBe(false);
 });
