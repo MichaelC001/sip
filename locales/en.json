@@ -38,6 +38,11 @@
     "interrupted": "Recording interrupted. Try again.",
     "length": "Over 500 characters. Try a shorter answer."
   },
+  "release054": {
+    "back": "After reading a post from Xiaohongshu or another platform, use the back button or keyboard shortcut to return to your search results.",
+    "results": "Your query, platform and scroll position are preserved without running the search again.",
+    "pending": "Changing your query or leaving the results page stops a pending post from opening."
+  },
   "release053": {
     "everyinfra": "With EveryInfra configured, Discover adds prefix-free quick scopes and the learning assistant searches the web, news, academic papers, Xiaohongshu, and more in natural language with clickable profile previews.",
     "youtube": "Unsubscribed YouTube channel previews now fall back to the channel page and InnerTube when RSS is unavailable, with support for newer video cards.",

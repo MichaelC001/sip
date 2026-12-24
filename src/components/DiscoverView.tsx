@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [OUTPUT]: 精读返回复用原搜索结果和滚动位置。按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
+  type DiscoverReturnState,
   activeTasks,
   feedFolders,
   folderParents,
@@ -183,7 +184,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const initialReturn = pendingDiscoverReturn();
   if (initialReturn) pendingDiscoverReturn.set(null);
   const activeTab = signal<DiscoverTab>(requestedTab() ?? initialReturn?.tab ?? "overview");
-  const query = signal(pendingDiscoverQuery() ?? "");
+  const saved = initialReturn?.search;
+  const query = signal(pendingDiscoverQuery() ?? saved?.query ?? "");
   const previewTarget = signal<DiscoverPreviewTarget | null>(pendingDiscoverPreview());
 
   effect(() => {
@@ -220,19 +222,19 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   });
 
   // Live unified search state
-  const searchScope = signal<DiscoverSearchScope>("all");
-  const resultMode = signal<DiscoverResultMode>("accounts");
+  const searchScope = signal<DiscoverSearchScope>(saved?.scope ?? "all");
+  const resultMode = signal<DiscoverResultMode>(saved?.mode ?? "accounts");
   const searching = signal(false);
-  const searchFailure = signal("");
+  const searchFailure = signal(saved?.failure ?? "");
   const blogFailed = signal(false);
-  const mediaSearchResults = signal<MediaSearchResult[]>([]);
-  const mediaSearchWarning = signal<string | null>(null);
-  const rssSearchResults = signal<DiscoveryItem[]>([]);
-  const socialSearchResults = signal<SocialSearchPerson[]>([]);
-  const contentSearchResults = signal<SocialContentItem[]>([]);
+  const mediaSearchResults = signal<MediaSearchResult[]>(saved?.media ?? []);
+  const mediaSearchWarning = signal<string | null>(saved?.mediaWarning ?? null);
+  const rssSearchResults = signal<DiscoveryItem[]>(saved?.rss ?? []);
+  const socialSearchResults = signal<SocialSearchPerson[]>(saved?.people ?? []);
+  const contentSearchResults = signal<SocialContentItem[]>(saved?.content ?? []);
   const contentSearchLoading = signal(false);
-  const contentSearchNotice = signal<string | null>(null);
-  const socialConfig = signal<SocialConfigStatus | null>(null);
+  const contentSearchNotice = signal<string | null>(saved?.notice ?? null);
+  const socialConfig = signal<SocialConfigStatus | null>(saved?.config ?? null);
   const starterPacks = signal<StarterPack[]>([]);
   const socialBrowseQuery = signal(initialReturn?.socialBrowseQuery ?? "");
   const socialPlatform = signal<string>(initialReturn?.socialPlatform ?? "all");
@@ -852,7 +854,26 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     }
   }
 
+  function discoverReturn(): DiscoverReturnState {
+    return {
+      tab: activeTab(),
+      socialPlatform: socialPlatform(),
+      readwiseMode: readwiseMode(),
+      readwiseLimit: readwiseLimit(),
+      socialBrowseQuery: socialBrowseQuery(),
+      search: surfaceKey() === "results" ? {
+        query: query(), scope: searchScope(), mode: resultMode(),
+        scrollY: offsets.get("results") ?? 0, config: socialConfig(),
+        media: mediaSearchResults(), mediaWarning: mediaSearchWarning(),
+        rss: rssSearchResults(), people: socialSearchResults(),
+        content: contentSearchResults(), notice: contentSearchNotice(), failure: searchFailure(),
+      } : undefined,
+    };
+  }
+
+  let openSeq = 0;
   function handleOpenContentItem(item: SocialContentItem) {
+    const request = ++openSeq;
     if (item.mediaKind === "video") {
       previewTarget.set({
         kind: "media",
@@ -876,7 +897,13 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
       });
       return;
     }
-    void openSingleUrlInReader(item.url);
+    // 提取期间换词、切换结果类型或离开页面后，旧回执不能接管阅读区。
+    const seq = searchSeq;
+    const mode = resultMode();
+    void openSingleUrlInReader(item.url, false, () =>
+      request === openSeq && seq === searchSeq && mode === resultMode() && !previewTarget()
+        ? discoverReturn() : null,
+    );
   }
 
   function handleSubscribeContentAuthor(item: SocialContentItem) {
@@ -1446,6 +1473,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   // == 每个栏目和当前检索保留各自的位置。预览返回后等列表提交布局。 ==
   const offsets = new Map<string,number>();
+  if (saved) offsets.set("results", saved.scrollY);
   let scroll:ScrollRef|null=null;
   let frame:number|undefined;
   let surface="";
@@ -2473,7 +2501,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         <PreviewDrawer
           target={target}
           backLabel={() =>
-            activeTab() === "social" && socialPlatform() === "readwise_x"
+            surfaceKey() === "results" ? t("command.back") : activeTab() === "social" && socialPlatform() === "readwise_x"
               ? "返回 Readwise 热藏榜"
               : activeTab() === "social"
                 ? "返回动态与社交"
@@ -2491,13 +2519,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
           }
           onOpenContent={() => {
             if (previewSession()) {
-              pendingDiscoverReturn.set({
-                tab: activeTab(),
-                socialPlatform: socialPlatform(),
-                readwiseMode: readwiseMode(),
-                readwiseLimit: readwiseLimit(),
-                socialBrowseQuery: socialBrowseQuery(),
-              });
+              pendingDiscoverReturn.set(discoverReturn());
             }
           }}
           onBack={() => previewTarget.set(null)}
