@@ -1,5 +1,5 @@
 /**
- * [INPUT]: DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
+ * [INPUT]: PinterestGallery 回传选中的主题或公开画板。DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
  * [OUTPUT]: 切换平台只展示对应账号，并按 EveryInfra 配置动态显隐小红书入口。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -13,9 +13,12 @@ import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
 import { chunkRows, DiscoverNoticeBar } from "./DiscoverPrimitives";
 import { SipButton } from "./SipButton";
 
+import { PinterestGallery } from "./PinterestGallery";
+
 const PRIMARY_PLATFORMS = [
   { id: "all", label: "全部平台" },
   { id: "x", label: "X (Twitter)" },
+  { id: "pinterest", label: "Pinterest" },
   { id: "readwise_x", label: "Readwise 热藏榜" },
   { id: "zhihu", label: "知乎" },
   { id: "jike", label: "即刻" },
@@ -28,6 +31,8 @@ const PRIMARY_PLATFORMS = [
 ] as const;
 
 export interface DiscoverSocialTabProps {
+  pinterestSource: () => string;
+  setPinterestSource: (url: string) => void;
   socialBrowseQuery: () => string;
   setSocialBrowseQuery: (q: string) => void;
   socialPlatform: () => string;
@@ -116,15 +121,16 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
       <View class="flex-col gap-2">
         <View class="flex-row items-center justify-between gap-2">
           <Text class="text-[12.5px] text-muted-foreground">
-            {props.socialPlatform() === "readwise_x"
+            {props.socialPlatform() === "pinterest" ? t("pinterest.hint") : props.socialPlatform() === "readwise_x"
               ? "Readwise 全球读者高频收藏与引用的 X 创作者榜单"
               : "各平台热门精选账号，点击即可预览最新动态；在上方搜索框输入关键词可实时全站检索"}
           </Text>
           <SipButton
-            label="凭证配置"
+            testID="discover-social-settings"
+            label={() => props.socialPlatform() === "pinterest" ? t("pinterest.settings") : "凭证配置"}
             size="xs"
             variant="ghost"
-            onPress={() => openSettingsPage("social")}
+            onPress={() => openSettingsPage("social", props.socialPlatform() === "pinterest" ? "pinterest" : "x")}
           />
         </View>
 
@@ -321,6 +327,10 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
         />
       </If>
 
+      <If when={props.socialPlatform() === "pinterest"}>
+        <PinterestGallery source={props.pinterestSource} select={props.setPinterestSource} />
+      </If>
+      <If when={props.socialPlatform() !== "pinterest"}>
       {/* Creator Grid or Readwise X Leaderboard */}
       <If
         when={props.socialPlatform() === "readwise_x"}
@@ -431,6 +441,7 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
             </View>
           </If>
         </View>
+      </If>
       </If>
     </View>
   );

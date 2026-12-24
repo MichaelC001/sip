@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 由 desktopPlatform 提供系统判断。依赖 SocialPostMeta, SocialVideoMeta, SocialLinkCard, RssArticle from ../types and bookServer from ../store/bookStore
- * [OUTPUT]: exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
+ * [OUTPUT]: Pinterest 使用图片平台标记。提供缩略图回退。exports SHOW_XHS_UI_ENTRY, MAC_SAFARI_UA, isMacPlatform, isWindowsPlatform, isBenignWebViewError, formatLoginLoadError, SOCIAL_PLATFORM_REGISTRY, resolveSocialMediaUrl, rewriteVaultAssetUrl, unwrapSocialProxyUrl, extractSocialThumbnail, extractArticleThumbnail, extractArticleMediaFlags, looksLikeBinaryGarbage, extractArticleSocialPlainText, parseSocialMeta, platformBadgeMeta, inferSocialAuthPlatform, stripLegacyQuotedTail, extractSocialPlainText, prepareSocialArticleView, formatDisplaySocialHandle, and dedupeSocialSummary
  * [POS]: Single source of truth for parsing structured social envelopes, normalizing/re-signing proxy media URLs, inferring auth prompts, cleaning legacy quote pollution, and deduplicating social headlines across StreamList, ArticleReader, SocialStreamView, Sidebar, PreviewDrawer, DiscoverView, and SocialLoginDialog
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -49,6 +49,18 @@ export const SOCIAL_PLATFORM_REGISTRY: Record<string, PlatformBadgeSpec> = {
     displayHint: "microblog",
     pillClass: "bg-[#FFF3E6] dark:bg-[#322315]",
     textClass: "text-[#AF490C] dark:text-[#FFA45C]",
+  },
+  pinterest: {
+    id: "pinterest",
+    label: "Pinterest",
+    glyph: "P",
+    badgeBg: "#E60023",
+    badgeFg: "#FFFFFF",
+    badgeContainerClass: "bg-[#E60023]",
+    badgeGlyphClass: "text-white",
+    displayHint: "visual",
+    pillClass: "bg-[#FFF0F2] dark:bg-[#3B1D22]",
+    textClass: "text-[#BD0020] dark:text-[#FF929F]",
   },
   bluesky: {
     id: "bluesky",
@@ -781,6 +793,12 @@ export function unwrapSocialProxyUrl(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+// -- 只回退 Pinterest 公开源中使用的尺寸。 --
+export function pinterestThumbnail(src: string): string | null {
+  const prefix = "https://i.pinimg.com/736x/";
+  return src.startsWith(prefix) ? "https://i.pinimg.com/236x/" + src.slice(prefix.length) : null;
 }
 
 function normalizeCanonicalSocialUrl(raw: string): string {

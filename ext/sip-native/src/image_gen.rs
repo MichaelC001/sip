@@ -1,5 +1,5 @@
 /**
- * [INPUT]: SipState 提供设置和目录。reqwest 调用云端接口。subcast-core 与 OAR 运行独立 Codex 生图进程。
+ * [INPUT]: visualBrief 标识已通过原图生成的绘图方案。SipState 提供设置和目录。reqwest 调用云端接口。subcast-core 与 OAR 运行独立 Codex 生图进程。
  * [OUTPUT]: 提供对话生图、取消、模型查询和画幅映射。desktop_files 将成图路径转换为 file URL。
  * [POS]: 连接问答界面与各绘图引擎。生图与只读问答使用独立进程。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -861,8 +861,11 @@ pub async fn generate_chat_image(state: &SipState, payload: &Value) -> Result<Va
         .filter(|s| !s.is_empty());
 
     let run_generation = async {
-        let effective_prompt =
-            enhance_image_prompt(state, raw_prompt, &provider_id, &aspect_ratio, style_id).await;
+        let effective_prompt = if payload["visualBrief"].as_bool() == Some(true) {
+            raw_prompt.to_owned()
+        } else {
+            enhance_image_prompt(state, raw_prompt, &provider_id, &aspect_ratio, style_id).await
+        };
 
         let (path, revised) = if provider_id == "cli-codex" {
             generate_codex_builtin(&effective_prompt, &aspect_ratio, Some(&model), &out_dir).await?

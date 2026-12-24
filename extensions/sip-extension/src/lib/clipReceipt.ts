@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 内容脚本提供当前网页正文。后台返回保存编号和打开结果。
- * [OUTPUT]: installClipReceipt 返回各剪藏入口共用的请求函数和换页重置方法。
+ * [OUTPUT]: ClipDocument 传递首发时间和正文范围。installClipReceipt 返回各剪藏入口共用的请求函数和换页重置方法。
  * [POS]: 在来源页合并并发请求。只有点击回执才按编号打开 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,8 @@ export interface ClipDocument {
   html?: string;
   markdown?: string;
   author?: string;
+  published?: string;
+  clipScope?: "article";
   siteName?: string;
   excerpt?: string;
   idempotencyKey?: string;

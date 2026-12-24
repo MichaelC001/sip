@@ -1,5 +1,5 @@
 /**
- * [INPUT]: article_media 解析附件、视频与响应式图片。wechat_mp 统一公众号链接。rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅、刷新和简报共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
+ * [INPUT]: html_escape 解码去标签后的文本。article_media 解析附件、视频与响应式图片。wechat_mp 统一公众号链接。rss_xml 仅在标准解析失败时修复常见排版实体与未转义的 &。预览、订阅、刷新和简报共用 FeedBuffer，上限与入库一致。depends on reqwest::Client, roxmltree, sha2, regex, rss_db::{PersonalFeed, QiaomuSource, RssArticle}
  * [OUTPUT]: RSS 和 Atom 保留独立条目编号、音频和首个可用视频。精选目录同步仅写源信息，未读数由路由在文章入库后查询。全文提取保留视频和封面。已读写入由 router 决定。exports Qiaomu RSS public API fetchers, RSS/Atom XML parser, and OPML 2.0 importer/exporter
  * [POS]: 订阅和预览共用解析边界。仅对已知 XML 杂质做一次容错。RSS 预览只回填本机有效收藏，写入交给 rss_bookmarks。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -108,13 +108,7 @@ fn strip_html_summary(html: &str, max_chars: usize) -> String {
     let no_script = SCRIPT_RE.replace_all(html, " ");
     let no_style = STYLE_RE.replace_all(&no_script, " ");
     let stripped = TAG_RE.replace_all(&no_style, " ");
-    let decoded = stripped
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
+    let decoded = html_escape::decode_html_entities(&stripped);
     let collapsed = decoded.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(max_chars).collect()
 }
@@ -142,7 +136,7 @@ fn plain_text_to_paragraphs_html(raw: &str) -> String {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| {
-            let escaped = line
+            let escaped = html_escape::decode_html_entities(line)
                 .replace('&', "&amp;")
                 .replace('<', "&lt;")
                 .replace('>', "&gt;");
@@ -1318,6 +1312,24 @@ pub fn export_opml_from_db(state: &SipState) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substack_entities_decode_before_summary_limit_and_media_fallback() -> Result<()> {
+        let body = "&#20013;&#x6587;".repeat(120);
+        let feed = format!(
+            r#"<rss xmlns:content="http://purl.org/rss/1.0/modules/content/">
+                <channel><title>测试</title><item><title>文章</title>
+                <description><![CDATA[{body}]]></description>
+                <content:encoded><![CDATA[<p><img src="https://example.org/a.jpg"></p>]]></content:encoded>
+                </item></channel></rss>"#
+        );
+        let article = parse_feed_xml("blog", "https://example.org/feed", "", &feed)?.2.remove(0);
+        assert_eq!(article.summary, "中文".repeat(110));
+        let html = article.content_html.unwrap();
+        assert!(html.contains("https://example.org/a.jpg"));
+        assert_eq!(strip_html_summary(&html, 280), "中文".repeat(120));
+        Ok(())
+    }
 
     #[test]
     fn feed_recovers_known_xml_noise_without_rewriting_article_html() -> Result<()> {

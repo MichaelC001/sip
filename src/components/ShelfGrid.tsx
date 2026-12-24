@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shelfSession 定位首行与键盘光标。ShelfJacket 提供缺图版画。NSH List、本地封面服务、微信读书封面和两种书籍记录。
- * [OUTPUT]: ShelfGrid 从已保存的书籍行开始挂载，按可用宽度重排列。ShelfCover 统一封面与缺图版式。
+ * [OUTPUT]: ShelfGrid 从已保存的书籍行开始挂载，按可用宽度重排列。ShelfCover 统一封面、新书徽章与缺图版式。
  * [POS]: 两个书架共用的显示层。调用方负责筛选、打开书籍和书摘。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,7 @@ import { Cloud, Ico } from "./Icons";
 import { ShelfJacket } from "./ShelfJacket";
 import { t } from "../utils/i18n";
 import { shelves, shelfViewport, type ShelfSource } from "./shelfSession";
-import { shelfLayout } from "./shelfLayout";
+import { isNewBook, shelfLayout } from "./shelfLayout";
 
 const GRID_TOP_PADDING = 4;
 
@@ -25,7 +25,7 @@ export function shelfProgress(b: ShelfBook) {
   return percent > 0 ? `${percent}%` : "未读";
 }
 
-export function ShelfCover(p: { book: ShelfBook; width: number }) {
+export function ShelfCover(p: { book: ShelfBook; width: number; showNewBadge?: boolean }) {
   const failed = signal("");
   const source = computed(() => {
     const b = p.book;
@@ -50,6 +50,16 @@ export function ShelfCover(p: { book: ShelfBook; width: number }) {
           style={{ width: p.width, height: height() }}
           class="object-cover"
         />
+      </If>
+      <If when={Boolean(p.showNewBadge) && p.width >= 72 && isNewBook(p.book)}>
+        <View
+          testID={`shelf-new-badge-${shelfId(p.book)}`}
+          class="absolute top-1.5 right-1.5 h-[18px] px-1.5 rounded-full bg-sip-dot border border-black/10 dark:border-white/15 shadow-sm items-center justify-center"
+        >
+          <Text class="text-[10px] leading-[12px] font-semibold text-background">
+            {t("bookshelf.newBadge")}
+          </Text>
+        </View>
       </If>
       <If when={!("bookId" in p.book) && p.book.syncStatus === "cloud_only" && p.width >= 44}>
         <View
@@ -139,7 +149,7 @@ export function ShelfGrid<T extends ShelfBook>(p: {
                       }
                     >
                       <View class="rounded shadow-sm">
-                        <ShelfCover book={book()} width={layout().cover} />
+                        <ShelfCover book={book()} width={layout().cover} showNewBadge />
                       </View>
                     </View>
                   </View>

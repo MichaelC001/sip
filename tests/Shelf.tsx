@@ -1,13 +1,13 @@
 /**
  * [INPUT]: BookshelfView、应用存储与本地合成书籍。
- * [OUTPUT]: 模拟书源延迟、空结果与失败。为书架测试挂载窗口，记录首屏实际读取过书名的书籍数。
+ * [OUTPUT]: 提供三档窗口的续读和新书样本。模拟书源延迟、空结果与失败。为书架测试挂载窗口，记录首屏实际读取过书名的书籍数。
  * [POS]: 只在测试入口替换发现、微信读书、单书策略和存储请求，生产入口不导入它。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 // 原生测试入口固定加载首次体验模块，避免动态分包回引入口。
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
-import { mount, signal, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BookshelfView } from "../src/components/BookshelfView";
 import { BookSourceManagerModal } from "../src/components/BookSourceManagerModal";
@@ -275,6 +275,58 @@ sipApi.importWebDavRemoteItems = async (items) => {
   for (const it of items) pickedRemote.add(it.relPath);
   return { importedCount: items.length, books: [], firstBook: null };
 };
+void (async () => {
+  if ((await Storage.getItem("shelf.test.showcase")) !== "1") return;
+  const now = Date.now();
+  books.update((list) =>
+    list.map((b, i) => {
+      if (i > 6) return b;
+      const patch =
+        i <= 3
+          ? {
+              status: "reading" as const,
+              progressFraction: 0.25,
+              currentChapter: "第 3 章",
+              readingSeconds: 900,
+              lastReadAt: now - i * 3_600_000,
+              addedAt: now - (i + 1) * 86_400_000,
+              highlightCount: i === 0 ? 3 : 0,
+              isStarter: false,
+            }
+          : i === 4
+            ? {
+                status: "unread" as const,
+                progressFraction: 0,
+                readingSeconds: 0,
+                isStarter: false,
+                addedAt: now - 3_600_000,
+                lastReadAt: 0,
+              }
+            : i === 5
+              ? {
+                  status: "unread" as const,
+                  progressFraction: 0,
+                  readingSeconds: 0,
+                  isStarter: false,
+                  addedAt: now - 10 * 86_400_000,
+                  lastReadAt: 0,
+                }
+              : {
+                  status: "unread" as const,
+                  progressFraction: 0,
+                  readingSeconds: 0,
+                  isStarter: true,
+                  addedAt: now - 1000,
+                  lastReadAt: 0,
+                };
+      return Object.defineProperties(
+        { ...b, ...patch },
+        { title: Object.getOwnPropertyDescriptor(b, "title")! },
+      );
+    }),
+  );
+})();
+
 mount(() => (
   <Window id="main" title="Sip" defaultSize={{ width: 1150, height: 800 }}>
     <BookshelfView />

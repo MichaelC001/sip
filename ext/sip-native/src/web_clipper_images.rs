@@ -1,5 +1,5 @@
 //! [INPUT]: markdown 解析图片和外层链接。共享剪藏客户端、下载上限和 GitHub 图像地址规范。
-//! [OUTPUT]: 明确的原图优先写入附件。失败时改存缩图。按地址复用结果，保留普通链接和代码。
+//! [OUTPUT]: 离线回放只保留图片链接。明确的原图优先写入附件。失败时改存缩图。按地址复用结果，保留普通链接和代码。
 //! [POS]: 网页提取与扩展 Markdown 共用的离线图片流程。重读剪藏只需本地资源。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -138,6 +138,10 @@ pub(super) async fn localize_markdown_images(
     clip_dir: &Path,
     asset_slug: &str,
 ) -> (String, usize) {
+    #[cfg(test)]
+    if std::env::var_os("SIP_CLIP_REPLAY").is_some() {
+        return (md.to_owned(), 0);
+    }
     if !md.contains("![") {
         return (md.to_owned(), 0);
     }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: images 将正文原图写入附件。article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: 普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [OUTPUT]: prepare_clip_html 区分已选正文、旧网页与 Markdown。普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -105,6 +105,29 @@ pub fn clip_folder_display_name(state: &SipState) -> (PathBuf, String) {
             .to_string()
     };
     (dir, name)
+}
+
+// -- Markdown 由提交方提供时优先。旧客户端和未知范围沿用网页解析。 --
+pub(crate) fn prepare_clip_html(payload: &mut Value) -> Result<()> {
+    if non_empty_str(payload, "markdown").is_some() {
+        return Ok(());
+    }
+    let html = non_empty_str(payload, "html").unwrap_or_default();
+    let url = non_empty_str(payload, "url").unwrap_or_default();
+    if payload["clipScope"] == "article" {
+        let body = crate::readability::scoped_markdown(html, url)?;
+        payload["markdown"] = Value::String(body);
+    } else if !html.is_empty() && !url.is_empty() {
+        let article = crate::readability::extract_from_html(html, url)?;
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("markdown".into(), json!(article.content_markdown));
+            obj.entry("title").or_insert_with(|| json!(article.title));
+            obj.entry("author").or_insert_with(|| json!(article.byline));
+            obj.entry("siteName").or_insert_with(|| json!(article.site_name));
+            obj.entry("excerpt").or_insert_with(|| json!(article.excerpt));
+        }
+    }
+    Ok(())
 }
 
 fn strip_leading_yaml_frontmatter(raw: &str) -> &str {
@@ -1016,7 +1039,8 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     let raw_md = payload
         .get("markdown")
         .and_then(Value::as_str)
-        .map(strip_leading_yaml_frontmatter)
+        // 网页片段里的水平线不是外部 Markdown 文件的属性区。
+        .map(|md| if payload["clipScope"] == "article" { md } else { strip_leading_yaml_frontmatter(md) })
         .map(str::trim)
         .unwrap_or("");
     let open_in_sip = payload
@@ -1024,6 +1048,10 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
+    // 已选片段无法转换时绝不回抓整页。
+    if payload["clipScope"] == "article" && raw_md.is_empty() {
+        return Err(anyhow!("未能保存所选正文，请重新选择原文"));
+    }
     if kind == "media" && raw_md.is_empty() {
         let media_res = crate::media::subscribe_media(state, &url).await?;
         return Ok(json!({
@@ -1341,3 +1369,7 @@ mod tests {
         assert!(md.contains("video: \"assets/clip-123/video-01.mp4\"\n"));
     }
 }
+
+#[cfg(test)]
+#[path = "clip_replay.rs"]
+mod clip_replay;

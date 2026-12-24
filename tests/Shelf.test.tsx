@@ -1,13 +1,21 @@
 /**
  * [INPUT]: BookReaderWorkspace 提供页脚排版。ReaderScale 模拟书架与侧栏的多文件拖入。ReaderScale 的书架窗口和空画布。Shelf.tsx 的本地样本、原生书架和 NSH 无界面测试引擎。
- * [OUTPUT]: 分书源验证大书架滚动挂载范围。换视图与换列时保留同一本书。验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
+ * [OUTPUT]: 核对新书标记和续读卡片数量。验证书源开关与在线书籍预检。分书源验证大书架滚动挂载范围。换视图与换列时保留同一本书。验证固定页码去重、窄栏章名收起和已存阅读位置。隐藏文字时保留翻页和返回。验证查找、切换书源、首行与读书返回。验证无评分书检索、找书换词、空清单和失败重试。验证详情中的个人与全书划线数。覆盖单书暂停、隐藏和恢复。检查浮层拦截与关闭、书目复用、发现返回、导入方向、虚拟滚动和书摘交互，避免访问真实账户。
  * [POS]: nsh test 自动执行的书架回归用例。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { open, test, expect, type LayoutTreeNode } from "nsh/test";
-import { SUPPORTED_BOOK_EXTENSIONS } from "../src/store/bookStore";
-import { notesWidth, shelfLayout } from "../src/components/shelfLayout";
+import { DEFAULT_BOOK_APPEARANCE, getLegadoBookBlockReason, SUPPORTED_BOOK_EXTENSIONS } from "../src/store/bookStore";
+import { isNewBook, notesWidth, resumeCardCount, shelfLayout } from "../src/components/shelfLayout";
 import { bookPositionLabel } from "../src/components/BookReaderWorkspace";
+import {
+  enableNetBookSourcesWithPasscode,
+  isNetBookSourcesEnabled,
+  lockLabs,
+  setLabEnabled,
+  unlockLabs,
+} from "../src/utils/labs";
+import type { BookDetailPayload, BookItem } from "../src/types";
 
 test("书架文件选择器允许导入转换为 HTML 的文档", () => {
   for (const ext of ["docx", "odt", "rtf"]) expect(SUPPORTED_BOOK_EXTENSIONS.has(ext)).toBe(true);
@@ -32,6 +40,82 @@ test("书架按宽度排版，小窗口保留可操作的书格", () => {
   expect(shelfLayout(750).columns).toBe(4);
   expect(notesWidth(750, 600)).toBe(410);
   expect(notesWidth(1100, 280)).toBe(320);
+});
+
+test("续读卡片数量与新书徽章判定符合预期", () => {
+  expect(resumeCardCount(540)).toBe(1);
+  expect(resumeCardCount(579)).toBe(1);
+  expect(resumeCardCount(580)).toBe(2);
+  expect(resumeCardCount(859)).toBe(2);
+  expect(resumeCardCount(860)).toBe(3);
+  expect(resumeCardCount(1280)).toBe(3);
+
+  const now = 1_760_000_000_000;
+  const fresh = {
+    isStarter: false,
+    status: "unread",
+    progressFraction: 0,
+    readingSeconds: 0,
+    addedAt: now - 3_600_000,
+  };
+  expect(isNewBook(fresh, now)).toBe(true);
+  expect(isNewBook({ ...fresh, addedAt: Math.floor((now - 3_600_000) / 1000) }, now)).toBe(true);
+  expect(isNewBook({ ...fresh, addedAt: now - 8 * 86_400_000 }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, isStarter: true }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, status: "reading" }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, status: "finished" }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, progressFraction: 0.05 }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, readingSeconds: 12 }, now)).toBe(false);
+  expect(isNewBook({ ...fresh, addedAt: 0 }, now)).toBe(false);
+  expect(isNewBook({ bookId: "wr1" }, now)).toBe(false);
+  // Newly added Legado unread books keep the badge even if lastReadAt is set
+  expect(
+    isNewBook({ ...fresh, format: "legado", lastReadAt: now } as BookItem, now),
+  ).toBe(true);
+});
+
+test("续读卡片自适应显示最多三本，新书徽章在网格与列表一致展示", async () => {
+  using app = await open("./Shelf.tsx", {
+    platform: "macos",
+    locale: "zh-CN",
+    storage: { "shelf.test.showcase": "1" },
+  });
+  await app.setViewport(1150, 800);
+  await app.waitFor("id:shelf-resume-card-local0");
+  await app.waitFor("id:shelf-resume-card-local1");
+  await app.waitFor("id:shelf-resume-card-local2");
+  expect(app.shows("id:shelf-resume-card-local3")).toBe(false);
+  await app.waitFor("id:shelf-resume-view-all");
+  expect(app.shows("text:全部在读 (4)")).toBe(true);
+
+  await app.setViewport(760, 800);
+  await app.waitUntil(() => !app.shows("id:shelf-resume-card-local2"));
+  expect(app.shows("id:shelf-resume-card-local0")).toBe(true);
+  expect(app.shows("id:shelf-resume-card-local1")).toBe(true);
+
+  await app.setViewport(540, 800);
+  await app.waitUntil(() => !app.shows("id:shelf-resume-card-local1"));
+  expect(app.shows("id:shelf-resume-card-local0")).toBe(true);
+
+  await app.setViewport(1150, 800);
+  await app.waitFor("id:shelf-resume-card-local2");
+  await app.waitFor("id:shelf-new-badge-local4");
+  expect(app.shows("id:shelf-new-badge-local5")).toBe(false);
+  expect(app.shows("id:shelf-new-badge-local6")).toBe(false);
+
+  await app.press("id:shelf-list-toggle");
+  await app.waitFor("id:shelf-list-new-local4");
+  expect(app.shows("id:shelf-list-new-local5")).toBe(false);
+  expect(app.shows("id:shelf-list-new-local6")).toBe(false);
+
+  await app.press("id:shelf-resume-notes-local0");
+  await app.waitFor("id:shelf-notes");
+  expect(app.shows("id:shelf-resume-section")).toBe(false);
+
+  await app.press("id:shelf-close");
+  await app.waitFor("id:shelf-resume-view-all");
+  await app.press("id:shelf-resume-view-all");
+  await app.waitUntil(() => app.accessibility("id:shelf-status-reading")?.selected === true);
 });
 
 async function expectWindowedTitles(app: Awaited<ReturnType<typeof open>>) {
@@ -330,7 +414,7 @@ test("实验功能开启乔木书库后显示入口并保障换词竞态安全",
   expect(app.shows("id:book-search-retry")).toBe(false);
 });
 
-test("开发版遗留的书源开关不能打开未发布的功能", async () => {
+test("实验功能开启自定义网络书源后显示入口", async () => {
   using app = await open("./Shelf.tsx", {
     platform: "macos",
     locale: "zh-CN",
@@ -341,9 +425,11 @@ test("开发版遗留的书源开关不能打开未发布的功能", async () =>
   await app.setViewport(1080, 680);
   await app.waitFor("id:shelf-discover");
   await app.press("id:shelf-discover");
-  await app.waitFor("id:discover-book-query");
-  expect(app.shows("id:discover-tab-net")).toBe(false);
-  expect(app.shows("id:discover-manage-sources-btn")).toBe(false);
+  await app.waitFor("id:discover-manage-sources-btn");
+  await app.waitFor("id:discover-tab-net");
+  await app.press("id:discover-tab-net");
+  await app.waitFor("id:net-sources-onboarding");
+  expect(app.shows("text:通过自定义网络书源搜书与浏览")).toBe(true);
 });
 
 test("双书架独立查找，键盘选择后可清空并切换视图", async () => {
@@ -521,4 +607,120 @@ test("Windows 书架透传文件地址，部分失败仍定位首本，侧栏单
   await app.dropFiles(sidebar, [solo]);
   await app.waitFor("id:book-return-shelf");
   expect(app.storage()["audit.drop.paths"]).toBe(JSON.stringify([...paths, ...more, solo]));
+});
+
+test("自定义网络书源受 Labs 与口令控制，关闭实验功能后隐藏入口", () => {
+  setLabEnabled("netBookSources", false);
+  lockLabs();
+  expect(isNetBookSourcesEnabled()).toBe(false);
+
+  unlockLabs();
+  expect(enableNetBookSourcesWithPasscode("wrong-code")).toBe(false);
+  expect(isNetBookSourcesEnabled()).toBe(false);
+
+  setLabEnabled("netBookSources", true);
+  expect(isNetBookSourcesEnabled()).toBe(true);
+
+  lockLabs();
+  expect(isNetBookSourcesEnabled()).toBe(false);
+
+  setLabEnabled("netBookSources", false);
+});
+
+test("Legado 在线书籍预检拦截缺失引擎、缺元数据与空目录", () => {
+  const baseBook = (overrides: Partial<BookItem> = {}): BookItem => ({
+    id: "net:bd809853cd8971b9",
+    filePath: "",
+    fileName: "极品赘婿.legado",
+    format: "legado",
+    fileSize: 0,
+    fileHash: "",
+    title: "极品赘婿",
+    author: "作者",
+    language: "zh-CN",
+    coverPath: null,
+    status: "unread",
+    progressFraction: 0,
+    lastCfi: "",
+    lastPage: 1,
+    totalPages: 2017,
+    currentChapter: "第1章",
+    readingSeconds: 0,
+    isStarter: false,
+    starterId: null,
+    linkedOnly: false,
+    sourceTag: "book_source",
+    addedAt: 1,
+    lastReadAt: 1,
+    highlightCount: 0,
+    ...overrides,
+  });
+  const baseDetail = (book: BookItem, bookUrl: string): BookDetailPayload => ({
+    book,
+    bookUrl,
+    engineUrl: "http://127.0.0.1:12345/engine/index.html?token=tok",
+    coverUrl: "http://127.0.0.1:12345/cover/test",
+    bookmarks: [],
+    chats: [],
+    draft: "",
+    prompts: [],
+    appearance: DEFAULT_BOOK_APPEARANCE,
+  });
+  const validMeta = {
+    activeSourceUrl: "http://m.suixkan.com",
+    sourceName: "阅友小说",
+    bookUrl: "http://m.suixkan.com/b/206140.html",
+    tocUrl: "http://m.suixkan.com/b/206140.html",
+    latestChapterTitle: "第2017章 结局",
+    totalChapters: 2017,
+    cachedChapters: 2,
+    unreadNewChapters: 0,
+    currentChapterIdx: 0,
+    avgLatencyMs: 204,
+    purifyEnabled: true,
+    lastCheckedAt: 1,
+    altSourceCount: 0,
+  };
+
+  expect(
+    getLegadoBookBlockReason(
+      baseDetail(
+        baseBook({ id: "book:epub", format: "epub", fileName: "demo.epub" }),
+        "http://127.0.0.1:12345/book/book%3Aepub?token=tok"
+      )
+    )
+  ).toBe(null);
+
+  const noEngine = getLegadoBookBlockReason(
+    baseDetail(
+      baseBook({ serialMeta: validMeta }),
+      "http://127.0.0.1:12345/book/net%3Abd809853cd8971b9?token=tok"
+    )
+  );
+  expect(Boolean(noEngine && noEngine.includes("未内置网络书源引擎"))).toBe(true);
+
+  const noMeta = getLegadoBookBlockReason(
+    baseDetail(
+      baseBook({ serialMeta: undefined }),
+      "http://127.0.0.1:12345/legado-manifest/net%3Abd809853cd8971b9?token=tok"
+    )
+  );
+  expect(Boolean(noMeta && noMeta.includes("缺少书源目录信息"))).toBe(true);
+
+  const emptyToc = getLegadoBookBlockReason(
+    baseDetail(
+      baseBook({ serialMeta: { ...validMeta, totalChapters: 0 } }),
+      "http://127.0.0.1:12345/legado-manifest/net%3Abd809853cd8971b9?token=tok"
+    )
+  );
+  expect(Boolean(emptyToc && emptyToc.includes("尚未解析到有效章节目录"))).toBe(true);
+
+  expect(
+    getLegadoBookBlockReason(
+      baseDetail(
+        baseBook({ serialMeta: validMeta }),
+        "http://127.0.0.1:12345/legado-manifest/net%3Abd809853cd8971b9?token=tok"
+      )
+    )
+  ).toBe(null);
 });

@@ -1,5 +1,5 @@
 //! [INPUT]: 独立临时三库、不同日期的对话和合成原文。
-//! [OUTPUT]: 核对时间、出处、旧答、撤回、冷却和拒答。输入中断自动提醒。测试不访问个人书库。
+//! [OUTPUT]: 核对划线出处和时间、出处、旧答、撤回、冷却和拒答。输入中断自动提醒。测试不访问个人书库。
 //! [POS]: 从证据读入到心跳提交的回归。使用 media_request_tests 的本地端点核对九位角色交给模型的材料。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::super::{
@@ -13,7 +13,7 @@ use chrono::{Days, Duration};
 use rusqlite::params;
 use serde_json::json;
 
-fn pair(at: i64, q: &str, a: &str) -> [AssistantMessage; 2] {
+pub(super) fn pair(at: i64, q: &str, a: &str) -> [AssistantMessage; 2] {
     [("user", q), ("assistant", a)].map(|(role, content)| {
         serde_json::from_value(json!({"role":role,"id":format!("{role}-{at}"),
             "createdAt":at+i64::from(role=="assistant"),"kind":"chat","content":content}))
@@ -30,7 +30,7 @@ fn mark(state: &SipState, id: &str, at: i64, quote: &str, note: &str) -> Result<
     Ok(())
 }
 
-fn listen(
+pub(super) fn listen(
     state: &SipState,
     day: NaiveDate,
     id: &str,
@@ -338,6 +338,9 @@ fn active_chat_and_proactive_message_share_consent_quota_and_live_revalidation()
     let request = heartbeat::begin_heartbeat(&activity, false).unwrap();
     let plan = outreach::reserve(&state, &request, &cfg, &messages, &now).expect("跨月候选");
     assert!(plan.prompt.contains("听停顿"));
+    let cards = plan.sources(&state, "辨认鸟鸣时，停顿也能帮上忙。");
+    assert_eq!(cards[0].kind, "highlight");
+    assert_eq!(cards[0].source_excerpt.as_deref(), Some("用音程辨认鸟鸣比对照图谱容易。"));
     assert!(!plan.accepts("[SKIP]", &messages));
     assert!(!plan.accepts("你真的太棒了，继续努力吧。", &messages));
     assert!(!plan.accepts("你已经掌握了辨认鸟鸣的技巧。", &messages));

@@ -887,6 +887,7 @@ pub async fn webdav_import_remote_items(
                 sync_status: "synced".to_string(),
                 remote_path: rel_path,
                 meta_updated_at: now,
+                serial_meta: None,
             };
             state.book_db.lock().upsert_book(&book)?;
             imported.push(book);
@@ -926,6 +927,7 @@ pub async fn webdav_import_remote_items(
                 sync_status: "cloud_only".to_string(),
                 remote_path: rel_path,
                 meta_updated_at: 0,
+                serial_meta: None,
             };
             state.book_db.lock().upsert_book(&book)?;
             imported.push(book);
@@ -1144,7 +1146,7 @@ async fn run_books_sync_phase(
     let local_books = state.book_db.lock().list_books()?;
     let mut local_by_hash: HashMap<String, BookItem> = HashMap::new();
     for b in local_books {
-        if !b.file_hash.is_empty() {
+        if !b.file_hash.is_empty() && b.format != "legado" {
             local_by_hash.insert(b.file_hash.clone(), b);
         }
     }
@@ -1458,6 +1460,7 @@ async fn run_books_sync_phase(
                 sync_status,
                 remote_path: entry.remote_path.clone(),
                 meta_updated_at: rs.meta_updated_at,
+                serial_meta: None,
             };
             state.book_db.lock().upsert_book(&new_book)?;
             apply_merged_state_locally(state, &mut new_book, &rs, cover_path)?;
@@ -1547,6 +1550,7 @@ async fn run_books_sync_phase(
                                 sync_status: "synced".to_string(),
                                 remote_path: entry.rel_path.clone(),
                                 meta_updated_at: now,
+                                serial_meta: None,
                             };
                             state.book_db.lock().upsert_book(&book)?;
                             let st = collect_local_book_state(state, &book)?;
@@ -1621,6 +1625,7 @@ async fn run_books_sync_phase(
                         sync_status: "cloud_only".to_string(),
                         remote_path: entry.rel_path.clone(),
                         meta_updated_at: 0,
+                        serial_meta: None,
                     };
                     state.book_db.lock().upsert_book(&book)?;
                     report.discovered_remote += 1;

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器本地连接设置和 Sip 回环 HTTP 服务。
- * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。打开剪藏和练习只传目标编号。练习前确认桌面支持。跨标签仅提交最后选中的划线。
+ * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。握手后才标记已圈定的正文。打开剪藏和练习只传目标编号。练习前确认桌面支持。跨标签仅提交最后选中的划线。
  * [POS]: 语音只发往本机。后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -387,9 +387,16 @@ export async function addHighlight(payload: {
 }
 
 export async function clipPage(page: ClipDocument): Promise<ClipResult> {
+  const { clipScope, ...payload } = page;
+  let scoped = false;
+  if (clipScope === "article" && page.html && !page.markdown) {
+    const info = await sipFetch<{ capabilities?: string[] }>("/api/ext/handshake",
+      { signal: AbortSignal.timeout(2000) }).catch(() => null);
+    scoped = Array.isArray(info?.capabilities) && info.capabilities.includes("scopedClipV1");
+  }
   const result = await sipFetch<ClipResult>("/api/clip/ingest", {
     method: "POST",
-    body: JSON.stringify({ ...page, title: page.title || page.url, openInSip: false }),
+    body: JSON.stringify({ ...payload, clipScope: scoped ? clipScope : undefined, title: page.title || page.url, openInSip: false }),
   });
   const articleId = typeof result.articleId === "string" ? result.articleId.trim() : undefined;
   return { ok: result.ok, articleId, error: result.error };

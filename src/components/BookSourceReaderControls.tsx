@@ -49,7 +49,7 @@ export function BookSourceReaderControls(p: {
       const res = await sipApi.listSwitchCandidates(b.id, p.chapterIdx());
       candidates.set(res.candidates);
     } catch (e) {
-      notify(`查询候选书源失败：${String(e)}`, "error");
+      notify(`查询候选书源失败：${String(e).replace(/^Error:\s*/i, "")}`, "error");
     } finally {
       loading.set(false);
     }
@@ -79,7 +79,7 @@ export function BookSourceReaderControls(p: {
       notify(`✓ 已切换至「${res.sourceName}」并对齐：${res.matchedTitle}`);
       p.onSourceSwitched(res.matchedIdx);
     } catch (e) {
-      notify(`换源失败：${String(e)}`, "error");
+      notify(`换源失败：${String(e).replace(/^Error:\s*/i, "")}`, "error");
     } finally {
       switchingUrl.set(null);
     }
@@ -95,7 +95,7 @@ export function BookSourceReaderControls(p: {
       cacheDoneText.set(`✓ 已离线 +${res.cachedAdded} 章`);
       void reloadBooks();
     } catch (e) {
-      notify(`缓存失败：${String(e)}`, "error");
+      notify(`缓存失败：${String(e).replace(/^Error:\s*/i, "")}`, "error");
     } finally {
       caching.set(false);
     }

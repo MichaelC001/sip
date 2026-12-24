@@ -1,5 +1,5 @@
 //! [INPUT]: dialogue 提供共同语气。continuity 提供按日期核对的阅读、播放、标注和问答。
-//! [OUTPUT]: 编辑草稿只取消自动消息。按本地自然日归档。复盘只用近七天可核实的阅读记录。主动推荐最多展示 1 条且优先保留模型实际引用的那一条。
+//! [OUTPUT]: 短聊附上选材记录对应的资料。编辑草稿只取消自动消息。按本地自然日归档。复盘只用近七天可核实的阅读记录。主动推荐最多展示 1 条且优先保留模型实际引用的那一条。
 //! [POS]: 短聊、选读和复盘共用额度和提交点。提交前重查学习记录。无材料时自动静默，手动返回 NO_EVIDENCE。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::continuity::{self, outreach};
@@ -695,7 +695,11 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
     }
 
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let refs = super::refs::extract_refs_from_markdown(state, &body, &picks, None);
+    let refs = if let Some(plan) = &plan {
+        plan.sources(state, &body)
+    } else {
+        super::refs::extract_refs_from_markdown(state, &body, &picks, None)
+    };
     let msg = AssistantMessage {
         id: format!("hb-{now_ms}"),
         role: "assistant".to_string(),

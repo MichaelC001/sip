@@ -144,6 +144,7 @@ fn next_step_ranks_real_signals_supports_recall_and_persists_snooze_skip_and_fee
             sync_status: String::new(),
             remote_path: String::new(),
             meta_updated_at: 0,
+            serial_meta: None,
         })?;
 
     // 先展示到期生词。

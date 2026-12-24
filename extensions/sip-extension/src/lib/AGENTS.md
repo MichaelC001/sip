@@ -7,10 +7,11 @@ voicePanel.ts: 在来源页控制播放和转写。独立扩展页读取用户�
 localMic.ts: 录音结束后交给本机识别。取消或切页时释放设备。
 types.ts: 保存语音偏好。声明默认关闭的网页悬浮球、正文上下文和桥接响应。外部编号标识网页划线。
 storage.ts: 串行合并浏览器本地设置。忽略旧版自动保存的悬浮球默认值。统一运行时消息发送。
-sipBridge.ts: 语音请求限回环地址，不跟随重定向。跨标签合并同题请求，取消未提交的旧请求。核对练习能力和回执编号。按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
+sipBridge.ts: 握手支持 scopedClipV1 才传已选范围。语音请求限回环地址，不跟随重定向。跨标签合并同题请求，取消未提交的旧请求。核对练习能力和回执编号。按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
 domainRules.ts: 规范域名并匹配站点开关。
 bilingualPage.ts: 找出可译原文，优先翻译视口内段落。校验导航和原文变化后再写回译文。
-bilingualExporter.ts: 双语朗读按段读取已有译文。提取原文供剪藏和伴读。打印与 EPUB 可保留双语。
+clipMetadata.ts: 校验文章网址和首发标记。多篇同页时排除其他署名。
+bilingualExporter.ts: 标记正文范围。保留代码行。整页补全裸代码。MathML 优先保留 TeX 原式。双语朗读按段读取已有译文。提取原文供剪藏和伴读。打印与 EPUB 可保留双语。
 translationLine.ts: 逐段提交译文，保留原文和译文的对应快照。缺译保留原文并提供重试。
 translationCache.ts: 按文本、语言、引擎和翻译偏好复用内存与 IndexedDB 结果。
 standaloneTranslate.ts: 独立 Google 翻译客户端和响应解析。扩展运行时未接入。
@@ -32,7 +33,7 @@ companionPresentation.ts: 提供原句对读、伴读与听写样式、文字渲
 companionVoice.ts: 默认本机听写。显式选择浏览器模式后另行确认。临时句仅预览。最终句只回填原草稿。
 companionBrainUI.ts: 侧栏和抽屉共用学习助理和问答框。换来源或关闭时取消听写。
 companionDrawer.ts: 封闭影子树隔离听写和草稿。传递选文和定位回调。会话跨抽屉开关恢复并跟随当前地址。
-clipReceipt.ts: 合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
+clipReceipt.ts: ClipDocument 携带可选的正文范围和首发时间。合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
 knowledgeSpotlight.ts: 在网页内检索 Sip 知识库并展示按类型筛选的结果。
 sipMark.ts: 按显示尺寸生成同一折带 S。工具栏导出与网页入口共用。
 floatingPill.ts: 显示阅读入口和快捷菜单。展开隐藏选项后，按本页、此站或所有网站请求隐藏。卸载时移除监听。剪藏交给来源页回执。

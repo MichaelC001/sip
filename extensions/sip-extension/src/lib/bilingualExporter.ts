@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 当前页正文和原文、译文节点。
- * [OUTPUT]: 剪藏与伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
+ * [INPUT]: 当前页正文和原文、译文节点。clipMetadata 核对文章署名和时间。
+ * [OUTPUT]: 剪藏标记正文范围并附上首发信息。整页剪藏补全预格式代码。公式只保留一份表达式。伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
  * [POS]: 统一正文提取，清理导航和扩展浮层，不改原页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { clipMetadata } from "./clipMetadata.ts";
 import { sendBgMessage } from "./storage.ts";
 import type { EpubExportResponse } from "./types.ts";
 
@@ -11,14 +12,31 @@ const chrome = "script,style,noscript,nav,footer,form,iframe,.sip-ext-root,.sip-
 
 // 有多个 article 时，选区所在正文优先。没有选区时忽略推荐栏和短卡片。
 function readingRoot(): HTMLElement {
-  const selected = window.getSelection?.()?.anchorNode;
+  const selection = window.getSelection?.();
+  const selected = selection?.anchorNode;
   const element = selected?.nodeType === 1 ? selected as Element : selected?.parentElement;
-  const active = element?.closest("article");
+  const active = selected && !selection?.isCollapsed ? element?.closest("article") : null;
   if (active && !active.closest(chrome)) return active as HTMLElement;
   const main = document.querySelector<HTMLElement>("main,[role='main']");
   const articles = Array.from((main ?? document).querySelectorAll<HTMLElement>("article"))
     .filter(el => !el.closest(chrome + ",aside,nav") && !el.parentElement?.closest("article"));
+  // 推荐卡片也可能使用 article。主标题和长段落在卡片外时优先主区。
+  if (main && articles.length && main.querySelector("h1") &&
+      !main.querySelector("h1")?.closest("article") &&
+      Array.from(main.querySelectorAll("p")).some(p => !p.closest("article,nav,aside") && (p.textContent?.trim().length ?? 0) >= 80)) {
+    return main;
+  }
   if (articles.length === 1) return articles[0]!;
+  // 一组同级短卡片构成目录。保留它们的共同容器。
+  if (articles.length >= 4 && articles.every(el => {
+    if (el.querySelector("h1,pre,table")) return false;
+    const paragraphs = Array.from(el.querySelectorAll("p"));
+    return paragraphs.reduce((n,p) => n + (p.textContent?.length ?? 0), 0) < 500;
+  })) {
+    let parent = articles[0]?.parentElement;
+    while (parent && !articles.every(el => parent?.contains(el))) parent = parent.parentElement;
+    if (parent && parent !== document.body) return parent;
+  }
   const lead = articles.slice(0, 32).map(el => ({ el, size: el.textContent?.length ?? 0 }))
     .sort((a, b) => b.size - a.size)[0];
   return lead?.el ?? main ?? document.body;
@@ -67,10 +85,13 @@ export function buildCleanBilingualHtml(mode: "original" | "bilingual" = "biling
   author: string;
   url: string;
   html: string;
+  clipScope?: "article";
+  published?: string;
 } {
   const source = readingRoot();
   const clone = source.cloneNode(true) as HTMLElement;
-  const discard = source.matches("article") ? chrome : chrome + ",header,aside";
+  const discard = source.matches("article") ? chrome :
+    mode === "original" ? chrome + ",aside" : chrome + ",header,aside";
   clone.querySelectorAll(discard).forEach((n) => n.remove());
   completeLinks(clone);
   const extra = mode === "original" ? ".sip-ext-tr" : ".sip-ext-tr[data-sip-loading],.sip-ext-tr[data-sip-error]";
@@ -85,6 +106,65 @@ export function buildCleanBilingualHtml(mode: "original" | "bilingual" = "biling
     while (wrap.firstChild) wrap.parentNode?.insertBefore(wrap.firstChild, wrap);
     wrap.remove();
   });
+  if (mode === "original") {
+    const metadata = clipMetadata(source);
+    const directory = source !== document.body && !source.matches("article") &&
+      source.querySelectorAll("article").length >= 4 && !source.querySelector("h1")?.textContent?.trim();
+    const region = source.matches("main,[role='main']");
+    const scoped = source.matches("article") || directory || (region &&
+      (!!source.querySelector("h1,h2") || source.querySelectorAll("a[href]").length >= 10) &&
+      !!source.querySelector("p"));
+    if (scoped && !directory) {
+      const noise = [
+        ".breadcrumb", ".breadcrumbs", ".breadcrumb-root", ".post-extras .tags",
+        ".fl-pre-footer-cta", ".wp-block-post-terms", ".post-info .thecategory",
+        ".comments", "#comments", ".related-posts", ".sharedaddy", ".wp-block-post-comments-form",
+        ".wp-block-jetpack-sharing-buttons", ".devsite-banner", ".devsite-article-meta",
+        "devsite-toc", "devsite-bookmark", ".nocontent", "[role='navigation']",
+      ].join(",");
+      clone.querySelectorAll(noise).forEach(el => {
+        if (!el.closest("pre,code")) el.remove();
+      });
+      if (region && source.querySelector("h1") && !source.querySelector("article h1")) {
+        clone.querySelectorAll("article").forEach(el => {
+          if ((el.textContent?.trim().length ?? 0) < 500) el.remove();
+        });
+      }
+    }
+    // MathML 的显示树和 TeX 注释是同一个公式。转换到 Markdown 前只留一份。
+    for (const math of clone.querySelectorAll("math")) {
+      if (math.closest("pre,code")) continue;
+      const tex = math.querySelector('annotation[encoding="application/x-tex" i]')?.textContent?.trim();
+      if (tex) {
+        const code = document.createElement("code");
+        code.textContent = tex;
+        math.replaceWith(code);
+      } else {
+        math.querySelectorAll("annotation,annotation-xml").forEach(el => el.remove());
+      }
+    }
+    // 旧页面缺少正文容器。整页转换器依赖 code 标签识别预格式文本。
+    // 含链接或媒体的块保留原结构。已圈定的正文由桌面直接保留 pre。
+    if (!scoped) {
+      for (const pre of clone.querySelectorAll("pre")) {
+        if (!pre.textContent?.trim() || pre.querySelector("code,a,img,video,audio,svg,math,br")) continue;
+        const code = document.createElement("code");
+        while (pre.firstChild) code.appendChild(pre.firstChild);
+        pre.appendChild(code);
+      }
+    }
+    // 高亮编辑器用 div 表示每一行。转换前恢复换行，避免 Markdown 插入多余空行。
+    for (const code of clone.querySelectorAll("pre > code")) {
+      const children = Array.from(code.children);
+      if (children.length === code.childNodes.length && children.length && children.every(el => el.matches("div.cm-line"))) {
+        code.textContent = children.map(el => el.textContent).join("\n");
+      }
+    }
+    return {
+      ...metadata, author: metadata.author ?? "", url: location.href,
+      clipScope: scoped ? "article" : undefined, html: clone.innerHTML,
+    };
+  }
   const author =
     document.querySelector('meta[name="author"]')?.getAttribute("content") ??
     location.hostname;

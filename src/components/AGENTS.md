@@ -33,14 +33,14 @@ LearningAssistantView.tsx: 编辑与听写时暂停主动提醒。顶栏右上�
 AssistantMemoryModal.tsx: 按设备保存下一句预测开关。编辑想多看和少看的主题。设置跨午夜的安静时段。保留未保存的草稿。
 AssistantPersonaPicker.tsx: 首访与切换共用三张助理卡。收起时保留当前选择。用界面语言说明特长。
 AssistantPersonaModal.tsx: 上传或恢复头像。切换与完成前保存名字、回复篇幅、表达倾向和性格。写入失败保留输入。
-AssistantConversation.tsx: 显示工具调用的实际结果摘要。在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句、对读出处和媒体/书籍封面卡（含推荐卡封面与破图回退）。每段前后文独立展开。已完成与流式回复、提问气泡和原句引用共用独立助理排版与主题样式（消除流式结束跳变）。重试保留已读正文。推荐卡按原句续读。
-AssistantResourceCards.tsx: 渲染助理回复下方提及的小宇宙/YouTube/B站/TED/播客/电子书紧凑封面卡（1:1/16:9/2:3 固定宽高防抖），支持本机音频播客一键悬浮播放、双列自适应布局与只读外部元数据异步补全。
+AssistantConversation.tsx: 区分短聊出处与普通回复引用。显示工具调用的实际结果摘要。在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句、对读出处和媒体/书籍封面卡（含推荐卡封面与破图回退）。每段前后文独立展开。已完成与流式回复、提问气泡和原句引用共用独立助理排版与主题样式（消除流式结束跳变）。重试保留已读正文。推荐卡按原句续读。
+AssistantResourceCards.tsx: 短聊按单栏显示标题、浅底原句与原链接复制入口。可展开并选取原句。播放起点取自本机字幕。渲染助理回复下方提及的小宇宙/YouTube/B站/TED/播客/电子书紧凑封面卡（1:1/16:9/2:3 固定宽高防抖），支持本机音频播客一键悬浮播放、双列自适应布局与只读外部元数据异步补全。
 AssistantRelatedPassage.tsx: 同一篇内容共用一次反馈写入。按内容编号同步少推，按原句确认喜欢。反馈成功后查询续读原句。会话保留一个续读入口。清除时忽略迟到回执。原句链接和对读按钮独立。卡片问题换行，给对读操作保留宽度。将原卡和续读出处按阅读顺序送入对话。
 AssistantOnboarding.tsx: 预览三位助理。各自保留名字草稿。可选本地头像。开始阅读时保存选择。
 AssistantExcerpt.tsx: 收起长引文时提供定位回调。练习题卡和对话气泡共用长摘录开关。只控制可见行数，保留原文用于定位和作答。
 assistantStudySession.ts: 统一题卡与提醒使用的答题编号。只把未核对的作答和当前追问算作草稿。识别明确的练习请求。保留题卡前的消息编号。指定划线先于随机抽题。按轮次保存作答和提示。连练多条划线后逐题恢复作答。
 AssistantStudyCard.tsx: 沿用会话的答题编号。题卡与追问分开听写。保存文章偏好后在原建议底部提供续读原句和对读问题。只显示当前可作答的问题。原题和理解追问各自保留作答。逐字命中后可换场景或补充理解。重答不改期。复习安排和原文操作分组换行。原句、译文和笔记一起展开。提供会话内的练习状态和题卡。看出处后恢复核对，重抽时清空作答。每轮独立保存作答和译文展开状态。将导读问题和原句出处交给助理页。回忆题追问带本次作答。
-ArticleReader.tsx: 按文章编号隔离听写。在正文中定位并短时标出原句。迟到的定位不跨文章。伴读保存冻结文章和消息。追加笔记按文章排队，迟到回执不改当前草稿。伴读栏底色采用极淡 `bg-sip-companion`（对齐音视频、电子书伴读栏）并采用方案 A 纯文字轻胶囊标签与齐平右侧工具栏；网页剪藏与本地 Markdown 外文文章通过 `format="markdown"` 接入双语对照。卡片与笔记按文章偏好显隐。隐藏时仍可临时查看指定笔记。划线批注与手录摘录支持多行 Markdown 编辑与 `MarkdownNoteView` 富排版渲染。文章导出跟随中文和英文字体。原文与外链按主题重新配色，保留解析结果。导出 A4 后可查看任务和原文。补抓 X 外链后保留最新收藏标记。仅保留当前版本的文档。无划线时跳过文本索引。宽窗标题可回顶。ReadingProgress 提供回顶与返回原处。向栏目历史提供滚动偏移。正文宽度变化时保留阅读位置和文末状态。专注阅读可由顶栏或 F 键切换。按正文实际宽度调整页边距和语言工具栏。伴读栏只使用正文以外的空间。长文逐批显示并缓存译文。重试只补缺段。切回原文后停止排队。按文章 ID 区分问答忙碌状态。保存划线和导出 PDF 时阻止重复提交。视频使用文章原文和来源。等信息流加载完再显示选文提示。顶栏与伴读栏图标按钮统一接入自定义 `SipTooltip`；动态头卡自动隐藏 `uid:...`/UUID 等内部技术 ID 并去除重复平台小徽标。显示 RSS、本地 Markdown 与全平台社交动态（Hacker News 条目路由至 `HnReaderPane` 原文×速读×评论双核阅读，其余平台保持短博 / 论坛标题优先 / 小红书视觉图集置顶三体裁自适应、`SocialAvatar` 头卡、微博截断长文与引用按需「展开完整微博」/「展开完整引用」及登录重拉闭环、非中文按行 AI 语境自动双语对照与 `双语 | 中文 | 原文` + 强制重译/`T` 快捷键 + 失败/空返回行内重试与 AI 设置恢复横幅、`BilingualArticleBody` 4 套排印样式、`SocialVideoPlayer` 内嵌视频、多图灯箱、外链卡+`抓全文阅读`、无左竖线完整包边自动折叠引用卡及完整 Aa/TTS/划线/AI 能力）。右键菜单和浮条共享工具设置。选文记录原文链接、版本与位置。漫步返回按钮内嵌顶栏，右侧伴读栏最小宽 310pt 并保护右内边距。
+ArticleReader.tsx: 只把当前问题的读图方案交给生图任务。按文章编号隔离听写。在正文中定位并短时标出原句。迟到的定位不跨文章。伴读保存冻结文章和消息。追加笔记按文章排队，迟到回执不改当前草稿。伴读栏底色采用极淡 `bg-sip-companion`（对齐音视频、电子书伴读栏）并采用方案 A 纯文字轻胶囊标签与齐平右侧工具栏；网页剪藏与本地 Markdown 外文文章通过 `format="markdown"` 接入双语对照。卡片与笔记按文章偏好显隐。隐藏时仍可临时查看指定笔记。划线批注与手录摘录支持多行 Markdown 编辑与 `MarkdownNoteView` 富排版渲染。文章导出跟随中文和英文字体。原文与外链按主题重新配色，保留解析结果。导出 A4 后可查看任务和原文。补抓 X 外链后保留最新收藏标记。仅保留当前版本的文档。无划线时跳过文本索引。宽窗标题可回顶。ReadingProgress 提供回顶与返回原处。向栏目历史提供滚动偏移。正文宽度变化时保留阅读位置和文末状态。专注阅读可由顶栏或 F 键切换。按正文实际宽度调整页边距和语言工具栏。伴读栏只使用正文以外的空间。长文逐批显示并缓存译文。重试只补缺段。切回原文后停止排队。按文章 ID 区分问答忙碌状态。保存划线和导出 PDF 时阻止重复提交。视频使用文章原文和来源。等信息流加载完再显示选文提示。顶栏与伴读栏图标按钮统一接入自定义 `SipTooltip`；动态头卡自动隐藏 `uid:...`/UUID 等内部技术 ID 并去除重复平台小徽标。显示 RSS、本地 Markdown 与全平台社交动态（Hacker News 条目路由至 `HnReaderPane` 原文×速读×评论双核阅读，其余平台保持短博 / 论坛标题优先 / 小红书视觉图集置顶三体裁自适应、`SocialAvatar` 头卡、微博截断长文与引用按需「展开完整微博」/「展开完整引用」及登录重拉闭环、非中文按行 AI 语境自动双语对照与 `双语 | 中文 | 原文` + 强制重译/`T` 快捷键 + 失败/空返回行内重试与 AI 设置恢复横幅、`BilingualArticleBody` 4 套排印样式、`SocialVideoPlayer` 内嵌视频、多图灯箱、外链卡+`抓全文阅读`、无左竖线完整包边自动折叠引用卡及完整 Aa/TTS/划线/AI 能力）。右键菜单和浮条共享工具设置。选文记录原文链接、版本与位置。漫步返回按钮内嵌顶栏，右侧伴读栏最小宽 310pt 并保护右内边距。
 HnReaderPane.tsx: 评论按卡片底色校验字色。Hacker News 精简双核精读组件（顶栏零冗余灰框，标题直跳 HN 原讨论、标题下紧凑展示 Lucide 点赞与评论计数），默认自动抓取「原文正文」（YouTube 链接直连免 Cookie 字幕抓取并支持独立 AI 字幕总结卡与跳转视频页观看；保留双语/Aa/划线/查词），平级切换「讨论速读」（导语/要点/分歧/可定位评论观点/本机 AI 结合视频字幕与评论总结）与「评论区」（进入双语/中文模式自动批量翻译评论、最佳/全部筛选、收金句与做海报）。
 MarkdownNoteView.tsx: 共享多行 Markdown 批注渲染器（`preserveLineBreaks: true`、`normalizeNoteMarkdown`、`borderLeftWidth: 0` 柔底引用块、宽松列表与段落间距，可选 `selectable`），供书摘/文章/电子书/金句页复用。
 SelectionTools.tsx: SelectionBar 渲染常用工具（含记忆色一键划线 Split Button、命中已有划线时切换为取消划线与原地 5 色改色、带想法删除原地二次确认、记笔记预填原想法更新、保存中同步禁用与选区防错关、英文长句自动浮现的「析句」）、更多菜单、行内颜色板和多行 Markdown 笔记输入框。SelectionSettings 编辑位置。SelectionTranslation 使用 SipDialog 呈现分段引擎/语种切换（默认引擎自动跟随「双语对照与划词翻译」场景配置）、所在段落语境消歧、译文复制与收藏。
@@ -50,10 +50,10 @@ WordCard.tsx: 使用 SipDialog。限定候选词范围。保留完整原句。�
 ShelfFields.tsx: 复用书源切换和查找。输入框按窗口宽度在顶栏与第二行切换（已移除冗余顶栏云同步图标 `ShelfSync`）。
 shelfSession.ts: 按书籍下标初始化视口。换列后校正行内偏移。成功导入后清空本地筛选并定位。按书源保存检索、首行与选中书。按书籍对象缓存检索文本，网格和列表按首行对齐。
 BookshelfView.tsx: 逐批导入拖放的文件。成功后定位首本。接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放（云同步与挑书入口保留在「导入书籍」下拉菜单中）。书架内的发现页保留原书架，支持返回和 Esc。`BookSourceManagerModal` 改为在 `SipShell` 全局单次挂载。
-LocalShelfPanel.tsx: 从上次首行挂载清单。键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
+LocalShelfPanel.tsx: 从上次首行挂载清单。键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读卡片（按宽度显示 1–3 本、含全部在读入口与无嵌套点击热区）、列表新书标记与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
 ShelfJacket.tsx: 缺图书籍按标识选择版画，按标题长度排印。Canvas 随可见书格挂载。
-ShelfGrid.tsx: 按书籍下标定位首帧。按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面和缺图版式。
-shelfLayout.ts: 从可用宽度计算列数、书格高度和分栏边界。
+ShelfGrid.tsx: 按书籍下标定位首帧。按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面、可选右上角新书徽章和缺图版式。
+shelfLayout.ts: 从可用宽度计算列数、书格高度、分栏边界、续读卡片数（1–3）与 7 天自动过期的新书徽章判定。
 ShelfNotes.tsx: 从 bookStore 获取书摘偏好键。按选中书籍读取个人划线与章节热门榜。保存宽度和书摘排版。
 ShelfQuote.tsx: 漫步页按独立版式显示出处和划线人数。区分原文和想法，想法使用 `MarkdownNoteView` 渲染。提供原文复制、带出处复制、海报与收藏。
 WeReadDetails.tsx: 点击封面后获取简介、出版资料和全书热门划线数。个人划线数来自书架快照。优先用阅读器链接打开书籍。
@@ -63,7 +63,7 @@ FontPicker.tsx: FontChipStrip 提供「管理字体」与本机选择入口。�
 SystemFontModal.tsx: 在 SipShell 挂载唯一字体窗口。根据常用项、导入副本和当前选择列出已添加项。扫描结果只用于本机筛选和标记缺失。
 OpenFontGallery.tsx: 先显示 43 款离线字样，支持 7 大分类筛选（全部 / 明朝宋体 / 楷体书法 / 现代黑体 / 圆体展示 / 英文衬线 / 英文无衬线 / 代码等宽）、实时关键词搜索、授权与风格说明、按需下载预览（OTF/TTF 及受限单条目 ZIP）并写入书库切换；底部附「更多官方免费字体（下载后导入）」导航卡与一键导入按钮。
 WeReadShelfPanel.tsx: 按书源独立检索并恢复书摘。微信读书筛选、同步与逐书菜单。封面打开详情，书名打开书摘。
-BookReaderWorkspace.tsx: 快捷键记忆上次划线颜色。原地管理既有划线。分别标注本地有声书、同步播放和朗读。页脚目录和顶栏搜索直达伴读栏。窄窗工具换行。分页 PDF 按画布宽度重排。双击和生词点击沿用选文偏好。选区快捷键只指定本次动作。从书架进入时原路返回。按进度偏好显示或淡出底栏文字。流式书按宽度保留章名和百分比。固定版式只显示页码。按书籍与请求 ID 返回视频专用章节文本。仅在前台激活态累计阅读秒数，切书、失活与退出时强制落盘未满防抖周期的页码/CFI 与末尾秒数后再调度 WebDAV 同步。支持双击英文单词与点击书页生词细虚线原地弹出 `BookSelectionPopover`（离线词典秒查、一键收生词、原地翻译与一键存为双语划线）、选区单键快捷键（`T/D/S/H/A/N`）、PDF 跨行连字符断词清洗及 EPUB/TXT 整章内联双语对照（顶栏 `双语` 开关与 `T` 快捷键）。在画布就绪后加载目标位置。将书页选区换算成窗口坐标。向共用浮条提供章节、定位和朗读。
+BookReaderWorkspace.tsx: 保存封面成功后更新缓存。快捷键记忆上次划线颜色。原地管理既有划线。分别标注本地有声书、同步播放和朗读。页脚目录和顶栏搜索直达伴读栏。窄窗工具换行。分页 PDF 按画布宽度重排。双击和生词点击沿用选文偏好。选区快捷键只指定本次动作。从书架进入时原路返回。按进度偏好显示或淡出底栏文字。流式书按宽度保留章名和百分比。固定版式只显示页码。按书籍与请求 ID 返回视频专用章节文本。仅在前台激活态累计阅读秒数，切书、失活与退出时强制落盘未满防抖周期的页码/CFI 与末尾秒数后再调度 WebDAV 同步。支持双击英文单词与点击书页生词细虚线原地弹出 `BookSelectionPopover`（离线词典秒查、一键收生词、原地翻译与一键存为双语划线）、选区单键快捷键（`T/D/S/H/A/N`）、PDF 跨行连字符断词清洗及 EPUB/TXT 整章内联双语对照（顶栏 `双语` 开关与 `T` 快捷键）。在画布就绪后加载目标位置。将书页选区换算成窗口坐标。向共用浮条提供章节、定位和朗读。
 BookSelectionPopover.tsx: 保存明确切换的标签与引擎。按选文和引擎复用请求。查词只访问本地词典。过期结果和翻译错误不写入收藏。电子书阅读器锚定式原地轻量浮卡（查词 / 翻译双模式切换，零全屏弹窗打断阅读心流，支持离线词典秒查、一键收藏单词、深度词卡展开；翻译模式下选英文单词/短词组自动切换为「收藏生词」，长句/段落则「存为双语划线」）。
 BookReadAlongBar.tsx: 从本地选择音频文件并关联当前书籍。Modular Read-Along synchronization bar supporting native EPUB3 Media Overlays (SMIL word/sentence highlight, prev/next, speed) and local audiobook attachment with SRT/VTT/LRC cue preview and proportional page sync.
 BookMetaScraperModal.tsx: 使用统一 SipDialog。Multi-source metadata enrichment modal querying Douban, Google Books, and Open Library concurrently to apply high-res covers, author, publisher, ISBN, description, and tags.
@@ -83,7 +83,7 @@ AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主
 BriefingQuickSection.tsx: 卡片和目录共用多看、减少推荐操作。写入期间锁定同一条反馈。按来源组合速览卡片与目录。只看未读时提供返回全部。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
-DiscoverBooksPanel.tsx: 默认搜索精选书单和公版书库。乔木书库由实验开关控制。正式版关闭网络书源。
+DiscoverBooksPanel.tsx: 默认搜索精选书单和公版书库。乔木书库与自定义网络书源均由 Labs 实验开关控制。
 CalibreKindleModals.tsx: 用 metadata.db 说明 Calibre 根目录。导入和推送统一使用 SipDialog。Global desktop power-tool modals for native Rust Calibre `metadata.db` import and Kindle/KOReader wireless delivery + bidirectional progress & annotation sync (SSH `.sdr`, USB, and `My Clippings.txt`).
 SettingsBooksPanel.tsx: 书库位置显示跨平台路径提示。Standalone Settings › 书库与同步 panel with segmented sub-tabs (本地书库与云同步 / 微信读书), WebDAV cloud sync, WatchFolders auto-ingestion, copy/link storage mode, custom library folder, starter books restore, custom fonts, Calibre, and Kindle/KOReader sync.
 TranscriptionControls.tsx: 首次和重新识别共用引擎与语言选择。按任务阶段提供暂停、继续和停止。
@@ -113,15 +113,19 @@ CommandSearchCanvas.tsx: 选中按钮后保持相邻位置。按用户语言列�
 CommandModal.tsx: 固定输入位置。按键返回预览前的输入焦点。未选择命令时回车浏览命令。首次全局查词时加载推荐书目。本地模式下网址按普通词查找。使用 SipShell 的分栏操作。区分手动刷新与自动查询。按内容实测高度设置上下限。本地库先行。在线检索延后至输入停顿。空查询按下方向键从第一项开始。输入立即作废旧结果。同词并发请求只提交一次。形态 2 宽屏 Spotlight 搜索浮层与命令面板（按需挂载 + `animation="none"` 瞬时唤起 + 紧凑态固定 `620×520` 消除首帧下拉闪动与 `NSVisualEffectView` 闪烁；空输入/> 为紧凑命令面板；输入关键词自动展开为 920×680 探索发现式搜索画布，采用四路独立流式返回与按需深搜追加结果，支持 `↑`/`↓`/`Enter` 全键盘流式锚定选择并直达深层金句定位，未按方向键回车原地搜索不误跳，点击预览在浮层内切入 `PreviewDrawer` 并支持返回搜索结果，订阅原地生效不关窗）。
 PreviewDrawer.tsx: Full-height editorial preview canvas for SubCast Media shows (with playable episodes and auto-bilingual titles before subscribing), Social feeds (incl. Readwise X accounts, Mastodon/Substack/GitHub/HN/V2EX/Reddit, with native login & open-in-browser error recovery), Qiaomu curated columns (with subscribe/unsubscribe toggle and open stream), and RSS/Blog/WeChat feeds; supports embedded mode inside `CommandModal`.
 DiscoverPrimitives.tsx: 清空筛选后保留输入焦点。探索发现统一书店策展设计原语（`DiscoverSectionHeader` / `DiscoverFilterInput` / `DiscoverMonogram` / `DiscoverSourceCard` 含最多两行简介排版 / `DiscoverNoticeBar` / `cleanTemplateDescription` / `formatCleanHost` / `chunkRows`），负责消除重复模板文案、提供首字/图标视觉锚点、统一零抖动 `SipButton` 与紧凑筛选栏。
-DiscoverSocialTab.tsx: 账号与榜单独立重试。探索发现「社交动态」独立 Tab，整合紧凑单行搜索栏、多平台筛选胶囊、X/即刻/微博/知乎/HN 语境式登录与导入提示条及 Readwise 热藏榜。
+PinterestSearch.tsx: 网页按图片、作者或画板搜索。只将用户选中的公开链接交回图库。
+PinterestGallery.tsx: 精选图库按主题或订阅预览公开图片。切换来源后丢弃迟到结果。
+PinterestBoards.tsx: 登录自动读取画板。按筛选范围勾选，逐项加入动态订阅，重试只保留失败项。
+PinterestAccount.tsx: 登录后启用画板导入。退出时清空候选。设置可直达图库。范围菜单复用本机会话状态。设置和图库共用原生窗口。只检测本地会话。个人推荐在站内浏览。
+DiscoverSocialTab.tsx: Pinterest 标签回传主题和画板，供搜索返回时恢复。账号与榜单独立重试。探索发现「社交动态」独立 Tab，整合紧凑单行搜索栏、多平台筛选胶囊、X/即刻/微博/知乎/HN 语境式登录与导入提示条及 Readwise 热藏榜。
 DiscoverManageTab.tsx: 统一筛选本地文件夹、订阅源和节目。退订先确认。探索发现「已订阅」独立 Tab，提供模态筛选、实时检索、分组圆角清单、干净域名显示与克制退订操作。
-DiscoverScopeBar.tsx: 搜索框左侧前置范围下拉选择器（`Popup` + `SipPopoverCard`），按「已连接 / 免登录公开」两列分组展示平台范围、快捷前缀提示与「管理平台连接与登录」入口，纯限定搜索范围且零换行抖动。
+DiscoverScopeBar.tsx: 注册 Pinterest 与 pin: 前缀。该范围内的 @用户名走作者搜索。搜索框左侧前置范围下拉选择器（`Popup` + `SipPopoverCard`），按「已连接 / 免登录公开」两列分组展示平台范围、快捷前缀提示与「管理平台连接与登录」入口，纯限定搜索范围且零换行抖动。
 DiscoverStarterPacks.tsx: 订阅包按卡片区宽度切换一列和两列。发现页首屏「单行一键导入关注提示条」（`ConnectedPlatformsStrip`，仅展示可导入关注的已连接平台且永不换行溢出）与「主题订阅包」（`DiscoverStarterPacks`）批量订阅卡片。
 DiscoverContentResults.tsx: 切换平台账号和内容。显示可阅读或可关注的结果。失败提示由 DiscoverView 提供。
 DiscoverTedOverview.tsx: 精选页首次显示才读取 TED。失败后保留手动重试。切换栏目保留结果。
-DiscoverHeader.tsx: 栏目入口统一为纯文字轻胶囊。固定栏目和跨平台搜索。输入法确认后提交。链接预览与订阅分开。
+DiscoverHeader.tsx: 提供 Pinterest 图库入口与搜索范围选择。栏目入口统一为纯文字轻胶囊。固定栏目和跨平台搜索。输入法确认后提交。链接预览与订阅分开。
 DiscoverDirectory.tsx: 独立请求媒体、博客精选与公开目录。反馈区分失败、筛空与空目录。
-DiscoverView.tsx: 博客目录显示博客与通讯的收录总数。按节目语言和分类标签筛选。独立博客筛选与全量浏览按匹配偏移翻页。翻页失败保留已加载行。按栏目和检索保存滚动位置。按入口初始化栏目、查询和预览。持有本页 TED 请求状态。搜索按范围失效。失败时保留原词并提供重试。从指南直达博客、音视频或图书。书店式探索发现工作台，收紧公共顶栏（标题旁轻量返回精选胶囊 + 统一搜索栏内置前置范围下拉 + 8 个分段 Tab）、统一 2 列策展来源卡与 4 列无边框音视频封面墙，补齐独立博客实时检索与分页展开，按来源展示上下文返回标签并还原原标签页状态。
+DiscoverView.tsx: Pinterest 搜图独立于跨平台搜索。清空后回到原主题或画板。从精读恢复搜索词、范围、结果和滚动位置。换词或离开后忽略旧笔记。博客目录显示博客与通讯的收录总数。按节目语言和分类标签筛选。独立博客筛选与全量浏览按匹配偏移翻页。翻页失败保留已加载行。按栏目和检索保存滚动位置。按入口初始化栏目、查询和预览。持有本页 TED 请求状态。搜索按范围失效。失败时保留原词并提供重试。从指南直达博客、音视频或图书。书店式探索发现工作台，收紧公共顶栏（标题旁轻量返回精选胶囊 + 统一搜索栏内置前置范围下拉 + 8 个分段 Tab）、统一 2 列策展来源卡与 4 列无边框音视频封面墙，补齐独立博客实时检索与分页展开，按来源展示上下文返回标签并还原原标签页状态。
 AdaptiveMediaGrid.tsx: 单图、长图和多图共用加载与重试。失败时保持原来的布局。自适应自然比例图片画廊组件（`onLayout` 测量容器宽并赋予显式像素高度避免 NSH flex 塌陷，自动代理兜底、按 `onLoad` 真实宽高比动态适配单图完整展示、长图标签、2/3/4/9 宫格排版、轻量比例缓存与零打扰原生右键复制/下载菜单），供 `ArticleReader` 与 `SocialStreamView` 共用。
 BrandIcon.tsx: 集中化 AI 厂商/本机 Agent/模型家族彩色品牌图标组件（31 枚 3x 透明 PNG 源自 yetone/magpie MIT & @lobehub/icons MIT，支持按模型 ID 自动推断厂商图标 `inferBrandId`）、Magpie 同款 4 格递增推理强度柱状图 `EffortBars` 及通用推理档解析 `resolveProviderEfforts`（保障 Codex CLI 等原生支持推理档的模型始终可配置）。
 KubaiIcon.tsx: 完整执行 `kubai087/kubai-icons`（MIT）Duotone `def.moves`/`def.ms` 原始编排（关键帧数组、标量目标、`rest` 初始态、`a0`/`c0` 动态层、`window` 遮罩与 `w` 描边生长），按一次性/保持姿态分类播放；三态双色层次（`resolveKubaiTones`）在素纸纯墨与 4 套彩色主题的浅/深模式下保持通透的主辅层分离，尊重系统减少动态效果偏好且零布局抖动，统一用于左栏全部导航、工具栏、编辑态与订阅文件夹图标。
@@ -158,7 +162,7 @@ ReadingProgressSettings.tsx: 选择进度样式。独立样文支持手动滚动
 BookLookupSettings.tsx: 读写电子书浮卡偏好。分开设置双击动作、选文翻译与目标语言。
 SettingsReadingPanel.tsx: 嵌入 BookLookupSettings。Settings › 阅读与输出 panel，使用顶部四子标签（正文与布局 / 双语与翻译 / 音视频字幕 / 选文与导出）收敛阅读设置：双栏并排 `article-tabs` / `media-tabs`、独立 `阅读体验`（进度+计时器+后台预加载）、统一分段控件的双语与查词、集中管理的音视频字幕开关与 `SubtitleStyleEditor`、双列紧凑选文工具栏与拆分的金句海报/知识卡片（目录失焦/选中即存），注册锚点 reading-progress、article-tabs、media-tabs、prefetch、bilingual、subtitles、selection、poster；全局剪藏快捷键统一收归「快捷键」页。
 SettingsVoicePanel.tsx: 系统音色优先显示当前选择与前十二项。Standalone Settings › 语音与朗读 panel with segmented sub-tabs for ASR (mutually exclusive local/cloud mode tabs + saved-key masking) and TTS (hydrated engine/voice/rate read-aloud settings with click-to-preview voice chips, sequence-token cancellation, and auto-save on ready engines).
-SettingsSocialPanel.tsx: 公众号设置打开时每秒读取本机冷却状态，关闭即停。 Standalone Settings › 社交平台 workspace ([X] [微博] [即刻] [知乎] [公众号] [YouTube] [B 站] [更多平台], with feature-flagged [小红书] via `SHOW_XHS_UI_ENTRY`) uniting account connection, inline per-platform subscriptions, X Bookmarks, WeChat MP dual-track setup, and collapsed advanced options.
+SettingsSocialPanel.tsx: Pinterest 提供登录、退出和公开订阅。公众号设置打开时每秒读取本机冷却状态，关闭即停。 Standalone Settings › 社交平台 workspace ([X] [微博] [即刻] [知乎] [公众号] [YouTube] [B 站] [更多平台], with feature-flagged [小红书] via `SHOW_XHS_UI_ENTRY`) uniting account connection, inline per-platform subscriptions, X Bookmarks, WeChat MP dual-track setup, and collapsed advanced options.
 SocialWechatTab.tsx: 公众号设置显示会话检测和直连冷却。到期恢复检测。保留极致了与自定义桥接设置。
 WechatCatalogPanel.tsx: Discover › 微信公众号 panel offering instant 0-cost local filtering over 375+ BestBlogs & curated free WeChat feeds, with explicit on-demand Dajiala direct-subscribe (~¥0.14) and account search (~¥4, 10m cache) shown only when configured.
 SocialXTab.tsx: Unified [X] tab in SettingsSocialPanel combining X account login, inline X creator subscriptions, X Bookmarks sync & rules, and progressively disclosed Official X API v2 (default-preferred with toggle) + legacy compat options.
@@ -175,7 +179,7 @@ subscriptionManagerModel.ts: createRowSearch 在筛选或排序变化后重建�
 SettingsObsidianPanel.tsx: 发现页可传入筛选后的文件夹。发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
 WeReadSettings.tsx: 书架弹窗与设置复用同步配置。列出暂停和隐藏的书并提供恢复。
 SettingsBrainMcpPanel.tsx: 诊断卡片展示外部请求计数。展示回环连接和工具查询的实际结果。注册搜索定位点 mcp、doctor。先显示三项可复制示例。展开后显示全部工具。手动配置和测试默认收起。
-SettingsAboutPanel.tsx: 进入下载时立即显示忙碌按钮，避免延迟改变宽度。下载状态独占一行。后台下载失败显示原因。Windows 手动查询正式版，使用 ZIP 完整包。按设置返回的真实路径打开数据目录。注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
+SettingsAboutPanel.tsx: 自定义网络书源由实验开关和口令控制。进入下载时立即显示忙碌按钮，避免延迟改变宽度。下载状态独占一行。后台下载失败显示原因。Windows 手动查询正式版，使用 ZIP 完整包。按设置返回的真实路径打开数据目录。注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
 ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`、`ShortcutPillSwitch`、`ShortcutRecorderControl`），支持点击录制、固定槽位零抖动清空/重置与冲突互换提示栏。
 SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页面标注专注和全屏按键。支持自定义录制「文章专注阅读」快捷键（默认 `⌥F`/`Alt+F`，保留单键 `F` 与 `Esc`）。独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
 SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
@@ -187,7 +191,7 @@ OnboardingPodcast.tsx: AudioPlayer 播放本地英文示例。字幕点按定位
 OnboardingOverlay.tsx: 关于页手动打开四季指南。提供播客试听、海外资讯双语试读、AI 伴读与主题对照。仅点击下载时获取离线模型。
 SettingsJump.ts: 支持定位到书内查词、阅读进度预览、文章和音视频标签组。注册当前设置卡片。取消过期定位。在布局提交后显示目标卡片或页首。
 SettingsView.tsx: 搜索双击查词直达书内偏好。按浏览器名称、翻译和连接码检索扩展。支持搜索阅读进度显示和三种样式。搜索文章或音视频标签直达对应开关。Mod+F 查找，方向键浏览，回车定位到卡片。Esc 先清空查询。窄窗用临时侧栏。返回按钮展示原文、节目或原栏目的标题。搜索框回车直达首项。4 组 12 项全屏设置中心（外观与阅读 / 内容与书库 / AI 与连接 / 系统，含独立「快捷键」分页），顶部内置全局设置搜索索引与一键跳转。
-SipShell.tsx: 启动任务轮询前注册划线练习入口。挂载学习助理与主动提醒。播放页专注时隐藏导航和节目列表。Esc 先收起画面。全局不展示本机工具升级提示。全局挂载视频下载窗口。书架接管本页查找与退出。承载侧栏与发现页的退订确认。发现页优先处理本地查找与清空。侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
+SipShell.tsx: 按灯箱当前页传入原帖。启动任务轮询前注册划线练习入口。挂载学习助理与主动提醒。播放页专注时隐藏导航和节目列表。Esc 先收起画面。全局不展示本机工具升级提示。全局挂载视频下载窗口。书架接管本页查找与退出。承载侧栏与发现页的退订确认。发现页优先处理本地查找与清空。侧栏编辑优先响应 Esc。设置栏使用独立查找焦点。后退优先返回关联阅读、设置、预览和漫步。前进恢复栏目。统一分栏操作与命令面板。专注阅读不改列宽，切换频道时退出。重复按查找键可重新聚焦列表搜索。窄窗按需显示订阅侧栏。Esc 先关弹层，再收起侧栏或伴读栏。文章列表用 ⌘F 查找。弹窗接管最上层的操作提示。节目页用 ⌘F 搜索字幕，非编辑态支持 ⌘V 一键直读/预览剪贴板链接，并在窗口回到前台时展示无感剪贴板智能胶囊。裸单键快捷键严格按活跃视图作用域隔离（文章阅读 / 音视频 / 电子书 / 漫步 / 灯箱 / 动态卡片），知识本（含生词拼写）、书架、发现与设置页屏蔽文章/媒体单字母快捷键。全局挂载统一图片 `MediaLightbox`（Esc 最优先退出，支持 `←`/`→`/`H`/`L`/`Home`/`End` 翻页、`=`/`-`/`0` 缩放、`O` 在浏览器打开）。弹窗与全屏灯箱优先于播放器/列表快捷键。`T` 键在阅读与动态页循环切换双语对照模式。漫步视频进入全屏时保留原视图。提示不加装饰圆点。 直接进入阅读，测试窗口可注入海报渲染器。挂载词卡、工具设置、译文、分组管理与统一重命名移组弹窗（`SubscriptionActionDialog`）以及按需触发的全局 `SocialLoginDialog`。弹窗关闭后漫步页响应 `←`/`→`、`J`/`K` 与空格双向切换，阅读器可返回。提示避开翻阅按钮。Borderless desktop workspace shell.
 
 WatchFolders.tsx: 浏览并选择多个目录（支持递归扫描子文件夹）。SipShell 启动定时检查，手动扫描共用去重逻辑。
 WebDavSettings.tsx: 全站多端云同步配置卡片与后台静默同步钩子（useWebDavSync），在设置与书架弹窗复用，支持「云盘文件夹（iCloud / OneDrive / 坚果云本地盘，免密码一键开启）」与「WebDAV（坚果云安全页直达 + 剪贴板填密）」，提供 7 项同步内容范围开关（电子书/订阅分组/播客视频节目/已读收藏/跨模态金句/生词本/AI 阅读记忆）、子文件夹扫描开关与浏览目录入口，已配置时默认收起表单只呈摘要。
@@ -205,10 +209,10 @@ TtsVoicePopover.tsx: macOS 支持打开朗读设置并刷新音色。与设置�
 StudyDialog.tsx: 字幕导出沿用字幕字体和英文偏好。按实际译文启用导出选项。标明缺译句。字幕 PDF 导出可在后台任务中定位。字幕修改交给 applyEpisodeStudyDetail 保留当前收藏。章节、字幕轨、补译、校准、校订、导出、下载和队列共用一个弹窗。修改带上字幕版本。
 SocialStreamView.tsx: 640 pt 居中纸感动态卡片速览视图。仅在聚合「全部动态」保留轻量「找博主」按钮，自动隐藏 `uid:...`/UUID 内部 ID 并修复时间戳隔点；支持按已订阅平台筛选、`SocialAvatar` 头像角标、长文 5 行收起、长引用 2 行收起、微博截断正文与引用按需点击拉取完整长文（`/social/weibo-hydrate`）、顶栏 `双语 | 中文 | 原文` 模式切换与 4 套排印样式、内嵌 `SocialVideoPlayer`、多外链展示、`MediaLightbox` 全屏多图灯箱、收金句、做海报、自定义 `SipTooltip` 与一键切回三栏精读。
 SocialAvatar.tsx: 统一社交作者圆形头像与右下角 11px `PlatformIcon` 矢量平台品牌微角标组件，无头像时降级首字圆标。
-PlatformIcon.tsx: 从各平台官网抓取并本地打包的 14 个官方 favicon PNG（X、微博、Bluesky、即刻、知乎、Reddit、GitHub、Hacker News、Mastodon、Substack、V2EX、小红书、Threads、B 站）离线渲染组件，自动为透明底图标补齐浅色衬底，未知平台回退为简洁 Globe 图标。
+PlatformIcon.tsx: 从各平台官网抓取并本地打包的 16 个官方 favicon PNG（Pinterest、TED、X、微博、Bluesky、即刻、知乎、Reddit、GitHub、Hacker News、Mastodon、Substack、V2EX、小红书、Threads、B 站）离线渲染组件，自动为透明底图标补齐浅色衬底，未知平台回退为简洁 Globe 图标。
 BilingualArticleBody.tsx: 支持 `html` 与 `markdown` 两种源格式（单条列表项合并译文并支持 `zh-first` 淡化原列表文本）。双语和逐段揭示共用主题校色后的原文。出版级逐行/逐段双语对照正文渲染组件，纯排/批注/微底及仅中文/仅原文模式合并输出单一原生可拖选 `<TextView>`（同时支持中文译文自由选中、跨段跨语种连续拖选与双语划线高亮），遮罩模式展开后亦使用可拖选 `<TextView>`。
 SocialVideoPlayer.tsx: 统一行内社交视频/GIF 播放器，展示视频封面与时长角标，支持即刻 `/social/mediaMeta` 与微博 `/social/weibo-video` 按需解析与过期地址自动续签、行内 NSH `<Video controls>` 播放、零打扰原生右键下载/复制链接、右上角呼起 `MediaLightbox` 全屏放大，以及解码受限时自动无缝切换 Safari UA `WKWebView` 内嵌播放或浏览器打开。
-MediaLightbox.tsx: 基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
+MediaLightbox.tsx: 多来源图库可回到当前原帖。大图失效时重试预览图。基于 NSH `<Dialog>` 的统一全屏图片画廊翻页（`object-contain` + `pointerEvents: "none"` 穿透空白点关 + `←`/`→`/`Esc`/页码条 + 仅灯箱开启时生效的 `⌘C` 复制 / `⌘S` 下载 + 原生右键复制/下载菜单）与视频全屏播放（含自动 Safari `WKWebView` 降级）灯箱组件。
 VideoDownloadDialog.tsx: 集中选择画质、字幕与烧录字体。预览单集双语字幕。支持换句和调换行序。提示缺译条数。回车确认，Tab 交还控件焦点。确认后将任务交给下载浮窗。
 MediaDownloadDock.tsx: 按任务起始时间排列。阶段变化时保留行高。支持收起与取消。已知比例使用原生过渡。等待时撤销过期速度。
 SocialLoginDialog.tsx: 等待清理后再打开系统登录窗。切换或关闭时作废旧回执。手动保存前调用 manualSignIn 校验两栏。隐藏输入与底层异常。
@@ -226,8 +230,8 @@ SettingsLibraryTransferCard.tsx: 注册搜索定位点 transfer。在订阅设�
 SettingsClipperCard.tsx: 展示乔木剪藏 Chrome 扩展推荐、商店入口与备用连接码复制。
 EpubMakerDialog.tsx: 编排文章和转写章节。预览封面后导出 EPUB。
 
-BookSourceManagerModal.tsx: 正式版关闭入口。方案 A Legado 3.0 书源管理与导入弹窗（Picker-First 本地 `.json` + 订阅 URL 预检、四象限健康度雷达、测速/停用/移除、原生 WebKit 人工验证同步 Cookie 闭环）。
-DiscoverNetSourcesTab.tsx: 正式版关闭入口。导出可复用的 `NetBookCover`、`NetSearchResultsPanel`（含无盗版说明与引导卡片）及「发现好书 › 网络书源」榜单浏览视图（`exploreUrl` 发现榜单与分类弹窗）。
-BookSourceReaderControls.tsx: 正式版关闭入口。阅读器顶栏锚定换源胶囊（仅 `format === "legado"` 显现）、换源抽屉、后续 50 章缓存与零偏移 Spine EPUB 3 固化弹窗。
+BookSourceManagerModal.tsx: 由 Labs 口令开关门控。方案 A Legado 3.0 书源管理与导入弹窗（Picker-First 本地 `.json` + 订阅 URL 预检、四象限健康度雷达、测速/停用/移除、原生 WebKit 人工验证同步 Cookie 闭环）。
+DiscoverNetSourcesTab.tsx: 由 Labs 口令开关门控。导出可复用的 `NetBookCover`、`NetSearchResultsPanel`（含无盗版说明与引导卡片）及「发现好书 › 网络书源」榜单浏览视图（`exploreUrl` 发现榜单与分类弹窗）。
+BookSourceReaderControls.tsx: 由 Labs 口令开关门控。阅读器顶栏锚定换源胶囊（仅 `format === "legado"` 显现）、换源抽屉、后续 50 章缓存与零偏移 Spine EPUB 3 固化弹窗。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

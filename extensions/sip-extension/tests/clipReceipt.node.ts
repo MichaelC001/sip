@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Node 测试框架、合成文章和模拟回环响应。
- * [OUTPUT]: 核对并发剪藏、原页重试、切页隔离和按编号打开。
+ * [OUTPUT]: 核对新旧服务的正文范围、并发剪藏、原页重试、切页隔离和按编号打开。
  * [POS]: 验证内容脚本与后台的剪藏约定。不连接实际浏览器或 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -221,4 +221,26 @@ test("菜单、快捷键和弹窗都定向到发起标签，来源页面只展�
     request.reset();
   }
   assert.equal(document.querySelectorAll(".sip-ext-root").length, 0);
+});
+
+test("握手确认后才传正文范围，旧服务及握手失败仍能保存", async (t) => {
+  const g = globalThis as { chrome?: unknown };
+  const before = g.chrome;
+  t.after(() => { if (before === undefined) delete g.chrome; else g.chrome = before; });
+  g.chrome = { storage: { local: { get: async (key: string) => ({ [key]: { token: "mock" } }) } } };
+  const requests: Record<string, unknown>[] = [];
+  let mode = 0;
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    if (input.endsWith("/handshake")) {
+      if (mode === 2) throw new Error("不可用");
+      return Response.json({ok: true, capabilities: mode === 1 ? ["scopedClipV1"] : []});
+    }
+    requests.push(JSON.parse(String(init.body)));
+    return Response.json({ok: true, articleId:"1"});
+  });
+  for (mode = 0; mode < 3; mode++) {
+    assert.ok((await clipPage({...article, clipScope:"article", published:"2026-12-08"})).ok);
+  }
+  assert.deepEqual(requests.map(p => p.clipScope), [undefined,"article",undefined]);
+  assert.ok(requests.every(p => p.published === "2026-12-08"));
 });

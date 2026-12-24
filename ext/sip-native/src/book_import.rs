@@ -1,5 +1,5 @@
 //! [INPUT]: 桌面拖放、选择器、下载与同步传入路径或书籍字节。
-//! [OUTPUT]: 识别格式，按内容去重，复制或链接原件。缺失副本沿用原书记录。
+//! [OUTPUT]: macOS 读取 PDF 首页作为缺失的封面。识别格式，按内容去重，复制或链接原件。缺失副本沿用原书记录。
 //! [POS]: book_tools 和 book_discovery 共用。文件名与传输地址分开解析。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::book_db::{BookItem, sha256_bytes, supported_book_format};
@@ -548,14 +548,26 @@ fn persist(state: &SipState, bytes: &[u8], format: &str, source: Import<'_>) -> 
     let now = chrono::Utc::now().timestamp_millis();
     let book_id = format!("book:{}:{}", now, &hash[..8]);
     let final_cover_path =
-        cover_path.or_else(
-            || match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
-                (Some(cb), Some(ext)) => {
-                    crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
+        cover_path
+            .or_else(
+                || match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
+                    (Some(cb), Some(ext)) => {
+                        crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
+                    }
+                    _ => None,
+                },
+            )
+            .or_else(|| {
+                if effective_format.eq_ignore_ascii_case("pdf") {
+                    let dst = db
+                        .covers_dir()
+                        .join(format!("{}.jpg", book_id.replace(':', "_")));
+                    if crate::book_extract::render_pdf_cover_to_file(&target, &dst) {
+                        return Some(dst.to_string_lossy().to_string());
+                    }
                 }
-                _ => None,
-            },
-        );
+                None
+            });
 
     let book = BookItem {
         id: book_id,
@@ -591,6 +603,7 @@ fn persist(state: &SipState, bytes: &[u8], format: &str, source: Import<'_>) -> 
         sync_status: "local".to_string(),
         remote_path: String::new(),
         meta_updated_at: now,
+        serial_meta: None,
     };
 
     if let Err(e) = db.upsert_book(&book) {

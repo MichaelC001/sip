@@ -9,7 +9,7 @@ import { cleanup, computed, effect, signal, type ListRef } from "nsh";
 export type ShelfSource = "local" | "weread";
 export interface ShelfFinder { focus: () => void; cancel: () => boolean }
 export const shelfSource = signal<ShelfSource>("local");
-export const localFormat = signal<"all" | "epub" | "pdf" | "kindle" | "text">("all");
+export const localFormat = signal<"all" | "epub" | "pdf" | "legado" | "kindle" | "text">("all");
 export const localView = signal<"grid" | "list">("grid");
 export const cloudFilter = signal<"annotated" | "all" | "reading" | "finished">("annotated");
 export const cloudPopular = signal(false);

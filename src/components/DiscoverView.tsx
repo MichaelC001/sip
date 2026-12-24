@@ -1,6 +1,6 @@
 /**
- * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [INPUT]: PinterestSearch 在站内网页展示图片。DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
+ * [OUTPUT]: Pinterest 范围联动图库、画板与站内搜图。精读返回复用原搜索结果和滚动位置。按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,7 @@ import { Input } from "nsh/base";
 import { sipApi } from "../api/client";
 import {
   activeChannel,
+  type DiscoverReturnState,
   activeTasks,
   feedFolders,
   folderParents,
@@ -46,7 +47,7 @@ import type {
 import {
   isLikelyMediaUrl,
   isLikelySocialUrl,
-  looksLikeLink,
+  isPinterestFeed,
   normalizePastedUrl,
 } from "../utils/format";
 import { platformBadgeMeta, SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
@@ -71,12 +72,14 @@ import {
   DiscoverSourceCard,
 } from "./DiscoverPrimitives";
 import {
-  DiscoverScopeBar,
+  isDiscoverLink,
   parseScopePrefix,
   scopeSupportsContent,
   type DiscoverSearchScope,
 } from "./DiscoverScopeBar";
 import { createTedOverview, DiscoverTedOverview } from "./DiscoverTedOverview";
+import { refreshPinterestSession } from "./PinterestAccount";
+import { PinterestSearch } from "./PinterestSearch";
 import { DiscoverSocialTab } from "./DiscoverSocialTab";
 import {
   ConnectedPlatformsStrip,
@@ -183,7 +186,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const initialReturn = pendingDiscoverReturn();
   if (initialReturn) pendingDiscoverReturn.set(null);
   const activeTab = signal<DiscoverTab>(requestedTab() ?? initialReturn?.tab ?? "overview");
-  const query = signal(pendingDiscoverQuery() ?? "");
+  const saved = initialReturn?.search;
+  const query = signal(pendingDiscoverQuery() ?? saved?.query ?? "");
   const previewTarget = signal<DiscoverPreviewTarget | null>(pendingDiscoverPreview());
 
   effect(() => {
@@ -220,20 +224,22 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   });
 
   // Live unified search state
-  const searchScope = signal<DiscoverSearchScope>("all");
-  const resultMode = signal<DiscoverResultMode>("accounts");
+  const searchScope = signal<DiscoverSearchScope>(saved?.scope ?? "all");
+  const resultMode = signal<DiscoverResultMode>(saved?.mode ?? "accounts");
   const searching = signal(false);
-  const searchFailure = signal("");
+  const searchFailure = signal(saved?.failure ?? "");
   const blogFailed = signal(false);
-  const mediaSearchResults = signal<MediaSearchResult[]>([]);
-  const mediaSearchWarning = signal<string | null>(null);
-  const rssSearchResults = signal<DiscoveryItem[]>([]);
-  const socialSearchResults = signal<SocialSearchPerson[]>([]);
-  const contentSearchResults = signal<SocialContentItem[]>([]);
+  const mediaSearchResults = signal<MediaSearchResult[]>(saved?.media ?? []);
+  const mediaSearchWarning = signal<string | null>(saved?.mediaWarning ?? null);
+  const rssSearchResults = signal<DiscoveryItem[]>(saved?.rss ?? []);
+  const socialSearchResults = signal<SocialSearchPerson[]>(saved?.people ?? []);
+  const contentSearchResults = signal<SocialContentItem[]>(saved?.content ?? []);
   const contentSearchLoading = signal(false);
-  const contentSearchNotice = signal<string | null>(null);
-  const socialConfig = signal<SocialConfigStatus | null>(null);
+  const contentSearchNotice = signal<string | null>(saved?.notice ?? null);
+  const socialConfig = signal<SocialConfigStatus | null>(saved?.config ?? null);
   const starterPacks = signal<StarterPack[]>([]);
+  const pinterestSource = signal("");
+  const pinterestQuery = signal("");
   const socialBrowseQuery = signal(initialReturn?.socialBrowseQuery ?? "");
   const socialPlatform = signal<string>(initialReturn?.socialPlatform ?? "all");
   const morePlatformsOpen = signal(false);
@@ -305,8 +311,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const localBusy = signal(false);
   const opmlBusy = signal(false);
 
-  const isPastedLink = computed(() => looksLikeLink(query()));
+  const isPastedLink = computed(() => isDiscoverLink(query(), searchScope()));
   const trimmedQuery = computed(() => query().trim());
+  const searchingPinterest = () => searchScope() === "pinterest" && Boolean(trimmedQuery()) && !isPastedLink();
 
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let blogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -346,6 +353,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (bilibiliAuth() === null) void refreshBilibiliAuthStatus();
     if (tedAuth() === null) void refreshTedAuthStatus();
     if (sipSettings().showSocial !== false) {
+      void refreshPinterestSession();
       void sipApi
         .getStarterPacks()
         .then((res) => starterPacks.set(res.packs ?? []))
@@ -381,6 +389,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   let socialSearchSeq = 0;
   async function loadSocialDirectory(q: string, platform: string) {
+    if (platform === "pinterest") {
+      ++socialSearchSeq;
+      socialBrowseLoading.set(false);
+      return;
+    }
     if (platform === "readwise_x") {
       await loadReadwiseLeaderboard(readwiseMode(), q, readwiseLimit(), false, false);
       return;
@@ -464,6 +477,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = null;
     searchSeq++;
+    pinterestQuery.set("");
     runningKey = "";
     mediaSearchResults.set([]);
     rssSearchResults.set([]);
@@ -493,10 +507,10 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   function scheduleSearch(raw: string, delay?: number) {
     resetSearch();
     const q = raw.trim();
-    if (!q || looksLikeLink(q)) return;
     const sc = searchScope();
-    const waitMs = delay ?? (isEveryInfraScope(sc) ? 500 : 220);
-    searching.set(true);
+    if (!q || isDiscoverLink(q, sc)) return;
+    const waitMs = delay ?? (isEveryInfraScope(sc) || sc === "pinterest" ? 500 : 220);
+    searching.set(sc !== "pinterest");
     const wantsContentNow =
       isContentOnlyScope(sc) ||
       (scopeSupportsContent(sc, eiConfigured()) &&
@@ -508,7 +522,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   async function fetchContentLazily() {
     const q = query().trim();
     const sc = searchScope();
-    if (!q || looksLikeLink(q) || sc === "all") return;
+    if (!q || isDiscoverLink(q, sc) || sc === "all") return;
     if (!scopeSupportsContent(sc, eiConfigured())) return;
     if (contentSearchResults().length > 0 || contentSearchLoading() || contentSearchNotice()) {
       return;
@@ -533,7 +547,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     const key = scope + ":" + q;
     if (runningKey === key) return;
     resetSearch();
-    if (!q || looksLikeLink(q)) return;
+    if (!q || isDiscoverLink(q, scope)) return;
+    if (scope === "pinterest") {
+      pinterestQuery.set(q);
+      return;
+    }
     runningKey = key;
     const seq = searchSeq;
     searching.set(true);
@@ -765,8 +783,23 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (typeof sRes.zhihuAuthExpired === "boolean") zhihuAuthExpired.set(sRes.zhihuAuthExpired);
   }
 
-  function handleSelectScope(next: DiscoverSearchScope) {
+  // -- 范围、平台标签和设置入口共用同一图库。 --
+  function selectScope(next: DiscoverSearchScope, source = "") {
     searchScope.set(next);
+    if (next === "pinterest") {
+      pinterestSource.set(source);
+      socialPlatform.set(next);
+      activeTab.set("social");
+      offsets.delete("social");
+      reveal("social");
+    } else if (socialPlatform() === "pinterest") {
+      socialPlatform.set("all");
+      void loadSocialDirectory("", "all");
+    }
+  }
+
+  function handleSelectScope(next: DiscoverSearchScope) {
+    selectScope(next);
     // Default HN, EveryInfra content-first scopes, and Xiaohongshu (when EI is configured) to content mode
     resultMode.set(
       next === "hn" ||
@@ -776,7 +809,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         : "accounts",
     );
     const q = query().trim();
-    if (q && !looksLikeLink(q)) {
+    if (q && !isDiscoverLink(q, next)) {
       void runUnifiedSearch(q, next);
       return;
     }
@@ -788,8 +821,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   function handleSearchInputChange(raw: string) {
     const parsed = parseScopePrefix(raw, eiConfigured());
-    if (parsed) {
-      searchScope.set(parsed.scope);
+    if (parsed && (parsed.scope !== "pinterest" || sipSettings().showSocial !== false)) {
+      selectScope(parsed.scope);
       resultMode.set(
         parsed.scope === "hn" ||
           isContentOnlyScope(parsed.scope) ||
@@ -852,7 +885,26 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     }
   }
 
+  function discoverReturn(): DiscoverReturnState {
+    return {
+      tab: activeTab(),
+      socialPlatform: socialPlatform(),
+      readwiseMode: readwiseMode(),
+      readwiseLimit: readwiseLimit(),
+      socialBrowseQuery: socialBrowseQuery(),
+      search: surfaceKey() === "results" ? {
+        query: query(), scope: searchScope(), mode: resultMode(),
+        scrollY: offsets.get("results") ?? 0, config: socialConfig(),
+        media: mediaSearchResults(), mediaWarning: mediaSearchWarning(),
+        rss: rssSearchResults(), people: socialSearchResults(),
+        content: contentSearchResults(), notice: contentSearchNotice(), failure: searchFailure(),
+      } : undefined,
+    };
+  }
+
+  let openSeq = 0;
   function handleOpenContentItem(item: SocialContentItem) {
+    const request = ++openSeq;
     if (item.mediaKind === "video") {
       previewTarget.set({
         kind: "media",
@@ -876,7 +928,13 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
       });
       return;
     }
-    void openSingleUrlInReader(item.url);
+    // 提取期间换词、切换结果类型或离开页面后，旧回执不能接管阅读区。
+    const seq = searchSeq;
+    const mode = resultMode();
+    void openSingleUrlInReader(item.url, false, () =>
+      request === openSeq && seq === searchSeq && mode === resultMode() && !previewTarget()
+        ? discoverReturn() : null,
+    );
   }
 
   function handleSubscribeContentAuthor(item: SocialContentItem) {
@@ -969,8 +1027,13 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   function handleLinkPreview() {
     const raw = trimmedQuery();
-    if (!raw || !looksLikeLink(raw)) return;
+    if (!raw || !isPastedLink()) return;
     const clean = normalizePastedUrl(raw) || raw;
+    if (sipSettings().showSocial !== false && isPinterestFeed(clean)) {
+      handleSearchInputChange("");
+      selectScope("pinterest", clean);
+      return;
+    }
     if (sipSettings().showSocial !== false && (isLikelySocialUrl(clean) || clean.startsWith("@"))) {
       const input = clean.startsWith("@") ? `x:${clean}` : clean;
       previewTarget.set({ kind: "social", input, title: clean });
@@ -993,7 +1056,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   async function handleLinkDirectSubscribe(retried = false) {
     const raw = trimmedQuery();
-    if (!raw || !looksLikeLink(raw) || linkBusy()) return;
+    if (!raw || !isPastedLink() || linkBusy()) return;
     linkBusy.set(true);
     try {
       const isSocial = sipSettings().showSocial !== false && (isLikelySocialUrl(raw) || raw.startsWith("@"));
@@ -1446,6 +1509,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   // == 每个栏目和当前检索保留各自的位置。预览返回后等列表提交布局。 ==
   const offsets = new Map<string,number>();
+  if (saved) offsets.set("results", saved.scrollY);
   let scroll:ScrollRef|null=null;
   let frame:number|undefined;
   let surface="";
@@ -1482,6 +1546,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         <View testID="discover-view" class="flex-1 bg-background overflow-hidden">
           <DiscoverHeader
             tab={activeTab} select={next=>{
+              if (searchScope() === "pinterest") selectScope("all");
               if (next===activeTab()) { offsets.delete(next); reveal(next); }
               activeTab.set(next);
             }} blogs={blogTotal} query={query}
@@ -1490,6 +1555,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
             submit={()=>void runUnifiedSearch(query())} searching={searching}
             preview={handleLinkPreview} subscribe={()=>void handleLinkDirectSubscribe()} subscribing={linkBusy}
             register={value=>{ finder=value;props.register(value); }}/>
+          <If when={searchingPinterest()}>
+            <PinterestSearch query={pinterestQuery} gallery={() => changeQuery("")}
+              preview={url => { changeQuery(""); selectScope("pinterest", url); }} />
+          </If>
+          <If when={!searchingPinterest()}>
           <Scroll testID="discover-scroll" smoothWheel class="flex-1" contentClass="px-6 pt-5 pb-16 items-center"
             ref={ref=>{scroll=ref;reveal(surfaceKey());}}
             onScroll={e=>{ if (!inTransition && !previewTarget()) offsets.set(surface,Math.max(0,e.offset.y)); }}>
@@ -2189,10 +2259,12 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
               >
                 <DiscoverSocialTab failed={socialFailed} rankFailed={readwiseFailed} focusSearch={focusSearch}
                   everyinfraConfigured={eiConfigured}
+                  pinterestSource={pinterestSource} setPinterestSource={url => pinterestSource.set(url)}
                   socialBrowseQuery={socialBrowseQuery}
                   setSocialBrowseQuery={(q) => socialBrowseQuery.set(q)}
                   socialPlatform={socialPlatform}
                   setSocialPlatform={(p) => {
+                    if (p === "pinterest") return handleSelectScope("pinterest");
                     socialPlatform.set(p);
                     if (p === "all" || p === "readwise_x") {
                       searchScope.set(p === "readwise_x" ? "x" : "all");
@@ -2408,6 +2480,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
               </If>
             </View>
           </Scroll>
+          </If>
 
           <JikeFollowsDialog
             open={jikeFollowsOpen}
@@ -2473,7 +2546,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         <PreviewDrawer
           target={target}
           backLabel={() =>
-            activeTab() === "social" && socialPlatform() === "readwise_x"
+            surfaceKey() === "results" ? t("command.back") : activeTab() === "social" && socialPlatform() === "readwise_x"
               ? "返回 Readwise 热藏榜"
               : activeTab() === "social"
                 ? "返回动态与社交"
@@ -2491,13 +2564,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
           }
           onOpenContent={() => {
             if (previewSession()) {
-              pendingDiscoverReturn.set({
-                tab: activeTab(),
-                socialPlatform: socialPlatform(),
-                readwiseMode: readwiseMode(),
-                readwiseLimit: readwiseLimit(),
-                socialBrowseQuery: socialBrowseQuery(),
-              });
+              pendingDiscoverReturn.set(discoverReturn());
             }
           }}
           onBack={() => previewTarget.set(null)}

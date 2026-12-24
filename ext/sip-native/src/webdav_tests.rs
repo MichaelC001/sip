@@ -1,5 +1,5 @@
 /**
- * [INPUT]: test_state 提供隔离数据库。tokio 提供本机 WebDAV 服务。
+ * [INPUT]: test_state 提供隔离数据库。同步测试共用 TEST_SYNC_LOCK，避免争用进程内同步标记。
  * [OUTPUT]: End-to-end offline integration tests covering RFC 4918 WebDAV, Nutstore 429 retry, two-device semantic merge (books/covers/progress/bookmarks/highlights/chats/drafts), on-demand download, manual remote book discovery, deletion tombstones, and 1-request ETag fast path
  * [POS]: Test module included under #[cfg(test)] in book_webdav.rs
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -317,6 +317,7 @@ fn add_sample_book(state: &SipState, name: &str, bytes: &[u8]) -> BookItem {
         sync_status: "local".to_string(),
         remote_path: String::new(),
         meta_updated_at: now - 5_000,
+        serial_meta: None,
     };
     db.upsert_book(&book).unwrap();
     book
@@ -1444,6 +1445,7 @@ fn two_level_folder_parents_sync_and_unnest_across_devices() {
 
 #[test]
 fn single_side_recolor_survives_cross_device_app_sync_and_book_merge() {
+    let _serial = TEST_SYNC_LOCK.lock();
     // 1. book_webdav::merge_book_state: both devices start with amber, A recolors to sky
     let base_hl = HighlightItem {
         id: "hl-book-sync-1".into(),
