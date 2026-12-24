@@ -39,6 +39,7 @@
     "length": "Over 500 characters. Try a shorter answer."
   },
   "release053": {
+    "scan": "Fixed blank pages when opening some scanned PDFs on Mac.",
     "research": "The learning assistant now shows how many results cross-platform research found. Podcast results exclude video channels.",
     "download": "On Mac, checking for updates manually now respects automatic downloads. You still choose whether to download a version you skipped.",
     "progress": "Download progress is steadier in Settings and the sidebar. The menu bar no longer refreshes with every chunk.",

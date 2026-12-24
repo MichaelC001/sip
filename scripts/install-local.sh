@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # [INPUT]: release-macos.sh 选择 Cargo 和 LLVM。check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。用 macos_sign.py 签名。
 # [OUTPUT]: 核对两个目录中最新 runner 后签名。复验两个程序的摘要与麦克风权限，再启动已安装的 Sip。
-# [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
+# [POS]: 默认临时签名。SIP_LOCAL_SIGN_IDENTITY 可沿用已装应用的签名身份。公证与发布由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 
@@ -101,7 +101,7 @@ fi
 PACKAGED_CLI="$APP_BUNDLE/Contents/MacOS/sip-cli"
 cp -f "$CLI_BUILT" "$PACKAGED_CLI"
 chmod +x "$PACKAGED_CLI"
-python3 -B scripts/macos_sign.py sign "$APP_BUNDLE"
+python3 -B scripts/macos_sign.py sign "$APP_BUNDLE" --identity "${SIP_LOCAL_SIGN_IDENTITY:-}"
 SIGNED_SHA="$(shasum -a 256 "$PACKAGED_BIN" | awk '{print $1}')"
 CLI_SHA="$(shasum -a 256 "$PACKAGED_CLI" | awk '{print $1}')"
 

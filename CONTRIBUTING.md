@@ -68,9 +68,11 @@ git -C ../qiaomu-reader checkout --detach 44c04ed3c501ffc5616e184530d0574174e9b4
 (cd ../qiaomu-reader && npm ci --ignore-scripts && node patch-pdfjs.cjs)
 git clone https://github.com/joeseesun/joka.git ../joka-mobile
 git -C ../joka-mobile checkout --detach 197c1fc65b9122d73fca1409db4b3b77f7887150
-npm install --prefix .. --no-save --no-package-lock --ignore-scripts uqr@0.1.3 playwright@1.61.1
+npm install --prefix .. --no-save --no-package-lock --ignore-scripts uqr@0.1.3 playwright@1.61.1 binaryen@134.0.0
 node book-engine/build.mjs
 node book-engine/build-joka.mjs
 ```
+
+Run `nsh check` first to generate the TypeScript configuration. Binaryen removes Relaxed SIMD from OpenJPEG for WebKit. Run `python3 book-engine/test_pdf_scans.py` with Pillow, Playwright and its WebKit browser installed to check the offline decoders.
 
 The reader and poster bundles are committed. Only run these commands to regenerate them. Use a fresh parent directory because npm writes dependencies to its `node_modules`. The scripts update the offline engine, Kindle converter and poster previews. Check the new files and licenses before submitting.
