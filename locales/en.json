@@ -70,6 +70,9 @@
     "logoutFailed": "Couldn’t sign out locally. Try again."
   },
   "release054": {
+    "back": "After reading a post from Xiaohongshu or another platform, use the back button or keyboard shortcut to return to your search results.",
+    "results": "Your query, platform and scroll position are preserved without running the search again.",
+    "pending": "Changing your query or leaving the results page stops a pending post from opening.",
     "galleryNote": "Browse six Pinterest topics including photography, art and design in Social.",
     "accountNote": "Sign in to Pinterest to see recommendations and saved boards in a separate window.",
     "feedNote": "Subscribe with a public profile or board link and open the current Pin from the gallery."
