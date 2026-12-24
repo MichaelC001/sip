@@ -1,7 +1,7 @@
 /**
- * [INPUT]: depends on book_db::BookItem, state::SipState, flate2, roxmltree, urlencoding, once_cell, parking_lot
- * [OUTPUT]: exports EmbeddedBookMeta, extract_embedded_book_meta, save_extracted_cover, and backfill_missing_covers
- * [POS]: Zero-extra-dependency native EPUB/CBZ embedded metadata & cover extractor used during local import and bookshelf self-healing
+ * [INPUT]: depends on book_db::BookItem, state::SipState, image, flate2, roxmltree, urlencoding, once_cell, parking_lot; macOS uses PDFKit sip_macos_render_pdf_cover
+ * [OUTPUT]: exports EmbeddedBookMeta, extract_embedded_book_meta, save_extracted_cover, is_blank_white_image_bytes, is_blank_white_cover_file, render_pdf_cover_to_file, and backfill_missing_covers
+ * [POS]: Native EPUB/CBZ embedded metadata & cover extractor plus PDF cover renderer and blank-white cover self-healing
  * [PROTOCOL]: Update this header on change, then check GEMINI.md
  */
 use crate::book_db::BookItem;
@@ -15,7 +15,10 @@ use std::path::Path;
 
 const MAX_ZIP_ENTRY_UNCOMPRESSED: usize = 20 * 1024 * 1024; // 20 MB guard against zip bombs
 const MIN_COVER_BYTES: usize = 120;
+const MAX_BLANK_CHECK_FILE_BYTES: u64 = 24 * 1024;
 const MAX_BACKFILL_PER_CALL: usize = 60;
+const MAX_PDF_BACKFILL_PER_CALL: usize = 8;
+const PDF_COVER_MAX_DIM: i32 = 480;
 
 static NO_COVER_CACHE: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
 
@@ -646,13 +649,94 @@ pub fn extract_embedded_book_meta(bytes: &[u8], format: &str) -> EmbeddedBookMet
     }
 }
 
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn sip_macos_render_pdf_cover(
+        pdf_path_utf8: *const std::ffi::c_char,
+        out_jpg_path_utf8: *const std::ffi::c_char,
+        max_dim: std::ffi::c_int,
+    ) -> std::ffi::c_int;
+}
+
+/// Returns `true` only when `bytes` decodes as an image whose pixels are almost entirely white
+/// (`< 0.05%` pixels with any RGB channel below 245). Non-decodable bytes return `false` so
+/// synthetic test fixtures are not treated as blank covers.
+pub fn is_blank_white_image_bytes(bytes: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(bytes) else {
+        return false;
+    };
+    let rgb = img.to_rgb8();
+    let total = (rgb.width() as u64).saturating_mul(rgb.height() as u64);
+    if total == 0 {
+        return true;
+    }
+    let mut non_white: u64 = 0;
+    for px in rgb.pixels() {
+        if px[0] < 245 || px[1] < 245 || px[2] < 245 {
+            non_white += 1;
+        }
+    }
+    non_white.saturating_mul(2000) < total
+}
+
+pub fn is_blank_white_cover_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_BLANK_CHECK_FILE_BYTES {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    is_blank_white_image_bytes(&bytes)
+}
+
+#[cfg(target_os = "macos")]
+pub fn render_pdf_cover_to_file(pdf_path: &Path, dst_path: &Path) -> bool {
+    use std::ffi::CString;
+    if let Some(parent) = dst_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp_path = dst_path.with_extension("tmp.jpg");
+    let _ = std::fs::remove_file(&tmp_path);
+    let (Some(pdf_str), Some(tmp_str)) = (pdf_path.to_str(), tmp_path.to_str()) else {
+        return false;
+    };
+    let (Ok(c_pdf), Ok(c_tmp)) = (CString::new(pdf_str), CString::new(tmp_str)) else {
+        return false;
+    };
+    let rc = unsafe { sip_macos_render_pdf_cover(c_pdf.as_ptr(), c_tmp.as_ptr(), PDF_COVER_MAX_DIM) };
+    if rc != 1 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return false;
+    }
+    let valid_size = std::fs::metadata(&tmp_path)
+        .map(|m| m.is_file() && m.len() >= MIN_COVER_BYTES as u64)
+        .unwrap_or(false);
+    if !valid_size || is_blank_white_cover_file(&tmp_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return false;
+    }
+    if std::fs::rename(&tmp_path, dst_path).is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+        return false;
+    }
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn render_pdf_cover_to_file(_pdf_path: &Path, _dst_path: &Path) -> bool {
+    false
+}
+
 pub fn save_extracted_cover(
     covers_dir: &Path,
     book_id: &str,
     cover_bytes: &[u8],
     ext: &str,
 ) -> Option<String> {
-    if cover_bytes.len() < MIN_COVER_BYTES {
+    if cover_bytes.len() < MIN_COVER_BYTES || is_blank_white_image_bytes(cover_bytes) {
         return None;
     }
     let _ = std::fs::create_dir_all(covers_dir);
@@ -661,11 +745,12 @@ pub fn save_extracted_cover(
     Some(dst.to_string_lossy().to_string())
 }
 
-/// Self-heals already-imported local EPUB/CBZ books that lack a persisted cover (or author)
-/// without requiring the user to open each book in the WebView first.
+/// Self-heals already-imported local EPUB/CBZ/PDF books that lack a persisted cover (or author)
+/// and replaces or clears stale blank-white PDF covers left by earlier decode failures.
 pub fn backfill_missing_covers(state: &SipState, books: &mut [BookItem]) -> usize {
     let covers_dir = state.book_db.lock().covers_dir();
     let mut updated = 0usize;
+    let mut pdf_backfilled = 0usize;
 
     for book in books.iter_mut() {
         if updated >= MAX_BACKFILL_PER_CALL {
@@ -675,6 +760,59 @@ pub fn backfill_missing_covers(state: &SipState, books: &mut [BookItem]) -> usiz
             continue;
         }
         let fmt = book.format.to_ascii_lowercase();
+        if fmt == "pdf" {
+            let existing_file = book
+                .cover_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty() && Path::new(p).is_file())
+                .map(|p| p.to_string());
+            let is_stale_blank = existing_file
+                .as_deref()
+                .is_some_and(|p| is_blank_white_cover_file(Path::new(p)));
+            if existing_file.is_some() && !is_stale_blank {
+                continue;
+            }
+            if NO_COVER_CACHE.lock().contains(&book.id) {
+                continue;
+            }
+            let file_path = Path::new(&book.file_path);
+            if !file_path.is_file() {
+                continue;
+            }
+            let dst = covers_dir.join(format!("{}.jpg", book.id.replace(':', "_")));
+            if pdf_backfilled < MAX_PDF_BACKFILL_PER_CALL && render_pdf_cover_to_file(file_path, &dst) {
+                let cp_str = dst.to_string_lossy().to_string();
+                if state
+                    .book_db
+                    .lock()
+                    .update_book_meta(&book.id, None, None, None, None, Some(&cp_str))
+                    .is_ok()
+                {
+                    if let Some(old) = existing_file.as_deref() {
+                        if old != cp_str {
+                            let _ = std::fs::remove_file(old);
+                        }
+                    }
+                    book.cover_path = Some(cp_str);
+                    book.meta_updated_at = chrono::Utc::now().timestamp_millis();
+                    updated += 1;
+                    pdf_backfilled += 1;
+                }
+            } else if is_stale_blank {
+                if let Some(old) = existing_file.as_deref() {
+                    let _ = std::fs::remove_file(old);
+                }
+                if state.book_db.lock().clear_book_cover(&book.id).is_ok() {
+                    book.cover_path = None;
+                    book.meta_updated_at = chrono::Utc::now().timestamp_millis();
+                    NO_COVER_CACHE.lock().insert(book.id.clone());
+                    updated += 1;
+                }
+            } else if pdf_backfilled < MAX_PDF_BACKFILL_PER_CALL {
+                NO_COVER_CACHE.lock().insert(book.id.clone());
+            }
+            continue;
+        }
         if fmt != "epub" && fmt != "cbz" {
             continue;
         }
@@ -924,5 +1062,213 @@ mod tests {
         let meta = extract_embedded_book_meta(&epub, "epub");
         assert_eq!(meta.cover_ext, Some("jpg"));
         assert_eq!(meta.cover_bytes.as_deref(), Some(jpg.as_slice()));
+    }
+
+    fn encode_rgb_jpeg(w: u32, h: u32, fill: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+        let mut img = image::RgbImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                img.put_pixel(x, y, image::Rgb(fill(x, y)));
+            }
+        }
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg)
+            .unwrap();
+        out
+    }
+
+    fn encode_rgb_png(w: u32, h: u32, fill: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+        let mut img = image::RgbImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                img.put_pixel(x, y, image::Rgb(fill(x, y)));
+            }
+        }
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    fn build_dark_rect_pdf() -> Vec<u8> {
+        let content = b"0.1 0.1 0.1 rg 10 10 180 280 re f\n";
+        let objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Contents 4 0 R >>".to_vec(),
+            format!(
+                "<< /Length {} >>\nstream\n{}endstream",
+                content.len(),
+                std::str::from_utf8(content).unwrap()
+            )
+            .into_bytes(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = vec![0usize];
+        for (idx, obj) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n", idx + 1).as_bytes());
+            pdf.extend_from_slice(obj);
+            pdf.extend_from_slice(b"\nendobj\n");
+        }
+        let xref_pos = pdf.len();
+        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for off in &offsets[1..] {
+            pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n", objects.len() + 1)
+                .as_bytes(),
+        );
+        pdf
+    }
+
+    #[test]
+    fn blank_white_image_detection_handles_white_sparse_dark_and_invalid() {
+        let white_jpg = encode_rgb_jpeg(100, 100, |_, _| [255, 255, 255]);
+        let white_png = encode_rgb_png(100, 100, |_, _| [255, 255, 255]);
+        assert!(is_blank_white_image_bytes(&white_jpg));
+        assert!(is_blank_white_image_bytes(&white_png));
+
+        // 0.2% dark pixels (20 / 10_000) simulates a sparse text-only title page — must NOT be flagged blank.
+        let sparse_png = encode_rgb_png(100, 100, |x, y| {
+            if y == 50 && x < 20 { [20, 20, 20] } else { [255, 255, 255] }
+        });
+        assert!(!is_blank_white_image_bytes(&sparse_png));
+
+        let dark_jpg = encode_rgb_jpeg(100, 100, |_, _| [15, 20, 25]);
+        assert!(!is_blank_white_image_bytes(&dark_jpg));
+
+        // Non-decodable synthetic fixtures must return false.
+        assert!(!is_blank_white_image_bytes(&fake_jpeg()));
+    }
+
+    #[test]
+    fn save_book_cover_rejects_blank_white_and_accepts_non_blank() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_state::make_test_state(&dir.path().join("library"));
+        let now = chrono::Utc::now().timestamp_millis();
+        let book_id = format!("book:{now}:covtest1");
+        let pdf_path = dir.path().join("covtest.pdf");
+        std::fs::write(&pdf_path, build_dark_rect_pdf()).unwrap();
+        let book = BookItem {
+            id: book_id.clone(),
+            file_path: pdf_path.to_string_lossy().to_string(),
+            file_name: "covtest.pdf".to_string(),
+            format: "pdf".to_string(),
+            file_size: 100,
+            file_hash: "covtest1hash".to_string(),
+            title: "Cover Test".to_string(),
+            author: String::new(),
+            language: String::new(),
+            cover_path: None,
+            status: "unread".to_string(),
+            progress_fraction: 0.0,
+            last_cfi: String::new(),
+            last_page: 1,
+            total_pages: 1,
+            current_chapter: String::new(),
+            reading_seconds: 0,
+            is_starter: false,
+            starter_id: None,
+            linked_only: false,
+            source_tag: "local".to_string(),
+            added_at: now,
+            last_read_at: 0,
+            highlight_count: 0,
+            description: String::new(),
+            tags: String::new(),
+            publisher: String::new(),
+            isbn: String::new(),
+            rating: 0.0,
+            audio_path: String::new(),
+            sync_status: "local".to_string(),
+            remote_path: String::new(),
+            meta_updated_at: now,
+        };
+        state.book_db.lock().upsert_book(&book).unwrap();
+
+        use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+        let white_jpg = encode_rgb_jpeg(80, 100, |_, _| [255, 255, 255]);
+        let white_url = format!("data:image/jpeg;base64,{}", B64.encode(&white_jpg));
+        let rejected = crate::book_tools::save_book_cover_data_url(&state, &book_id, &white_url).unwrap();
+        assert_eq!(rejected["ok"], false);
+        assert_eq!(rejected["reason"], "blank_cover");
+
+        let dark_jpg = encode_rgb_jpeg(80, 100, |_, _| [30, 30, 30]);
+        let dark_url = format!("data:image/jpeg;base64,{}", B64.encode(&dark_jpg));
+        let accepted = crate::book_tools::save_book_cover_data_url(&state, &book_id, &dark_url).unwrap();
+        assert_eq!(accepted["ok"], true);
+    }
+
+    #[test]
+    fn backfill_heals_stale_blank_white_pdf_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = crate::test_state::make_test_state(&dir.path().join("library"));
+        let now = chrono::Utc::now().timestamp_millis();
+        let book_id = format!("book:{now}:pdfheal1");
+        let pdf_path = dir.path().join("dark.pdf");
+        std::fs::write(&pdf_path, build_dark_rect_pdf()).unwrap();
+
+        let covers_dir = state.book_db.lock().covers_dir();
+        std::fs::create_dir_all(&covers_dir).unwrap();
+        let stale_cover = covers_dir.join(format!("{}.jpg", book_id.replace(':', "_")));
+        let white_jpg = encode_rgb_jpeg(120, 180, |_, _| [255, 255, 255]);
+        std::fs::write(&stale_cover, &white_jpg).unwrap();
+        assert!(is_blank_white_cover_file(&stale_cover));
+
+        let book = BookItem {
+            id: book_id.clone(),
+            file_path: pdf_path.to_string_lossy().to_string(),
+            file_name: "dark.pdf".to_string(),
+            format: "pdf".to_string(),
+            file_size: std::fs::metadata(&pdf_path).unwrap().len() as i64,
+            file_hash: "pdfheal1hash".to_string(),
+            title: "Dark PDF".to_string(),
+            author: String::new(),
+            language: String::new(),
+            cover_path: Some(stale_cover.to_string_lossy().to_string()),
+            status: "reading".to_string(),
+            progress_fraction: 0.0,
+            last_cfi: String::new(),
+            last_page: 1,
+            total_pages: 1,
+            current_chapter: String::new(),
+            reading_seconds: 0,
+            is_starter: false,
+            starter_id: None,
+            linked_only: false,
+            source_tag: "local".to_string(),
+            added_at: now,
+            last_read_at: now,
+            highlight_count: 0,
+            description: String::new(),
+            tags: String::new(),
+            publisher: String::new(),
+            isbn: String::new(),
+            rating: 0.0,
+            audio_path: String::new(),
+            sync_status: "local".to_string(),
+            remote_path: String::new(),
+            meta_updated_at: now,
+        };
+        state.book_db.lock().upsert_book(&book).unwrap();
+
+        let mut books = vec![book];
+        let healed = backfill_missing_covers(&state, &mut books);
+        assert_eq!(healed, 1);
+
+        #[cfg(target_os = "macos")]
+        {
+            let cp = books[0].cover_path.as_deref().expect("macOS should render cover");
+            assert!(!is_blank_white_cover_file(Path::new(cp)));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(books[0].cover_path.is_none());
+            assert!(!stale_cover.exists());
+        }
     }
 }

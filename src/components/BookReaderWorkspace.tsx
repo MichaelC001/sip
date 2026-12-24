@@ -790,8 +790,8 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
         }
         const coverUrl = typeof msg.coverDataUrl === "string" ? msg.coverDataUrl : "";
         if (!b.coverPath && coverUrl.startsWith("data:image/")) {
-          void sipApi.saveBookCover(b.id, coverUrl).then(() => {
-            coverCacheBust.update((n) => n + 1);
+          void sipApi.saveBookCover(b.id, coverUrl).then((res) => {
+            if (res?.ok) coverCacheBust.update((n) => n + 1);
           });
         }
       }

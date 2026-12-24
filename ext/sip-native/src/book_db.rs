@@ -881,6 +881,16 @@ impl BookDb {
         Ok(())
     }
 
+    pub fn clear_book_cover(&self, id: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.conn.execute(
+            "UPDATE books SET cover_path = NULL, meta_updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        self.mark_sync_dirty();
+        Ok(())
+    }
+
     pub fn update_book_rich_meta(
         &self,
         id: &str,

@@ -181,7 +181,7 @@ export const readingBooks = computed(() =>
 export function bookCoverSrc(book: BookItem): string | null {
   const srv = bookServer();
   if (!srv || !book.coverPath) return null;
-  return `${srv.baseUrl}/cover/${encodeURIComponent(book.id)}?v=${coverCacheBust()}`;
+  return `${srv.baseUrl}/cover/${encodeURIComponent(book.id)}?v=${coverCacheBust()}-${book.metaUpdatedAt ?? 0}`;
 }
 
 export function hydrateBooksFromBootstrap(data: {

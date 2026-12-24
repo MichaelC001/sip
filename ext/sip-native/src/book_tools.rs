@@ -26,6 +26,9 @@ pub fn save_book_cover_data_url(state: &SipState, book_id: &str, data_url: &str)
     if bytes.len() < 120 {
         return Ok(json!({ "ok": false }));
     }
+    if crate::book_extract::is_blank_white_image_bytes(&bytes) {
+        return Ok(json!({ "ok": false, "reason": "blank_cover" }));
+    }
     let db = state.book_db.lock();
     let cp = db
         .covers_dir()

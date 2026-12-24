@@ -1,12 +1,14 @@
 /**
- * [INPUT]: macOS PDFKit (PDFDocument, PDFPage), CoreGraphics, Vision (VNRecognizeTextRequest), and Foundation.
+ * [INPUT]: macOS PDFKit (PDFDocument, PDFPage), CoreGraphics, ImageIO, Vision (VNRecognizeTextRequest), and Foundation.
  * [OUTPUT]: C ABI sip_macos_ocr_pdf_page(pdf_path_utf8, page_index_zero_based, max_dim) returning heap-allocated JSON string
- *           with normalized Vision line bounding boxes (origin bottom-left matching PDF mediaBox). Freed via sip_free_cstr.
- * [POS]: 100% offline Apple Vision OCR backend for scanned PDF pages, invoked from ext/sip-native/src/book_ocr.rs.
+ *           with normalized Vision line bounding boxes (origin bottom-left matching PDF mediaBox), freed via sip_free_cstr;
+ *           and sip_macos_render_pdf_cover(pdf_path_utf8, out_jpg_path_utf8, max_dim) rendering page 1 to JPEG.
+ * [POS]: 100% offline Apple Vision OCR and PDFKit cover renderer backend for PDFs, invoked from book_ocr.rs and book_extract.rs.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
 #import <PDFKit/PDFKit.h>
 #import <Vision/Vision.h>
 #include <stdlib.h>
@@ -44,6 +46,41 @@ static CGImageRef sip_render_pdf_page(PDFPage *page, CGFloat maxDim) {
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     return image;
+}
+
+int sip_macos_render_pdf_cover(const char *pdf_path_utf8, const char *out_jpg_path_utf8, int max_dim) {
+    @autoreleasepool {
+        if (!pdf_path_utf8 || !out_jpg_path_utf8) return 0;
+        NSString *pdfPath = [NSString stringWithUTF8String:pdf_path_utf8];
+        NSString *outPath = [NSString stringWithUTF8String:out_jpg_path_utf8];
+        if (!pdfPath.length || !outPath.length) return 0;
+        PDFDocument *doc = [[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:pdfPath]];
+        if (!doc || [doc pageCount] == 0) return 0;
+        PDFPage *page = [doc pageAtIndex:0];
+        if (!page) return 0;
+        CGFloat dim = (max_dim >= 240 && max_dim <= 1200) ? (CGFloat)max_dim : 480.0;
+        CGImageRef cgImg = sip_render_pdf_page(page, dim);
+        if (!cgImg) return 0;
+        NSURL *outUrl = [NSURL fileURLWithPath:outPath];
+        CGImageDestinationRef dest = CGImageDestinationCreateWithURL(
+            (__bridge CFURLRef)outUrl,
+            CFSTR("public.jpeg"),
+            1,
+            NULL
+        );
+        if (!dest) {
+            CGImageRelease(cgImg);
+            return 0;
+        }
+        NSDictionary *props = @{
+            (__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(0.82),
+        };
+        CGImageDestinationAddImage(dest, cgImg, (__bridge CFDictionaryRef)props);
+        bool ok = CGImageDestinationFinalize(dest);
+        CFRelease(dest);
+        CGImageRelease(cgImg);
+        return ok ? 1 : 0;
+    }
 }
 
 char *sip_macos_ocr_pdf_page(const char *pdf_path_utf8, int page_index_zero_based, int max_dim) {

@@ -548,14 +548,26 @@ fn persist(state: &SipState, bytes: &[u8], format: &str, source: Import<'_>) -> 
     let now = chrono::Utc::now().timestamp_millis();
     let book_id = format!("book:{}:{}", now, &hash[..8]);
     let final_cover_path =
-        cover_path.or_else(
-            || match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
-                (Some(cb), Some(ext)) => {
-                    crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
+        cover_path
+            .or_else(
+                || match (embedded.cover_bytes.as_deref(), embedded.cover_ext) {
+                    (Some(cb), Some(ext)) => {
+                        crate::book_extract::save_extracted_cover(&db.covers_dir(), &book_id, cb, ext)
+                    }
+                    _ => None,
+                },
+            )
+            .or_else(|| {
+                if effective_format.eq_ignore_ascii_case("pdf") {
+                    let dst = db
+                        .covers_dir()
+                        .join(format!("{}.jpg", book_id.replace(':', "_")));
+                    if crate::book_extract::render_pdf_cover_to_file(&target, &dst) {
+                        return Some(dst.to_string_lossy().to_string());
+                    }
                 }
-                _ => None,
-            },
-        );
+                None
+            });
 
     let book = BookItem {
         id: book_id,

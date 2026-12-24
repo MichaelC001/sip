@@ -1,6 +1,6 @@
 /**
  * [INPUT]: PDF.js TextLayer 读取缓存的文本、字体与页坐标。qiaomu-reader 提供 CMaps 和 WASM。Foliate、Marked 与文本解析器加载其他书籍。book-engine.css 和系统滚动条决定可视范围。
- * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
+ * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
  * [POS]: WKWebView 与 WebView2 的离线阅读画布。支持 EPUB、PDF、MOBI、AZW3、FB2、CBZ、Markdown、TXT 和 HTML。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -65,6 +65,18 @@ const HIGHLIGHT_STROKES = {
   sky: "#2563EB",
   blue: "#2563EB",
 };
+
+function isCanvasBlankWhite(ctx, width, height) {
+  if (!ctx || width <= 0 || height <= 0) return true;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let nonWhite = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] >= 16 && (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245)) {
+      nonWhite++;
+    }
+  }
+  return nonWhite * 2000 < width * height;
+}
 
 function makeWavyDataUri(color) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6" viewBox="0 0 12 6"><path d="M0 3.5 Q 3 0.6 6 3.5 T 12 3.5" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
@@ -1579,7 +1591,7 @@ class SipBookController {
       height: firstVp.height,
     }));
 
-    // Render cover thumbnail from page 1
+    // Render cover thumbnail from page 1 (skip near-blank white canvases)
     let coverDataUrl = "";
     try {
       const scale = Math.min(0.6, 360 / Math.max(1, firstVp.width));
@@ -1587,8 +1599,11 @@ class SipBookController {
       const c = document.createElement("canvas");
       c.width = Math.ceil(cvp.width);
       c.height = Math.ceil(cvp.height);
-      await firstPage.render({ canvasContext: c.getContext("2d"), viewport: cvp }).promise;
-      coverDataUrl = c.toDataURL("image/jpeg", 0.82);
+      const ctx = c.getContext("2d");
+      await firstPage.render({ canvasContext: ctx, viewport: cvp }).promise;
+      if (!isCanvasBlankWhite(ctx, c.width, c.height)) {
+        coverDataUrl = c.toDataURL("image/jpeg", 0.82);
+      }
       c.width = c.height = 0;
     } catch {}
 
