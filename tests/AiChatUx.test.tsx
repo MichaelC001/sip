@@ -373,7 +373,7 @@ test("已在视口中的短答落盘后无需再滚动，仍不显示新回复",
   ctrl.onAnchorLayout(makeBounds(342, 42));
   ctrl.onBottomLayout(makeBounds(811.5, 1));
   ctrl.onScroll({
-    offset: { x: 0, y: 330 }, contentSize: { width: 340, height: 1066 }, size: { width: 340, height: 683 },
+    zoomScale: 1, offset: { x: 0, y: 330 }, contentSize: { width: 340, height: 1066 }, size: { width: 340, height: 683 },
   });
   expect(ctrl.spacerHeight()).toBe(202);
   expect(ctrl.showJumpPill()).toBe(false);
@@ -382,7 +382,7 @@ test("已在视口中的短答落盘后无需再滚动，仍不显示新回复",
   expect(ctrl.unreadCount(3)).toBe(0);
   ctrl.onTurnLayout(2, makeBounds(525, 286));
   ctrl.onScroll({
-    offset: { x: 0, y: 0 }, contentSize: { width: 340, height: 864 }, size: { width: 340, height: 683 },
+    zoomScale: 1, offset: { x: 0, y: 0 }, contentSize: { width: 340, height: 864 }, size: { width: 340, height: 683 },
   });
   ctrl.syncTurnCount(4);
   expect(ctrl.unreadStartIndex()).toBe(3);
@@ -393,7 +393,7 @@ test("已在视口中的短答落盘后无需再滚动，仍不显示新回复",
 test("新回复先落盘后布局，留在下方的长答保留未读，滚到或跳回后清除", () => {
   const ctrl = createChatAutoScroll();
   const scroll = (y: number, h: number) => ctrl.onScroll({
-    offset: { x: 0, y }, contentSize: { width: 340, height: h }, size: { width: 340, height: 400 },
+    zoomScale: 1, offset: { x: 0, y }, contentSize: { width: 340, height: h }, size: { width: 340, height: 400 },
   });
   ctrl.onBottomLayout(makeBounds(900, 1));
   scroll(500, 900);
@@ -419,7 +419,7 @@ test("正文重新布局进入视口时，无需滚动也会清除未读", () =>
   const ctrl = createChatAutoScroll();
   ctrl.onBottomLayout(makeBounds(1000, 1));
   ctrl.onScroll({
-    offset: { x: 0, y: 250 }, contentSize: { width: 340, height: 1000 }, size: { width: 340, height: 400 },
+    zoomScale: 1, offset: { x: 0, y: 250 }, contentSize: { width: 340, height: 1000 }, size: { width: 340, height: 400 },
   });
   ctrl.syncTurnCount(2);
   ctrl.syncTurnCount(3);
