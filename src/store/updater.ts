@@ -1,6 +1,6 @@
 /**
  * [INPUT]: shouldAutoDownload 和 createUpdateProgress 统一手动与后台检查。desktopPlatform 统一系统识别。sipApi 仅在用户检查更新时取 Windows 正式版。depends on computed, signal, Storage from "nsh", openUrl from "nsh", nsh/updater (checkForPackage, checkForUpdate, downloadPackage, downloadUpdate, installAndRestart, installOnQuit, restartToPackage, runningPackage, shellInfo), resolvedUiLocale from ../utils/i18n, helpers from ../utils/updater, and PendingUpdateCache from ../utils/whatsNew
- * [OUTPUT]: updaterPhase 仅在阶段切换时通知。exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
+ * [OUTPUT]: updaterPhase 区分传输和不可取消的解包验签。exports UpdaterPhase, UpdaterSnapshot, availableUpdate, updaterState, autoDownloadUpdates, lastUpdateCheckedAt, skippedUpdateKey, updaterShellInfo, updaterRunningPkg, setUpdaterNotifier, hydrateUpdaterPrefs, startUpdaterLifecycle, stopUpdaterLifecycle, checkForUpdatesNow, downloadActiveUpdate, cancelUpdateDownload, restartToApplyUpdate, scheduleInstallOnQuit, skipCurrentUpdate, setAutoDownloadUpdates, and openUpdateDownloadPage
  * [POS]: Global singleton auto-updater state machine decoupled from UI mount lifecycle; enforces NSH single-flight lock, 6-hour periodic quiet checks, silent background downloads, installOnQuit staging, speed/ETA telemetry, and Skip-This-Version persistence
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -50,6 +50,7 @@ export type UpdaterPhase =
   | "checking"
   | "available"
   | "downloading"
+  | "preparing"
   | "ready"
   | "scheduled"
   | "up_to_date"
@@ -101,7 +102,7 @@ let hasExplicitBetaPref = false;
 
 /**
  * Backward-compatible reactive view of the currently actionable update
- * (available, downloading, ready, or scheduled for quit).
+ * (available, downloading, preparing, ready, or scheduled for quit).
  */
 export const availableUpdate = computed<ResolvedUpdate | null>(() => {
   const st = updaterState();
@@ -109,6 +110,7 @@ export const availableUpdate = computed<ResolvedUpdate | null>(() => {
     st.update &&
     (st.phase === "available" ||
       st.phase === "downloading" ||
+      st.phase === "preparing" ||
       st.phase === "ready" ||
       st.phase === "scheduled")
   ) {
@@ -231,7 +233,7 @@ export async function startUpdaterLifecycle(): Promise<void> {
     recheckTimer = setInterval(() => {
       const phase = updaterState().phase;
       // Do not disturb an active download or an already-staged update.
-      if (phase === "downloading" || phase === "ready" || phase === "scheduled") return;
+      if (phase === "downloading" || phase === "preparing" || phase === "ready" || phase === "scheduled") return;
       void checkForUpdatesNow({ quiet: true });
     }, UPDATER_RECHECK_INTERVAL_MS);
   }
@@ -258,9 +260,9 @@ export async function checkForUpdatesNow(options?: { quiet?: boolean }): Promise
 
   // If a download or staged update is already active, keep it intact rather than colliding.
   const cur = updaterState();
-  if (cur.phase === "downloading") {
+  if (cur.phase === "downloading" || cur.phase === "preparing") {
     if (!quiet) {
-      notifySink("正在后台下载更新，请稍候…");
+      notifySink(cur.phase === "preparing" ? cur.progressText : "正在后台下载更新，请稍候…");
     }
     return;
   }
@@ -378,7 +380,7 @@ export async function downloadActiveUpdate(options?: { silent?: boolean }): Prom
   const target = cur.update;
   if (!target) return;
 
-  if (cur.phase === "downloading") return;
+  if (cur.phase === "downloading" || cur.phase === "preparing") return;
   if (cur.phase === "ready" || cur.phase === "scheduled") return;
 
   if (!canSelfInstall(target)) {
@@ -465,6 +467,13 @@ async function transferUpdate(target: ResolvedUpdate, silent: boolean): Promise<
       }
     }
 
+    // 归档已下载。NSH 在注册退出安装前还要展开并验签，此时不能再取消传输。
+    updaterState.set({
+      ...updaterState(),
+      phase: "preparing",
+      pct: 100,
+      progressText: "下载完成，正在准备安装。可以继续阅读。",
+    });
     await cachePendingNotes(target);
 
     // Arm installOnQuit automatically for zero-friction background updates.

@@ -1112,7 +1112,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
         </If>
 
         {/* Live Background Auto-Update Progress Strip or One-Click Ready Pill */}
-        <If when={updaterPhase() === "downloading" && Boolean(availableUpdate())}>
+        <If when={(updaterPhase() === "downloading" || updaterPhase() === "preparing") && Boolean(availableUpdate())}>
           <View
             testID="sidebar-update-progress"
             role="button"
@@ -1125,7 +1125,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                 {() => `更新 v${availableUpdate()?.version ?? ""}`}
               </Text>
               <Text class="text-[11px] tabular-nums text-sip-accent">
-                {() => (updaterState().pct > 0 ? `${updaterState().pct}%` : "连接中")}
+                {() => updaterPhase() === "preparing" ? "准备安装" : (updaterState().pct > 0 ? `${updaterState().pct}%` : "连接中")}
               </Text>
             </View>
             <View class="h-1 rounded-full bg-border overflow-hidden">

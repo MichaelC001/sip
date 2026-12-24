@@ -29,6 +29,7 @@ function menuCopy(locale: ResolvedUiLocale) {
       checkUpdates: "Check for Updates…",
       checkingUpdates: "Checking for Updates…",
       downloading: "Downloading Update…",
+      preparing: "Preparing Update…",
       restartToUpdate: (ver: string) => `Restart to Update to v${ver}…`,
       settings: "Settings…",
       edit: "Edit",
@@ -46,6 +47,7 @@ function menuCopy(locale: ResolvedUiLocale) {
       checkUpdates: "檢查更新…",
       checkingUpdates: "正在檢查更新…",
       downloading: "正在下載更新…",
+      preparing: "正在準備安裝…",
       restartToUpdate: (ver: string) => `立即重啟以更新至 v${ver}…`,
       settings: "設定…",
       edit: "編輯",
@@ -63,6 +65,7 @@ function menuCopy(locale: ResolvedUiLocale) {
       checkUpdates: "アップデートを確認…",
       checkingUpdates: "アップデートを確認中…",
       downloading: "アップデートをダウンロード中…",
+      preparing: "インストールを準備中…",
       restartToUpdate: (ver: string) => `再起動して v${ver} に更新…`,
       settings: "設定…",
       edit: "編集",
@@ -79,6 +82,7 @@ function menuCopy(locale: ResolvedUiLocale) {
     checkUpdates: "检查更新…",
     checkingUpdates: "正在检查更新…",
     downloading: "正在下载更新…",
+    preparing: "正在准备安装…",
     restartToUpdate: (ver: string) => `立即重启以更新至 v${ver}…`,
     settings: "设置…",
     edit: "编辑",
@@ -110,9 +114,9 @@ export function buildNativeAppMenuItems(
       symbol: "arrow.triangle.2.circlepath",
       onSelect: () => void restartToApplyUpdate(),
     };
-  } else if (st.phase === "downloading") {
+  } else if (st.phase === "downloading" || st.phase === "preparing") {
     updaterItem = {
-      label: c.downloading,
+      label: st.phase === "preparing" ? c.preparing : c.downloading,
       symbol: "arrow.down.circle",
       onSelect: openAbout,
     };
@@ -207,7 +211,7 @@ export function useNativeAppMenu(): void {
     const loc = resolvedUiLocale();
     const action = st.phase === "ready" || st.phase === "scheduled"
       ? `restart:${st.update?.version}`
-      : st.phase === "checking" || st.phase === "downloading" ? st.phase : "check";
+      : st.phase === "checking" || st.phase === "downloading" || st.phase === "preparing" ? st.phase : "check";
     const key = `${loc}:${action}`;
     if (installed === key) return;
     try {

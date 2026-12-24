@@ -1,6 +1,6 @@
 /**
  * [INPUT]: updaterPhase 切换操作区。updaterState 只向进度条和状态文字提供下载进度。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
- * [OUTPUT]: 分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
+ * [OUTPUT]: 下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -724,12 +724,13 @@ export function SettingsAboutSection() {
                 </If>
                 <SipButton
                   testID="about-apply-update-btn"
+                  deferSpinnerMs={0}
                   size="sm"
                   variant="primary"
                   safetyTimeoutMs={0}
                   slowThresholdMs={0}
-                  loading={() => updaterPhase() === "downloading"}
-                  loadingLabel="后台下载中…"
+                  loading={() => updaterPhase() === "downloading" || updaterPhase() === "preparing"}
+                  loadingLabel="正在更新…"
                   label={() => {
                     const u = availableUpdate();
                     if (u?.kind === "app" && !u.canInstall) return windows ? "下载 Windows 版" : "前往 GitHub 下载";
@@ -751,7 +752,7 @@ export function SettingsAboutSection() {
                 {() => updaterState().progressText}
               </Text>
             </If>
-            <If when={updaterPhase() === "downloading"}>
+            <If when={updaterPhase() === "downloading" || updaterPhase() === "preparing"}>
               <View class="h-1.5 w-full rounded-full bg-border/70 overflow-hidden">
                 <View
                   class="h-full rounded-full bg-sip-accent"
