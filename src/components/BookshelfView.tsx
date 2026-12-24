@@ -543,7 +543,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             松开即可导入到 Sip 本地书架
           </Text>
           <Text class="text-[12.5px] text-muted-foreground">
-            可同时拖入多本 · EPUB、PDF、Kindle、FB2、CBZ、Markdown、TXT、HTML
+            可同时拖入多本 · EPUB、PDF、Kindle、FB2、CBZ、Markdown、TXT、HTML、DOCX、ODT、RTF
           </Text>
         </View>
       </If>

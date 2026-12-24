@@ -1,6 +1,6 @@
 /**
  * [INPUT]: assistant 提供指定划线和当日建议。sipApi 按偏好抽取下一题。
- * [OUTPUT]: 识别明确的练习请求。记录题卡前的最后一条消息。连续指定题逐题恢复作答。createAssistantStudySession 保留作答、提示和复习状态。useHighlightPractice 让指定题优先于尚未返回的抽题。
+ * [OUTPUT]: 识别明确的练习请求。按轮次识别仍可编辑的作答。记录题卡前的最后一条消息。连续指定题逐题恢复作答。createAssistantStudySession 保留作答、提示和复习状态。useHighlightPractice 让指定题优先于尚未返回的抽题。
  * [POS]: 卡片按轮次读取草稿。打开原文只卸载视图，结束指定练习才恢复之前的题。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -32,6 +32,19 @@ export function createAssistantStudySession() {
   const attempt = signal({ id: "", text: "" });
   const reflection = signal({ id: "", text: "" });
   let round = 0;
+
+  function attemptId(step: AssistantNextStep) {
+    const current = practice();
+    return current ? `practice:${current.round}:${step.key}` : `daily:${step.key}`;
+  }
+
+  function hasAnswerDraft(step: AssistantNextStep | null) {
+    if (step?.mode !== "review") return false;
+    const id = attemptId(step);
+    // 核对后原作答仍可回看。只有第二问中尚未写完的想法算草稿。
+    const draft = revealedAttempt() === id ? reflection() : attempt();
+    return draft.id === id && Boolean(draft.text.trim());
+  }
 
   function clearAnswer() {
     revealedAttempt.set("");
@@ -98,7 +111,7 @@ export function createAssistantStudySession() {
   }
 
   return { afterMessage, dailyVisible, showDaily, practice, revealedAttempt, translationHintAttempt, attempt, reflection,
-    hasPrevious, clearAnswer, draw, showSelected, close, reset };
+    hasPrevious, attemptId, hasAnswerDraft, clearAnswer, draw, showSelected, close, reset };
 }
 
 export type AssistantStudySession = ReturnType<typeof createAssistantStudySession>;

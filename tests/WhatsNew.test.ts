@@ -200,8 +200,8 @@ test("0.5.2 的四语更新卡片、手动查看和关于页按词典顺序展�
     for (const [lang, dict] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW], ["ja", ja]] as const) {
       applySipUiLanguage(lang);
       const release = dict.release052;
-      expect(Object.keys(release).sort()).toEqual(["study", "switch", "unread", "video"]);
-      const notes = [release.study, release.unread, release.switch, release.video];
+      expect(Object.keys(release).sort()).toEqual(["reading", "study", "switch", "unread", "video"]);
+      const notes = [release.study, release.reading, release.unread, release.switch, release.video];
       const update = evaluatePostUpdateNotice({ current, lastSeenKey: "0.5.1#32", pending: null });
       const notice = buildCurrentVersionNotice(current);
       expect(update.payload?.source).toBe("bundled");

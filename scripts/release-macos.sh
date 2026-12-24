@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
-# [INPUT]: release.sh 的签名应用、架构、归档路径和 Apple 公证配置。
-# [OUTPUT]: 应用和镜像逐步验收。失败时停止该架构，保留首个错误。仅缓存和移交通过公证的产物。
-# [POS]: 由 release.sh 在启动长构建前载入。每个子任务只写所属架构的文件。
+# [INPUT]: rustup 所选的工具链。release.sh 的签名应用、架构、归档路径和 Apple 公证配置。
+# [OUTPUT]: 本次构建使用原生 Cargo 和同版 LLVM。应用和镜像逐步验收。失败时停止该架构，保留首个错误。仅缓存和移交通过公证的产物。
+# [POS]: 本机安装和发布共用工具链选择。仅 release.sh 调用公证。每个子任务只写所属架构的文件。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
+# -- 在 Bash 内恢复所选工具链。系统启动脚本时会移除外层 DYLD 变量。 --
+sip_use_macos_rust() {
+  local cargo_path lib_dir
+  cargo_path="$(rustup which cargo 2>/dev/null)" || return 0
+  [[ "$cargo_path" == /*/bin/cargo ]] || return 0
+  export PATH="${cargo_path%/*}:$PATH"
+  lib_dir="${cargo_path%/bin/cargo}/lib"
+  if [[ -f "$lib_dir/libLLVM.dylib" ]]; then
+    export DYLD_FALLBACK_LIBRARY_PATH="$lib_dir:${DYLD_FALLBACK_LIBRARY_PATH:-/usr/local/lib:/usr/lib}"
+  fi
+}
+
 notarize() {
   # 等待公证结束，再检查输出。避免 grep 提前退出打断凭据读取。
   local out sub_id rc=0

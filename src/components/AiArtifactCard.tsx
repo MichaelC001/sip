@@ -1,6 +1,6 @@
 /**
- * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
- * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + Artifact renderer for Article, Media, and Book AI Q&A)
+ * [INPUT]: depends on cleanup/Clipboard/signal/Text/View from "nsh", TextView from "nsh/base", aiArtifacts (AiArtifact, MindMapNode, splitAiArtifactSegments), markdownTable (ParsedMarkdownTable, splitMarkdownTables), ChatMarkdownTable, streamingReveal (createStreamingReveal), appStore (notify, openAiArtifactModal, sipSettings), bookStore (bookAppearance, bookServer), fonts (resolveBookWebFont), tokens (SIP_ACCENT), Icons, SipTooltip, AiChatEmptyIntro (AiStreamCaret)
+ * [OUTPUT]: 统一转发视频编辑、换画幅、单镜重做与重绘，支持可选 fontFamily 透传至 SipUiCard。exports AiArtifactCard (inline interactive preview card for mindmap/svg/html artifacts inside AI chat bubbles) and AiArtifactMessage (drop-in Markdown + responsive table + Artifact renderer for Article, Media, Book, and Assistant AI Q&A)
  * [POS]: Shared AI Artifact presentation layer mounted inside all 3 AI chat panels; clicking expand opens global AiArtifactModal
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,6 +15,10 @@ import {
   type MindMapNode,
 } from "../utils/aiArtifacts";
 import { resolveBookWebFont } from "../utils/fonts";
+import {
+  splitMarkdownTables,
+  type ParsedMarkdownTable,
+} from "../utils/markdownTable";
 import { repairCjkBareUrls, repairStreamingMarkdown } from "../utils/streamingMarkdown";
 import { createStreamingReveal } from "../utils/streamingReveal";
 import { activeThemePalette, SIP_ACCENT } from "../utils/tokens";
@@ -22,6 +26,7 @@ import { AiStreamCaret } from "./AiChatEmptyIntro";
 import { splitThinkingAndBody } from "./AiChatPrimitives";
 import { AiImageArtifactCard } from "./AiImageArtifactCard";
 import { AiVideoArtifactCard } from "./AiVideoArtifactCard";
+import { ChatMarkdownTable } from "./ChatMarkdownTable";
 import { SipUiCard, type SipUiCardScope } from "./SipUiCard";
 import type { AiImageArtifactData } from "../utils/imageArtifacts";
 import type { VideoEditHandler } from "../utils/videoArtifacts";
@@ -539,7 +544,8 @@ export interface AiArtifactMessageProps {
 
 type MessageChunk =
   | { kind: "text"; content: string }
-  | { kind: "image"; alt: string; src: string };
+  | { kind: "image"; alt: string; src: string }
+  | { kind: "table"; table: ParsedMarkdownTable };
 
 const LOCAL_MD_IMAGE_RE = /!\[([^\]]*)\]\((file:\/\/[^\n)]+\.(?:png|jpe?g|webp|gif))\)/gi;
 
@@ -562,6 +568,18 @@ function splitTextAndLocalImages(markdown: string): MessageChunk[] {
   }
   const tail = markdown.slice(lastIndex).trim();
   if (tail) out.push({ kind: "text", content: tail });
+  return out.length > 0 ? out : [{ kind: "text", content: markdown }];
+}
+
+function splitMarkdownChunks(markdown: string): MessageChunk[] {
+  const out: MessageChunk[] = [];
+  for (const part of splitMarkdownTables(markdown)) {
+    if (part.kind === "table") {
+      out.push(part);
+    } else {
+      out.push(...splitTextAndLocalImages(part.content));
+    }
+  }
   return out.length > 0 ? out : [{ kind: "text", content: markdown }];
 }
 
@@ -633,7 +651,7 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
   });
 
   return (
-    <View class="gap-1.5">
+    <View class="w-full min-w-0 gap-1.5">
       <Each of={segments()} key="index">
         {(seg, idx) => {
           const isLast = () => idx() === segments().length - 1;
@@ -643,13 +661,13 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
               props.streaming?.() && isLast()
                 ? repairStreamingMarkdown(raw)
                 : repairCjkBareUrls(raw);
-            return splitTextAndLocalImages(prepared);
+            return splitMarkdownChunks(prepared);
           };
           return (
             <If
               when={seg().kind === "artifact"}
               else={
-                <View class="gap-1.5">
+                <View class="w-full min-w-0 gap-1.5">
                   <Each of={chunks()} key="index">
                     {(chunk, cIdx) => {
                       const isLastChunk = () => isLast() && cIdx() === chunks().length - 1;
@@ -657,23 +675,43 @@ export function AiArtifactMessage(props: AiArtifactMessageProps) {
                         <If
                           when={chunk().kind === "image"}
                           else={
-                            <TextView
-                              markdown={(chunk() as { kind: "text"; content: string }).content}
-                              selectable
-                              options={{ streaming: Boolean(props.streaming?.() && isLastChunk()) }}
-                              onImagePress={props.onImagePress}
-                              onLinkPress={props.onLinkPress}
-                              contextMenu={props.contextMenu}
-                              onContextMenuSelect={props.onContextMenuSelect}
-                              onSelectionChange={props.onSelectionChange}
-                              streamingCaret={
-                                props.streaming?.() && isLastChunk()
-                                  ? props.streamingCaret
-                                  : undefined
+                            <If
+                              when={chunk().kind === "table"}
+                              else={
+                                <TextView
+                                  markdown={(chunk() as { kind: "text"; content: string }).content}
+                                  selectable
+                                  options={{ streaming: Boolean(props.streaming?.() && isLastChunk()) }}
+                                  onImagePress={props.onImagePress}
+                                  onLinkPress={props.onLinkPress}
+                                  contextMenu={props.contextMenu}
+                                  onContextMenuSelect={props.onContextMenuSelect}
+                                  onSelectionChange={props.onSelectionChange}
+                                  streamingCaret={
+                                    props.streaming?.() && isLastChunk()
+                                      ? props.streamingCaret
+                                      : undefined
+                                  }
+                                  styles={mergedStyles()}
+                                  class={props.class ?? "text-foreground"}
+                                />
                               }
-                              styles={mergedStyles()}
-                              class={props.class ?? "text-foreground"}
-                            />
+                            >
+                              <View class="w-full min-w-0 gap-1">
+                                <ChatMarkdownTable
+                                  table={() => (chunk() as { kind: "table"; table: ParsedMarkdownTable }).table}
+                                  styles={mergedStyles()}
+                                  class={props.class}
+                                  onLinkPress={props.onLinkPress}
+                                  contextMenu={props.contextMenu}
+                                  onContextMenuSelect={props.onContextMenuSelect}
+                                  onSelectionChange={props.onSelectionChange}
+                                />
+                                <If when={Boolean(props.streaming?.() && isLastChunk() && props.streamingCaret)}>
+                                  <View class="flex-row items-center">{props.streamingCaret}</View>
+                                </If>
+                              </View>
+                            </If>
                           }
                         >
                           <ChatGeneratedImageCard

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# [INPUT]: check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
-# [OUTPUT]: 核对两个目录中最新 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
+# [INPUT]: release-macos.sh 选择 Cargo 和 LLVM。check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。用 macos_sign.py 签名。
+# [OUTPUT]: 核对两个目录中最新 runner 后签名。复验两个程序的摘要与麦克风权限，再启动已安装的 Sip。
 # [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -30,6 +30,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+source "$ROOT_DIR/scripts/release-macos.sh"
+sip_use_macos_rust
 python3 -B scripts/check-build-cache.py seed
 echo "▶ 清理可能陈旧的本地 runner 缓存与旧产物..."
 rm -f target/runner/nsh-app-*-macos-app
@@ -99,9 +101,7 @@ fi
 PACKAGED_CLI="$APP_BUNDLE/Contents/MacOS/sip-cli"
 cp -f "$CLI_BUILT" "$PACKAGED_CLI"
 chmod +x "$PACKAGED_CLI"
-codesign --force --sign - "$PACKAGED_CLI"
-codesign --force --sign - "$APP_BUNDLE"
-codesign --verify --deep --strict "$APP_BUNDLE"
+python3 -B scripts/macos_sign.py sign "$APP_BUNDLE"
 SIGNED_SHA="$(shasum -a 256 "$PACKAGED_BIN" | awk '{print $1}')"
 CLI_SHA="$(shasum -a 256 "$PACKAGED_CLI" | awk '{print $1}')"
 
@@ -110,7 +110,7 @@ osascript -e 'quit app "Sip"' 2>/dev/null || true
 sleep 1
 rm -rf /Applications/Sip.app
 ditto "$APP_BUNDLE" /Applications/Sip.app
-codesign --verify --deep --strict /Applications/Sip.app
+python3 -B scripts/macos_sign.py verify /Applications/Sip.app
 
 INSTALLED_BIN="/Applications/Sip.app/Contents/MacOS/Sip"
 INSTALLED_SHA="$(shasum -a 256 "$INSTALLED_BIN" | awk '{print $1}')"

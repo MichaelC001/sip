@@ -1,6 +1,6 @@
 /**
  * [INPUT]: signal and Storage from "nsh", sipApi from "../api/client"
- * [OUTPUT]: exports labsUnlocked, labsFlags, unlockLabs, lockLabs, isLabEnabled, isQiaomuEbookEnabled, isNetBookSourcesEnabled, setLabEnabled, LAB_ITEMS (incl. bypassBlueskyFilter synced to native SQLite KV, qiaomuEbook, 预留未开放的网络书源入口)
+ * [OUTPUT]: 读写实验开关并同步 Bluesky 过滤偏好。隐藏实验功能时收起乔木书库。正式版禁用网络书源。
  * [POS]: Experimental features gate unlocked via 5-tap gesture in SettingsAboutPanel (mirrors SubCast labs.ts)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

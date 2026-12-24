@@ -5,8 +5,14 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { open, test, expect, type LayoutTreeNode } from "nsh/test";
+import { SUPPORTED_BOOK_EXTENSIONS } from "../src/store/bookStore";
 import { notesWidth, shelfLayout } from "../src/components/shelfLayout";
 import { bookPositionLabel } from "../src/components/BookReaderWorkspace";
+
+test("书架文件选择器允许导入转换为 HTML 的文档", () => {
+  for (const ext of ["docx", "odt", "rtf"]) expect(SUPPORTED_BOOK_EXTENSIONS.has(ext)).toBe(true);
+  expect(SUPPORTED_BOOK_EXTENSIONS.has("json")).toBe(false);
+});
 
 test("PDF 只显示一次原书页码，流式书先保留百分比再显示章名", () => {
   const flow = { chapter: "第二章 雨后的第一班列车", fraction: 0.428, total: 350 };

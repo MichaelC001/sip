@@ -12,11 +12,38 @@
     "confirm": "Got it",
     "unavailable": "View the full release notes for details about this version."
   },
+  "dictation": {
+    "start": "Dictate",
+    "hint": "Click to dictate or hold to talk",
+    "opening": "Starting microphone…",
+    "silent": "Check your microphone. No sound yet.",
+    "keys": "Enter to finish · Esc to cancel",
+    "review": "Select ✓ to insert",
+    "listening": "Listening",
+    "left": "%{n}s left",
+    "approve": "Recording goes to %{service} for transcription when finished. Select ✓ to start.",
+    "allow": "Allow and start recording",
+    "finish": "Finish dictation and insert text",
+    "cancel": "Cancel dictation",
+    "transcribing": "Transcribing…",
+    "insert": "Insert at cursor",
+    "settings": "Open settings",
+    "retry": "Record again",
+    "setup": "In Voice settings, download a local model or select a cloud service.",
+    "permission": "Allow microphone access for Sip in system settings.",
+    "device": "Check your microphone connection and input device.",
+    "busy": "Microphone busy. Finish shadowing or recording first.",
+    "empty": "No speech detected. Try again.",
+    "failed": "Transcription failed. Your draft is safe. Record again.",
+    "interrupted": "Recording interrupted. Try again.",
+    "length": "Over 500 characters. Try a shorter answer."
+  },
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes. The stop button stays in place between sentences when you listen to an answer.",
     "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it."
+    "study": "Your assistant can bring up a past reading when it fits. Tap the mic or hold to talk, then edit before sending. Practice a passage with Quiz me, open either source while comparing, or press Tab to fill in a suggested follow-up.",
+    "reading": "Import DOCX, ODT and RTF files into your library. Control read-aloud playback from the floating player as you switch sections. In narrow chats, each table row becomes a card."
   },
   "release051": {
     "brief": "Today’s Sip keeps distinct stories in the same column separate, even when they share a newsletter footer.",
@@ -1354,6 +1381,8 @@
   },
   "assistantPreferences": {
     "title": "Preferences and reminders",
+    "historyToggle": "Connect with earlier learning",
+    "historyDescription": "Sip selects relevant excerpts from up to a year of chats, reading, playback, highlights and notes for the current model. Turning this off removes saved chat excerpts and keeps the originals.",
     "predictionToggle": "Suggest my next message",
     "predictionDescription": "After a reply, show a suggestion in the empty message box. Press Tab to insert it or Esc to dismiss it.",
     "predictionError": "Couldn’t save your message box preference. Try again.",
@@ -1373,7 +1402,7 @@
     "hideAdvanced": "Hide advanced editor",
     "memoryAdvanced": "Edit the full reading memory (MEMORY.md). Topics added above are saved in this document.",
     "reminderToggle": "Allow proactive reminders",
-    "reminderDescription": "While Sip is open, the assistant can share one set of suggestions a day and offer a learning recap on Sunday evening. Reminders pause after two unread messages.",
+    "reminderDescription": "While Sip is open, an assistant may pick up an earlier topic, share a recommendation or offer a Sunday evening recap. All count toward the daily limit. Two unread messages pause reminders.",
     "quietHours": "Quiet hours",
     "quietDescription": "Uses your device’s local time and can span midnight. Matching hours leave reminders available all day.",
     "quietStart": "Start hour",

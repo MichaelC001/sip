@@ -679,7 +679,7 @@ pub fn qa_system_notes_only(title: &str, show: &str, notes: &str, instruction: O
 注意：这期节目目前尚未生成完整逐字稿，下面仅有本集公开简介（Show Notes）：\n\
 <show_notes>\n{notes_block}\n</show_notes>\n\n\
 回答规则：\n\
-- 用{ans_lang}回答，先给结论，再给依据；适度使用小标题和列表。\n\
+- 用{ans_lang}回答，先给结论，再给依据；回答展示在窄侧边栏中，默认用小标题和编号/要点列表分段排版，不要使用 Markdown 表格（除非用户明确要求表格）。\n\
 - 在回答开头用一句简短提示注明「当前仅基于本集标题与简介回答（尚未获取完整逐字稿）」。\n\
 - 严格基于标题与简介内容回答，绝不编造节目里未提及的细节或时间戳；涉及完整对话细节时，诚实告知需要转写逐字稿后才能查看。{pref}"
     )
@@ -699,7 +699,7 @@ pub fn qa_system(title: &str, show: &str, transcript: &str, instruction: Option<
 下面是本期带时间戳的完整文字稿（可能是自动识别，个别词有误；「｜」后是中文译文）：\n\
 <transcript>\n{transcript}\n</transcript>\n\n\
 回答规则：\n\
-- 用{ans_lang}回答，先给结论，再给依据；适度使用小标题和列表。\n\
+- 用{ans_lang}回答，先给结论，再给依据；回答展示在窄侧边栏中，默认用小标题和编号/要点列表分段排版，不要使用 Markdown 表格（除非用户明确要求表格）。\n\
 - 只根据文字稿回答；文字稿没有涉及的，明确说「节目里没有提到」，可以补充常识但要标明。\n\
 - 引用原话或观点时附上时间戳，格式严格为 [mm:ss] 或 [h:mm:ss]，例如 [12:34]，方便用户点击跳转；如果是推荐整段精彩对话，可用区间格式 [12:34]-[13:20] 方便一键剪成视频切片。\n\
 - 涉及人名、公司、术语时，第一次出现给出中文并保留英文原文。{pref}"
@@ -1389,6 +1389,14 @@ mod tests {
         let zh = vec![Some("你好世界".repeat(20))];
         let out = transcript_for_model(&segs, Some(&zh), 30);
         assert!(out.starts_with("[01:05] hello world"));
+    }
+
+    #[test]
+    fn qa_prompts_avoid_markdown_tables_in_narrow_sidebar() {
+        let with_tr = qa_system("Ep", "Show", "[00:01] hi", None, "zh-CN");
+        assert!(with_tr.contains("不要使用 Markdown 表格"));
+        let notes_only = qa_system_notes_only("Ep", "Show", "notes", None, "zh-CN");
+        assert!(notes_only.contains("不要使用 Markdown 表格"));
     }
 
     #[test]

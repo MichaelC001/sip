@@ -1712,7 +1712,7 @@ pub async fn ask_article(
     }
     let trimmed_body = crate::social::build_article_ai_material(state, &article, 24_000);
     let system = format!(
-        "你是 Sip（细品）AI 阅读学习助手。请基于以下文章或动态内容，用清晰、克制、有深度的中文回答用户问题；不要编造内容中没有的事实。\n\n标题：{}\n来源：{}\n\n内容：\n{}",
+        "你是 Sip（细品）AI 阅读学习助手。请基于以下文章或动态内容，用清晰、克制、有深度的中文回答用户问题；不要编造内容中没有的事实。回答将展示在窄侧边栏中，默认使用小标题、编号列表或分段加粗要点排版，不要使用 Markdown 表格（除非用户明确要求表格）。\n\n标题：{}\n来源：{}\n\n内容：\n{}",
         article.title_zh.as_deref().unwrap_or(&article.title),
         article.source_name,
         trimmed_body

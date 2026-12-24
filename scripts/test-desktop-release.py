@@ -1,6 +1,6 @@
 """
-[INPUT]: 独立目录、模拟的 GitHub 任务和 Apple 工具、NSH 编译记录和微型安装包。
-[OUTPUT]: 验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验缓存、临时下载隔离、版本、源码提交和跨进程续跑。
+[INPUT]: 独立目录、模拟的 Rust 工具链、GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
+[OUTPUT]: 核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -8,9 +8,11 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import runpy
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +21,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import desktop_release as desktop
+import macos_sign as signing
 import notarized_cache as notarized
 
 SOURCE = "a" * 40
@@ -354,6 +357,81 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
             get(2)
             self.assertEqual(download.call_count, 3)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "需要 macOS 的 codesign 与 Foundation")
+class MicrophoneTests(unittest.TestCase):
+    def test_localized_permission_only_for_main_app(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Sip.app"
+            contents = app / "Contents"
+            binary = contents / "MacOS/Sip"
+            cli = binary.with_name("sip-cli")
+            binary.parent.mkdir(parents=True)
+            (contents / "Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": "ai.qiaomu.sip",
+                "CFBundleExecutable": "Sip",
+                "CFBundlePackageType": "APPL",
+                "CFBundleDevelopmentRegion": "en",
+                "CFBundleLocalizations": ["en", "ja", "zh-CN", "zh-TW"],
+            }))
+            # 仅通过 NSBundle 读文案。测试不访问麦克风。
+            probe = b"""
+                #import <Foundation/Foundation.h>
+                int main(void) { @autoreleasepool {
+                    NSString *key = @"NSMicrophoneUsageDescription";
+                    puts([[NSBundle.mainBundle objectForInfoDictionaryKey:key] UTF8String] ?: "");
+                    return 0;
+                }}
+            """
+            subprocess.run(["clang", "-x", "objective-c", "-", "-framework", "Foundation", "-o", binary],
+                           input=probe, check=True)
+            cli.write_bytes(binary.read_bytes())
+            cli.chmod(0o755)
+            signing.sign_app(app, "")
+            self.assertEqual(len(notarized.identity(app)), 64)
+            for lang, locale in (("zh-Hans", "zh-CN"), ("zh-Hant", "zh-TW"), ("en", "en"), ("ja", "ja")):
+                text = subprocess.check_output([binary, "-AppleLanguages", f"({lang})"], text=True)
+                self.assertEqual(text.strip(), signing.DESCRIPTIONS[locale])
+
+            # 即使签名仍然有效，也要拒绝 CLI 误用主程序权限。
+            permissions = Path(tmp) / "unexpected.plist"
+            permissions.write_bytes(plistlib.dumps({"com.apple.security.device.audio-input": True}))
+            for target in (cli, app):
+                subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", permissions, target],
+                               check=True)
+            with self.assertRaisesRegex(ValueError, "sip-cli"):
+                notarized.identity(app)
+
+
+@unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
+class MacRustTests(unittest.TestCase):
+    def test_macos_toolchain_uses_host_llvm_only_when_installed(self):
+        script = Path(__file__).resolve().with_name("release-macos.sh")
+        with tempfile.TemporaryDirectory(prefix="sip rust ") as tmp:
+            root = Path(tmp)
+            (root / "lib").mkdir()
+            shell = r"""
+set -eu
+source "$1"
+rustup() { [[ "$*" = "which cargo" ]] && echo "$RUST_HOME/bin/cargo"; }
+[[ -z "$2" ]] || export DYLD_FALLBACK_LIBRARY_PATH="$2"
+sip_use_macos_rust
+printf '%s\n' "$PATH" "${DYLD_FALLBACK_LIBRARY_PATH:-}"
+"""
+            for llvm, prior, expected in [
+                (False, "/opt/test", "/opt/test"),
+                (True, "", f"{root}/lib:/usr/local/lib:/usr/lib"),
+                (True, "/opt/test", f"{root}/lib:/opt/test"),
+            ]:
+                if llvm:
+                    (root / "lib/libLLVM.dylib").touch()
+                result = subprocess.run(
+                    ["/bin/bash", "--noprofile", "--norc", "-c", shell, "test", script, prior],
+                    capture_output=True, check=True, text=True,
+                    env={"PATH": "/bin:/usr/bin", "RUST_HOME": tmp},
+                )
+                self.assertEqual(result.stdout.splitlines(), [f"{root}/bin:/bin:/usr/bin", expected])
 
 
 @unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")

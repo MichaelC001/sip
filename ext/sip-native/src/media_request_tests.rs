@@ -1,5 +1,5 @@
 //! [INPUT]: test_state 提供临时三库。Tokio 回环服务捕获原生模型请求。
-//! [OUTPUT]: 核对九位助理的交谈规则、角色与共享历史。核对播客问答参数和长段落译文。
+//! [OUTPUT]: 核对九位助理的交谈规则、跨月问答、主动短聊与拒答。核对播客问答参数和长段落译文。
 //! [POS]: 从学习助理与媒体入口发起请求。仅向回环地址发送合成数据。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{media, test_state::make_test_state, walk_translation};
@@ -16,6 +16,10 @@ use tokio::{
 };
 
 async fn capture_chat(server: TcpListener) -> Value {
+    capture_reply(server, "节目说九点开馆。").await
+}
+
+pub(crate) async fn capture_reply(server: TcpListener, text: &'static str) -> Value {
     let (stream, _) = server.accept().await.unwrap();
     let mut reader = BufReader::new(stream);
     let mut length = None;
@@ -34,8 +38,7 @@ async fn capture_chat(server: TcpListener) -> Value {
     let mut body = vec![0; length.unwrap()];
     reader.read_exact(&mut body).await.unwrap();
     let answer =
-        json!({"choices":[{"message":{"content":"节目说九点开馆。"},"finish_reason":"stop"}]})
-            .to_string();
+        json!({"choices":[{"message":{"content":text},"finish_reason":"stop"}]}).to_string();
     let http = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
         answer.len()
@@ -98,7 +101,8 @@ fn assistant_personas_share_history_without_unsolicited_picks() -> anyhow::Resul
     };
     db::upsert_episodes(&mut state.subcast.db.lock(), &[episode])?;
     let profile = dir.path().join("assistant/USER.md");
-    let saved_profile = "我想听懂外婆的方言。\n<!--SIP_DOSSIER_START-->账号快照占位<!--SIP_DOSSIER_END-->";
+    let saved_profile =
+        "我想听懂外婆的方言。\n<!--SIP_DOSSIER_START-->账号快照占位<!--SIP_DOSSIER_END-->";
     std::fs::create_dir_all(profile.parent().unwrap())?;
     std::fs::write(&profile, saved_profile)?;
     let first = "今天听了播客，有点想家，想起了门口那棵枣树。";

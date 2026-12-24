@@ -1,6 +1,6 @@
 /**
- * [INPUT]: assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。appStore 提供独立助理排版偏好。
- * [OUTPUT]: 顶栏右上角提供简洁 Aa 对话排版浮层（字体风格/字号/排版松紧/对话宽度/纸面）并支持恢复默认。仅在读者发起后插入练习。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
+ * [INPUT]: appStore 提供排版偏好。voiceInputActive 标明听写占用。输入框用当前会话标识隔离听写。assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。
+ * [OUTPUT]: 顶栏可调整字体、字号和宽度。仅在读者发起后插入练习。听写、编辑和题卡作答时取消在途自动提醒。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
  * [POS]: SipShell 的学习助理页面。角色、偏好和输入框独立于对话滚动区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,7 @@ import {
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
+  setAssistantWriting,
   assistantMemoryModalOpen,
   assistantMessages,
   assistantPersonaModalOpen,
@@ -52,6 +53,7 @@ import { AssistantConversation } from "./AssistantConversation";
 import { createAssistantRelatedPassageSession } from "./AssistantRelatedPassage";
 import { AssistantOnboarding } from "./AssistantOnboarding";
 import { AssistantStudyCard } from "./AssistantStudyCard";
+import { voiceInputActive } from "./voiceInput";
 import { createAssistantStudySession, localStudyRequest, useHighlightPractice } from "./assistantStudySession";
 import { resolveAssistantAvatarSource } from "../utils/assistantPersonas";
 import { t } from "../utils/i18n";
@@ -147,6 +149,7 @@ export function LearningAssistantView() {
   const openingStep = signal<string | null>(null);
   let mounted = true;
   cleanup(() => {
+    setAssistantWriting(false);
     mounted = false;
     retainedDraft = draft();
   });
@@ -277,6 +280,11 @@ export function LearningAssistantView() {
 
   const { practiceLoading, practiceNotice, studyStep, practiceHighlight } =
     useHighlightPractice(studySession, () => Boolean(openingStep()), showStudy);
+
+  // -- 听写尚未转成文字时，助理也要等读者说完。只看当前题，忽略已收起的作答。 --
+  effect(() => {
+    setAssistantWriting(voiceInputActive() || Boolean(draft().trim()) || studySession.hasAnswerDraft(studyStep()));
+  });
 
   const studyAfter = computed(() => {
     if (needsOnboarding() || (!studyStep() && !practiceNotice())) return null;
@@ -967,6 +975,7 @@ export function LearningAssistantView() {
       <View class={`items-center px-5 pb-4 pt-2 border-t border-border/60 ${surface()}`}>
         <View class="w-full" style={{ maxWidth: maxWidth() }}>
           <AiUnifiedComposer
+            voiceTarget={() => needsOnboarding() || findOpen() || assistantMemoryModalOpen() || assistantPersonaModalOpen() || previewTarget() ? "" : activeAssistantPersona().id}
             scope="all"
             supportsImageGen={false}
             value={() => draft()}

@@ -40,7 +40,6 @@ const formats = [
   ["all", "全部格式"],
   ["epub", "EPUB"],
   ["pdf", "PDF"],
-  ["legado", "网络书源"],
   ["kindle", "MOBI/AZW3/漫画"],
   ["text", "MD/TXT/HTML"],
 ] as const;
@@ -119,7 +118,6 @@ export function LocalShelfPanel(p: {
       if (sf === "highlighted" && b.highlightCount <= 0) return false;
       if (ff === "epub" && b.format !== "epub") return false;
       if (ff === "pdf" && b.format !== "pdf") return false;
-      if (ff === "legado" && b.format !== "legado") return false;
       if (ff === "kindle" && !["mobi", "azw", "azw3", "fb2", "fbz", "cbz"].includes(b.format)) return false;
       if (ff === "text" && !["md", "txt", "html"].includes(b.format)) return false;
       return true;

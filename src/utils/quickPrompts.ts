@@ -54,7 +54,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = [
     slash: "redteam",
     scope: "all",
     builtin: true,
-    body: "请扮演最挑剔的领域专家（红队），对当前内容的核心论点提出 3 个最有力的反方观点、现实反例或潜在逻辑漏洞，并评估作者是否给出了足够回应。",
+    body: "请扮演最挑剔的领域专家（红队），用编号列表对当前内容的核心论点提出 3 个最有力的反方观点、现实反例或潜在逻辑漏洞，并评估作者是否给出了足够回应（不要用表格）。",
   },
   {
     id: "builtin-assumptions",
