@@ -38,6 +38,11 @@
     "interrupted": "Recording interrupted. Try again.",
     "length": "Over 500 characters. Try a shorter answer."
   },
+  "release054": {
+    "vision": "Article chat sends post images alongside the text to your selected model. Vision models can describe the scene and read text in the images.",
+    "order": "Images keep their original order. Ask about a specific one by number, such as “What does image 2 show?”",
+    "draw": "Ask for a description and a new illustration in one message. Sip sends the resulting visual description to your configured image generator."
+  },
   "release053": {
     "everyinfra": "With EveryInfra configured, Discover adds prefix-free quick scopes and the learning assistant searches the web, news, academic papers, Xiaohongshu, and more in natural language with clickable profile previews.",
     "youtube": "Unsubscribed YouTube channel previews now fall back to the channel page and InnerTube when RSS is unavailable, with support for newer video cards.",

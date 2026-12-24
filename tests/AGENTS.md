@@ -85,7 +85,7 @@ ClipsHub.tsx: 在 SipShell 中打开剪藏混排的文章和单集。
 ClipsHub.test.tsx: 验证混排顺序、切换和刷新。
 ClipsNarrow.tsx: 以实际 StreamList 打开空剪藏。文件选择和目录发现留在内存。
 ClipsNarrow.test.tsx: 验证 250 点栏宽和三项导入。原生窗口保留暗色和四语 115% 字号截图。
-aiChatNotes.test.ts: 切篇输入后验证迟到的听写不能覆盖新问题。校验多选顺序、会话切换和批注正文。
+aiChatNotes.test.ts: 核对读图后绘图、拒绝出图和单次提问。切篇输入后验证迟到的听写不能覆盖新问题。校验多选顺序、会话切换和批注正文。
 EmptyState.tsx: 在 320px/250px/280px 窄列 `Scroll` 内挂载三按钮 `SipEmptyState` 的几何布局夹具。
 EmptyState.test.tsx: 验证窄列下 `SipEmptyState` 按钮自动换行且零裁切、零横向溢出。
 
@@ -157,7 +157,7 @@ I18n.test.ts: 验证界面语言切换和翻译。
 articleContextMenu.test.ts: 验证文章右键菜单。
 vaultAssetVideo.test.ts: 重开应用后刷新本地剪藏资源地址。验证视频封面、路径加号和 Markdown 缩略图。
 UiTypography.test.ts: 验证界面字体中英混排栈顺序、不抢占中文、macOS/Windows 默认值、预设识别与字号缩放钳制。
-ArticleChatNotes.tsx: 控制切篇后听写回执顺序。暂停首篇笔记追加。记录两篇合成文章的保存内容。
+ArticleChatNotes.tsx: 模拟视觉模型和生图接口。控制切篇后听写回执顺序。暂停首篇笔记追加。记录两篇合成文章的保存内容。
 aiChatNotes.test.ts: 验证历史裁剪、迟到回执、部分失败重试与切篇后的草稿隔离。
 NoteMarkdown.test.ts: 验证批注 Markdown 展示归一化（CRLF/CR、行首 `• ` 转列表并保护围栏代码块）。
 BookNoteMarkdown.tsx: 模拟 AI 伴读逐条保存延迟与失败。隔离挂载 `BookReaderInspector` 本书笔记栏，记录保存的批注内容。
