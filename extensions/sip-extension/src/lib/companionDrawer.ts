@@ -1,10 +1,11 @@
 /**
  * [INPUT]: 内容脚本提供网页上下文，窗口地址随页内导航变化。
- * [OUTPUT]: 同一网页脚本内重开抽屉时恢复原来源会话。
+ * [OUTPUT]: 在封闭的影子树中显示听写和草稿。重开时恢复原来源会话。助理从当前页取选文并定位已存划线。
  * [POS]: Safari 等无原生侧栏的浏览器使用此抽屉。只在打开期间观察当前地址。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { COMPANION_STYLES, mountCompanionBrainUI } from "./companionBrainUI.ts";
+import type { StudyPage } from "./companionStudy.ts";
 import { companionSourceKey, createCompanionSessions } from "./companionSessions.ts";
 import type { PageContext } from "./types.ts";
 
@@ -18,7 +19,10 @@ export class CompanionDrawer {
   private getPageContext: () => Promise<PageContext | null>;
   private onVocabChanged?: () => void;
 
-  constructor(getPageContext: () => Promise<PageContext | null>, onVocabChanged?: () => void) {
+  private readonly studyPage?: StudyPage;
+
+  constructor(getPageContext: () => Promise<PageContext | null>, onVocabChanged?: () => void, studyPage?: StudyPage) {
+    this.studyPage = studyPage;
     this.getPageContext = getPageContext;
     this.onVocabChanged = onVocabChanged;
   }
@@ -43,7 +47,7 @@ export class CompanionDrawer {
     host.className = "sip-ext-root";
     host.style.cssText =
       "position:fixed;top:0;right:0;bottom:0;width:388px;max-width:94vw;z-index:2147483645;box-shadow:-1px 0 0 rgba(36,31,26,0.12),-14px 0 40px rgba(20,15,10,0.18);";
-    const shadow = host.attachShadow({ mode: "open" });
+    const shadow = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = `:host { all: initial; } ${COMPANION_STYLES}`;
     const mount = document.createElement("div");
@@ -57,6 +61,7 @@ export class CompanionDrawer {
       root: mount,
       getPageContext: this.getPageContext,
       sessions: this.sessions,
+      studyPage: this.studyPage,
       onClose: () => this.close(),
       onVocabChanged: this.onVocabChanged,
     });

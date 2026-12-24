@@ -1,14 +1,14 @@
 /**
  * [INPUT]: 视频网站播放器、字幕响应和扩展阅读设置。
- * [OUTPUT]: 跟随播放器同步双语字幕、时间轴和学习控件。
+ * [OUTPUT]: 接收本机字幕，阻止后到的站点字幕覆盖。跟随播放器同步双语字幕、时间轴和学习控件。
  * [POS]: 统一 YouTube、B 站和 Netflix 的字幕交互。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { transcribePage } from "./voicePanel.ts";
 import { mergeFragmentedCues, pickClozeWords } from "./captionMerger.ts";
 import { sendBgMessage } from "./storage.ts";
 import type {
   CaptionCue,
-  MediaTranscribeResponse,
   TranslateEngine,
   VideoPlatform,
   VocabIndexItem,
@@ -48,7 +48,7 @@ export class YouTubeSubtitlesController {
   private clozeMode = false;
   private slowMode = false;
   private smartMerge = true;
-  private transcribeStatus: "idle" | "busy" | "ok" | "err" = "idle";
+  private localCues = false;
   private fontScale = 1;
   private engine: TranslateEngine = "auto";
   private cues: CaptionCue[] = [];
@@ -163,10 +163,22 @@ export class YouTubeSubtitlesController {
     });
   }
 
-  private applyParsedCues(parsed: CaptionCue[]): void {
+  transcribe(): void {
+    transcribePage(rows=>{
+      if (!this.isSupportedVideoPage()) return;
+      this.enabled=true;
+      void this.attachForCurrentPage();
+      if(!this.video) return;
+      this.localCues=true;
+      this.applyParsedCues(rows,true);
+    });
+  }
+
+  private applyParsedCues(parsed: CaptionCue[], local=false): void {
+    if (this.localCues && !local) return;
     if (parsed.length === 0) return;
     this.stopDomFallback();
-    this.cues = this.smartMerge ? mergeFragmentedCues(parsed) : parsed;
+    this.cues = !local && this.smartMerge ? mergeFragmentedCues(parsed) : parsed;
     this.translatingRanges.clear();
     this.activeCueIdx = -1;
     this.ensureOverlayMounted();
@@ -361,6 +373,7 @@ export class YouTubeSubtitlesController {
     this.player = null;
     this.video = null;
     this.cues = [];
+    this.localCues = false;
     this.activeCueIdx = -1;
     this.translatingRanges.clear();
     this.lastDomText = "";
@@ -512,6 +525,7 @@ export class YouTubeSubtitlesController {
   }
 
   private ensureTranslatedWindow(startIdx: number): void {
+    if(this.localCues) return;
     const chunkStart = Math.floor(startIdx / 20) * 20;
     if (this.translatingRanges.has(chunkStart)) return;
     const slice = this.cues.slice(chunkStart, chunkStart + 20);
@@ -633,7 +647,7 @@ export class YouTubeSubtitlesController {
       btn.textContent = label;
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        onClick();
+        if (ev.isTrusted) onClick();
       });
       return btn;
     };
@@ -672,33 +686,7 @@ export class YouTubeSubtitlesController {
         this.renderCue(cue);
       }),
     );
-    bar.appendChild(
-      mkBtn(
-        this.transcribeStatus === "busy"
-          ? "提交中…"
-          : this.transcribeStatus === "ok"
-            ? "已送转写"
-            : "送Sip转写",
-        this.transcribeStatus === "ok",
-        () => {
-          this.transcribeStatus = "busy";
-          this.renderCue(cue);
-          void sendBgMessage<MediaTranscribeResponse>({
-            type: "SIP_MEDIA_TRANSCRIBE_URL",
-            url: location.href,
-            autoTranscribe: true,
-          })
-            .then((res) => {
-              this.transcribeStatus = res?.ok ? "ok" : "err";
-              this.renderCue(cue);
-            })
-            .catch(() => {
-              this.transcribeStatus = "err";
-              this.renderCue(cue);
-            });
-        },
-      ),
-    );
+    bar.appendChild(mkBtn("本机转写", this.localCues, () => this.transcribe()));
     bar.appendChild(
       mkBtn("A-", false, () => {
         this.setOptions({ fontScale: this.fontScale - 0.1 });

@@ -1,6 +1,6 @@
 """
 [INPUT]: 已构建的 Chrome MV3 扩展和 Playwright 自带的 Chromium。
-[OUTPUT]: 核对划线的批注框、译文摘录、逐段翻译、连接重试和剪藏回执。
+[OUTPUT]: 显式打开悬浮球，核对划线的批注框、译文摘录、逐段翻译、连接重试和剪藏回执。
 [POS]: 使用临时浏览器配置和不转发请求的测试代理，完全隔离真实 Sip 与用户浏览器。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -258,7 +258,7 @@ def set_settings(worker, origin, **options):
           sip_ext_settings_v1: {
             bridgeUrl: origin, token, enabled: true, offlineFallbackEnabled: false,
             vocabHighlightEnabled: false, webHighlightsEnabled: true,
-            floatingPillEnabled: true, imageTranslateHover: false, ...options,
+            showFloatingPill: true, imageTranslateHover: false, ...options,
           },
         })""",
         [origin, TOKEN, options],

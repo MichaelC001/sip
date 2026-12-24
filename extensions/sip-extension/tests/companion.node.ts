@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 WXT 的 DOM 解析依赖挂载伴读界面。模拟标签事件和 Sip 后台应答。
- * [OUTPUT]: 验证来源切换、草稿、迟到回包、原位重试和笔记回链。
+ * [OUTPUT]: 核对单句和对读互不串题。验证抽屉隔离、来源切换、草稿、迟到回包、重试和笔记回链。
  * [POS]: 执行实际侧栏入口和伴读按钮，无需启动浏览器或连接 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -219,12 +219,21 @@ test("网页抽屉关闭重开后恢复当前来源草稿，保留 SPA 路由边
   let page = source("抽屉");
   const current = { href: page.url };
   bind("location", current);
+  // 从测试 DOM 捕获引用。页面脚本不能读取抽屉内的听写和草稿。
+  const proto = Object.getPrototypeOf(document.createElement("div"));
+  const attach = proto.attachShadow;
+  let tree: ShadowRoot;
+  t.mock.method(proto, "attachShadow", function(this: HTMLElement, options: ShadowRootInit) {
+    tree = attach.call(this, options);
+    return tree;
+  });
   const drawer = new CompanionDrawer(async () => page);
   t.after(() => drawer.close());
   const shadow = () => {
-    const root = document.getElementById("sip-ext-companion-drawer-host")?.shadowRoot;
-    assert.ok(root);
-    return root;
+    const host = document.getElementById("sip-ext-companion-drawer-host");
+    assert.ok(host);
+    assert.equal(host.shadowRoot, null);
+    return tree;
   };
   drawer.open();
   await settle();
@@ -255,4 +264,79 @@ test("网页抽屉关闭重开后恢复当前来源草稿，保留 SPA 路由边
   drawer.close();
   assert.equal(companionSourceKey(`${app}#section`), app);
   assert.notEqual(companionSourceKey(`${app}#/page-one`), companionSourceKey(`${app}#/page-two`));
+});
+
+test("学习助理只发选定原文，单句和对读分别保留问题、重试与草稿", async (t) => {
+  const page = source("书摘");
+  const requests: Record<string, unknown>[] = [];
+  const pending = deferred<{ok: true; answer: string}>();
+  const quote = (id: string, text: string) => ({
+    id, externalId: "ext-hl:" + id, sourceUrl: page.url, quoteOrig: text,
+    quoteZh: "私人译文", note: "私人批注",
+  });
+  const { root, click, element, window } = fixtures(t, m => {
+    if (m.type === "SIP_HIGHLIGHTS_BY_URL") return {ok:true, highlights:[
+      quote("1", "第一句<img src=x>"), quote("2", "第二句"), quote("1","重复"),
+      {...quote("3","别页"), sourceUrl:page.url+"#/another"}, {...quote("4","问答笔记"),externalId:""},
+    ]};
+    assert.equal(m.type, "SIP_AI_ASK");
+    requests.push(m);
+    if (requests.length === 1) return pending.promise;
+    if (requests.length === 2) return {ok:false, error:"模型断线"};
+    return {ok:true, answer:"对读回答"};
+  });
+  const ui = mountCompanionBrainUI({root, getPageContext: async () => page});
+  await settle();
+  click("[data-tab=study]");
+  await settle();
+  assert.equal(root.querySelectorAll("option").length, 2);
+  assert.equal(root.querySelector("img"), null);
+  const field = element<HTMLInputElement>("[data-follow]");
+  field.value = "保留这条追问";
+  field.dispatchEvent(new window.Event("input"));
+  click("[data-explain]");
+  assert.match(String(requests[0].text), /第一句/);
+  assert.doesNotMatch(JSON.stringify(requests[0]), /第二句|私人|来自|保留这条/);
+  click("[data-pair]");
+  assert.equal(element<HTMLInputElement>("[data-follow]").value, "");
+  pending.resolve({ok:true, answer:"原句单独回答"});
+  await settle();
+  assert.doesNotMatch(root.textContent!, /原句单独回答/);
+  click("[data-explain]");
+  await settle();
+  assert.match(root.textContent!, /模型断线/);
+  click("[data-retry]");
+  await settle();
+  assert.deepEqual(requests[2], requests[1]);
+  assert.match(String(requests[2].text), /第一句.*第二句/s);
+  assert.deepEqual(requests[2].history, []);
+  click("[data-remove]");
+  assert.equal(element<HTMLInputElement>("[data-follow]").value, "保留这条追问");
+  assert.match(root.textContent!, /原句单独回答/);
+  assert.doesNotMatch(root.textContent!, /对读回答/);
+  ui.dispose();
+});
+
+test("划线列表断线可重试，SPA 切页后丢弃旧页的显示更新", async t => {
+  let page = source("原页");
+  const late = deferred<{ok:true;highlights:never[]}>();
+  let count = 0;
+  const {click,root} = fixtures(t, m => {
+    assert.equal(m.type, "SIP_HIGHLIGHTS_BY_URL");
+    if (++count === 1) throw new Error("连接中断");
+    if (count === 2) return late.promise;
+    return {ok:true,highlights:[{id:"new",externalId:"ext-hl:new",sourceUrl:page.url,quoteOrig:"另页原句"}]};
+  });
+  const ui = mountCompanionBrainUI({root,getPageContext:async()=>page});
+  await settle();
+  click("[data-tab=study]");
+  await settle();
+  assert.match(root.textContent!,/连接中断/);
+  click("[data-reload]");
+  page = source("新页");
+  await ui.refreshContext();
+  late.resolve({ok:true,highlights:[]});
+  await settle();
+  assert.match(root.textContent!,/另页原句/);
+  ui.dispose();
 });

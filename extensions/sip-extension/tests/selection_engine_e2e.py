@@ -1,6 +1,6 @@
 """
 [INPUT]: 构建后的 Chrome MV3、Playwright 和翻译失败回环夹具。
-[OUTPUT]: 验证对比避开相同服务、交换结果、划词引擎偏好、实际结果来源、刷新、跟随网页与设置写入失败。
+[OUTPUT]: 展开翻译设置。验证对比避开相同服务、交换结果、划词引擎偏好、实际结果来源、刷新、跟随网页与设置写入失败。
 [POS]: 从扩展界面操作实际浏览器存储。隔离用户配置、桌面端和外部请求。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -131,6 +131,7 @@ def run(extension, evidence):
             popup = context.new_page()
             extension_id = urlsplit(worker.url).netloc
             popup.goto(f"chrome-extension://{extension_id}/popup.html")
+            popup.locator("#translation summary").click()
             popup.locator("[data-engine='bilibili']").click()
             expect(popup.locator("[data-engine='bilibili']")).to_have_class("active")
             popup.close()

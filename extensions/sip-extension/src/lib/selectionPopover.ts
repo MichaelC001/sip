@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 原文和译文选区、卡片模板与 Sip 学习服务。
- * [OUTPUT]: 在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
+ * [OUTPUT]: 按选区朗读。在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
  * [POS]: 网页与字幕共用的选区卡控制器，负责焦点、操作和异步回包。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { readLocal } from "./voicePanel.ts";
 import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { comparisonEngine, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import { bindSavedEdits } from "./selectionSavedEdits.ts";
@@ -668,7 +669,11 @@ export class SelectionPopover {
     this.bindSavedActions(card, opts);
 
     card.querySelector("[data-act='close']")?.addEventListener("click", () => this.hide());
-    card.querySelector("[data-act='speak']")?.addEventListener("click", () => speakText(opts.text));
+    card.querySelector("[data-act='speak']")?.addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
+      if (isShortEnglishTerm(opts.text)) speakText(opts.text);
+      else readLocal("selection",opts.text);
+    });
     card.querySelector("[data-act='toggle-contexts']")?.addEventListener("click", () => {
       this.cardState = { ...this.cardState, contextsOpen: !this.cardState.contextsOpen };
       this.renderCard(card);
