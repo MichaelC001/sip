@@ -2,7 +2,8 @@
 > L2 | Parent: ../AGENTS.md
 
 Icons.tsx: 提供静音、上下排序、侧栏排序（`ArrowUpDown`/`ChevronsDownUp`/`GripVertical`）与导图/图解（`GitBranch`/`Code2`/`Minus`）图标。 Lucide vector icon wrappers plus official SipLogo (orange ribbon S PNG, zero sparkles icons).
-AiArtifactCard.tsx: 将视频编辑请求转给当前伴读栏。AI 对话内联交互卡片（`mindmap`/`svg`/`html`）与 `AiArtifactMessage` 统一渲染器（转发 `contextMenu`/`onContextMenuSelect`），内置 `createStreamingReveal` 平滑吐字与 `repairStreamingMarkdown`（含表格）流式不闪源码、窄栏可折叠树状预览+播客时间戳跳转、一键放大。
+AiArtifactCard.tsx: 将视频编辑请求转给当前伴读栏。AI 对话内联交互卡片（`sip-ui`/`mindmap`/`mermaid`/`infographic`/`svg`/`html`）与 `AiArtifactMessage` 统一渲染器（启用 `<Each key="index">`、`TextView options={{ streaming }}`、无左竖线 `blockquote`、`splitThinkingAndBody` 隔离与行内 WebView 上限 ≤2 且禁用滚轮劫持）。
+SipUiCard.tsx: 纯 NSH 原生「细品五器」（`digest`/`compare`/`sequence`/`recall`/`lexicon`），支持 <460pt 窄栏自适应、离线原位「考考我」遮罩回忆、苏格拉底多级提示、AnchorBus 反幻觉胶囊、v1/v2 原地迭代、存笔记与加入 FSRS 生词本五态闭环。
 AiArtifactModal.tsx: 展示实际保存位置。全局全屏 WKWebView AI Artifact 交互画布（离线 MindMap 缩放/拖拽/折叠/展开且默认收起末级、SVG 缩放、HTML 沙盒交互、跟随全局正文字体与主题自适应、高清 PNG/复制图片/独立 HTML 及 `~/OpenArtifacts` 导出）。
 SipArt.tsx: 提供品牌标志、播放指示、进度转圈、`SipWorkingDot` 呼吸光点（AI 后台忙碌标签与模式胶囊）和加载骨架。空状态独立绘制。
 PixelFriends.ts: 按场景保存 18 个图集区域。两组闭眼帧另存眼部坐标。
@@ -26,11 +27,12 @@ SidebarSubscriptions.tsx: 单条退订先确认。订阅行按 28 pt 估算并�
 KnowledgeHub.tsx: 「知识本」统一工作台壳，顶部单行纯文字轻胶囊 Tab 栏切换金句（`HighlightsView`）、生词本（`VocabView`）与学习统计（`StatsView`），仅开启单项时自动隐藏 Tab 栏。
 StreamList.tsx: 通过状态仓库记录全部订阅的筛选与重置。剪藏空列表竖排三个等宽入口。窄栏收起导入文字，保留五项操作。列表顶部收拢计数与筛选图标至顶栏并仅保留一条顶栏底线，移除下方多余分割横线（单频道直出卡片，保留全部缩略图与英文原题对照）。单集视频和播放器共用下载窗口。文章、音视频和可选的 X 书签各显示全量计数。收藏检索只改变列表。节目与文章共用主题描边和标题层级。恢复查询时保留阅读焦点。专注阅读时保留挂载，隐藏输入框释放焦点。列表查找覆盖本地全部页面。换词和重置保留当前单集。按可用宽度呈现列表。窄窗为系统窗口按钮留出空间。`clips-hub-tabs` 收敛「剪藏与导入」为「全部 | 文章 | 音视频」三栏分段控制（顶栏固定「剪藏与导入」并收口 `+ 导入` 菜单弹窗）：`全部`（`clips-mixed-list`）按收入时间混排文档与导入音视频并复用 `renderArticleRow`/`renderEpisodeRow`，`文章` 合并全部剪藏目录并在 ≥2 目录时显示 `clips-folder-filters`（默认剪藏目录标注 `默认` 与 Globe 图标，重名/相似目录自动附带父目录名），`音视频` 合并链接平台与本地文件并显示 `clips-media-filters`。只滚动到未充分可见的条目。搜索可直接回车和清除。菜单仅标记当前列表。非当前单集通过右键菜单加入或移出待播队列（列表行不常驻待播按钮）。全频道文章流支持默认「最新」与本地个性化「推荐」排序切换、换一批重排、曝光批量上报、推荐理由微标及右键「多看这类 / 少看这类」即时反馈。排序栏仅在支持推荐或 HN 排序时无底线轻浮展示。文章/动态/收藏/X书签与音视频列表均采用原生虚拟 `<List>` 按视口渲染，滚到底部无感加载下一页（`loadOlderArticles` / `loadOlderEpisodes` / `loadOlderClips`）。 菜单由 Popup 绘制，顶栏与 HN 图标按钮统一接入自定义 `SipTooltip`。在「收藏」模式下顶部提供「站内收藏 | X 书签」分段 Tab 切换（关闭 X 书签开关时自动隐藏）。仅在聚合「全部动态」呈现轻量化发现博主 `+` 按钮；动态模式下按已订阅平台动态呈现带未读数筛选芯片、`SocialAvatar`/`PlatformIcon` 头像与矢量品牌角标、去重短博摘要、论坛/视觉/短博体裁自适应与 6 级缩略图兜底。文章与节目列表、筛选和搜索。
 ArticleFlow.tsx: 文章标题区展示原文、来源与阅读估时。文末预告下一篇。已读状态和收藏由 appStore 写入。
-LearningAssistantView.tsx: 在最新对话按需出题。首访可直接练习。Tab 采纳建议。原文往返恢复聊天位置和作答。输入框保留独立草稿。
+LearningAssistantView.tsx: 顶栏右上角提供简洁 Aa 对话排版浮层（字体风格/字号/排版松紧/对话宽度/纸面）并支持恢复默认。在最新对话按需出题。首访可直接练习。Tab 采纳建议。原文往返恢复聊天位置和作答。输入框保留独立草稿。
 AssistantMemoryModal.tsx: 按设备保存下一句预测开关。编辑想多看和少看的主题。设置跨午夜的安静时段。保留未保存的草稿。
 AssistantPersonaPicker.tsx: 首访与切换共用三张助理卡。收起时保留当前选择。用界面语言说明特长。
 AssistantPersonaModal.tsx: 上传或恢复头像。切换与完成前保存名字、回复篇幅、表达倾向和性格。写入失败保留输入。
-AssistantConversation.tsx: 在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句和对读出处。每段前后文独立展开。重试保留已读正文。推荐卡按原句续读。
+AssistantConversation.tsx: 在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句、对读出处和媒体/书籍封面卡（含推荐卡封面与破图回退）。每段前后文独立展开。已完成与流式回复、提问气泡和原句引用共用独立助理排版与主题样式（消除流式结束跳变）。重试保留已读正文。推荐卡按原句续读。
+AssistantResourceCards.tsx: 渲染助理回复下方提及的小宇宙/YouTube/B站/TED/播客/电子书紧凑封面卡（1:1/16:9/2:3 固定宽高防抖），支持本机音频播客一键悬浮播放、双列自适应布局与只读外部元数据异步补全。
 AssistantRelatedPassage.tsx: 同一篇内容共用一次反馈写入。按内容编号同步少推，按原句确认喜欢。反馈成功后查询续读原句。会话保留一个续读入口。清除时忽略迟到回执。原句链接和对读按钮独立。卡片问题换行，给对读操作保留宽度。将原卡和续读出处按阅读顺序送入对话。
 AssistantOnboarding.tsx: 预览三位助理。各自保留名字草稿。可选本地头像。开始阅读时保存选择。
 AssistantExcerpt.tsx: 收起长引文时提供定位回调。练习题卡和对话气泡共用长摘录开关。只控制可见行数，保留原文用于定位和作答。
@@ -42,9 +44,9 @@ MarkdownNoteView.tsx: 共享多行 Markdown 批注渲染器（`preserveLineBreak
 SelectionTools.tsx: SelectionBar 渲染常用工具（含英文长句自动浮现的「析句」）、更多菜单、颜色和多行 Markdown 笔记输入框。SelectionSettings 编辑位置。SelectionTranslation 使用 SipDialog 呈现分段引擎/语种切换（默认引擎自动跟随「双语对照与划词翻译」场景配置）、所在段落语境消歧、译文复制与收藏。
 SentenceAnalysisDialog.tsx: 全局挂载于 SipShell 的长难句语法剖析弹窗，提供「只看主干」与「意群断句 /」即时切换、核心主干与结构抓手卡、倒装/省略/插入等阅读难点与语序还原、意群结构拆解及一键收进金句笔记。
 WordCard.tsx: 使用 SipDialog。限定候选词范围。保留完整原句。词典发音与原声共用一个播放器槽。原声支持循环。PronounceButton 支持词光英美/例句真人音频、macOS TTS 兜底与加载态反馈，切换时停止。fetchWordAtlasCached 提供会话级词光缓存。LookupSentence 把例句中的英文词映射到原文位置，支持自定义字号、行高、字重、颜色、对齐、阴影与选区开关，供字幕、视频叠加字幕与随机漫步共用。接收选词与出处，查询 SubCast 词典并异步水合词光插画、搭配、例句与辨析提示，支持一键「已认识」（不再标为难词）与按需「AI 语境记忆技巧（词根/辨析/CEFR）」。确认后保存到同一生词本。书籍可直接发送到 Anki。
-ShelfFields.tsx: 复用书源切换、同步和查找。输入框按窗口宽度在顶栏与第二行切换。
+ShelfFields.tsx: 复用书源切换和查找。输入框按窗口宽度在顶栏与第二行切换（已移除冗余顶栏云同步图标 `ShelfSync`）。
 shelfSession.ts: 按书籍下标初始化视口。换列后校正行内偏移。成功导入后清空本地筛选并定位。按书源保存检索、首行与选中书。按书籍对象缓存检索文本，网格和列表按首行对齐。
-BookshelfView.tsx: 逐批导入拖放的文件。成功后定位首本。接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放。书架内的发现页保留原书架，支持返回和 Esc。
+BookshelfView.tsx: 逐批导入拖放的文件。成功后定位首本。接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放（云同步与挑书入口保留在「导入书籍」下拉菜单中）。书架内的发现页保留原书架，支持返回和 Esc。`BookSourceManagerModal` 改为在 `SipShell` 全局单次挂载。
 LocalShelfPanel.tsx: 从上次首行挂载清单。键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
 ShelfJacket.tsx: 缺图书籍按标识选择版画，按标题长度排印。Canvas 随可见书格挂载。
 ShelfGrid.tsx: 按书籍下标定位首帧。按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面和缺图版式。
@@ -72,12 +74,13 @@ BriefingVideoSetupDialog.tsx: 新建整期与单篇。切换文章或关闭时�
 BriefingVideoStyles.tsx: BRIEFING_CHOICES 供新建与重绘共用。briefingPreset 区分日报预设与自由定制。放映室可编辑提示，确认后才提交。
 BriefingVideoStudioDialog.tsx: 日报放映室播放成片与定位原文。按当前版本换画幅、重做单镜或重绘。切换作品或页签时丢弃草稿。仅提交时的重绘面板响应回执。导出视频、封面和发布资料。
 BriefingPictorialDialog.tsx: 零等待实时声画早报弹窗（SipDialog 840px），从悬浮播控条唤起，随早报 TTS 同步展示 L1 高清图/排版舞台、来源标、霞鹜文楷标题与柔底口播词，支持一键跳原文及导出高清视频。
-BriefingMiniPlayer.tsx: 极简固定左封面的全局单球胶囊播控条（零悬停抖动、不随锚边翻转、展开/收起共享等高/等内边距/等描边、临界阻尼弹簧平滑形变、`overflow: hidden` 仅作用于抽屉裁切容器避免裁切投影），支持任意位置自由拖拽记忆、60fps Canvas 进度环圆球、可拖拽段落进度条、实时画报模式入口、切上下条、读原文、一键下载完整早报音频（含进行态与点击取消）、显式展开/收起与停止。
+GlobalMiniPlayer.tsx: 统一可拖拽悬浮精听卡（方案 D 双层结构，376×128，收起为 54×54 圆形封面进度环球），同时支持全局音频播客（方形封面、节目副题、ArrowUpRight 回详情、Minus 收起、全宽进度条与对称时间、倍速胶囊、快退15s/实心主播放键/快进30s、字幕直达、加载态、主动关闭销毁）与今日早报口播（保留全部原有 testID 与交互）。
+BriefingMiniPlayer.tsx: 兼容导出层，转发至 GlobalMiniPlayer。
 AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主展示区 + `AmbientRecallSection` 右侧栏卡片 + `ReaderReturnButton` 跨篇/跨模态返回胶囊），整卡可点（忽略与底部操作保持兄弟节点零嵌套）、打开中加载态、AI 一句话连接点（柔和圆角底色无左竖线）、手动重新挖掘与永久忽略。
 BriefingQuickSection.tsx: 卡片和目录共用多看、减少推荐操作。写入期间锁定同一条反馈。按来源组合速览卡片与目录。只看未读时提供返回全部。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
-DiscoverBooksPanel.tsx: 切词使旧请求失效。清单为空时可返回榜单。本地封面由 bookServer 提供。书目下展开详情，支持 `pendingDiscoverBookQuery` 外部带词直达 Hacker Books 检索。 Three-source book discovery panel shared by BookshelfView and DiscoverView uniting Hacker Books (rankings, local recommendations, want/read lists, HN reviews), Project Gutenberg OPDS search/download + external catalogs, and opt-in Qiaomu Ebook Library (ebook-mcp.qiaomu.ai).
+DiscoverBooksPanel.tsx: 搜索优先的「发现好书」工作台（顶部全局搜书栏、剪贴板书源链接一键导入条、分范围跨源搜索结果与精简浏览分页），默认展示精选书单、网络书源（无盗版说明与引导）与公版书库（Gutenberg + 合法公版目录），乔木书库受实验功能（Labs）隐藏开关控制；切词与清空均作废旧请求。
 CalibreKindleModals.tsx: 用 metadata.db 说明 Calibre 根目录。导入和推送统一使用 SipDialog。Global desktop power-tool modals for native Rust Calibre `metadata.db` import and Kindle/KOReader wireless delivery + bidirectional progress & annotation sync (SSH `.sdr`, USB, and `My Clippings.txt`).
 SettingsBooksPanel.tsx: 书库位置显示跨平台路径提示。Standalone Settings › 书库与同步 panel with segmented sub-tabs (本地书库与云同步 / 微信读书), WebDAV cloud sync, WatchFolders auto-ingestion, copy/link storage mode, custom library folder, starter books restore, custom fonts, Calibre, and Kindle/KOReader sync.
 TranscriptionControls.tsx: 首次和重新识别共用引擎与语言选择。按任务阶段提供暂停、继续和停止。
@@ -93,7 +96,7 @@ MediaCardDeckPanel.tsx: Unified full-width Joka-style multi-ratio (`3:4`/`4:5`/`
 AudioSubtitles.tsx: 双栏播客播放器下方贴近顶部呈现当前句，并支持 `audioSubtitlesShowNext` 开关控制是否预读下一句。点击重听或跳句，拖动进度时预览。
 MediaWorkspace.tsx: 换位时反转分隔线的拖拽方向。专注和全屏复用同一播放器。双栏音频下方显示随听字幕。按单集编号防止重复收藏，公开书签选中状态。播放器和字幕栏共享最小宽度。右括号键切换字幕栏。分别显示音频与原生视频错误。优先播放已下载音频；等待 `episodeLoading()` 结束后再按规范 ID 自动拉取共享或官方字幕，避免乐观 stub 竞态。将进度交给 listeningSession。按校准时间定位。字幕变化时构建当前句索引。原生画面单击播放，双击全屏。切换原声和精读时停止另一方。默认优先使用基于 `BookAssetServer` `localhost /yt-embed` 的无边框 `YT.Player` 官方播放器（含 6 秒预热、20 秒起播/缓冲看门狗与 `yt-shield` 点击/双击/快捷键桥接），受限或代理场景自动无缝切换原生视频流三级容灾（`native-hls` → `proxy-hls` → `mp4`，含 14 秒起播超时、2 秒轮询播中卡顿自愈与过期前 15 分钟续期）。视频画面内叠加双语字幕（`InVideoSubtitleOverlay`）仿 SubCast 支持英文单词直点查词与加生词本、打开词卡时自动冻结当前字幕句并暂停播放、关闭后 300ms 防抖续播，外层 `box-none` 保持画面空白处单击播放/双击全屏。SubCast-authentic video/podcast stage with 3-state play/loading/pause SipSpinner machine, zero-jitter fixed-height audio card, bilingual titles, clickable in-video overlaid bilingual subtitles, zero-reload native fullscreen cinema mode, draggable Splitter, and MediaCompanionPanel.
 HighlightActions.tsx: 知识本单条操作。练习按划线编号出题。整篇笔记只提供复制、出处和删除。
-HighlightsView.tsx: 按卡片宽度交给操作栏显示。打开原文后交给阅读器定位所选划线。使用统一跳转打开节目并保留历史。支持从 Cmd+K 精准定位任意深层金句并置顶高亮（`pendingHighlightFocus`）；按当前字幕校准回到节目，书摘按保存位置返回原书。单行整合工具栏+导出 Popup+40 条分页展开，统一语义色卡，笔记支持多行录入与 `MarkdownNoteView` 渲染。Unified Knowledge Studio notebook for RSS, Obsidian, WeRead, Book, and SubCast media highlights with Markdown export, and Poster Studio.
+HighlightsView.tsx: 播客金句时间戳支持点击在当前页通过 GlobalMiniPlayer 原地播放。按卡片宽度交给操作栏显示。打开原文后交给阅读器定位所选划线。使用统一跳转打开节目并保留历史。支持从 Cmd+K 精准定位任意深层金句并置顶高亮（`pendingHighlightFocus`）；按当前字幕校准回到节目，书摘按保存位置返回原书。单行整合工具栏+导出 Popup+40 条分页展开，统一语义色卡，笔记支持多行录入与 `MarkdownNoteView` 渲染。Unified Knowledge Studio notebook for RSS, Obsidian, WeRead, Book, and SubCast media highlights with Markdown export, and Poster Studio.
 JokaCanvas.tsx: 按需启动本机海报页面。按请求编号接收 PNG 并透传离线字体回退霞鹜文楷标识（`fallbackFont`）。失败允许重试。
 JokaThemes.ts: 构建脚本生成的 48 款模板目录和实际样张。
 PosterModal.tsx: 四组样张共用 JokaCanvas，断网未缓存可选字体时就近提示已暂用霞鹜文楷出图。可选字体、比例和标志。复制图片与保存分开。自动保存默认关闭。
@@ -217,5 +220,9 @@ MediaStreamDialogs.tsx: 视听流管理弹窗集合（`MediaLinkImportDialog`、
 SettingsLibraryTransferCard.tsx: 注册搜索定位点 transfer。在订阅设置中导入其他稍后读服务的书库。
 SettingsClipperCard.tsx: 展示乔木剪藏 Chrome 扩展推荐、商店入口与备用连接码复制。
 EpubMakerDialog.tsx: 编排文章和转写章节。预览封面后导出 EPUB。
+
+BookSourceManagerModal.tsx: 方案 A Legado 3.0 书源管理与导入弹窗（Picker-First 本地 `.json` + 订阅 URL 预检、四象限健康度雷达、测速/停用/移除、原生 WebKit 人工验证同步 Cookie 闭环）。
+DiscoverNetSourcesTab.tsx: 导出可复用的 `NetBookCover`、`NetSearchResultsPanel`（含无盗版说明与引导卡片）及「发现好书 › 网络书源」榜单浏览视图（`exploreUrl` 发现榜单与分类弹窗）。
+BookSourceReaderControls.tsx: 阅读器顶栏锚定换源胶囊（仅 `format === "legado"` 显现）、换源抽屉、后续 50 章缓存与零偏移 Spine EPUB 3 固化弹窗。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

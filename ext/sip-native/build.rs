@@ -49,6 +49,8 @@ fn main() {
         "macos_pdf",
         "macos_video_render",
         "macos_video_studio",
+        "macos_media_session",
+        "macos_vision_ocr",
     ] {
         let src = format!("src/{module}.m");
         let obj = out_dir.join(format!("{module}.o"));
@@ -79,6 +81,9 @@ fn main() {
         "CoreMedia",
         "CoreText",
         "ImageIO",
+        "MediaPlayer",
+        "Vision",
+        "PDFKit",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

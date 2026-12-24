@@ -329,6 +329,13 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     keywords: "tts voice edge doubao openai read aloud 朗读 音色 语速 试听",
   },
   {
+    section: "social",
+    subTab: "everyinfra",
+    title: "EveryInfra 数据与检索 API",
+    desc: "配置 API Key 扩充全网、新闻、学术检索与 Telegram / Threads / Medium / Google News 订阅源",
+    keywords: "everyinfra 万有引擎 api key 全网搜索 新闻 学术 telegram threads medium google news 兜底",
+  },
+  {
     section: "integrations",
     target: "mcp",
     title: "连接 AI 助手（MCP）",

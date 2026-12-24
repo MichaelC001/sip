@@ -949,8 +949,47 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 }
             }
         }),
+        "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+        | "douyin" | "sspai" | "arxiv" | "google_news" => state.rt.block_on(async {
+            let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+            Ok(json!({ "platform": platform, "content": content }))
+        }),
+        "telegram" | "substack" => state.rt.block_on(async {
+            match target.as_str() {
+                "content" => {
+                    let content = crate::social_discover::search_platform_content(state, &platform, q, lim).await?;
+                    Ok(json!({ "platform": platform, "content": content }))
+                }
+                "creators" => {
+                    let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+                    Ok(json!({ "platform": platform, "creators": creators }))
+                }
+                _ => {
+                    let (c_res, p_res) = tokio::join!(
+                        crate::social_discover::search_platform_content(state, &platform, q, lim),
+                        crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                    );
+                    Ok(json!({
+                        "platform": platform,
+                        "content": c_res.ok(),
+                        "creators": p_res.ok(),
+                    }))
+                }
+            }
+        }),
         "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" => state.rt.block_on(async {
-            let creators = crate::social::search_people(state, q, Some(&platform), Some(lim)).await?;
+            let want_content = target != "creators" && platform != "jike" && crate::everyinfra::is_configured(state);
+            let (creators, content) = tokio::join!(
+                crate::social::search_people(state, q, Some(&platform), Some(lim)),
+                async {
+                    if want_content {
+                        crate::social_discover::search_platform_content(state, &platform, q, lim).await.ok()
+                    } else {
+                        None
+                    }
+                }
+            );
+            let creators = creators?;
             if platform == "x" && q.is_empty() {
                 let leaderboard = crate::social::list_readwise_leaderboard(state, "threads", "", lim, false)
                     .await
@@ -958,12 +997,14 @@ pub fn handle_discover_web(state: &Arc<SipState>, args: &Value) -> Result<Value>
                 Ok(json!({
                     "platform": "x",
                     "creators": creators,
+                    "content": content,
                     "readwiseLeaderboard": leaderboard,
                 }))
             } else {
                 Ok(json!({
                     "platform": platform,
                     "creators": creators,
+                    "content": content,
                 }))
             }
         }),

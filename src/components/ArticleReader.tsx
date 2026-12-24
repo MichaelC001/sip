@@ -214,6 +214,8 @@ import {
   ReaderReturnButton,
 } from "./AmbientRecallCards";
 import { AiArtifactMessage } from "./AiArtifactCard";
+import { hydrateSipUiStates } from "../store/sipUiState";
+import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
@@ -360,6 +362,10 @@ export function ArticleReader(props: {
   const needsTrafficLightInset = () => Boolean(props.focused) || (isFromWalk() && !sidebarVisible());
   const inspectorHasTrafficLights = () =>
     needsTrafficLightInset() && inspectorVisible() && Boolean(activeArticle()) && inspectorLeft();
+  effect(() => {
+    const id = activeArticle()?.id;
+    if (id) void hydrateSipUiStates("article", id);
+  });
   const workspaceMotion = createMotion();
   let prevFocusedState = Boolean(props.focused);
   effect(() => {
@@ -2100,7 +2106,11 @@ export function ArticleReader(props: {
       return;
     }
     const intent = detectImageIntent(q);
-    if (aiChatMode() === "draw" || intent.mode === "direct") {
+    const explicitImageRequest =
+      aiChatMode() === "draw" ||
+      Boolean(parseImageCommand(q)) ||
+      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+    if (explicitImageRequest) {
       const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
       await runArticleImageGen(promptText, q, undefined, undefined, q, undefined, {
         isDrawMode: aiChatMode() === "draw",
@@ -4952,6 +4962,14 @@ export function ArticleReader(props: {
                               <View class="gap-1.5">
                                 <AiArtifactMessage
                                   markdown={() => turn().content}
+                                  cardScope={{
+                                    surface: "article",
+                                    scopeId: activeArticle()?.id ?? "article",
+                                    messageId: `art-${idx()}`,
+                                    sourceTitle: activeArticle()?.title,
+                                    sourceUrl: activeArticle()?.link,
+                                  }}
+                                  onDiscussItem={(prompt) => void submitAiQuestion(prompt)}
                                   onEditVideo={runArticleVideoGen}
                                   onOpenImageRedraw={openArticleImageRedraw}
                                   onImageToVideo={handleArticleImageToVideo}
@@ -5002,7 +5020,8 @@ export function ArticleReader(props: {
                                 <If when={!articleNoteSelection.active()}>
                                   <AiAnswerActionBar
                                     modelLabel={() => turn().model || "AI"}
-                                    content={() => turn().content}
+                                    content={() => projectMarkdownWithSipUi(turn().content, "markdown")}
+                                    speechContent={() => projectMarkdownWithSipUi(turn().content, "speech")}
                                     drawing={() => aiDrawingTurnIdx() === idx()}
                                     imageRatio={() => articleImageGen.ratio()}
                                     imageStyle={() => articleImageGen.style()}
@@ -5074,6 +5093,15 @@ export function ArticleReader(props: {
                           streaming={() => true}
                           streamingCaret={<AiStreamCaret />}
                           selectable
+                          cardScope={{
+                            surface: "article",
+                            scopeId: activeArticle()?.id ?? "article",
+                            messageId: `art-${articleChat().length}`,
+                            sourceTitle: activeArticle()?.title,
+                            sourceUrl: activeArticle()?.link,
+                            preview: true,
+                          }}
+                          onDiscussItem={(prompt) => void submitAiQuestion(prompt)}
                           onImagePress={({ image }) =>
                             openMarkdownImageLightbox(
                               articleChatStream()?.text ?? "",

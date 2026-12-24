@@ -435,6 +435,8 @@ export interface SocialConfigStatus {
   wechatDajialaConfigured?: boolean;
   wechatDajialaMask?: string;
   wechatDajialaVerifycodeConfigured?: boolean;
+  everyinfraConfigured?: boolean;
+  everyinfraMask?: string;
   wechatBridgeBaseUrl?: string;
   wechatCircuitOpen?: boolean;
   wechatCircuitRemainingSecs?: number;
@@ -795,6 +797,10 @@ export interface PosterDraft {
   episodeTitle: string;
   timeLabel: string;
   shareUrl: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  note?: string;
+  showContext?: boolean;
 }
 
 export interface PosterResult {
@@ -1362,6 +1368,121 @@ export interface BookServerInfo {
   token: string;
 }
 
+export interface SerialBookMeta {
+  activeSourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  tocUrl: string;
+  latestChapterTitle: string;
+  totalChapters: number;
+  cachedChapters: number;
+  unreadNewChapters: number;
+  currentChapterIdx: number;
+  avgLatencyMs?: number | null;
+  purifyEnabled: boolean;
+  lastCheckedAt: number;
+  altSourceCount: number;
+}
+
+export interface LegadoSourceItem {
+  sourceUrl: string;
+  name: string;
+  group: string;
+  subscriptionUrl: string;
+  enabled: boolean;
+  concurrentRate: string;
+  hasExplore: boolean;
+  hasJs: boolean;
+  needsVerify: boolean;
+  healthTier: "fast" | "stable" | "verify" | "muted";
+  healthScore: number;
+  avgLatencyMs?: number | null;
+  consecutiveFailures: number;
+  lastOkAt: number;
+  lastErrMsg: string;
+}
+
+export interface LegadoSourceSummary {
+  total: number;
+  fast: number;
+  stable: number;
+  verify: number;
+  muted: number;
+}
+
+export interface LegadoSourceImportPreview {
+  preview: true;
+  total: number;
+  newCount: number;
+  updateCount: number;
+  skipped: number;
+  exploreCount: number;
+  jsCount: number;
+  verifyCount: number;
+  groups: string[];
+  rawJson: string;
+  label?: string;
+  url?: string;
+}
+
+export interface LegadoSearchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  name: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  latencyMs: number;
+}
+
+export interface LegadoSearchGroup {
+  key: string;
+  title: string;
+  author: string;
+  coverUrl: string;
+  intro: string;
+  kind: string;
+  lastChapter: string;
+  wordCount: string;
+  bestLatencyMs: number;
+  inLibraryBookId?: string | null;
+  sources: LegadoSearchCandidate[];
+}
+
+export interface LegadoExploreSource {
+  sourceUrl: string;
+  name: string;
+  needsVerify: boolean;
+  healthTier?: "fast" | "stable" | "verify" | "muted" | string;
+  avgLatencyMs?: number | null;
+  categories: { title: string; url: string; isSection?: boolean }[];
+}
+
+export interface LegadoSwitchCandidate {
+  sourceUrl: string;
+  sourceName: string;
+  bookUrl: string;
+  latencyMs: number;
+  lastChapter: string;
+  isActive: boolean;
+  targetChapterTitle: string;
+}
+
+export interface LegadoPurifyRule {
+  id: string;
+  scope: string;
+  name: string;
+  pattern: string;
+  replacement: string;
+  isRegex: boolean;
+  enabled: boolean;
+  createdAt: number;
+}
+
 export interface BookItem {
   id: string;
   filePath: string;
@@ -1396,6 +1517,7 @@ export interface BookItem {
   syncStatus?: "" | "local" | "synced" | "cloud_only";
   remotePath?: string;
   metaUpdatedAt?: number;
+  serialMeta?: SerialBookMeta;
 }
 
 export type WebDavPresetId = "nutstore" | "nextcloud" | "synology" | "alist" | "custom";
@@ -1598,6 +1720,8 @@ export interface BookAppearance {
   watchFolders?: string[];
   watchAutoScrape?: boolean;
   showReadingTimer?: boolean;
+  ttsSpotlight?: boolean;
+  highlightStyle?: "marker" | "underline" | "wavy";
 }
 
 export interface BookAudioCue {
@@ -1739,6 +1863,7 @@ export interface KindleConfig {
 export interface MacOsVoiceItem {
   id: string;
   name: string;
+  friendlyName?: string;
   lang: string;
   quality: "premium" | "enhanced" | "standard";
   sample: string;
@@ -2149,7 +2274,7 @@ export type ChannelSelection =
   | { mode: "obsidian"; sourceId?: string; label: string }
   | { mode: "x_bookmarks"; folder?: string; label: string }
   | { mode: "bookmarks"; label: string }
-  | { mode: "books"; filter?: "all" | "reading" | "unread" | "finished" | "highlighted"; label: string }
+  | { mode: "books"; filter?: "all" | "reading" | "serial" | "unread" | "finished" | "highlighted"; label: string }
   | { mode: "book-reader"; bookId: string; targetCfi?: string; targetPage?: number; label: string }
   | { mode: "media"; fromWalk?: boolean; showId?: string; collection?: "link" | "local" | "imported"; label: string }
   | { mode: "highlights"; label: string }
@@ -2275,6 +2400,26 @@ export interface AssistantAskEffects {
   refreshHighlights?: boolean;
 }
 
+export interface AssistantResourceRef {
+  key: string;
+  kind: "media" | "book" | string;
+  id?: string | null;
+  url?: string | null;
+  sipLink: string;
+  platform: string;
+  aspect: "square" | "video" | "book" | string;
+  title: string;
+  titleZh?: string | null;
+  subtitle: string;
+  cover?: string | null;
+  durationSec?: number | null;
+  progress: number;
+  isExternal: boolean;
+  inLibrary: boolean;
+  playableAudio: boolean;
+  needsEnrich: boolean;
+}
+
 export interface AssistantMessage {
   id: string;
   role: "user" | "assistant";
@@ -2286,6 +2431,7 @@ export interface AssistantMessage {
   personaAvatar?: string | null;
   kind?: "chat" | "heartbeat_pick" | "heartbeat_summary" | "heartbeat_nudge" | string | null;
   picks?: AssistantPickCard[];
+  refs?: AssistantResourceRef[];
   toolCalls?: AssistantToolCall[];
   memoryDiff?: string | null;
   unread?: boolean;

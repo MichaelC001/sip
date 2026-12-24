@@ -27,6 +27,13 @@ export type DiscoverSearchScope =
   | "hn"
   | "bluesky"
   | "xiaohongshu"
+  | "web"
+  | "news"
+  | "scholar"
+  | "telegram"
+  | "threads"
+  | "substack"
+  | "medium"
   | "blogs";
 
 export interface DiscoverScopeOption {
@@ -68,6 +75,18 @@ export const SCOPE_PREFIX_MAP: Record<string, DiscoverSearchScope> = {
   "hn:": "hn",
   "bsky:": "bluesky",
   "bluesky:": "bluesky",
+  "web:": "web",
+  "全网:": "web",
+  "news:": "news",
+  "新闻:": "news",
+  "scholar:": "scholar",
+  "学术:": "scholar",
+  "论文:": "scholar",
+  "tg:": "telegram",
+  "telegram:": "telegram",
+  "threads:": "threads",
+  "substack:": "substack",
+  "medium:": "medium",
   "blog:": "blogs",
   "blogs:": "blogs",
   "博客:": "blogs",
@@ -85,8 +104,11 @@ export function parseScopePrefix(raw: string): { scope: DiscoverSearchScope; res
   return { scope, rest: match[2] ?? "" };
 }
 
-export function scopeSupportsContent(scope: DiscoverSearchScope): boolean {
-  return (
+export function scopeSupportsContent(
+  scope: DiscoverSearchScope,
+  everyinfraConfigured = false,
+): boolean {
+  if (
     scope === "hn" ||
     scope === "reddit" ||
     scope === "github" ||
@@ -94,7 +116,20 @@ export function scopeSupportsContent(scope: DiscoverSearchScope): boolean {
     scope === "youtube" ||
     scope === "ted" ||
     scope === "bluesky" ||
-    scope === "wechat"
+    scope === "wechat" ||
+    scope === "web" ||
+    scope === "news" ||
+    scope === "scholar" ||
+    scope === "telegram" ||
+    scope === "threads" ||
+    scope === "substack" ||
+    scope === "medium"
+  ) {
+    return true;
+  }
+  return (
+    everyinfraConfigured &&
+    (scope === "x" || scope === "weibo" || scope === "zhihu" || scope === "xiaohongshu")
   );
 }
 
@@ -126,6 +161,20 @@ export function scopePlaceholder(scope: DiscoverSearchScope, showSocial: boolean
       return "搜 Bluesky 账号或帖子…";
     case "xiaohongshu":
       return "搜小红书博主…";
+    case "web":
+      return "全网搜索网页与文章（EveryInfra）…";
+    case "news":
+      return "搜全球最新新闻（EveryInfra）…";
+    case "scholar":
+      return "搜学术论文与研究（EveryInfra）…";
+    case "telegram":
+      return "搜 Telegram 公开频道或消息…";
+    case "threads":
+      return "搜 Threads 账号或帖子…";
+    case "substack":
+      return "搜 Substack 专栏或文章…";
+    case "medium":
+      return "搜 Medium 作者或文章…";
     case "blogs":
       return "搜独立博客…";
     default:
@@ -260,6 +309,69 @@ export function buildOrderedScopes(opts: {
       requiresAuth: false,
       supportsContent: true,
       isSocialPlatform: true,
+    },
+    {
+      id: "web",
+      label: "全网",
+      shortPrefix: "web:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: false,
+    },
+    {
+      id: "news",
+      label: "新闻",
+      shortPrefix: "news:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: false,
+    },
+    {
+      id: "scholar",
+      label: "学术",
+      shortPrefix: "scholar:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: false,
+    },
+    {
+      id: "telegram",
+      label: "Telegram",
+      shortPrefix: "tg:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: true,
+    },
+    {
+      id: "threads",
+      label: "Threads",
+      shortPrefix: "threads:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: true,
+    },
+    {
+      id: "substack",
+      label: "Substack",
+      shortPrefix: "substack:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: true,
+    },
+    {
+      id: "medium",
+      label: "Medium",
+      shortPrefix: "medium:",
+      connected: Boolean(c?.everyinfraConfigured),
+      requiresAuth: true,
+      supportsContent: true,
+      isSocialPlatform: false,
     },
     ...(SHOW_XHS_UI_ENTRY
       ? [

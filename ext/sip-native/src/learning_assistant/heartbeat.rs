@@ -432,11 +432,13 @@ pub(super) fn finish_heartbeat(
         }
     }
     save_config(&state.data_dir, &cfg)?;
+    let hydrated_msg = super::refs::hydrate_message_for_client(state, &message);
+    let hydrated_msgs = super::refs::hydrate_messages_for_client(state, &messages);
     Ok(json!({
         "status": "SPOKE",
         "spoke": true,
-        "message": message,
-        "messages": messages,
+        "message": hydrated_msg,
+        "messages": hydrated_msgs,
         "unreadCount": unread_count(&messages),
         "config": cfg,
     }))
@@ -619,6 +621,7 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
     }
 
     let now_ms = chrono::Utc::now().timestamp_millis();
+    let refs = super::refs::extract_refs_from_markdown(state, &body, &picks, None);
     let msg = AssistantMessage {
         id: format!("hb-{now_ms}"),
         role: "assistant".to_string(),
@@ -634,6 +637,7 @@ pub async fn run_heartbeat(state: &SipState, payload: &Value) -> Result<Value> {
             "heartbeat_pick".to_string()
         }),
         picks,
+        refs,
         tool_calls: Vec::new(),
         memory_diff: None,
         unread: !force,

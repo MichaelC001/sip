@@ -80,6 +80,8 @@ import {
 } from "./Icons";
 import { MEDIA_PROMPTS, AiChatEmptyIntro, AiStreamCaret } from "./AiChatEmptyIntro";
 import { AiArtifactMessage } from "./AiArtifactCard";
+import { hydrateSipUiStates } from "../store/sipUiState";
+import { projectMarkdownWithSipUi } from "../utils/sipUi";
 import {
   AiAnswerActionBar,
   AiAnswerSelectionPill,
@@ -199,7 +201,12 @@ function handleMediaLinkContextMenu(e: { id: string; url?: string | null }) {
 export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
   const selected=signal<{passage:Passage;bounds:Bounds}|null>(null);
   const closeSelection=()=>selected.set(null);
-  effect(()=>{props.detail().episode.id;props.activeTab();closeSelection();});
+  effect(()=>{
+    const id = props.detail().episode.id;
+    props.activeTab();
+    closeSelection();
+    if (id) void hydrateSipUiStates("media", id);
+  });
   function selectText(section:string,content:string,e:{dragging:boolean;text:string;start?:number|null;pageBounds?:Bounds|null}){
     const text=e.text.trim();
     if(e.dragging||!text||!e.pageBounds)return;
@@ -689,7 +696,11 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
       return;
     }
     const intent = detectImageIntent(q);
-    if (aiChatMode() === "draw" || intent.mode === "direct") {
+    const explicitImageRequest =
+      aiChatMode() === "draw" ||
+      Boolean(parseImageCommand(q)) ||
+      /(?:调用|使用|用)\s*(?:图片|生图|画图|图像|视觉).{0,8}(?:模型|工具|引擎)/i.test(q);
+    if (explicitImageRequest) {
       const promptText = intent.mode === "direct" ? intent.prompt : (parseImageCommand(q) || q);
       await runMediaImageGen(promptText, q, undefined, undefined, q, undefined, {
         isDrawMode: aiChatMode() === "draw",
@@ -2264,6 +2275,18 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                           markdown={() =>
                             citeTimes(turn().content, props.detail(), showCiteStamps())
                           }
+                          cardScope={{
+                            surface: "media",
+                            scopeId: props.detail().episode.id,
+                            messageId: `media-${idx()}`,
+                            sourceTitle: props.detail().episode.title,
+                            sourceAuthor: props.detail().show?.title,
+                            sourceUrl: props.detail().episode.link || props.detail().episode.audioUrl || undefined,
+                            anchorValidator: {
+                              mediaDurationSec: props.detail().episode.duration || undefined,
+                            },
+                          }}
+                          onDiscussItem={(prompt) => void submitMediaQuestion(prompt)}
                           onLinkPress={jumpToCue}
                           onSeekSeconds={props.onSeek}
                           onEditVideo={runMediaVideoGen}
@@ -2314,7 +2337,8 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                       <If when={!mediaNoteSelection.active()}>
                         <AiAnswerActionBar
                           modelLabel={() => turn().model || "AI"}
-                          content={() => turn().content}
+                          content={() => projectMarkdownWithSipUi(turn().content, "markdown")}
+                          speechContent={() => projectMarkdownWithSipUi(turn().content, "speech")}
                           drawing={() => aiDrawingTurnIdx() === idx()}
                           imageRatio={() => mediaImageGen.ratio()}
                           imageStyle={() => mediaImageGen.style()}
@@ -2408,6 +2432,18 @@ export function MediaCompanionPanel(props: MediaCompanionPanelProps) {
                     }
                     streaming={() => true}
                     streamingCaret={<AiStreamCaret />}
+                    cardScope={{
+                      surface: "media",
+                      scopeId: props.detail().episode.id,
+                      messageId: `media-${combinedMediaChat().length}`,
+                      sourceTitle: props.detail().episode.title,
+                      sourceAuthor: props.detail().show?.title,
+                      preview: true,
+                      anchorValidator: {
+                        mediaDurationSec: props.detail().episode.duration || undefined,
+                      },
+                    }}
+                    onDiscussItem={(prompt) => void submitMediaQuestion(prompt)}
                     onLinkPress={jumpToCue}
                     onSeekSeconds={props.onSeek}
                     onImagePress={({ image }) =>

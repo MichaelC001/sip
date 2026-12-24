@@ -6,7 +6,9 @@
  */
 import { cleanup, computed, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { sipApi } from "../api/client";
 import { notify, openSettingsPage, unifiedSettings } from "../store/appStore";
+import { isMacPlatform } from "../utils/desktopPlatform";
 import {
   SYSTEM_TTS_ENGINE, systemVoices, loadSystemVoices, loadingSystemVoices,
   engineDisplayName,
@@ -149,6 +151,16 @@ export function TtsVoicePopover(props: {
     return [...readyItems, ...unconfiguredItems];
   });
 
+  const showMacVoiceGuide = computed(() => {
+    if (!isMacPlatform() || browseEngine() !== SYSTEM_TTS_ENGINE) return false;
+    if (loadingSystemVoices()) return false;
+    const voices = systemVoices();
+    return !voices.some(
+      (v) => /^zh/i.test(v.lang) && (v.quality === "premium" || v.quality === "enhanced")
+    );
+  });
+  const guideDismissed = signal(false);
+
   const browseEngineReady = computed(() => isTtsEngineReady(browseEngine()));
 
   const modelOptions = computed<TtsModelOption[]>(() =>
@@ -160,7 +172,7 @@ export function TtsVoicePopover(props: {
     if (eng === SYSTEM_TTS_ENGINE) {
       return systemVoices().map((v) => ({
         id: v.id,
-        label: `${v.name} · ${v.lang}${v.quality === "premium" ? " (Premium)" : v.quality === "enhanced" ? " (Enhanced)" : ""}`,
+        label: v.friendlyName || `${v.name} · ${v.lang}${v.quality === "premium" ? " (Premium)" : v.quality === "enhanced" ? " (Enhanced)" : ""}`,
       }));
     }
     const cat = TTS_VOICE_CATALOG[eng];
@@ -357,6 +369,39 @@ export function TtsVoicePopover(props: {
               class="rounded-md bg-card border border-border px-2.5 py-1 hover:bg-accent active:opacity-75"
             >
               <Text class={`text-[11px] font-medium ${SIP_ACCENT.text}`}>去配置</Text>
+            </View>
+          </View>
+        </If>
+
+        {/* macOS Offline High-Quality Voice Download Guide */}
+        <If when={showMacVoiceGuide() && !guideDismissed()}>
+          <View class="rounded-xl border border-border bg-muted/50 px-3 py-2.5 gap-2">
+            <View class="flex-row items-start justify-between gap-2">
+              <Text class="flex-1 text-[11.5px] text-foreground leading-[17px]">
+                可免费下载苹果离线自然中文人声（悦 / 丽莲 / 翰）：系统设置 → 辅助功能 → 朗读内容 → 系统声音。
+              </Text>
+              <View
+                onPress={() => guideDismissed.set(true)}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="w-5 h-5 rounded items-center justify-center hover:bg-accent active:opacity-75"
+              >
+                <Ico icon={X} size={11} class="text-muted-foreground" />
+              </View>
+            </View>
+            <View class="flex-row items-center gap-2">
+              <View
+                onPress={() => {
+                  void sipApi
+                    .openSystemPath("x-apple.systempreferences:com.apple.Accessibility-Settings.extension")
+                    .catch(() => notify("请手动打开：系统设置 → 辅助功能 → 朗读内容", "error"));
+                }}
+                role="button"
+                style={{ cursor: "pointer" }}
+                class="rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-75"
+              >
+                <Text class={`text-[11px] font-medium ${SIP_ACCENT.text}`}>打开系统设置</Text>
+              </View>
             </View>
           </View>
         </If>

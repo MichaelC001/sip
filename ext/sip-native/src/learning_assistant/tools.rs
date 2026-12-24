@@ -266,7 +266,30 @@ fn annotate_sip_links_recursive(val: &mut Value, depth: usize) {
                 })
                 .map(str::to_string);
 
-            let sip_link = if let Some(u) = url.as_deref() {
+            let sip_link = if !is_external {
+                if matches!(
+                    kind.as_str(),
+                    "article" | "media" | "episode" | "book" | "highlight"
+                ) {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|id| sip_open_link(&kind, id))
+                } else if map.contains_key("showId") && map.contains_key("id") {
+                    map.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|id| sip_open_link("media", id))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+            .or_else(|| {
+                let u = url.as_deref()?;
                 if action_kind == "preview_rss"
                     || matches!(kind.as_str(), "feed" | "rss")
                     || is_raw_feed_url(u)
@@ -279,23 +302,10 @@ fn annotate_sip_links_recursive(val: &mut Value, depth: usize) {
                 } else {
                     None
                 }
-            } else {
-                None
-            }
+            })
             .or_else(|| {
                 if action_kind == "discover_book" && !title.is_empty() {
                     Some(format!("sip://preview/book?title={}", encode_query_value(&title)))
-                } else if !is_external
-                    && matches!(
-                        kind.as_str(),
-                        "article" | "media" | "episode" | "book" | "highlight"
-                    )
-                {
-                    map.get("id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|id| sip_open_link(&kind, id))
                 } else {
                     None
                 }

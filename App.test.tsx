@@ -323,10 +323,10 @@ test("Sip (细品) E2E 3: Ebook Bookshelf (6 Starter Books), BookReader HUD/Insp
   await app.waitFor("text:道德经");
   expect(app.shows("text:唐诗三百首")).toBe(true);
   expect(app.shows("text:世说新语")).toBe(true);
-  expect(app.shows("text:导入本地书架")).toBe(true);
+  expect(app.shows("text:导入书籍")).toBe(true);
   expect(app.shows("id:bookshelf-drop-strip")).toBe(true);
   await app.press("id:bookshelf-import-more-btn");
-  await app.waitFor("text:从 Calibre 书库导入…");
+  await app.waitFor("text:导入文件夹…");
   await app.keyboard.press("escape");
   expect(app.shows("id:popup-content")).toBe(false);
 
@@ -372,7 +372,8 @@ test("Sip (细品) E2E 3: Ebook Bookshelf (6 Starter Books), BookReader HUD/Insp
   await app.waitFor("text:发现好书");
   await app.press("id:shelf-sidebar-toggle");
   await app.press("id:shelf-discover");
-  await app.waitFor("text:Hacker Books 榜单");
+  await app.waitFor("id:discover-books-panel");
+  await app.waitFor("text:精选书单");
   await app.waitFor("id:hb-book-OL17373843W");
   await app.press("id:hb-book-OL17373843W");
   await app.waitFor("id:hb-detail-close");
@@ -380,8 +381,9 @@ test("Sip (细品) E2E 3: Ebook Bookshelf (6 Starter Books), BookReader HUD/Insp
   await app.press("id:hb-detail-close");
   expect(app.shows("id:hb-detail-close")).toBe(false);
   expect(app.shows("text:Hacker News 精选书评")).toBe(false);
-  expect(app.shows("text:公开书源 · Gutenberg")).toBe(true);
-  expect(app.shows("text:乔木书库")).toBe(true);
+  expect(app.shows("text:公版书库")).toBe(true);
+  expect(app.shows("text:网络书源")).toBe(true);
+  expect(app.shows("text:乔木书库")).toBe(false);
 
   await app.keyboard.press("escape");
   await app.waitFor("id:bookshelf-view");
@@ -490,7 +492,7 @@ test("四季指南在小窗口直达博客、节目、书目和探索首页", as
   await app.waitFor("id:sidebar-add-btn");
   for (const [tab, chapter, target] of [
     ["blogs", "1", "id:discover-blogs-tab"], ["media", "0", "id:discover-media-tab"],
-    ["books", "2", "text:Hacker Books 榜单"], ["overview", "3", "text:乔木精选 · 栏目"],
+    ["books", "2", "id:discover-books-panel"], ["overview", "3", "text:乔木精选 · 栏目"],
   ]) {
     await app.keyboard.press("mod+,");
     await app.waitFor("id:settings-nav-about");

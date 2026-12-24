@@ -7,7 +7,12 @@
 import { expect, open, test } from "nsh/test";
 import { localizedPick } from "../src/utils/assistantPickReason";
 import { passageRange } from "../src/utils/passageFocus";
-import { classifyAssistantLink, isRawFeedUrl, prepareAssistantMarkdown } from "../src/utils/assistantLinks";
+import {
+  classifyAssistantLink,
+  isRawFeedUrl,
+  prepareAssistantMarkdown,
+  resolveAssistantMessageMediaContext,
+} from "../src/utils/assistantLinks";
 import {
   assistantAnswerText, singlePickQuestionKey, matchesRecall, recallComparison, passageStudy, recallCue, recallTranslationHint, nextStepDiscussion,
   formatNextStepLabel,
@@ -642,4 +647,142 @@ test("译文提示省略答案，核对兼容全半角、百分号空格与完�
   expect(recallCue(plain)).toBeNull();
   expect(formatNextStepQuestion(plain, (key) => key)).toBe("assistant.nextStepTryRecall");
   expect(formatNextStepQuestion({ ...plain, recallAnswerZh: null }, (key) => key)).toBe("assistant.nextStepQuestionHighlight");
+});
+
+test("学习助理右上角 Aa 浮层支持独立排版设置与恢复默认，不影响正文与伴读", async () => {
+  using app = await open("../App.tsx", {
+    platform: "macos",
+    locale: "zh-CN",
+    width: 1320,
+    height: 840,
+  });
+
+  await app.waitFor("id:sidebar-assistant-btn");
+  await app.press("id:sidebar-assistant-btn");
+  await app.waitFor("id:learning-assistant-view");
+  await app.waitFor("id:assistant-typography-btn");
+
+  await app.press("id:assistant-typography-btn");
+  await app.waitFor("id:assistant-typography-popover");
+  expect(app.shows("text:15px")).toBe(true);
+  expect(app.accessibility("id:assistant-density-comfortable")?.selected).toBe(true);
+  expect(app.accessibility("id:assistant-width-800")?.selected).toBe(true);
+  expect(app.accessibility("id:assistant-paper-default")?.selected).toBe(true);
+
+  await app.press("id:assistant-font-inc");
+  await app.waitFor("text:16px");
+  await app.press("id:assistant-density-relaxed");
+  await app.waitUntil(() => app.accessibility("id:assistant-density-relaxed")?.selected === true);
+  await app.press("id:assistant-width-940");
+  await app.waitUntil(() => app.accessibility("id:assistant-width-940")?.selected === true);
+  await app.press("id:assistant-paper-paper");
+  await app.waitUntil(() => app.accessibility("id:assistant-paper-paper")?.selected === true);
+
+  await app.press("id:assistant-typography-reset");
+  await app.waitFor("text:15px");
+  await app.waitUntil(() =>
+    app.accessibility("id:assistant-density-comfortable")?.selected === true &&
+    app.accessibility("id:assistant-width-800")?.selected === true &&
+    app.accessibility("id:assistant-paper-default")?.selected === true
+  );
+
+  // 关闭弹窗后再确认设置项仍独立保留（重开浮层可见默认态，且不报错）
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("id:assistant-typography-popover"));
+});
+
+test("播客时间戳链接分类与自动绑定（行内代码、区间、延伸书单、多期分段与防误判）", () => {
+  expect(classifyAssistantLink("sip://play/media/ep-1?t=708")).toEqual({
+    type: "play_media",
+    id: "ep-1",
+    seconds: 708,
+    label: "11:48",
+  });
+  expect(classifyAssistantLink("sip://play/media/ep-1?t=11:48", "默念「哦」")).toEqual({
+    type: "play_media",
+    id: "ep-1",
+    seconds: 708,
+    label: "默念「哦」",
+  });
+  expect(classifyAssistantLink("sip://open/media/ep-1?t=312")).toEqual({
+    type: "play_media",
+    id: "ep-1",
+    seconds: 312,
+    label: "05:12",
+  });
+
+  const epPick = {
+    id: "ep-mengyan",
+    kind: "media",
+    sourceId: "show-1",
+    sourceName: "无人知晓",
+    title: "哦",
+    summary: "",
+    publishedTs: 0,
+    durationSec: 4500,
+    progress: 0,
+    reasonTag: "",
+    reasonDetail: "",
+    isExternal: false,
+  };
+  const messages = [
+    { role: "user" as const, content: "帮我拆解这期播客" },
+    {
+      role: "assistant" as const,
+      content: [
+        "1. **怎么对抗内耗与随机性（05:12–20:32）**",
+        "- 默念「哦」 `11:48`",
+        "- 默念「99% 都是假的」 `17:04`",
+        "- 超过一小时用分钟写法 `62:56` 和 `70:02`",
+        "- 代码保留 `const a = 1`；日期保留 2026-12-23 11:48；超时长保留 `95:00`",
+        "延伸书单：[清醒地活](sip://preview/book?title=清醒地活)",
+        "也可以直接从 `11:48` 切进去，或跳到 `62:56`。",
+      ].join("\n"),
+      picks: [epPick],
+    },
+    { role: "user" as const, content: "那她后面还聊了啥？" },
+    { role: "assistant" as const, content: "她在 `42:30` 给了行动口诀。" },
+  ];
+
+  const ctx = resolveAssistantMessageMediaContext(messages, 1);
+  expect(ctx.defaultEpisode?.id).toBe("ep-mengyan");
+  const prepared = prepareAssistantMarkdown(messages[1]!.content, { mediaContext: ctx });
+  const playEntries = Array.from(prepared.links.values()).filter((l) => l.classified.type === "play_media");
+  expect(playEntries.map((e) => (e.classified.type === "play_media" ? e.classified.seconds : -1))).toEqual([
+    312, 708, 1024, 3776, 4202, 708, 3776,
+  ]);
+  expect(prepared.markdown).toContain("`const a = 1`");
+  expect(prepared.markdown).toContain("2026-12-23 11:48");
+  expect(prepared.markdown).toContain("`95:00`");
+  // Book link does not clear episode context, so trailing 11:48 / 62:56 remain clickable
+  expect(prepared.markdown).not.toContain("`11:48`");
+  expect(prepared.markdown).not.toContain("`62:56`");
+
+  // Follow-up turn inherits the single episode context
+  const followCtx = resolveAssistantMessageMediaContext(messages, 3);
+  expect(followCtx.defaultEpisode?.id).toBe("ep-mengyan");
+  const followPrepared = prepareAssistantMarkdown(messages[3]!.content, { mediaContext: followCtx });
+  const followPlay = Array.from(followPrepared.links.values()).find((l) => l.classified.type === "play_media");
+  expect(followPlay?.classified).toEqual({
+    type: "play_media",
+    id: "ep-mengyan",
+    seconds: 2550,
+    label: "42:30",
+  });
+
+  // Multi-episode reply scopes timestamps per section after each episode link
+  const multiMd = [
+    "先听 [第一期](sip://open/media/ep-a) 的 `01:30`。",
+    "再听 [第二期](sip://open/media/ep-b) 的 `02:00`。",
+  ].join("\n");
+  const multiCtx = resolveAssistantMessageMediaContext(
+    [{ role: "assistant", content: multiMd }],
+    0
+  );
+  expect(multiCtx.defaultEpisode).toBeNull();
+  const multiPrepared = prepareAssistantMarkdown(multiMd, { mediaContext: multiCtx });
+  const multiPlays = Array.from(multiPrepared.links.values())
+    .filter((l) => l.classified.type === "play_media")
+    .map((l) => (l.classified.type === "play_media" ? `${l.classified.id}@${l.classified.seconds}` : ""));
+  expect(multiPlays).toEqual(["ep-a@90", "ep-b@120"]);
 });

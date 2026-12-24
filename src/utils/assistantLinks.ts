@@ -1,17 +1,30 @@
 /**
- * [INPUT]: depends on types (DiscoverPreviewTarget)
- * [OUTPUT]: 识别本地剪藏引用并生成短 sip:// 预览链接与悬停提示。exports isRawFeedUrl, ClassifiedAssistantLink, classifyAssistantLink, PreparedAssistantLink, PreparedAssistantMarkdown, PrepareAssistantMarkdownOptions, prepareAssistantMarkdown — routes assistant markdown/card links to Sip's native in-app readers and PreviewDrawer instead of dumping raw RSS URLs or external pages into a browser
- * [POS]: Pure link classification helper shared by LearningAssistantView and tests
+ * [INPUT]: depends on types (AssistantMessage, DiscoverPreviewTarget, MediaEpisode) and format helpers (formatClock, parseTimestampToSeconds)
+ * [OUTPUT]: 识别本地剪藏引用、可原地播放的播客时间戳链接与单期/多期上下文时间戳绑定，生成短 sip:// 预览或播放链接与悬停提示。exports isRawFeedUrl, ClassifiedAssistantLink, AssistantMediaEpisodeRef, AssistantMediaTimestampContext, resolveAssistantMessageMediaContext, classifyAssistantLink, PreparedAssistantLink, PreparedAssistantMarkdown, PrepareAssistantMarkdownOptions, prepareAssistantMarkdown — routes assistant markdown/card links and podcast timestamps to Sip's native in-app readers, PreviewDrawer, and MediaMiniPlayer
+ * [POS]: Pure link classification helper shared by LearningAssistantView, AssistantConversation, and tests
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { DiscoverPreviewTarget } from "../types";
+import type { AssistantMessage, DiscoverPreviewTarget, MediaEpisode } from "../types";
+import { formatClock, parseTimestampToSeconds } from "./format";
 
 export type ClassifiedAssistantLink =
   | { type: "open"; kind: "article" | "media" | "book" | "highlight"; id: string }
+  | { type: "play_media"; id: string; seconds: number; label: string }
   | { type: "preview"; target: DiscoverPreviewTarget }
   | { type: "discover_book"; query: string }
   | { type: "web_article"; url: string; title: string }
   | { type: "ignore" };
+
+export interface AssistantMediaEpisodeRef {
+  id: string;
+  title?: string;
+  durationSec?: number | null;
+}
+
+export interface AssistantMediaTimestampContext {
+  defaultEpisode?: AssistantMediaEpisodeRef | null;
+  knownEpisodes?: Record<string, AssistantMediaEpisodeRef>;
+}
 
 function safeDecode(value: string): string {
   try {
@@ -148,10 +161,22 @@ function isSocialProfileUrl(host: string, path: string): boolean {
   return false;
 }
 
+function parseTimeParam(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const clean = raw.trim();
+  if (!clean) return null;
+  if (/^\d+(?:\.\d+)?$/.test(clean)) {
+    const n = Number(clean);
+    if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    return null;
+  }
+  return parseTimestampToSeconds(clean);
+}
+
 /**
  * Classifies links clicked inside Learning Assistant Markdown or recommendation cards
  * so every article, RSS feed, podcast, YouTube channel, social profile, or book opens
- * inside Sip's native preview/reader UI.
+ * inside Sip's native preview/reader UI, and podcast timestamps play in-place.
  */
 export function classifyAssistantLink(
   rawUrl: string,
@@ -161,15 +186,48 @@ export function classifyAssistantLink(
   const title = (fallbackTitle || "").trim();
   if (!clean) return { type: "ignore" };
 
+  if (clean.startsWith("sip://play/")) {
+    const rest = clean.slice("sip://play/".length);
+    const qIdx = rest.indexOf("?");
+    const pathPart = qIdx >= 0 ? rest.slice(0, qIdx) : rest;
+    const queryStr = qIdx >= 0 ? rest.slice(qIdx + 1).split("#")[0] ?? "" : "";
+    const slashIdx = pathPart.indexOf("/");
+    if (slashIdx <= 0) return { type: "ignore" };
+    const rawKind = pathPart.slice(0, slashIdx).toLowerCase();
+    const id = safeDecode(pathPart.slice(slashIdx + 1));
+    if (!id || (rawKind !== "media" && rawKind !== "episode")) return { type: "ignore" };
+    const params = parseQueryParams(queryStr);
+    const sec = parseTimeParam(params.t ?? params.time ?? params.start);
+    if (sec === null) return { type: "open", kind: "media", id };
+    return { type: "play_media", id, seconds: sec, label: title || formatClock(sec) };
+  }
+
   if (clean.startsWith("sip://open/")) {
     const rest = clean.slice("sip://open/".length);
     const slashIdx = rest.indexOf("/");
     if (slashIdx <= 0) return { type: "ignore" };
     const rawKind = rest.slice(0, slashIdx).toLowerCase();
-    const id = safeDecode(rest.slice(slashIdx + 1));
+    const afterKind = rest.slice(slashIdx + 1);
+    if (rawKind === "media" || rawKind === "episode") {
+      const hashIdx = afterKind.indexOf("#");
+      const beforeHash = hashIdx >= 0 ? afterKind.slice(0, hashIdx) : afterKind;
+      const hashPart = hashIdx >= 0 ? afterKind.slice(hashIdx + 1) : "";
+      const qIdx = beforeHash.indexOf("?");
+      const rawId = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash;
+      const queryStr = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : "";
+      const id = safeDecode(rawId);
+      if (!id) return { type: "ignore" };
+      const params = parseQueryParams(queryStr);
+      const hashParams = hashPart.includes("=") ? parseQueryParams(hashPart) : {};
+      const sec = parseTimeParam(params.t ?? params.time ?? params.start ?? hashParams.t);
+      if (sec !== null) {
+        return { type: "play_media", id, seconds: sec, label: title || formatClock(sec) };
+      }
+      return { type: "open", kind: "media", id };
+    }
+    const id = safeDecode(afterKind);
     if (!id) return { type: "ignore" };
     if (["article", "obsidian", "web_clip"].includes(rawKind)) return { type: "open", kind: "article", id };
-    if (rawKind === "media" || rawKind === "episode") return { type: "open", kind: "media", id };
     if (rawKind === "book") return { type: "open", kind: "book", id };
     if (rawKind === "highlight") return { type: "open", kind: "highlight", id };
     return { type: "ignore" };
@@ -256,6 +314,189 @@ export interface PrepareAssistantMarkdownOptions {
   streaming?: boolean;
   bareFeedLabel?: string;
   formatHint?: (classified: ActiveClassifiedAssistantLink, title: string) => string;
+  mediaContext?: AssistantMediaTimestampContext;
+}
+
+const SIP_MEDIA_LINK_RE = /sip:\/\/(?:open|play)\/(?:media|episode)\/([^/?#)"'\s<>]+)/gi;
+const INLINE_TS_CODE_RE = /^\s*(\d{1,3}:\d{2}(?::\d{2})?)(?:\s*[–—\-~～]\s*(\d{1,3}:\d{2}(?::\d{2})?))?\s*$/;
+const PLAIN_TS_RE = /(?<![\dA-Za-z:/])(\d{1,3}:\d{2}(?::\d{2})?)(?:\s*[–—\-~～]\s*(\d{1,3}:\d{2}(?::\d{2})?))?(?![\dA-Za-z:])/g;
+const DATE_PREFIX_RE = /(?:\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?|\d{1,2}[-/月]\d{1,2}日?)\s*$/;
+
+function extractMessageMediaRefs(
+  msg: Pick<AssistantMessage, "content" | "picks" | "refs">
+): AssistantMediaEpisodeRef[] {
+  const refs = new Map<string, AssistantMediaEpisodeRef>();
+  for (const p of msg.picks ?? []) {
+    const kind = (p.kind || "").toLowerCase();
+    if (!p.isExternal && (kind === "media" || kind === "episode") && p.id) {
+      refs.set(p.id, {
+        id: p.id,
+        title: p.titleZh?.trim() || p.title?.trim() || undefined,
+        durationSec: p.durationSec ?? null,
+      });
+    }
+  }
+  for (const r of msg.refs ?? []) {
+    const kind = (r.kind || "").toLowerCase();
+    if (!r.isExternal && r.inLibrary && kind === "media" && r.id) {
+      const existing = refs.get(r.id);
+      refs.set(r.id, {
+        id: r.id,
+        title: r.titleZh?.trim() || r.title?.trim() || existing?.title,
+        durationSec: r.durationSec ?? existing?.durationSec ?? null,
+      });
+    }
+  }
+  const content = msg.content || "";
+  if (content.includes("sip://")) {
+    SIP_MEDIA_LINK_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = SIP_MEDIA_LINK_RE.exec(content)) !== null) {
+      const id = safeDecode(m[1] ?? "").trim();
+      if (id && !refs.has(id)) {
+        refs.set(id, { id });
+      }
+    }
+  }
+  return Array.from(refs.values());
+}
+
+/**
+ * Resolves which local media episode(s) an assistant message refers to so timestamps
+ * like `` `11:48` `` or `（05:12–20:32）` bind safely to the right podcast.
+ */
+export function resolveAssistantMessageMediaContext(
+  messages: readonly Pick<AssistantMessage, "role" | "content" | "picks" | "refs">[],
+  index: number,
+  libraryEpisodes?: readonly Pick<MediaEpisode, "id" | "title" | "duration">[],
+  streamingContent?: string
+): AssistantMediaTimestampContext {
+  const knownEpisodes: Record<string, AssistantMediaEpisodeRef> = {};
+  for (const ep of libraryEpisodes ?? []) {
+    if (!ep.id) continue;
+    knownEpisodes[ep.id] = {
+      id: ep.id,
+      title: ep.title?.trim() || undefined,
+      durationSec: ep.duration ?? null,
+    };
+  }
+  for (const m of messages) {
+    for (const p of m.picks ?? []) {
+      const kind = (p.kind || "").toLowerCase();
+      if (!p.isExternal && (kind === "media" || kind === "episode") && p.id) {
+        const existing = knownEpisodes[p.id];
+        knownEpisodes[p.id] = {
+          id: p.id,
+          title: p.titleZh?.trim() || p.title?.trim() || existing?.title,
+          durationSec: p.durationSec ?? existing?.durationSec ?? null,
+        };
+      }
+    }
+    for (const r of m.refs ?? []) {
+      const kind = (r.kind || "").toLowerCase();
+      if (!r.isExternal && r.inLibrary && kind === "media" && r.id) {
+        const existing = knownEpisodes[r.id];
+        knownEpisodes[r.id] = {
+          id: r.id,
+          title: r.titleZh?.trim() || r.title?.trim() || existing?.title,
+          durationSec: r.durationSec ?? existing?.durationSec ?? null,
+        };
+      }
+    }
+  }
+
+  const enrich = (ref: AssistantMediaEpisodeRef): AssistantMediaEpisodeRef => {
+    const known = knownEpisodes[ref.id];
+    if (!known) return ref;
+    return {
+      id: ref.id,
+      title: ref.title || known.title,
+      durationSec: ref.durationSec ?? known.durationSec ?? null,
+    };
+  };
+
+  const targetMsg: Pick<AssistantMessage, "role" | "content" | "picks"> =
+    streamingContent !== undefined
+      ? { role: "assistant", content: streamingContent }
+      : (messages[index] ?? { role: "assistant", content: "" });
+
+  const ownRefs = extractMessageMediaRefs(targetMsg);
+  if (ownRefs.length === 1) {
+    return { defaultEpisode: enrich(ownRefs[0]!), knownEpisodes };
+  }
+  if (ownRefs.length >= 2) {
+    return { defaultEpisode: null, knownEpisodes };
+  }
+
+  // Inherit from preceding assistant turn (up to 4 preceding messages / 2 assistant turns)
+  let checkedAssistantTurns = 0;
+  for (let i = Math.min(index - 1, messages.length - 1); i >= 0 && index - i <= 4 && checkedAssistantTurns < 2; i--) {
+    const prev = messages[i];
+    if (!prev || prev.role !== "assistant") continue;
+    checkedAssistantTurns += 1;
+    const prevRefs = extractMessageMediaRefs(prev);
+    if (prevRefs.length === 1) {
+      return { defaultEpisode: enrich(prevRefs[0]!), knownEpisodes };
+    }
+    if (prevRefs.length >= 2) {
+      break;
+    }
+    const hasNonMediaPicks = Boolean(
+      prev.picks?.some((p) => {
+        const kind = (p.kind || "").toLowerCase();
+        return !p.isExternal && kind !== "media" && kind !== "episode";
+      })
+    );
+    if (hasNonMediaPicks) break;
+  }
+
+  // Fallback: match unique library episode title quoted in 《title》 or 「title」
+  if (libraryEpisodes?.length) {
+    const prevUser =
+      index > 0 && messages[index - 1]?.role === "user" ? (messages[index - 1]?.content ?? "") : "";
+    const haystack = `${targetMsg.content || ""}\n${prevUser}`;
+    const quoted = new Set<string>();
+    const quoteRe = /[《「]([^》」\n]{2,80})[》」]/g;
+    let qm: RegExpExecArray | null;
+    while ((qm = quoteRe.exec(haystack)) !== null) {
+      const normalized = (qm[1] ?? "").trim().toLowerCase();
+      if (normalized.length >= 2) quoted.add(normalized);
+    }
+    if (quoted.size > 0) {
+      const matched: AssistantMediaEpisodeRef[] = [];
+      for (const ep of libraryEpisodes) {
+        const epTitle = (ep.title || "").trim().toLowerCase();
+        if (epTitle.length >= 2 && quoted.has(epTitle)) {
+          matched.push(enrich({ id: ep.id, title: ep.title, durationSec: ep.duration ?? null }));
+        }
+      }
+      if (matched.length === 1) {
+        return { defaultEpisode: matched[0]!, knownEpisodes };
+      }
+    }
+  }
+
+  return { defaultEpisode: null, knownEpisodes };
+}
+
+function validateTimestampRange(
+  startLabel: string,
+  endLabel: string | undefined,
+  episode: AssistantMediaEpisodeRef
+): number | null {
+  const startSec = parseTimestampToSeconds(startLabel);
+  if (startSec === null) return null;
+  const maxDur =
+    typeof episode.durationSec === "number" && Number.isFinite(episode.durationSec) && episode.durationSec > 0
+      ? episode.durationSec + 60
+      : null;
+  if (maxDur !== null && startSec > maxDur) return null;
+  if (endLabel) {
+    const endSec = parseTimestampToSeconds(endLabel);
+    if (endSec === null || endSec < startSec) return null;
+    if (maxDur !== null && endSec > maxDur) return null;
+  }
+  return startSec;
 }
 
 const FENCE_LINE_RE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
@@ -299,6 +540,10 @@ function defaultFormatHint(classified: ActiveClassifiedAssistantLink, title: str
     if (classified.kind === "highlight") return `在 Sip 内定位划线 · ${title}`;
     return `在 Sip 内阅读文章 · ${title}`;
   }
+  if (classified.type === "play_media") {
+    const time = formatClock(classified.seconds);
+    return title ? `在当前页播放 ${time} · ${title}` : `在当前页播放 ${time}`;
+  }
   return `在 Sip 内预览正文 · ${title}`;
 }
 
@@ -321,6 +566,7 @@ function defaultBareLabel(
   }
   if (classified.type === "discover_book") return classified.query || "查找电子书";
   if (classified.type === "open") return "在 Sip 打开";
+  if (classified.type === "play_media") return formatClock(classified.seconds);
   return classified.title || "网页预览";
 }
 
@@ -335,7 +581,15 @@ export function prepareAssistantMarkdown(
   options?: PrepareAssistantMarkdownOptions
 ): PreparedAssistantMarkdown {
   const links = new Map<string, PreparedAssistantLink>();
-  if (!markdown || (!markdown.includes("http://") && !markdown.includes("https://") && !markdown.includes("sip://"))) {
+  const mediaCtx = options?.mediaContext;
+  const hasMediaDefault = Boolean(mediaCtx?.defaultEpisode?.id);
+  if (
+    !markdown ||
+    (!hasMediaDefault &&
+      !markdown.includes("http://") &&
+      !markdown.includes("https://") &&
+      !markdown.includes("sip://"))
+  ) {
     return { markdown: markdown || "", links };
   }
 
@@ -343,6 +597,14 @@ export function prepareAssistantMarkdown(
   const bareFeedLabel = options?.bareFeedLabel ?? "订阅源预览";
   const formatHint = options?.formatHint ?? defaultFormatHint;
   let seq = 0;
+  let currentEpisode: AssistantMediaEpisodeRef | null = mediaCtx?.defaultEpisode ?? null;
+
+  const updateCurrentEpisode = (id: string, fallbackTitle?: string) => {
+    const known = mediaCtx?.knownEpisodes?.[id];
+    currentEpisode = known
+      ? { ...known, title: known.title || fallbackTitle }
+      : { id, title: fallbackTitle };
+  };
 
   const registerLink = (rawUrl: string, cleanLabel: string): { href: string; hint: string } | null => {
     const classified = classifyAssistantLink(rawUrl, cleanLabel);
@@ -370,46 +632,106 @@ export function prepareAssistantMarkdown(
       href = `sip://open/${classified.kind}/${seq}`;
       derivedTitle = cleanLabel;
       copyUrl = rawUrl;
+      if (classified.kind === "media") {
+        updateCurrentEpisode(classified.id, cleanLabel || undefined);
+      }
+    } else if (classified.type === "play_media") {
+      href = `sip://play/media/${seq}`;
+      const epRef = mediaCtx?.knownEpisodes?.[classified.id];
+      derivedTitle = epRef?.title || "";
+      copyUrl = `sip://play/media/${encodeURIComponent(classified.id)}?t=${classified.seconds}`;
+      rawUrl = copyUrl;
+      updateCurrentEpisode(classified.id, epRef?.title);
     } else {
       href = `sip://preview/article/${seq}`;
       derivedTitle = classified.title;
       copyUrl = classified.url;
     }
 
-    const resolvedTitle = cleanLabel || derivedTitle || copyUrl;
+    const resolvedTitle =
+      classified.type === "play_media"
+        ? derivedTitle || ""
+        : cleanLabel || derivedTitle || copyUrl;
     const hint = formatHint(classified, resolvedTitle);
     links.set(href, {
       href,
       rawUrl,
-      title: resolvedTitle,
+      title: resolvedTitle || classified.type,
       copyUrl,
       classified,
     });
     return { href, hint };
   };
 
-  const rewriteBareUrls = (text: string, isLastSegmentOfMessage: boolean): string => {
-    if (!text.includes("http://") && !text.includes("https://") && !text.includes("sip://")) {
-      return text;
-    }
-    BARE_URL_RE.lastIndex = 0;
-    return text.replace(BARE_URL_RE, (match, offset: number, full: string) => {
-      const { url, trailing } = trimTrailingAsciiPunct(match);
-      if (!url) return match;
+  const registerEpisodeTimestamp = (startSec: number, displayLabel: string): { href: string; hint: string } | null => {
+    if (!currentEpisode?.id) return null;
+    const rawUrl = `sip://play/media/${encodeURIComponent(currentEpisode.id)}?t=${startSec}`;
+    return registerLink(rawUrl, displayLabel);
+  };
+
+  const rewritePlainTimestamps = (text: string, isLastSegmentOfMessage: boolean): string => {
+    if (!currentEpisode?.id || !text.includes(":")) return text;
+    PLAIN_TS_RE.lastIndex = 0;
+    return text.replace(PLAIN_TS_RE, (match, startLabel: string, endLabel: string | undefined, offset: number, full: string) => {
       if (streaming && isLastSegmentOfMessage && offset + match.length === full.length) {
         return match;
       }
+      const prefix = full.slice(Math.max(0, offset - 16), offset);
+      if (DATE_PREFIX_RE.test(prefix)) return match;
+      const startSec = validateTimestampRange(startLabel, endLabel, currentEpisode!);
+      if (startSec === null) return match;
+      const reg = registerEpisodeTimestamp(startSec, match);
+      if (!reg) return match;
+      return `[${match}](${reg.href} "${escapeMarkdownTitle(reg.hint)}")`;
+    });
+  };
+
+  const rewriteBareUrls = (text: string, isLastSegmentOfMessage: boolean): string => {
+    if (!text.includes("http://") && !text.includes("https://") && !text.includes("sip://")) {
+      return rewritePlainTimestamps(text, isLastSegmentOfMessage);
+    }
+    BARE_URL_RE.lastIndex = 0;
+    let lastEnd = 0;
+    let result = "";
+    let m: RegExpExecArray | null;
+    while ((m = BARE_URL_RE.exec(text)) !== null) {
+      const match = m[0];
+      const offset = m.index;
+      if (offset > lastEnd) {
+        result += rewritePlainTimestamps(text.slice(lastEnd, offset), false);
+      }
+      lastEnd = offset + match.length;
+      const { url, trailing } = trimTrailingAsciiPunct(match);
+      if (!url) {
+        result += match;
+        continue;
+      }
+      if (streaming && isLastSegmentOfMessage && offset + match.length === text.length) {
+        result += match;
+        continue;
+      }
       const isBareSip = url.startsWith("sip://");
       if (!isBareSip && !isRawFeedUrl(url)) {
-        return match;
+        result += match;
+        continue;
       }
       const classified = classifyAssistantLink(url);
-      if (classified.type === "ignore") return match;
+      if (classified.type === "ignore") {
+        result += match;
+        continue;
+      }
       const label = defaultBareLabel(classified, bareFeedLabel);
       const reg = registerLink(url, isBareSip ? "" : label);
-      if (!reg) return match;
-      return `[${label}](${reg.href} "${escapeMarkdownTitle(reg.hint)}")${trailing}`;
-    });
+      if (!reg) {
+        result += match;
+        continue;
+      }
+      result += `[${label}](${reg.href} "${escapeMarkdownTitle(reg.hint)}")${trailing}`;
+    }
+    if (lastEnd < text.length) {
+      result += rewritePlainTimestamps(text.slice(lastEnd), isLastSegmentOfMessage);
+    }
+    return result;
   };
 
   const rewriteLine = (line: string, isLastLine: boolean): string => {
@@ -425,7 +747,7 @@ export function prepareAssistantMarkdown(
     };
 
     while (i < line.length) {
-      // Skip inline backtick code spans verbatim.
+      // Inline backtick code spans: turn standalone podcast timestamps like `11:48` clickable; keep all other code verbatim.
       if (line[i] === "`" && (i === 0 || line[i - 1] !== "\\")) {
         flushPlain(i, false);
         const tickStart = i;
@@ -438,6 +760,24 @@ export function prepareAssistantMarkdown(
             const runStart = end;
             while (end < line.length && line[end] === "`") end += 1;
             if (end - runStart === tickLen) {
+              const inner = line.slice(i, runStart);
+              if (tickLen === 1 && currentEpisode?.id) {
+                const tm = INLINE_TS_CODE_RE.exec(inner);
+                if (tm) {
+                  const startSec = validateTimestampRange(tm[1]!, tm[2], currentEpisode);
+                  if (startSec !== null) {
+                    const label = inner.trim();
+                    const reg = registerEpisodeTimestamp(startSec, label);
+                    if (reg) {
+                      out += `[${label}](${reg.href} "${escapeMarkdownTitle(reg.hint)}")`;
+                      i = end;
+                      plainStart = i;
+                      closed = true;
+                      break;
+                    }
+                  }
+                }
+              }
               out += line.slice(tickStart, end);
               i = end;
               plainStart = i;

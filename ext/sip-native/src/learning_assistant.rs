@@ -32,12 +32,15 @@ mod perspectives;
 mod picks;
 mod preferences;
 mod profile;
+mod refs;
+mod structured_ui;
 #[cfg(test)]
 mod tests;
 mod tools;
 
 pub use chat::ask_assistant;
 pub use heartbeat::run_heartbeat;
+pub use refs::{AssistantResourceRef, enrich_external_refs};
 use links::{
     best_markdown_link, encode_query_value, is_media_url, is_raw_feed_url, is_social_profile_url,
     normalize_assistant_markdown_links, sip_open_link, sip_preview_link,
@@ -467,6 +470,8 @@ pub struct AssistantMessage {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picks: Vec<AssistantPickCard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<AssistantResourceRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<AssistantToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

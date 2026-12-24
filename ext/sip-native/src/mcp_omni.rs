@@ -118,6 +118,8 @@ fn expand_platforms(raw: &[String]) -> Vec<String> {
             "podcasts" => "podcast",
             "blog" => "blogs",
             "pack" => "packs",
+            "tg" => "telegram",
+            "gnews" | "googlenews" => "google_news",
             other => other,
         };
         match norm {
@@ -908,6 +910,69 @@ async fn query_one_platform_normalized(
                     }
                 }
             }
+            "web" | "news" | "scholar" | "forum" | "semantic" | "threads" | "medium"
+            | "douyin" | "sspai" | "arxiv" | "google_news" => {
+                if let Ok(v) = crate::social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                    if let Some(n) = v["notice"].as_str() {
+                        notice = Some(n.to_string());
+                    }
+                    if let Some(arr) = v["items"].as_array() {
+                        for it in arr.iter().take(limit) {
+                            hits.push(ResearchHit {
+                                platform: platform.clone(),
+                                kind: it["mediaKind"].as_str().unwrap_or("article").to_string(),
+                                title: it["title"].as_str().unwrap_or("").to_string(),
+                                author: it["author"].as_str().unwrap_or("").to_string(),
+                                snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                url: it["url"].as_str().unwrap_or("").to_string(),
+                                published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+            "telegram" | "substack" => {
+                if want_content {
+                    if let Ok(v) = crate::social_discover::search_platform_content(&state, &platform, &query, limit).await {
+                        if let Some(n) = v["notice"].as_str() {
+                            notice = Some(n.to_string());
+                        }
+                        if let Some(arr) = v["items"].as_array() {
+                            for it in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: platform.clone(),
+                                    kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                    title: it["title"].as_str().unwrap_or("").to_string(),
+                                    author: it["author"].as_str().unwrap_or("").to_string(),
+                                    snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                    url: it["url"].as_str().unwrap_or("").to_string(),
+                                    published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                    metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if want_creators {
+                    if let Ok(v) = crate::social::search_people(&state, &query, Some(&platform), Some(limit.min(8))).await {
+                        if let Some(arr) = v["results"].as_array().or_else(|| v["people"].as_array()) {
+                            for p in arr.iter().take(limit.min(8)) {
+                                hits.push(ResearchHit {
+                                    platform: platform.clone(),
+                                    kind: "channel".into(),
+                                    title: p["name"].as_str().unwrap_or("").to_string(),
+                                    author: p["handle"].as_str().unwrap_or("").to_string(),
+                                    snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                    url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                    published: String::new(),
+                                    metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             "blogs" | "wechat_catalog" => {
                 let col = if platform == "blogs" { "blogs" } else { "wechat" };
                 let (items, _total) = crate::discovery::query_discovery(col, &query, limit);
@@ -965,19 +1030,43 @@ async fn query_one_platform_normalized(
                 }
             }
             other => {
-                if let Ok(v) = crate::social::search_people(&state, &query, Some(other), Some(limit)).await {
-                    if let Some(arr) = v["people"].as_array().or_else(|| v["items"].as_array()) {
-                        for p in arr.iter().take(limit) {
-                            hits.push(ResearchHit {
-                                platform: other.to_string(),
-                                kind: "person".into(),
-                                title: p["name"].as_str().unwrap_or("").to_string(),
-                                author: p["handle"].as_str().unwrap_or("").to_string(),
-                                snippet: p["bio"].as_str().unwrap_or("").to_string(),
-                                url: p["inputUrl"].as_str().unwrap_or("").to_string(),
-                                published: String::new(),
-                                metrics: p["followers"].as_str().unwrap_or("").to_string(),
-                            });
+                if want_content
+                    && matches!(other, "x" | "weibo" | "zhihu" | "xhs" | "xiaohongshu")
+                    && crate::everyinfra::is_configured(&state)
+                {
+                    let norm_p = if other == "xhs" { "xiaohongshu" } else { other };
+                    if let Ok(v) = crate::social_discover::search_platform_content(&state, norm_p, &query, limit).await {
+                        if let Some(arr) = v["items"].as_array() {
+                            for it in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: norm_p.to_string(),
+                                    kind: it["mediaKind"].as_str().unwrap_or("post").to_string(),
+                                    title: it["title"].as_str().unwrap_or("").to_string(),
+                                    author: it["author"].as_str().unwrap_or("").to_string(),
+                                    snippet: it["snippet"].as_str().unwrap_or("").to_string(),
+                                    url: it["url"].as_str().unwrap_or("").to_string(),
+                                    published: it["publishedText"].as_str().unwrap_or("").to_string(),
+                                    metrics: it["metricsText"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if want_creators {
+                    if let Ok(v) = crate::social::search_people(&state, &query, Some(other), Some(limit)).await {
+                        if let Some(arr) = v["people"].as_array().or_else(|| v["results"].as_array()).or_else(|| v["items"].as_array()) {
+                            for p in arr.iter().take(limit) {
+                                hits.push(ResearchHit {
+                                    platform: other.to_string(),
+                                    kind: "person".into(),
+                                    title: p["name"].as_str().unwrap_or("").to_string(),
+                                    author: p["handle"].as_str().unwrap_or("").to_string(),
+                                    snippet: p["bio"].as_str().unwrap_or("").to_string(),
+                                    url: p["inputUrl"].as_str().unwrap_or("").to_string(),
+                                    published: String::new(),
+                                    metrics: p["followers"].as_str().unwrap_or("").to_string(),
+                                });
+                            }
                         }
                     }
                 }

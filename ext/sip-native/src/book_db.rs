@@ -319,6 +319,9 @@ pub fn supported_book_format(ext: &str) -> Option<&'static str> {
         "md" | "markdown" => Some("md"),
         "txt" => Some("txt"),
         "html" | "htm" => Some("html"),
+        "docx" => Some("docx"),
+        "odt" => Some("odt"),
+        "rtf" => Some("rtf"),
         _ => None,
     }
 }

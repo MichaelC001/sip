@@ -8,7 +8,7 @@ import { computed, Text, View } from "nsh";
 import type { AssistantStudySession } from "./assistantStudySession";
 import { Input } from "nsh/base";
 import { actOnAssistantNextStep, assistantBusy, assistantNextStepBusy } from "../store/assistant";
-import { notify } from "../store/appStore";
+import { companionPrefs, notify } from "../store/appStore";
 import type { AssistantNextStep, AssistantPickCard, AssistantStudy } from "../types";
 import {
   formatNextStepLabel, formatNextStepPrimaryAction, formatNextStepQuestion, formatNextStepReason,
@@ -113,7 +113,7 @@ export function AssistantStudyCard(props: {
   }
 
   return (
-    <View class="w-full" style={{ maxWidth: 800 }}>
+    <View class="w-full" style={{ maxWidth: companionPrefs().assistantMaxWidth }}>
       <View testID="assistant-next-step-card" class="rounded-2xl border border-border bg-card p-4 gap-2.5">
         <View class="flex-row gap-2 items-center">
           <Text class="text-[11px] font-medium text-sip-dot">{formatNextStepLabel(step(), tr)}</Text>

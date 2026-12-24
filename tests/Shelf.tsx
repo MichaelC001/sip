@@ -10,6 +10,7 @@ import "../src/store/briefingVideo";
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { BookshelfView } from "../src/components/BookshelfView";
+import { BookSourceManagerModal } from "../src/components/BookSourceManagerModal";
 import { WebDavBrowserModal } from "../src/components/WebDavBrowserModal";
 import { books, weReadStatus } from "../src/store/bookStore";
 import { posterDraft } from "../src/store/appStore";
@@ -90,6 +91,19 @@ async function searchBooks(query: string) {
 sipApi.gutenbergSearch = searchBooks;
 sipApi.qiaomuEbookStatus = async () => ({ activated: true });
 sipApi.qiaomuEbookSearch = searchBooks;
+sipApi.listBookSources = async () => ({
+  sources: [],
+  summary: { total: 0, fast: 0, stable: 0, verify: 0, muted: 0 },
+});
+sipApi.listExploreBookSources = async () => ({
+  sources: [],
+  hiddenVerifyCount: 0,
+});
+sipApi.searchBookSources = async (query: string) => {
+  if (query === "slow") await new Promise<void>((resolve) => setTimeout(resolve, 1800));
+  if (query === "offline") throw new Error("离线");
+  return { groups: [], searchedSources: 0, errors: [] };
+};
 sipApi.setWeReadMode=async(id,mode)=>{
   const bookModes={...weReadStatus()?.bookModes};
   if(mode==="active")delete bookModes[id];
@@ -264,6 +278,7 @@ sipApi.importWebDavRemoteItems = async (items) => {
 mount(() => (
   <Window id="main" title="Sip" defaultSize={{ width: 1150, height: 800 }}>
     <BookshelfView />
+    <BookSourceManagerModal />
     <WebDavBrowserModal />
     <View
       onPress={() => {

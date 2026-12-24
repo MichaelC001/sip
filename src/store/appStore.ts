@@ -549,6 +549,8 @@ export const sipSettings = computed<SipSettings>(() => {
   return saved ? { ...DEFAULT_SIP_SETTINGS, ...saved } : DEFAULT_SIP_SETTINGS;
 });
 
+export type AssistantDensity = "compact" | "comfortable" | "relaxed";
+
 export interface CompanionTypographyPrefs {
   articlePanelLeft: boolean;
   mediaPanelLeft: boolean;
@@ -568,6 +570,11 @@ export interface CompanionTypographyPrefs {
   chatLineHeight: number;
   chatParaSpacing: number;
   chatLetterSpacing: number;
+  assistantFont: string;
+  assistantFontSize: number;
+  assistantDensity: AssistantDensity;
+  assistantMaxWidth: number;
+  assistantPaper: "default" | "paper" | "mist";
   subtitleFont: string;
   subtitleLineHeight: number;
   subtitleZhColor: string;
@@ -576,10 +583,13 @@ export interface CompanionTypographyPrefs {
   cardExportDir: string;
 }
 
-/** Independent persisted typography & export preferences for Article, Deep Read/Guide, AI Chat, and Subtitles. */
+/** Independent persisted typography & export preferences for Article, Deep Read/Guide, AI Chat, Learning Assistant, and Subtitles. */
 export const companionPrefs = computed<CompanionTypographyPrefs>(() => {
   const sub = (unifiedSettings()?.subcast ?? {}) as Record<string, unknown>;
   const fallbackFont = sipSettings().fontFamily || "LXGW WenKai";
+  const rawAssistantSize = typeof sub.sipAssistantFontSize === "number" ? sub.sipAssistantFontSize : 15;
+  const rawAssistantDensity = sub.sipAssistantDensity;
+  const rawAssistantWidth = sub.sipAssistantMaxWidth;
   return {
     articlePanelLeft: sub.sipArticlePanelLeft === true,
     mediaPanelLeft: sub.sipMediaPanelLeft === true,
@@ -602,6 +612,23 @@ export const companionPrefs = computed<CompanionTypographyPrefs>(() => {
     chatLineHeight: typeof sub.sipChatLineHeight === "number" ? sub.sipChatLineHeight : 1.68,
     chatParaSpacing: typeof sub.sipChatPara === "number" ? sub.sipChatPara : 0.8,
     chatLetterSpacing: typeof sub.sipChatTrack === "number" ? sub.sipChatTrack : 0,
+    assistantFont:
+      typeof sub.sipAssistantFont === "string" && sub.sipAssistantFont
+        ? sub.sipAssistantFont
+        : "PingFang SC",
+    assistantFontSize: Math.min(22, Math.max(13, rawAssistantSize)),
+    assistantDensity:
+      rawAssistantDensity === "compact" || rawAssistantDensity === "relaxed"
+        ? rawAssistantDensity
+        : "comfortable",
+    assistantMaxWidth:
+      rawAssistantWidth === 680 || rawAssistantWidth === 800 || rawAssistantWidth === 940
+        ? rawAssistantWidth
+        : 800,
+    assistantPaper:
+      sub.sipAssistantPaper === "paper" || sub.sipAssistantPaper === "mist"
+        ? sub.sipAssistantPaper
+        : "default",
     subtitleFont:
       typeof sub.sipSubtitleFont === "string" && sub.sipSubtitleFont
         ? sub.sipSubtitleFont
@@ -642,6 +669,11 @@ export async function updateCompanionPrefs(patch: Partial<CompanionTypographyPre
   if (patch.chatLineHeight !== undefined) nextSub.sipChatLineHeight = patch.chatLineHeight;
   if (patch.chatParaSpacing !== undefined) nextSub.sipChatPara = patch.chatParaSpacing;
   if (patch.chatLetterSpacing !== undefined) nextSub.sipChatTrack = patch.chatLetterSpacing;
+  if (patch.assistantFont !== undefined) nextSub.sipAssistantFont = patch.assistantFont;
+  if (patch.assistantFontSize !== undefined) nextSub.sipAssistantFontSize = Math.min(22, Math.max(13, patch.assistantFontSize));
+  if (patch.assistantDensity !== undefined) nextSub.sipAssistantDensity = patch.assistantDensity;
+  if (patch.assistantMaxWidth !== undefined) nextSub.sipAssistantMaxWidth = patch.assistantMaxWidth;
+  if (patch.assistantPaper !== undefined) nextSub.sipAssistantPaper = patch.assistantPaper;
   if (patch.subtitleFont !== undefined) nextSub.sipSubtitleFont = patch.subtitleFont;
   if (patch.subtitleLineHeight !== undefined) nextSub.sipSubtitleLineHeight = patch.subtitleLineHeight;
   if (patch.subtitleZhColor !== undefined) nextSub.sipSubtitleZhColor = patch.subtitleZhColor;
@@ -761,7 +793,7 @@ export async function forgetImportedFontSettings(aliases: ReadonlySet<string>) {
     applySipAppearance(currentThemeId(), currentColorMode(), nextTypo);
     persistAppearanceCache(currentThemeId(), currentColorMode(), nextTypo);
   }
-  for (const key of ["sipReadFont", "sipChatFont", "sipSubtitleFont"]) {
+  for (const key of ["sipReadFont", "sipChatFont", "sipSubtitleFont", "sipAssistantFont"]) {
     if (!matches(subcast[key])) continue;
     subcast[key] = "";
     patch.subcast = subcast;
@@ -774,7 +806,7 @@ export async function forgetImportedFontSettings(aliases: ReadonlySet<string>) {
   if (patch.sip || patch.subcast) await saveFontSettings(current, patch);
 }
 
-export async function resetTypographyScope(scope: "article" | "read" | "chat" | "subtitle") {
+export async function resetTypographyScope(scope: "article" | "read" | "chat" | "subtitle" | "assistant") {
   if (scope === "article") {
     await updateSipTypography({
       fontFamily: "LXGW WenKai",
@@ -805,6 +837,14 @@ export async function resetTypographyScope(scope: "article" | "read" | "chat" | 
       chatLineHeight: 1.68,
       chatParaSpacing: 0.8,
       chatLetterSpacing: 0,
+    });
+  } else if (scope === "assistant") {
+    await updateCompanionPrefs({
+      assistantFont: "PingFang SC",
+      assistantFontSize: 15,
+      assistantDensity: "comfortable",
+      assistantMaxWidth: 800,
+      assistantPaper: "default",
     });
   } else {
     await updateSipTypography({

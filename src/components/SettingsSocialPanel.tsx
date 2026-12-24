@@ -24,6 +24,7 @@ import {
 } from "./JikeFollowsDialog";
 import { PlatformIcon } from "./PlatformIcon";
 import { SipButton } from "./SipButton";
+import { SocialEveryInfraTab } from "./SocialEveryInfraTab";
 import { SocialLoginDialog } from "./SocialLoginDialog";
 import { SocialMorePlatformsTab } from "./SocialMorePlatformsTab";
 import { SocialPlatformTab, type ManagedSocialPlatform } from "./SocialPlatformTab";
@@ -34,7 +35,7 @@ import { bilibiliAuth, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { refreshTedAuthStatus, tedAuth } from "./TedLoginDialog";
 import { refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
 
-export type SocialTabId = "x" | "weibo" | "jike" | "zhihu" | "wechat" | "reddit" | "youtube" | "bilibili" | "ted" | "xiaohongshu" | "more";
+export type SocialTabId = "x" | "weibo" | "jike" | "zhihu" | "wechat" | "reddit" | "youtube" | "bilibili" | "ted" | "xiaohongshu" | "everyinfra" | "more";
 type LoginPlatformId = "x" | "weibo" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "reddit";
 type TestPlatformId =
   | "weibo"
@@ -44,6 +45,7 @@ type TestPlatformId =
   | "xiaohongshu"
   | "wechat"
   | "wechat_dajiala"
+  | "everyinfra"
   | "bluesky"
   | "reddit"
   | "github"
@@ -61,6 +63,7 @@ const SOCIAL_TABS: { id: SocialTabId; label: string }[] = [
   { id: "bilibili", label: "B 站" },
   { id: "ted", label: "TED" },
   ...(SHOW_XHS_UI_ENTRY ? [{ id: "xiaohongshu" as const, label: "小红书" }] : []),
+  { id: "everyinfra", label: "EveryInfra" },
   { id: "more", label: "更多平台" },
 ];
 
@@ -111,6 +114,7 @@ export function SettingsSocialPanel() {
       raw === "bilibili" ||
       raw === "ted" ||
       (SHOW_XHS_UI_ENTRY && raw === "xiaohongshu") ||
+      raw === "everyinfra" ||
       raw === "more"
     ) {
       return raw;
@@ -182,6 +186,8 @@ export function SettingsSocialPanel() {
         return Boolean(tedAuth()?.signedIn);
       case "xiaohongshu":
         return Boolean(c.xhsCookieConfigured);
+      case "everyinfra":
+        return Boolean(c.everyinfraConfigured);
       default:
         return false;
     }
@@ -442,6 +448,17 @@ export function SettingsSocialPanel() {
 
       <If when={activeTab() === "youtube" || activeTab() === "bilibili" || activeTab() === "ted"}>
         <SocialVideoTab platform={activeTab() as "youtube" | "bilibili" | "ted"} />
+      </If>
+
+      <If when={activeTab() === "everyinfra"}>
+        <SocialEveryInfraTab
+          cfg={() => cfg()}
+          saving={() => saving()}
+          testingPlatform={() => testingPlatform()}
+          testResults={() => testResults()}
+          onRunTest={() => void runTest("everyinfra")}
+          onSavePatch={savePatch}
+        />
       </If>
 
       <If when={activeTab() === "more"}>

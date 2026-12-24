@@ -153,6 +153,28 @@ function requestedTab(): DiscoverTab | undefined {
   if (ch.tab === "books" || ch.tab === "blogs" || ch.tab === "media" || ch.tab === "qiaomu") return ch.tab;
 }
 
+const isContentOnlyScope = (s: DiscoverSearchScope) =>
+  s === "web" || s === "news" || s === "scholar";
+
+const isEveryInfraScope = (s: DiscoverSearchScope) =>
+  s === "web" ||
+  s === "news" ||
+  s === "scholar" ||
+  s === "telegram" ||
+  s === "threads" ||
+  s === "substack" ||
+  s === "medium";
+
+const isLazyDualModeScope = (s: DiscoverSearchScope) =>
+  s === "x" ||
+  s === "weibo" ||
+  s === "zhihu" ||
+  s === "xiaohongshu" ||
+  s === "telegram" ||
+  s === "threads" ||
+  s === "substack" ||
+  s === "medium";
+
 const localJob = signal("");
 
 export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>void }) {
@@ -445,13 +467,44 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     contentSearchLoading.set(false);
   }
 
-  function scheduleSearch(raw: string, delay = 220) {
+  const eiConfigured = () => Boolean(socialConfig()?.everyinfraConfigured);
+
+  function scheduleSearch(raw: string, delay?: number) {
     resetSearch();
     const q = raw.trim();
     if (!q || looksLikeLink(q)) return;
+    const sc = searchScope();
+    const waitMs = delay ?? (isEveryInfraScope(sc) ? 500 : 220);
     searching.set(true);
-    contentSearchLoading.set(scopeSupportsContent(searchScope()));
-    searchTimer = setTimeout(() => void runUnifiedSearch(q), delay);
+    const wantsContentNow =
+      isContentOnlyScope(sc) ||
+      (scopeSupportsContent(sc, eiConfigured()) &&
+        (!isLazyDualModeScope(sc) || resultMode() === "content"));
+    contentSearchLoading.set(wantsContentNow);
+    searchTimer = setTimeout(() => void runUnifiedSearch(q), waitMs);
+  }
+
+  async function fetchContentLazily() {
+    const q = query().trim();
+    const sc = searchScope();
+    if (!q || looksLikeLink(q) || sc === "all") return;
+    if (!scopeSupportsContent(sc, eiConfigured())) return;
+    if (contentSearchResults().length > 0 || contentSearchLoading() || contentSearchNotice()) {
+      return;
+    }
+    const seq = searchSeq;
+    contentSearchLoading.set(true);
+    try {
+      const res = await sipApi.searchSocialContent(q, sc, 16);
+      if (seq !== searchSeq) return;
+      contentSearchResults.set(res.items);
+      contentSearchNotice.set(res.notice ?? null);
+    } catch {
+      if (seq !== searchSeq) return;
+      searchFailure.set("帖子与内容暂时无法加载");
+    } finally {
+      if (seq === searchSeq) contentSearchLoading.set(false);
+    }
   }
 
   async function runUnifiedSearch(rawQ: string, scope = searchScope()) {
@@ -463,7 +516,10 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     runningKey = key;
     const seq = searchSeq;
     searching.set(true);
-    const wantsContent = scope !== "all" && scopeSupportsContent(scope);
+    const wantsContent =
+      scope !== "all" &&
+      scopeSupportsContent(scope, eiConfigured()) &&
+      (!isLazyDualModeScope(scope) || resultMode() === "content");
     contentSearchLoading.set(wantsContent);
     const reportFailure = (label: string) => {
       if (seq !== searchSeq) return;
@@ -641,6 +697,14 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
         mediaSearchResults.set([]);
         socialSearchResults.set([]);
         rssSearchResults.set(dRes.items);
+      } else if (isContentOnlyScope(scope)) {
+        const contentRes = await searchContent(16);
+        if (seq !== searchSeq) return;
+        mediaSearchResults.set([]);
+        rssSearchResults.set([]);
+        socialSearchResults.set([]);
+        contentSearchResults.set(contentRes.items);
+        contentSearchNotice.set(contentRes.notice ?? null);
       } else {
         const [sRes, contentRes] = await Promise.all([
           sipApi.searchSocialPeople(q, scope, 25).catch(failed("博主账号暂时无法加载", { results: [], curatedOnly: true })),
@@ -682,8 +746,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   function handleSelectScope(next: DiscoverSearchScope) {
     searchScope.set(next);
-    // Default HN search to content mode since users primarily search stories/discussions
-    resultMode.set(next === "hn" ? "content" : "accounts");
+    // Default HN and EveryInfra web/news/scholar searches to content mode
+    resultMode.set(next === "hn" || isContentOnlyScope(next) ? "content" : "accounts");
     const q = query().trim();
     if (q && !looksLikeLink(q)) {
       void runUnifiedSearch(q, next);
@@ -699,7 +763,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     const parsed = parseScopePrefix(raw);
     if (parsed) {
       searchScope.set(parsed.scope);
-      resultMode.set(parsed.scope === "hn" ? "content" : "accounts");
+      resultMode.set(
+        parsed.scope === "hn" || isContentOnlyScope(parsed.scope) ? "content" : "accounts",
+      );
       query.set(parsed.rest);
       scheduleSearch(parsed.rest);
       return;
@@ -1404,10 +1470,19 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                     <DiscoverNoticeBar message={searchFailure} actionLabel="重试" actionTestID="discover-search-retry"
                       onAction={() => void runUnifiedSearch(query())} />
                   </If>
-                  <If when={searchScope() !== "all" && scopeSupportsContent(searchScope())}>
+                  <If
+                    when={
+                      searchScope() !== "all" &&
+                      !isContentOnlyScope(searchScope()) &&
+                      scopeSupportsContent(searchScope(), eiConfigured())
+                    }
+                  >
                     <DiscoverSearchModeToggle
                       mode={resultMode}
-                      onChangeMode={(m) => resultMode.set(m)}
+                      onChangeMode={(m) => {
+                        resultMode.set(m);
+                        if (m === "content") void fetchContentLazily();
+                      }}
                       accountCount={() =>
                         mediaSearchResults().length +
                         socialSearchResults().length +
@@ -1421,8 +1496,8 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                   <If
                     when={
                       searchScope() !== "all" &&
-                      scopeSupportsContent(searchScope()) &&
-                      resultMode() === "content"
+                      scopeSupportsContent(searchScope(), eiConfigured()) &&
+                      (isContentOnlyScope(searchScope()) || resultMode() === "content")
                     }
                     else={
                       <View class="flex-col gap-6">

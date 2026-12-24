@@ -414,6 +414,7 @@ pub(super) fn prepare(
             content,
         }],
         max_picks,
+        ledger: super::refs::RefLedger::default(),
     }))
 }
 

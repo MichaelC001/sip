@@ -4,7 +4,7 @@
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { Text, View } from "nsh";
+import { linkedSignal, Text, View } from "nsh";
 import { DirectoryState } from "./DiscoverDirectory";
 import { t } from "../utils/i18n";
 import { openSettingsPage, selectChannel, socialLoginPrompt } from "../store/appStore";
@@ -67,7 +67,15 @@ export interface DiscoverSocialTabProps {
   renderPersonCard: (p: SocialSearchPerson) => any;
 }
 
+const SOCIAL_PAGE_SIZE = 60;
+
 export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
+  const socialVisibleLimit = linkedSignal(() => {
+    void props.socialPlatform();
+    void props.socialBrowseQuery().trim();
+    return SOCIAL_PAGE_SIZE;
+  });
+
   const extraPlatforms = [
     ...(SHOW_XHS_UI_ENTRY ? [{ id: "xiaohongshu", label: "小红书" }] : []),
   ];
@@ -331,7 +339,7 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
               loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
               emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
               retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
-            <Each of={chunkRows(props.socialBrowseItems(), 2)}>
+            <Each of={chunkRows(props.socialBrowseItems().slice(0, socialVisibleLimit()), 2)}>
               {(row) => (
                 <View class="flex-row gap-3">
                   <Each of={row()}>
@@ -343,6 +351,17 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
                 </View>
               )}
             </Each>
+            <If when={props.socialBrowseItems().length > socialVisibleLimit()}>
+              <View class="items-center pt-1">
+                <SipButton
+                  testID="discover-social-load-more"
+                  size="sm"
+                  variant="secondary"
+                  label={`展开更多（已显 ${Math.min(socialVisibleLimit(), props.socialBrowseItems().length)} / ${props.socialBrowseItems().length}）`}
+                  onPress={() => socialVisibleLimit.set(socialVisibleLimit() + SOCIAL_PAGE_SIZE)}
+                />
+              </View>
+            </If>
           </View>
         }
       >

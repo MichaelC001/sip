@@ -56,6 +56,14 @@ import type {
   JikeFollowingResult,
   KindleConfig,
   KindleSyncResult,
+  LegadoExploreSource,
+  LegadoPurifyRule,
+  LegadoSearchCandidate,
+  LegadoSearchGroup,
+  LegadoSourceImportPreview,
+  LegadoSourceItem,
+  LegadoSourceSummary,
+  LegadoSwitchCandidate,
   LocalAgentInfo,
   LocalAsrModel,
   MacOsVoiceItem,
@@ -1302,6 +1310,10 @@ export const sipApi = {
     episodeTitle: string;
     timeLabel: string;
     shareUrl: string;
+    contextBefore?: string;
+    contextAfter?: string;
+    note?: string;
+    showContext?: boolean;
   }) => rpc<PosterResult>("/knowledge/poster", payload),
 
   savePoster: (dataUri: string) => rpc<{filePath: string}>("/knowledge/poster/save", {dataUri}),
@@ -1635,6 +1647,94 @@ export const sipApi = {
   qiaomuEbookDownload: (payload: { candidateId: string; title?: string; author?: string }) =>
     rpc<{ book: BookItem }>("/books/qiaomu/download", payload),
 
+  listBookSources: () =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/list"),
+
+  sniffBookSourceJson: (text: string) =>
+    rpc<{ isLegadoSource: boolean }>("/books/sources/sniff", { text }),
+
+  previewBookSourceImport: (payload: { json?: string; path?: string; url?: string }) =>
+    rpc<LegadoSourceImportPreview>("/books/sources/import", { ...payload, mode: "preview" }),
+
+  importBookSources: (payload: { json?: string; path?: string; url?: string }) =>
+    rpc<{
+      added: number;
+      updated: number;
+      skipped: number;
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/import", { ...payload, mode: "import" }),
+
+  toggleBookSource: (sourceUrl: string, enabled: boolean) =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/toggle", { sourceUrl, enabled }),
+
+  deleteBookSource: (sourceUrl: string) =>
+    rpc<{ sources: LegadoSourceItem[]; summary: LegadoSourceSummary }>("/books/sources/delete", { sourceUrl }),
+
+  healthCheckBookSources: (sourceUrl?: string) =>
+    rpc<{
+      results: { sourceUrl: string; ok: boolean; latencyMs?: number; needsVerify?: boolean; error?: string }[];
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/health-check", { sourceUrl }),
+
+  openBookSourceVerify: (sourceUrl: string) =>
+    rpc<{ opened: boolean; url: string; name: string }>("/books/sources/verify-open", { sourceUrl }),
+
+  completeBookSourceVerify: (sourceUrl: string) =>
+    rpc<{
+      syncedCookies: number;
+      check: { sourceUrl: string; ok: boolean; latencyMs?: number; error?: string }[];
+      sources: LegadoSourceItem[];
+      summary: LegadoSourceSummary;
+    }>("/books/sources/verify-complete", { sourceUrl }),
+
+  searchBookSources: (query: string, limit = 8) =>
+    rpc<{
+      groups: LegadoSearchGroup[];
+      searchedSources: number;
+      errors: { source: string; error: string; needsVerify?: boolean }[];
+    }>("/books/sources/search", { query, limit }),
+
+  listExploreBookSources: () =>
+    rpc<{ sources: LegadoExploreSource[]; hiddenVerifyCount?: number; hiddenBrokenCount?: number }>("/books/sources/explore-list"),
+
+  fetchExploreBooks: (sourceUrl: string, categoryUrl: string, page = 1) =>
+    rpc<{ books: LegadoSearchCandidate[]; latencyMs: number }>("/books/sources/explore-books", { sourceUrl, categoryUrl, page }),
+
+  addBookFromSource: (payload: { sourceUrl: string; bookUrl: string; title?: string; author?: string; intro?: string; coverUrl?: string }) =>
+    rpc<{ bookId: string; title: string; chapterCount: number; sourceName?: string; autoSwitchedFrom?: string }>("/books/sources/add-book", payload),
+
+  checkSerialBookUpdates: (bookId?: string) =>
+    rpc<{ updatedBooks: number; newChapters: number }>("/books/sources/check-updates", { bookId }),
+
+  listSwitchCandidates: (bookId: string, chapterIdx: number) =>
+    rpc<{ candidates: LegadoSwitchCandidate[] }>("/books/sources/switch-candidates", { bookId, chapterIdx }),
+
+  applySwitchSource: (payload: { bookId: string; sourceUrl: string; bookUrl: string; chapterIdx: number }) =>
+    rpc<{ matchedIdx: number; matchedTitle: string; sourceName: string; totalChapters: number }>("/books/sources/switch-apply", payload),
+
+  cacheLegadoChapters: (bookId: string, startIdx: number, count = 50) =>
+    rpc<{ cachedAdded: number; failed: number }>("/books/sources/cache-chapters", { bookId, startIdx, count }),
+
+  solidifyLegadoToEpub: (bookId: string, onlyCached = true) =>
+    rpc<{ bookId: string; epubPath: string; fileSize: number; chapterCount: number }>("/books/sources/solidify-epub", { bookId, onlyCached }),
+
+  listPurifyRules: (scope?: string) =>
+    rpc<{ rules: LegadoPurifyRule[] }>("/books/sources/purify/list", { scope }),
+
+  addPurifyRule: (payload: { scope: string; name?: string; pattern: string; replacement?: string; isRegex?: boolean; bookId?: string; chapterIdx?: number }) =>
+    rpc<{ rule: LegadoPurifyRule }>("/books/sources/purify/add", payload),
+
+  deletePurifyRule: (id: string) =>
+    rpc<{ deleted: string }>("/books/sources/purify/delete", { id }),
+
+  searchLegadoCachedChapters: (bookId: string, query: string) =>
+    rpc<{ hits: { cfi: string; page: number; chapter: string; excerpt: string }[]; cachedChapters: number; totalChapters: number }>("/books/sources/search-cached", { bookId, query }),
+
+  getLegadoRecapContext: (bookId: string, chapterIdx: number, mode: "recap" | "characters") =>
+    rpc<{ horizonChapter: number; includedChapters: number; prompt: string; contextText: string }>("/books/sources/recap-context", { bookId, chapterIdx, mode }),
+
   calibreDetect: (path?: string) =>
     rpc<{ found: boolean; path: string }>("/calibre/detect", { path }),
 
@@ -1792,6 +1892,15 @@ export const sipApi = {
     rpc<BookAudioState>("/books/audio/state", { bookId }),
 
   listSystemVoices: () => rpc<{ voices: MacOsVoiceItem[] }>("/tts/system-voices"),
+
+  updateTtsNowPlaying: (payload: {
+    state: "playing" | "paused" | "stopped";
+    title?: string;
+    subtitle?: string;
+    index?: number;
+    total?: number;
+    rate?: number;
+  }) => rpc<{ ok: boolean }>("/tts/now-playing", payload),
 
   synthesizeBookTts: (payload: {
     text: string;
@@ -2164,6 +2273,7 @@ export const sipApi = {
     wechatMpToken?: string;
     wechatDajialaKey?: string;
     wechatDajialaVerifycode?: string;
+    everyinfraApiKey?: string;
     xTimelinePreferOfficialApi?: boolean;
   }) => rpc<SocialConfigStatus>("/social/config/save", patch),
 
@@ -2204,9 +2314,9 @@ export const sipApi = {
     rpc<{ ok: boolean }>("/social/close-native-login", { nativeSession }),
 
   testSocialConnection: (
-    platform: "weibo" | "x" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "wechat_dajiala" | "bluesky" | "reddit" | "github" | "hn" | "v2ex"
+    platform: "weibo" | "x" | "jike" | "zhihu" | "xiaohongshu" | "wechat" | "wechat_dajiala" | "everyinfra" | "bluesky" | "reddit" | "github" | "hn" | "v2ex"
   ) =>
-    rpc<{ ok: boolean; ms: number; message: string; fetchMode?: string; notice?: string | null; circuitOpen?: boolean; circuitRemainingSecs?: number }>(
+    rpc<{ ok: boolean; ms: number; message: string; fetchMode?: string; notice?: string | null; circuitOpen?: boolean; circuitRemainingSecs?: number; balanceUsd?: number; rateLimitRpm?: number }>(
       "/social/test",
       { platform }
     ),
@@ -2556,6 +2666,7 @@ export const sipApi = {
     language?: string;
     study?: AssistantStudy;
     studyTurnId?: string;
+    clientMessageId?: string;
     providerId?: string;
     model?: string;
     streamKey?: string;
@@ -2572,6 +2683,58 @@ export const sipApi = {
       prediction?: string | null;
       effects?: AssistantAskEffects;
     }>("/assistant/ask", payload),
+
+  enrichAssistantRefs: (urls: string[]) =>
+    rpc<{
+      items: Record<
+        string,
+        {
+          title?: string | null;
+          subtitle?: string | null;
+          cover?: string | null;
+          durationSec?: number | null;
+          platform?: string;
+          aspect?: string;
+        }
+      >;
+    }>("/assistant/enrich-refs", { urls }),
+
+  getAiCardStates: (payload: { surface: string; scopeId: string }) =>
+    rpc<{
+      items: Array<{
+        cardKey: string;
+        contentHash: string;
+        kind: string;
+        stateJson: string;
+        updatedAt: number;
+      }>;
+    }>("/ai/card-state/batch", payload),
+
+  saveAiCardState: (payload: {
+    cardKey: string;
+    surface: string;
+    scopeId: string;
+    messageId: string;
+    contentHash: string;
+    kind: string;
+    stateJson: string;
+  }) => rpc<{ ok: boolean }>("/ai/card-state/save", payload),
+
+  addAiCardBinding: (payload: {
+    cardKey: string;
+    itemId: string;
+    targetKind: string;
+    targetId: string;
+    anchorJson?: string;
+  }) => rpc<{ ok: boolean }>("/ai/card-binding/add", payload),
+
+  evolveAiCard: (payload: {
+    kind: string;
+    currentCode: string;
+    directive: string;
+    providerId?: string;
+    model?: string;
+  }) => rpc<{ evolvedCode: string; model?: string }>("/ai/card-evolve", payload),
 
   clearAssistantChat: () =>
     rpc<{ ok: boolean; messages: AssistantMessage[] }>("/assistant/clear"),

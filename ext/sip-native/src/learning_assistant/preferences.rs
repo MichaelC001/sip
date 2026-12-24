@@ -45,6 +45,7 @@ pub fn get_state(state: &SipState) -> Result<Value> {
     let unread = unread_count(&messages);
     let active = resolve_persona(&cfg, None);
     let next_step = compute_next_step(state, chrono::Utc::now().timestamp_millis());
+    let hydrated_msgs = super::refs::hydrate_messages_for_client(state, &messages);
     Ok(json!({
         "config": cfg,
         "activePersona": {
@@ -55,7 +56,7 @@ pub fn get_state(state: &SipState) -> Result<Value> {
             "greeting": active.greeting,
         },
         "presets": serialize_presets(),
-        "messages": messages,
+        "messages": hydrated_msgs,
         "unreadCount": unread,
         "nextStep": next_step,
     }))
@@ -206,7 +207,8 @@ pub fn rewind_chat(state: &SipState, keep_count: usize) -> Result<Value> {
     save_messages(&state.data_dir, &messages)?;
     activity.stop_chat();
     activity.stop_heartbeat();
-    Ok(json!({ "ok": true, "messages": messages }))
+    let hydrated_msgs = super::refs::hydrate_messages_for_client(state, &messages);
+    Ok(json!({ "ok": true, "messages": hydrated_msgs }))
 }
 
 pub fn get_memory_files(state: &SipState) -> Result<Value> {

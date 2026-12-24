@@ -134,7 +134,8 @@ test("书架内发现支持原路返回，保留列表、选书和分章", async
   await app.press("id:shelf-list-toggle");
   await app.press("id:bookshelf-import-more-btn");
   await app.waitFor("id:shelf-import-folder");
-  await app.press("id:shelf-discover-menu");
+  await app.press("id:popup-dismiss");
+  await app.press("id:shelf-discover");
   await app.waitFor("id:shelf-discovery-back");
   await app.waitFor("text:静态书目 1");
   expect(app.shows("text:✓ 想读")).toBe(false);
@@ -145,7 +146,7 @@ test("书架内发现支持原路返回，保留列表、选书和分章", async
   await app.press("id:bookshelf-tab-weread");
   await app.waitFor("id:shelf-notes-weread:wr1");
   expect(app.shows("text:同步书架与笔记")).toBe(true);
-  expect(app.shows("text:导入本地书架")).toBe(true);
+  expect(app.shows("text:导入书籍")).toBe(true);
   await app.press("id:shelf-notes-weread:wr1");
   await app.press("id:shelf-popular");
   await app.press("id:shelf-chapters");
@@ -183,7 +184,7 @@ test("微信读书在书架内暂停、隐藏和恢复，不丢失当前书摘",
   await app.waitFor("id:shelf-open-weread:wr0");
 });
 
-test("WebDAV 未配置时不打扰顶栏，配置同步后显示状态图标与云端书角标", async () => {
+test("WebDAV 未配置时不打扰顶栏，配置同步后顶栏仍保持精简并保留菜单入口", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos" });
   await app.setViewport(1150, 800);
   await app.waitFor("id:shelf-open-local0");
@@ -215,7 +216,7 @@ test("WebDAV 未配置时不打扰顶栏，配置同步后显示状态图标与�
   await app.waitFor("id:webdav-edit-toggle");
   expect(app.shows("id:webdav-user-input")).toBe(false);
   await app.press("id:webdav-modal-close");
-  await app.waitFor("id:bookshelf-webdav-sync-btn");
+  expect(app.shows("id:bookshelf-webdav-sync-btn")).toBe(false);
 
   // 浏览云端目录挑书：进入子文件夹并批量加入书架
   await app.press("id:bookshelf-import-more-btn");
@@ -232,13 +233,19 @@ test("WebDAV 未配置时不打扰顶栏，配置同步后显示状态图标与�
   await app.press("id:webdav-browser-close");
 });
 
-test("发现好书换词后只接受当前请求，空结果、断网和清空各有反馈", async () => {
+test("发现好书默认隐藏乔木书库与盗版链接，换词后只接受当前请求", async () => {
   using app = await open("./Shelf.tsx", { platform: "macos", locale: "zh-CN" });
   await app.setViewport(1080, 680);
-  await app.waitFor("id:bookshelf-import-more-btn");
-  await app.press("id:bookshelf-import-more-btn");
-  await app.press("id:shelf-discover-menu");
+  await app.waitFor("id:shelf-discover");
+  await app.press("id:shelf-discover");
   await app.waitFor("text:静态书目 1");
+  expect(app.shows("text:乔木书库")).toBe(false);
+  expect(app.shows("text:网络书源")).toBe(false);
+  expect(app.shows("id:discover-tab-net")).toBe(false);
+  expect(app.shows("id:discover-manage-sources-btn")).toBe(false);
+  expect(app.shows("text:Anna's Archive")).toBe(false);
+  expect(app.shows("text:Z-Library")).toBe(false);
+
   await app.press("text:我的清单 (0)");
   await app.waitFor("id:book-search-empty");
   await app.press("id:book-search-reset");
@@ -250,30 +257,87 @@ test("发现好书换词后只接受当前请求，空结果、断网和清空�
   await app.waitFor("text:未评分新书");
   await app.clear(field);
   await app.waitFor("text:静态书目 1");
-  for (const tab of ["公开书源 · Gutenberg", "乔木书库"]) {
-    await app.press("text:" + tab);
-    await app.waitFor(tab === "乔木书库" ? "text:搜乔木书库" : "text:搜索公版书");
-    await app.type(field, "slow");
-    await app.submit(field);
-    await app.clear(field);
-    await app.type(field, "new");
-    await app.submit(field);
-    await app.waitFor("text:书目 new");
-    await app.wait(1850);
-    expect(app.shows("text:书目 slow")).toBe(false);
-    expect(app.shows("text:书目 new")).toBe(true);
-    await app.clear(field);
-    expect(app.shows("text:书目 new")).toBe(false);
-    await app.type(field, "none");
-    await app.submit(field);
-    await app.waitFor("id:book-search-empty");
-    await app.clear(field);
-    await app.type(field, "offline");
-    await app.submit(field);
-    await app.waitFor("id:book-search-retry");
-    await app.clear(field);
-    expect(app.shows("id:book-search-retry")).toBe(false);
-  }
+
+  // 公版书库不展示盗版站点链接，并保障换词竞态安全
+  await app.press("id:discover-tab-gutenberg");
+  await app.waitFor("text:免费公版电子书 · Project Gutenberg");
+  expect(app.shows("text:Anna's Archive")).toBe(false);
+  expect(app.shows("text:Z-Library")).toBe(false);
+
+  await app.type(field, "slow");
+  await app.submit(field);
+  await app.clear(field);
+  await app.type(field, "new");
+  await app.submit(field);
+  await app.waitFor("text:书目 new");
+  await app.wait(1850);
+  expect(app.shows("text:书目 slow")).toBe(false);
+  expect(app.shows("text:书目 new")).toBe(true);
+  await app.clear(field);
+  expect(app.shows("text:书目 new")).toBe(false);
+  await app.type(field, "none");
+  await app.submit(field);
+  await app.waitFor("id:book-search-empty");
+  await app.clear(field);
+  await app.type(field, "offline");
+  await app.submit(field);
+  await app.waitFor("id:book-search-retry");
+  await app.clear(field);
+  expect(app.shows("id:book-search-retry")).toBe(false);
+});
+
+test("实验功能开启乔木书库后显示入口并保障换词竞态安全", async () => {
+  using app = await open("./Shelf.tsx", {
+    platform: "macos",
+    locale: "zh-CN",
+    storage: {
+      "sip.labs.v1": JSON.stringify({ unlocked: true, flags: { qiaomuEbook: true } }),
+    },
+  });
+  await app.setViewport(1080, 680);
+  await app.waitFor("id:shelf-discover");
+  await app.press("id:shelf-discover");
+  await app.waitFor("id:discover-tab-qiaomu");
+  await app.press("id:discover-tab-qiaomu");
+  await app.waitFor("text:乔木书库已连接");
+
+  const field = "id:discover-book-query";
+  await app.type(field, "slow");
+  await app.submit(field);
+  await app.clear(field);
+  await app.type(field, "new");
+  await app.submit(field);
+  await app.waitFor("text:书目 new");
+  await app.wait(1850);
+  expect(app.shows("text:书目 slow")).toBe(false);
+  expect(app.shows("text:书目 new")).toBe(true);
+  await app.clear(field);
+  expect(app.shows("text:书目 new")).toBe(false);
+  await app.type(field, "none");
+  await app.submit(field);
+  await app.waitFor("id:book-search-empty");
+  await app.clear(field);
+  await app.type(field, "offline");
+  await app.submit(field);
+  await app.waitFor("id:book-search-retry");
+  await app.clear(field);
+  expect(app.shows("id:book-search-retry")).toBe(false);
+});
+
+test("开发版遗留的书源开关不能打开未发布的功能", async () => {
+  using app = await open("./Shelf.tsx", {
+    platform: "macos",
+    locale: "zh-CN",
+    storage: {
+      "sip.labs.v1": JSON.stringify({ unlocked: true, flags: { netBookSources: true } }),
+    },
+  });
+  await app.setViewport(1080, 680);
+  await app.waitFor("id:shelf-discover");
+  await app.press("id:shelf-discover");
+  await app.waitFor("id:discover-book-query");
+  expect(app.shows("id:discover-tab-net")).toBe(false);
+  expect(app.shows("id:discover-manage-sources-btn")).toBe(false);
 });
 
 test("双书架独立查找，键盘选择后可清空并切换视图", async () => {
