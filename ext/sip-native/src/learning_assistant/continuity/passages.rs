@@ -1,5 +1,5 @@
 //! [INPUT]: 有播放证据的单集编号和读者的主题词。仅按主键读取已存字幕。
-//! [OUTPUT]: 返回一个跨句命中的相邻片段。标明是字幕，禁止倒推播放位置。
+//! [OUTPUT]: 字幕正文与原文定位分开返回。主动消息只用正文。
 //! [POS]: 标题未写出话题时补充依据。限定单集数、总字节数和引文长度。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Kind, SipState, Trace, clean, matching::Terms};
@@ -12,7 +12,13 @@ struct Sentence {
     start: f64,
 }
 
-fn excerpt(json: &str, words: &Terms) -> Option<(usize, String)> {
+#[derive(Clone, Debug)]
+pub(super) struct Excerpt {
+    pub start_seconds: u64,
+    pub text: String,
+}
+
+fn excerpt(json: &str, words: &Terms) -> Option<(usize, Excerpt)> {
     let rows: Vec<Sentence> = serde_json::from_str(json).ok()?;
     let mut winner = None;
     let mut best = 0;
@@ -50,19 +56,25 @@ fn excerpt(json: &str, words: &Terms) -> Option<(usize, String)> {
             text.push_str(&s.text);
             text.push(' ');
         }
-        let body = clean(&text, 440);
+        let mut body = clean(&text, 440);
+        // 预算截断时尽量停在完整句末，保留原句的标点。
+        if let Some((i, last)) = body
+            .rmatch_indices(['。', '？', '！', '?', '!', '.'])
+            .next()
+            && i > body.len() * 2 / 3
+        {
+            body.truncate(i + last.len());
+        }
         if body.is_empty() {
             continue;
         }
         best = score;
-        let secs = row.start as u64;
         winner = Some((
             score,
-            format!(
-                " 本机字幕片段（{:02}:{:02} 起，不能确认读者听到此处）「{body}」",
-                secs / 60,
-                secs % 60
-            ),
+            Excerpt {
+                start_seconds: row.start as u64,
+                text: body,
+            },
         ));
     }
     winner
@@ -109,7 +121,7 @@ pub(super) fn find(
         if score > best {
             best = score;
             let mut row = t.clone();
-            row.detail.push_str(&quote);
+            row.excerpt = Some(quote);
             winner = Some(row);
         }
     }

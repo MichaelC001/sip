@@ -43,6 +43,7 @@ struct Trace {
     detail: String,
     reply: String,
     seconds: i64,
+    excerpt: Option<passages::Excerpt>,
 }
 
 impl Trace {
@@ -65,6 +66,7 @@ impl Trace {
             detail: String::new(),
             reply: String::new(),
             seconds: 0,
+            excerpt: None,
         }
     }
 
@@ -78,7 +80,10 @@ impl Trace {
                     .replace("划线「", " ")
                     .replace("附注（作者未核实）「", " ")
             ),
-            Kind::Play if !self.detail.contains("本机字幕片段") => self.title.clone(),
+            Kind::Play => match &self.excerpt {
+                Some(clip) => format!("{} {}", self.title, clip.text),
+                None => self.title.clone(),
+            },
             _ => format!("{} {}", self.title, self.detail),
         }
     }
@@ -113,9 +118,19 @@ impl Trace {
         } else {
             format!("《{}》", self.title)
         };
-        format!("{} · {label} · {title} {}", self.day, self.detail)
+        let mut line = format!("{} · {label} · {title} {}", self.day, self.detail)
             .trim_end()
-            .to_owned()
+            .to_owned();
+        if let Some(clip) = &self.excerpt {
+            let secs = clip.start_seconds;
+            line.push_str(&format!(
+                " 本机字幕片段（{:02}:{:02} 起，不能确认读者听到此处）「{}」",
+                secs / 60,
+                secs % 60,
+                clip.text
+            ));
+        }
+        line
     }
 }
 
