@@ -1,11 +1,12 @@
 /**
- * [INPUT]: mounts AiArtifactMessage with a 2-column and a 5-column Markdown table inside a headless NSH Window
+ * [INPUT]: 挂载真实回答复制按钮 AiAnswerActionBar。mounts AiArtifactMessage with a 2-column and a 5-column Markdown table inside a headless NSH Window
  * [OUTPUT]: exposes chat-md-table-compact and chat-md-table-grid testIDs for responsive breakpoint verification
  * [POS]: Isolated UI fixture for ChatMarkdownTable zero-horizontal-scroll verification
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { mount, Scroll, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { AiAnswerActionBar } from "../src/components/AiChatPrimitives";
 import { AiArtifactMessage } from "../src/components/AiArtifactCard";
 
 const TWO_COL_MD = [
@@ -30,6 +31,7 @@ function App() {
         <View class="p-4 gap-4">
           <View testID="fixture-two-col" class="w-full min-w-0">
             <AiArtifactMessage markdown={() => TWO_COL_MD} />
+            <AiAnswerActionBar content={() => TWO_COL_MD} />
           </View>
           <View testID="fixture-five-col" class="w-full min-w-0">
             <AiArtifactMessage markdown={() => FIVE_COL_MD} />

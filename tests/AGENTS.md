@@ -10,7 +10,7 @@ SipUiCards.tsx: 在模拟窗口提供学习卡片和交互回执。
 SipUiParser.test.ts: 核对学习卡片边界、格式和流式解析。
 markdownTable.test.ts: 验证 GFM 表格拆分、代码围栏免疫、转义/代码竖线、单元格规范化与半流式表头保护。
 ChatMarkdownTable.tsx: 以两列与五列表格挂载 `AiArtifactMessage` 的隔离测试夹具。
-ChatMarkdownTable.test.tsx: 比较长短单元格的高度和右边界。验证窄栏表格叠卡、宽栏两列等比折行且五列表格保持叠卡，全程无横向滚动。
+ChatMarkdownTable.test.tsx: 切换布局前后核对复制的原表。比较长短单元格的高度和右边界。验证窄栏表格叠卡、宽栏两列等比折行且五列表格保持叠卡，全程无横向滚动。
 FontManager.tsx: 用合成设置复现文章排版。拦截字体下载、移除与写入。
 FontManager.test.tsx: 检查当前字体回退、取消、失败回滚、导入清理、按需预览和下载期间改选。
 ArticleInk.tsx: 同屏排版合成 HTML 原文与修复稿。
