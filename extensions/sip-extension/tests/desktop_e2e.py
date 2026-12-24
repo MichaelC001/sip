@@ -1,6 +1,6 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 可选回放公开快照。验证正文范围握手。轻按 Shift、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
+[OUTPUT]: 可选回放公开快照。验证正文范围握手和公式去重。轻按 Shift、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
 [POS]: 仅显式验收时加载已构建的 MV3 包。只模拟段落和选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -29,6 +29,8 @@ from reading_e2e import (
     open_menu, set_settings,
 )
 
+FORMULA = ('<p>Formula <math><semantics><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>1</mn>'
+           '<annotation encoding="application/x-tex">x^2+1</annotation></semantics></math></p>')
 NOTE = "核对第二处引文所说的独立结果"
 ADD, UPDATE = "/api/ext/highlight/add", "/api/ext/highlight/update"
 CLIP, OPEN = "/api/clip/ingest", "/api/ext/clip/open"
@@ -69,7 +71,9 @@ def isolated_proxy(port, token, replay=False):
             url = urlsplit(self.path)
             path = url.path
             if self.command == "GET" and self.path == article:
-                return self.reply(200, PAGE.format(body=ARTICLE_HTML).encode(), "text/html; charset=utf-8")
+                return self.reply(200, PAGE.format(
+                    body=ARTICLE_HTML.replace("</article>", FORMULA + "</article>")
+                ).encode(), "text/html; charset=utf-8")
             if f"{url.scheme}://{url.netloc}" != bridge or path == "/api/ext/auto-pair":
                 if path.startswith("/api/") or url.netloc.endswith(":41937"):
                     denied.append(path)
@@ -95,6 +99,7 @@ def isolated_proxy(port, token, replay=False):
                 assert body["url"] == article and body["openInSip"] is False
                 assert QUOTE in body["html"] and "<img" not in body["html"]
                 assert body.get("clipScope") == "article"
+                assert body["html"].count("x^2+1") == 1 and "<msup" not in body["html"]
                 assert not body.get("image") and not body.get("markdown")
             headers = {k: v for k, v in self.headers.items()
                        if k.lower() in {"authorization", "content-type", "origin", "x-sip-extension"}}

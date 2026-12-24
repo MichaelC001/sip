@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 合成网页、原文定位、清理与剪藏导出。
- * [OUTPUT]: 验证整页代码、正文范围、发布时间、署名和重复选文、路径大小写、保留链接、译文与原文隔离。
+ * [OUTPUT]: 验证公式去重、整页代码、正文范围、发布时间、署名和重复选文、路径大小写、保留链接、译文与原文隔离。
  * [POS]: 浏览器真实交互回归的快速补充。只用内存 DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -143,4 +143,16 @@ test("没有正文容器时保留裸代码、链接和媒体，不改变原页�
   assert.match(result.html, /<pre><a href=/);
   assert.match(result.html, /<pre><img src=/);
   assert.equal(doc.querySelectorAll("pre > code").length, 1);
+});
+
+test("MathML 与 TeX 并存时只剪藏一份安全的公式文本，保留页面原有显示树", () => {
+  const doc = fixture();
+  doc.body.innerHTML = '<article><p>公式 <math><semantics><msup><mi>x</mi><mn>2</mn></msup>' +
+    '<annotation encoding="application/x-tex">x^2 &lt; y</annotation></semantics></math></p>' +
+    '<p><math><mi>z</mi><annotation encoding="text/plain">duplicate</annotation></math></p></article>';
+  const result = buildCleanBilingualHtml("original");
+  assert.match(result.html, /<code>x\^2 &lt; y<\/code>/);
+  assert.doesNotMatch(result.html, /msup|annotation|duplicate/);
+  assert.match(result.html, /<mi>z<\/mi>/);
+  assert.equal(doc.querySelectorAll("annotation").length, 2);
 });

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 当前页正文和原文、译文节点。clipMetadata 核对文章署名和时间。
- * [OUTPUT]: 剪藏标记正文范围并附上首发信息。整页剪藏补全预格式代码。伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
+ * [OUTPUT]: 剪藏标记正文范围并附上首发信息。整页剪藏补全预格式代码。公式只保留一份表达式。伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
  * [POS]: 统一正文提取，清理导航和扩展浮层，不改原页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -129,6 +129,18 @@ export function buildCleanBilingualHtml(mode: "original" | "bilingual" = "biling
         clone.querySelectorAll("article").forEach(el => {
           if ((el.textContent?.trim().length ?? 0) < 500) el.remove();
         });
+      }
+    }
+    // MathML 的显示树和 TeX 注释是同一个公式。转换到 Markdown 前只留一份。
+    for (const math of clone.querySelectorAll("math")) {
+      if (math.closest("pre,code")) continue;
+      const tex = math.querySelector('annotation[encoding="application/x-tex" i]')?.textContent?.trim();
+      if (tex) {
+        const code = document.createElement("code");
+        code.textContent = tex;
+        math.replaceWith(code);
+      } else {
+        math.querySelectorAll("annotation,annotation-xml").forEach(el => el.remove());
       }
     }
     // 旧页面缺少正文容器。整页转换器依赖 code 标签识别预格式文本。

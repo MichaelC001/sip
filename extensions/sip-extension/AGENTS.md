@@ -22,7 +22,7 @@ tests/voice.node.ts: 核对采样端序、分段、回环地址与下载权限�
 tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填。
 tests/core.node.ts: 覆盖新装和升级的悬浮球偏好、连接码、翻译、字幕、划词和域名规则。
 tests/clip-benchmark/: [网页快照与剪藏回放](tests/clip-benchmark/AGENTS.md)。独立安装评测依赖。
-tests/passage.node.ts: 核对署名、正文和整页裸代码。验证重复引文定位、路径大小写、保留原文链接和正文清理。
+tests/passage.node.ts: 核对署名、正文、公式去重和整页裸代码。验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion_voice_e2e.py: 使用临时 Chromium 和模拟识别服务。核对选区替换、取消、切页、权限与手动提问。
 tests/companion.node.ts: 驱动侧栏和伴读按钮。验证对读与单句上下文隔离。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/highlightPractice.node.ts: 校验来源标签、练习回执编号、旧版响应与多标签先后点击。
