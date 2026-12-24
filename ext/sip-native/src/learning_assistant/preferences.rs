@@ -1,5 +1,5 @@
 //! [INPUT]: 助理状态文件、读者档案、提醒与本机设置。
-//! [OUTPUT]: 提供偏好读写（含角色性格覆盖、回复篇幅与表达倾向校验）、消息撤回与已读、头像保存。重算下一步建议。
+//! [OUTPUT]: 首次读取时核实旧短聊出处。提供偏好读写（含角色性格覆盖、回复篇幅与表达倾向校验）、消息撤回与已读、头像保存。重算下一步建议。
 //! [POS]: 路由的同步入口。关闭跨期回顾时清除旧摘录并取消在途回答。配置变更使主动提醒失效。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -40,7 +40,12 @@ pub fn get_state(state: &SipState) -> Result<Value> {
     let (cfg, messages) = {
         let activity = assistant_activity(&state.data_dir);
         let _guard = activity.lock();
-        (load_config(&state.data_dir), load_messages(&state.data_dir))
+        let cfg = load_config(&state.data_dir);
+        let mut messages = load_messages(&state.data_dir);
+        if super::continuity::outreach::restore_latest(state, &cfg, &mut messages) {
+            save_messages(&state.data_dir, &messages)?;
+        }
+        (cfg, messages)
     };
     let unread = unread_count(&messages);
     let active = resolve_persona(&cfg, None);

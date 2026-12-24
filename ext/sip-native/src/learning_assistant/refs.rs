@@ -1,5 +1,5 @@
-//! [INPUT]: 接收本轮知识库命中、工具回执、候选卡及最终回复 Markdown，复用本机音视频/书籍数据库与只读外部抓取。
-//! [OUTPUT]: 产出 AssistantResourceRef（磁盘只存规范非回环地址）、RefLedger 本轮证据账本、hydrate_message(s)_for_client 读时动态水合，以及 enrich_external_refs 只读元数据补全（含持久化正负缓存）。
+//! [INPUT]: 主动短聊按本机编号取资料。接收本轮知识库命中、工具回执、候选卡及最终回复 Markdown，复用本机音视频/书籍数据库与只读外部抓取。
+//! [OUTPUT]: 保存短聊片段和播放起点。产出 AssistantResourceRef（磁盘只存规范非回环地址）、RefLedger 本轮证据账本、hydrate_message(s)_for_client 读时动态水合，以及 enrich_external_refs 只读元数据补全（含持久化正负缓存）。
 //! [POS]: 学习助理回复的媒体与书籍引用管线，零额外 Prompt 开销、零幻觉封面、重启后自动签发有效代理地址。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -54,6 +54,10 @@ pub struct AssistantResourceRef {
     pub playable_audio: bool,
     #[serde(default)]
     pub needs_enrich: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_excerpt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_start_sec: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +114,14 @@ fn is_loopback_url(url: &str) -> bool {
         host.to_ascii_lowercase().as_str(),
         "127.0.0.1" | "localhost" | "[::1]" | "::1" | "0.0.0.0"
     )
+}
+
+pub(super) fn original_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let parsed = reqwest::Url::parse(raw).ok()?;
+    (matches!(parsed.scheme(), "http" | "https")
+        && parsed.username().is_empty() && parsed.password().is_none()
+        && !is_loopback_url(raw)).then(|| raw.to_owned())
 }
 
 /// Only allow remote non-loopback HTTP(S) cover URLs to be stored in ledger/cache/disk.
@@ -678,7 +690,7 @@ fn pick_dedup_sets(picks: &[AssistantPickCard]) -> (HashSet<String>, HashSet<Str
     (local_keys, ext_urls)
 }
 
-fn build_local_media_ref(
+pub(super) fn build_local_media_ref(
     state: &SipState,
     id: &str,
     label: &str,
@@ -723,7 +735,7 @@ fn build_local_media_ref(
             key,
             kind: "media".to_string(),
             id: Some(ep.id.clone()),
-            url: ep.link.clone().filter(|s| s.starts_with("http://") || s.starts_with("https://")),
+            url: ep.link.as_deref().and_then(original_url),
             sip_link: sip_open_link("media", &ep.id),
             platform: platform.to_string(),
             aspect: aspect.to_string(),
@@ -737,6 +749,7 @@ fn build_local_media_ref(
             in_library: true,
             playable_audio,
             needs_enrich: false,
+            ..Default::default()
         });
     }
     drop(conn);
@@ -761,10 +774,11 @@ fn build_local_media_ref(
         in_library: false,
         playable_audio: false,
         needs_enrich: false,
+        ..Default::default()
     })
 }
 
-fn build_local_book_ref(
+pub(super) fn build_local_book_ref(
     state: &SipState,
     id: &str,
     label: &str,
@@ -795,6 +809,7 @@ fn build_local_book_ref(
             in_library: true,
             playable_audio: false,
             needs_enrich: false,
+            ..Default::default()
         });
     }
     None
@@ -855,6 +870,7 @@ fn build_external_media_ref(
         in_library: false,
         playable_audio: false,
         needs_enrich,
+        ..Default::default()
     }
 }
 
@@ -968,10 +984,7 @@ fn hydrate_single_ref(state: &SipState, r: &mut AssistantResourceRef) {
                         .as_deref()
                         .is_some_and(|s| !s.trim().is_empty());
                 if r.url.is_none() {
-                    r.url = ep
-                        .link
-                        .clone()
-                        .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+                    r.url = ep.link.as_deref().and_then(original_url);
                 }
                 let raw_cover = ep
                     .cover
@@ -1010,6 +1023,15 @@ fn hydrate_single_ref(state: &SipState, r: &mut AssistantResourceRef) {
             r.in_library = false;
             r.cover = None;
         }
+    } else if matches!(r.kind.as_str(), "article" | "highlight") {
+        let query = if r.kind == "article" {
+            "SELECT 1 FROM articles WHERE id=?1"
+        } else {
+            "SELECT 1 FROM highlights WHERE id=?1 AND deleted_at IS NULL"
+        };
+        r.in_library = r.id.as_ref().is_some_and(|id| {
+            state.rss_read().conn().query_row(query, [id], |_| Ok(())).is_ok()
+        });
     } else if r.is_external {
         if let Some(u) = r.url.as_deref() {
             if r.cover.is_none()

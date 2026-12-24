@@ -1,5 +1,5 @@
 //! [INPUT]: 已通过安静时段和额度检查的心跳、带日期的本机材料、最近一次尝试。
-//! [OUTPUT]: 生成可放弃的短聊请求。核对旧对话和作品归属。拦截预设计划成真的追问。提交前重查原记录。
+//! [OUTPUT]: 依据本机编号附上资料。按原摘要核对旧消息。生成可放弃的短聊请求。核对旧对话和作品归属。拦截预设计划成真的追问。提交前重查原记录。
 //! [POS]: 每个书库共享冷却时间。只保存尝试日期和摘要值，不缓存私密材料或模型推断。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::super::{AssistantConfig, AssistantRequest, load_config, save_config};
@@ -197,7 +197,7 @@ fn proposal(
             ),
         );
     }
-    let key = format!("{:x}", hash.finalize());
+    let key = format!("v2:{:x}", hash.finalize());
     // 用第一人称邀请助理思考，问题不写入聊天。保留角色自己的语气，不提供可以照抄的示例。
     let prompt = format!(
         r#"<learning_history>
@@ -207,6 +207,7 @@ fn proposal(
 
 {focus}
 有没有一句话是你现在特别想对我说的？为什么偏偏想说给我听？可以只分享你自己的发现，不必夸我，也不必给建议。别把别人的经验写成我的习惯。
+涉及作品时点出具体内容，简短说清它和我的问题有什么关系。标题、出处和播放位置由应用附上，不写链接或时间码。只有标题时不能概括作品的内容。
 像朋友平常发消息，直接聊我在意的事。发一两句短句就好，我手边没有原文，别对着资料讲解。中文约六十字，其他语言同样简短。没有值得说的、之前说过或不合时宜，只回 [SKIP]。"#,
         parts.join("\n")
     );
@@ -235,6 +236,7 @@ pub(in super::super) fn reserve(
         || !ready(&latest, messages, now)
         || latest.last_learning_attempt_date == date
         || latest.last_learning_attempt_key == plan.key
+        || plan.key.strip_prefix("v2:") == Some(latest.last_learning_attempt_key.as_str())
     {
         return None;
     }
@@ -424,7 +426,54 @@ fn unsupported_detail(text: &str, rows: &[Trace]) -> bool {
     })
 }
 
+// 旧版只保留最近一次尝试的摘要。时间、日期和全部材料均吻合时才修复。
+pub(in super::super) fn restore_latest(
+    state: &SipState,
+    cfg: &AssistantConfig,
+    messages: &mut [AssistantMessage],
+) -> bool {
+    if !cfg.learning_history_enabled || cfg.last_learning_attempt_key.len() != 64 {
+        return false;
+    }
+    let Some(i) = messages
+        .iter()
+        .rposition(|m| m.kind.as_deref() == Some("heartbeat_nudge"))
+    else {
+        return false;
+    };
+    let msg = &messages[i];
+    if !msg.refs.is_empty()
+        || msg.role != "assistant"
+        || msg.created_at.abs_diff(cfg.last_learning_nudge_at) > 1000
+    {
+        return false;
+    }
+    let Some(at) = DateTime::from_timestamp_millis(msg.created_at) else {
+        return false;
+    };
+    let now = at.with_timezone(&Local);
+    if cfg.last_learning_attempt_date != now.date_naive().to_string() {
+        return false;
+    }
+    let Some(plan) = proposal(state, &messages[..i], &now) else {
+        return false;
+    };
+    if plan.key.strip_prefix("v2:") != Some(cfg.last_learning_attempt_key.as_str()) {
+        return false;
+    }
+    messages[i].refs = plan.sources(state, &msg.content);
+    !messages[i].refs.is_empty()
+}
+
 impl Plan {
+    pub(in super::super) fn sources(
+        &self,
+        state: &SipState,
+        body: &str,
+    ) -> Vec<super::super::AssistantResourceRef> {
+        super::materials::sources(state, &self.rows, body)
+    }
+
     pub(in super::super) fn accepts(&self, text: &str, messages: &[AssistantMessage]) -> bool {
         static INVALID: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(concat!(
@@ -489,6 +538,93 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nudge_keeps_the_exact_episode_after_restart_and_only_repairs_matching_history()
+    -> anyhow::Result<()> {
+        use super::super::tests::{listen, pair};
+        use crate::learning_assistant::{get_state, load_messages, save_messages};
+        let dir = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(dir.path());
+        let now = Local::now();
+        let day = now.date_naive() - chrono::Days::new(30);
+        let id = "ep/42";
+        listen(
+            &state,
+            day,
+            id,
+            "工具的演变",
+            153.0,
+            "谈谈智能助手的产品阶段。",
+        )?;
+        {
+            let db = state.subcast.db.lock();
+            db.execute("UPDATE episodes SET link='https://example.org/42',audio_url='https://example.org/42.mp3'", [])?;
+            db.execute(
+                "UPDATE transcripts SET segments=?1",
+                [serde_json::json!([
+                    {"start":5.0,"text":"这次聊聊智能助手的产品阶段。"},
+                    {"start":38.3,"text":"从获取信息到完成任务。"},
+                    {"start":54.6,"text":"信息行业、软件行业和服务行业。"}
+                ])
+                .to_string()],
+            )?;
+        }
+        let mut log = pair(
+            (now - chrono::Duration::minutes(35)).timestamp_millis(),
+            "我想做一页智能助手的产品阶段总结。",
+            "可以画张图。",
+        )
+        .to_vec();
+        let plan = proposal(&state, &log, &now).expect("跨月字幕");
+        let answer = "智能助手可以按信息、软件、服务三层来梳理。";
+        let refs = plan.sources(&state, answer);
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].source_start_sec, Some(38));
+        assert_eq!(refs[0].url.as_deref(), Some("https://example.org/42"));
+        assert_eq!(refs[0].sip_link, "sip://open/media/ep%2F42");
+        let mut old = pair(now.timestamp_millis() - 1, "", answer)[1].clone();
+        old.kind = Some("heartbeat_nudge".into());
+        log.push(old);
+        let mut cfg = AssistantConfig {
+            last_learning_attempt_date: now.date_naive().to_string(),
+            last_learning_nudge_at: now.timestamp_millis(),
+            last_learning_attempt_key: "0".repeat(64),
+            ..Default::default()
+        };
+        assert!(!restore_latest(&state, &cfg, &mut log));
+        cfg.last_learning_attempt_key = plan.key.strip_prefix("v2:").unwrap().into();
+        cfg.learning_history_enabled = false;
+        assert!(!restore_latest(&state, &cfg, &mut log));
+        cfg.learning_history_enabled = true;
+        save_config(dir.path(), &cfg)?;
+        save_messages(dir.path(), &log)?;
+        let result = get_state(&state)?;
+        assert_eq!(result["messages"][2]["refs"][0]["sourceStartSec"], 38);
+        let saved = load_messages(dir.path());
+        assert_eq!(saved[2].refs, refs);
+        let context = super::super::materials::followup(&saved[2]);
+        for text in [
+            "工具的演变",
+            "00:38",
+            "服务行业",
+            "sip://open/media/ep%2F42",
+        ] {
+            assert!(context.contains(text), "{context}");
+        }
+        assert!(!context.contains("我想做"));
+        state
+            .subcast
+            .db
+            .lock()
+            .execute("DELETE FROM episodes", [])?;
+        let after = get_state(&state)?;
+        let card = &after["messages"][2]["refs"][0];
+        assert_eq!(card["inLibrary"], false);
+        assert_eq!(card["playableAudio"], false);
+        assert_eq!(card["title"], "工具的演变");
+        Ok(())
+    }
 
     #[test]
     fn a_transcript_can_be_shared_but_does_not_establish_a_memory() {

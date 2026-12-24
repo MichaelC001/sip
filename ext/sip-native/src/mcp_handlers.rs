@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on state::SipState, ambient_brain, book_ai, book_discovery, book_tools, book_webdav, bilibili, daily_briefing, diagnostics, discovery, epub_digest, hackerbooks, hn, hn_discussion, knowledge, media, obsidian_source, recommender, rss_api, social, social_discover, stats, stream_ranker, ted, web_archive, web_clipper, wechat_mp, weread_sync, weibo, x_client, x_sync_sources, xiaohongshu, youtube, ai_memory, subcast_core
- * [OUTPUT]: 导出分域 MCP 入口与 slice_chars。节目/单集/书架支持忽略空格标点的归一化匹配，未命中节目时返回 availableShows。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
+ * [OUTPUT]: 文章问答读取配图，禁止自动生图。导出分域 MCP 入口与 slice_chars。节目/单集/书架支持忽略空格标点的归一化匹配，未命中节目时返回 availableShows。文章收藏与阅读器共用 set_article_bookmark。单集沿用列表返回的收藏标记。
  * [POS]: Unified execution layer powering Sip's full-control omnimodal MCP server (read, cross-platform discovery, subscribe/unsubscribe, clipping, media deep-reads, ebooks, EPUB/Kindle/Obsidian/Anki export, vocab FSRS, briefing, stats, grounded AI Q&A)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -2950,6 +2950,7 @@ pub fn handle_ask_content(state: &Arc<SipState>, args: &Value) -> Result<Value> 
                 None,
                 None,
                 None,
+                false,
             ))
         }
         "episode" => {

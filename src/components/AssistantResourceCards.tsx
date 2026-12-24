@@ -1,23 +1,25 @@
 /**
- * [INPUT]: depends on nsh primitives (computed, effect, Image, signal, Text, View), sipApi (enrichAssistantRefs), appStore (sipSettings), globalAudio (globalEpisode, globalAudioPlaying, globalAudioBuffering), formatDuration, i18n (t), SIP_ACCENT, sipButtonTransition/sipIconPressStyle, SipSpinner, SipTooltip, Icons
- * [OUTPUT]: exports AssistantResourceCards rendering crisp, zero-jitter podcast/video/book mention cards under Learning Assistant replies with fixed aspect-ratio cover slots (1:1 square, 16:9 video, 2:3 book), live Global Mini-Player play/pause button for local audio podcasts, batched read-only external metadata enrichment with deduplication, and 2-column responsive layout capped at 4 visible items
+ * [INPUT]: 主动短聊复用 AssistantExcerpt、SipButton 和站内跳转。depends on nsh primitives (computed, effect, Image, signal, Text, View), sipApi (enrichAssistantRefs), appStore (sipSettings), globalAudio (globalEpisode, globalAudioPlaying, globalAudioBuffering), formatDuration, i18n (t), SIP_ACCENT, sipButtonTransition/sipIconPressStyle, SipSpinner, SipTooltip, Icons
+ * [OUTPUT]: 主动短聊显示完整标题、节目名、片段、播放起点和复制原链接。exports AssistantResourceCards rendering crisp, zero-jitter podcast/video/book mention cards under Learning Assistant replies with fixed aspect-ratio cover slots (1:1 square, 16:9 video, 2:3 book), live Global Mini-Player play/pause button for local audio podcasts, batched read-only external metadata enrichment with deduplication, and 2-column responsive layout capped at 4 visible items
  * [POS]: Companion card strip beneath Learning Assistant markdown replies, semantically separate from proactive recommendation picks (no like/dislike buttons)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { computed, effect, Image, signal, Text, View } from "nsh";
+import { Clipboard, computed, effect, Image, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
-import { sipSettings } from "../store/appStore";
+import { notify, sipSettings } from "../store/appStore";
 import {
   globalAudioBuffering,
   globalAudioPlaying,
   globalEpisode,
 } from "../store/globalAudio";
 import type { AssistantResourceRef } from "../types";
-import { formatDuration } from "../utils/format";
+import { formatClock, formatDuration } from "../utils/format";
 import { t } from "../utils/i18n";
 import { sipButtonTransition, sipIconPressStyle } from "../utils/motion";
 import { SIP_ACCENT } from "../utils/tokens";
-import { BookOpen, Headphones, Ico, Pause, Play, Tv } from "./Icons";
+import { createStudyExcerpt, StudyExcerptToggle } from "./AssistantExcerpt";
+import { SipButton } from "./SipButton";
+import { BookOpen, FileText, Highlighter, Link2, Headphones, Ico, Pause, Play, Tv } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
@@ -51,6 +53,10 @@ export function platformLabel(platform: string): string {
       return "Apple Podcasts";
     case "spotify":
       return "Spotify";
+    case "article":
+      return t("foryou.filterArticle");
+    case "highlight":
+      return t("assistant.refHighlight");
     case "book":
       return t("foryou.filterBook");
     default:
@@ -72,6 +78,9 @@ export function platformPalette(platform: string): { bg: string; icon: string } 
       return { bg: "rgba(155, 81, 224, 0.13)", icon: Headphones };
     case "spotify":
       return { bg: "rgba(29, 185, 84, 0.12)", icon: Headphones };
+    case "article":
+    case "highlight":
+      return { bg: "rgba(212, 99, 30, 0.12)", icon: platform === "article" ? FileText : Highlighter };
     case "book":
       return { bg: "rgba(212, 99, 30, 0.12)", icon: BookOpen };
     default:
@@ -145,6 +154,7 @@ function formatProgressLabel(ref: AssistantResourceRef): string | null {
 
 function ResourceCardItem(props: {
   item: AssistantResourceRef;
+  source?: boolean;
   onOpen: (ref: AssistantResourceRef) => unknown;
   onPlay: (ref: AssistantResourceRef) => unknown;
 }) {
@@ -158,7 +168,7 @@ function ResourceCardItem(props: {
     return src;
   };
   const title = () => item().titleZh?.trim() || item().title;
-  const progressText = () => formatProgressLabel(item());
+  const progressText = () => props.source ? null : formatProgressLabel(item());
   const metaText = () => {
     const parts: string[] = [platformLabel(item().platform)];
     if (item().subtitle) parts.push(item().subtitle);
@@ -167,6 +177,7 @@ function ResourceCardItem(props: {
     }
     const prog = progressText();
     if (prog) parts.push(prog);
+    if (props.source && !item().inLibrary) parts.push(t("assistant.refRemoved"));
     return parts.join(" · ");
   };
 
@@ -181,7 +192,7 @@ function ResourceCardItem(props: {
     <View
       testID={`assistant-ref-card-${item().id || item().key}`}
       class="flex-row items-center gap-2.5 rounded-xl border border-border/80 bg-card/90 px-2.5 py-2 hover:bg-accent/45"
-      style={{ minWidth: 0, flex: 1, ...sipButtonTransition() }}
+      style={{ minWidth: 0, ...(props.source ? {} : { flex: 1 }), ...sipButtonTransition() }}
     >
       {/* Fixed-slot clickable body */}
       <View
@@ -240,10 +251,10 @@ function ResourceCardItem(props: {
         </View>
 
         <View class="flex-1 min-w-0 gap-0.5">
-          <Text class="text-[12.5px] leading-[17px] font-medium text-foreground line-clamp-2">
+          <Text class={props.source ? "text-[13px] leading-[18px] font-medium text-foreground" : "text-[12.5px] leading-[17px] font-medium text-foreground line-clamp-2"}>
             {title()}
           </Text>
-          <Text class="text-[11px] leading-[15px] text-muted-foreground line-clamp-1">
+          <Text class={props.source ? "text-[12px] leading-[17px] text-muted-foreground" : "text-[11px] leading-[15px] text-muted-foreground line-clamp-1"}>
             {metaText()}
           </Text>
           <If when={!item().isExternal && item().inLibrary && item().progress >= 0.02 && item().progress < 0.96}>
@@ -299,11 +310,77 @@ function ResourceCardItem(props: {
   );
 }
 
+// -- 只有本机字幕附带的时间能触发定位。普通播放键保留原进度。 --
+export function sourcePlaybackLink(ref: AssistantResourceRef): string {
+  const sec = ref.sourceStartSec;
+  if (!ref.inLibrary || ref.kind !== "media" || !ref.id || !ref.sourceExcerpt || sec == null
+    || !Number.isSafeInteger(sec) || sec < 0 || (ref.durationSec && sec >= ref.durationSec)) return "";
+  return `sip://play/media/${encodeURIComponent(ref.id)}?t=${sec}`;
+}
+
+function SourceCard(props: {
+  item: AssistantResourceRef;
+  onLink: (url: string) => unknown;
+  onPlay: (ref: AssistantResourceRef) => unknown;
+}) {
+  const item = () => props.item;
+  const excerpt = createStudyExcerpt(() => item().sourceExcerpt || "");
+  const playback = () => sourcePlaybackLink(item());
+  const original = () => item().url?.trim() || "";
+  const copy = async () => {
+    try {
+      await Clipboard.writeText(original());
+      notify(t("common.copied"));
+    } catch {
+      notify(t("common.copyFailed"), "error");
+    }
+  };
+  return (
+    <View class="gap-1.5">
+      <ResourceCardItem item={item()} source onPlay={props.onPlay}
+        onOpen={(ref) => ref.inLibrary ? props.onLink(ref.sipLink) : notify(t("assistant.refRemoved"))} />
+      <If when={Boolean(item().sourceExcerpt)}>
+        <View selectable class="px-2.5 py-1 border-l-2 border-border">
+          <Text class={excerpt.collapsed() ? "text-[13px] leading-[20px] text-foreground line-clamp-4" : "text-[13px] leading-[20px] text-foreground"}>
+            {item().sourceExcerpt}
+          </Text>
+        </View>
+      </If>
+      <If when={Boolean(playback() || original() || excerpt.long())}>
+        <View class="flex-row flex-wrap items-center gap-1">
+          <If when={Boolean(playback())}>
+            <SipButton size="xs" variant="secondary" icon={Play} testID={"assistant-source-play-" + item().id}
+              label={() => t("assistant.refPlayFrom", { time: formatClock(item().sourceStartSec) })}
+              onPress={() => { void props.onLink(playback()); }} />
+          </If>
+          <StudyExcerptToggle excerpt={excerpt} testID={"assistant-source-expand-" + item().id} />
+          <If when={Boolean(original())}>
+            <SipButton size="xs" variant="ghost" icon={Link2} testID={"assistant-source-copy-" + item().id}
+              label={() => t("assistant.refCopyOriginal")} onPress={copy} />
+          </If>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function AssistantResourceCards(props: {
+  onSourceLink?: (url: string) => unknown;
   refs: () => AssistantResourceRef[];
   onOpenRef: (ref: AssistantResourceRef) => unknown;
   onPlayRef: (ref: AssistantResourceRef) => unknown;
 }) {
+  if (props.onSourceLink) {
+    const onLink = props.onSourceLink;
+    return (
+      <View class="gap-2 pt-0.5" testID="assistant-source-cards">
+        <Text class="text-[11px] font-medium text-muted-foreground">{t("assistant.nudgeSources")}</Text>
+        <Each of={props.refs()} key={(ref) => ref.key}>
+          {(item) => <SourceCard item={item()} onLink={onLink} onPlay={props.onPlayRef} />}
+        </Each>
+      </View>
+    );
+  }
   const expanded = signal(false);
   const width = signal(0);
 
