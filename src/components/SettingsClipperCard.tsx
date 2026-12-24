@@ -1,31 +1,41 @@
 /**
- * [INPUT]: 使用系统平台选择快捷键。按需读取本机服务的地址与连接码。
- * [OUTPUT]: 提供 Sip 扩展的安装、配对与阅读提示。另列乔木剪藏商店入口。
- * [POS]: 设置的外部连接首卡。文件夹页复用乔木剪藏商店地址。
+ * [INPUT]: depends on nsh primitives (Clipboard, cleanup, openUrl, signal, Text, View), sipApi.getMcpStatus, notify, t from ../utils/i18n, Icons, SipButton, and SIP_ACCENT
+ * [OUTPUT]: exports QIAOMU_CLIPPER_STORE_URL and SettingsClipperCard presenting the Qiaomu Clipper Chrome extension recommendation with Chrome Web Store install and fallback pairing code copy
+ * [POS]: Top card in Settings › 外部连接 enabling discovery, install, and pairing between Sip and Qiaomu Clipper; SettingsObsidianPanel reuses QIAOMU_CLIPPER_STORE_URL
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Clipboard, cleanup, openUrl, signal, Text, View } from "nsh";
 import { sipApi } from "../api/client";
 import { notify } from "../store/appStore";
-import { isMacPlatform } from "../utils/desktopPlatform";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
-import { BookOpen, Check, Copy, ExternalLink, FileText, Highlighter, Ico, Languages } from "./Icons";
+import { Bookmark, BookOpen, Check, Copy, ExternalLink, FileText, Highlighter, Ico } from "./Icons";
 import { SipButton } from "./SipButton";
 
 export const QIAOMU_CLIPPER_STORE_URL =
   "https://chromewebstore.google.com/detail/jniolfihillilkoajpnonlbkhfkiicoo";
-const SIP_EXTENSION_GUIDE = "https://github.com/joeseesun/sip/tree/main/extensions/sip-extension";
+
+const VALUE_ITEMS = [
+  {
+    icon: FileText,
+    title: () => t("browserExtension.paywallTitle"),
+    desc: () => t("browserExtension.paywallDesc"),
+  },
+  {
+    icon: Highlighter,
+    title: () => t("browserExtension.highlightTitle"),
+    desc: () => t("browserExtension.highlightDesc"),
+  },
+  {
+    icon: Bookmark,
+    title: () => t("browserExtension.bookmarkTitle"),
+    desc: () => t("browserExtension.bookmarkDesc"),
+  },
+] as const;
 
 export function SettingsClipperCard() {
   const copying = signal(false);
   const copied = signal(false);
-  const keys = isMacPlatform() ? "Option + S" : "Alt + S";
-  const hints = [
-    { icon: Languages, label: () => t("browserExtension.translate") },
-    { icon: Highlighter, label: () => t("browserExtension.highlight") },
-    { icon: FileText, label: () => t("browserExtension.clip", { keys }) },
-  ];
   let reset: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(reset));
 
@@ -38,10 +48,11 @@ export function SettingsClipperCard() {
         notify(t("browserExtension.unavailable"), "error");
         return;
       }
-      const url = `http://127.0.0.1:${st.port}`;
-      const code = `sip://connect?url=${encodeURIComponent(url)}&token=${encodeURIComponent(st.token)}`;
+      const bridgeUrl = `http://127.0.0.1:${st.port}`;
+      const code = `sip://connect?url=${encodeURIComponent(bridgeUrl)}&token=${encodeURIComponent(st.token)}`;
       await Clipboard.write({ text: code });
       copied.set(true);
+      notify(t("browserExtension.copiedNotice"));
       clearTimeout(reset);
       reset = setTimeout(() => copied.set(false), 2200);
     } catch {
@@ -52,32 +63,48 @@ export function SettingsClipperCard() {
   }
 
   return (
-    <View testID="settings-clipper-card" class="rounded-2xl border border-border bg-card p-5 gap-3">
-      <View class="flex-row items-center gap-2">
-        <Ico icon={BookOpen} size={15} class={SIP_ACCENT.icon} />
-        <Text class="flex-1 text-[15px] font-semibold text-foreground">{t("browserExtension.title")}</Text>
+    <View
+      testID="settings-clipper-card"
+      class="rounded-2xl border border-border bg-card p-5 gap-4"
+    >
+      <View class="flex-row flex-wrap items-start justify-between gap-3">
+        <View class="flex-1 min-w-[240px] gap-1">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Ico icon={BookOpen} size={15} class={SIP_ACCENT.icon} />
+            <Text class="text-[15px] font-semibold text-foreground">
+              {t("browserExtension.title")}
+            </Text>
+            <View class="rounded-full border border-border bg-sidebar px-2.5 py-0.5">
+              <Text class="text-[11px] font-medium text-muted-foreground">
+                {t("browserExtension.badge")}
+              </Text>
+            </View>
+          </View>
+          <Text class="text-[12.5px] leading-relaxed text-muted-foreground">
+            {t("browserExtension.connect")}
+          </Text>
+        </View>
       </View>
-      <Text class="text-[12.5px] leading-relaxed text-muted-foreground">{t("browserExtension.connect")}</Text>
+
       <View class="rounded-xl border border-border bg-sidebar p-3.5 gap-2.5">
-        {hints.map((item) => (
+        {VALUE_ITEMS.map((item) => (
           <View class="flex-row items-start gap-2.5">
             <View class="pt-0.5" style={{ flexShrink: 0 }}>
               <Ico icon={item.icon} size={13} class={SIP_ACCENT.icon} />
             </View>
-            <Text class="flex-1 min-w-0 text-[12.5px] leading-relaxed text-foreground">{item.label()}</Text>
+            <View class="flex-1 min-w-0 gap-0.5">
+              <Text class="text-[12.5px] font-medium text-foreground">{item.title()}</Text>
+              <Text class="text-[11.5px] leading-relaxed text-muted-foreground">{item.desc()}</Text>
+            </View>
           </View>
         ))}
       </View>
-      <View class="gap-2">
+
+      <View class="flex-row flex-wrap items-center justify-between gap-3">
+        <Text class="text-[11.5px] text-muted-foreground">
+          {t("browserExtension.manual")}
+        </Text>
         <View class="flex-row flex-wrap items-center gap-2">
-          <SipButton
-            testID="sip-extension-guide"
-            label={() => t("browserExtension.install")}
-            size="sm"
-            variant="accent"
-            icon={ExternalLink}
-            onPress={() => void openUrl(SIP_EXTENSION_GUIDE)}
-          />
           <SipButton
             testID="clipper-card-copy-code"
             label={() => (copied() ? t("browserExtension.copied") : t("browserExtension.copy"))}
@@ -88,19 +115,15 @@ export function SettingsClipperCard() {
             icon={copied() ? Check : Copy}
             onPress={() => void copyFallbackCode()}
           />
+          <SipButton
+            testID="clipper-open-store"
+            label={() => t("browserExtension.store")}
+            size="sm"
+            variant="accent"
+            icon={ExternalLink}
+            onPress={() => void openUrl(QIAOMU_CLIPPER_STORE_URL)}
+          />
         </View>
-        <Text class="text-[11.5px] leading-relaxed text-muted-foreground">{t("browserExtension.manual")}</Text>
-      </View>
-      <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-        <Text class="text-[12px] leading-relaxed text-muted-foreground">{t("browserExtension.qiaomu")}</Text>
-        <SipButton
-          testID="clipper-open-store"
-          label={() => t("browserExtension.store")}
-          size="sm"
-          variant="ghost"
-          icon={ExternalLink}
-          onPress={() => void openUrl(QIAOMU_CLIPPER_STORE_URL)}
-        />
       </View>
     </View>
   );

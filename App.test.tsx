@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 中文界面断言指定 zh-CN。depends on open/expect/test from "nsh/test" and App.tsx / tests/Subscriptions.tsx, PixelFriends scene data, Hacker Books 完整或示例快照、相对模块定位的 EPUB、resolveFontFamily
- * [OUTPUT]: 助理入口兼容已切换的角色。区分 Sip 扩展、连接码和乔木剪藏。验证播客下方字幕与设置。检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/精读/问答/卡片), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
+ * [OUTPUT]: 助理入口兼容已切换的角色。核对乔木剪藏商店入口与备用连接码。验证播客下方字幕与设置。检查含精读或仅含速览的简报及再次进入。验证 macOS 关窗时继续运行，并可从 Dock 重开。检查侧栏和阅读设置中的选文工具位置。 验证启动直达阅读、四季指南翻页、快捷键、发现入口与弹层拦截、本机字体选择弹窗与搜索。full end-to-end headless verification of Sip (细品): WeChat channel sync, Tw93 RSS discovery/subscribe, SubCast companion panel underline tabs (字幕/精读/问答/卡片), Aa in-video bilingual overlay settings, 书架内发现与返回、draggable Splitters, zero-reload Fullscreen toggle, Knowledge Studio, MCP 安装指引、自动导入与 Cmd+K
  * [POS]: Automated regression suite run via `nsh test`
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -207,10 +207,11 @@ test("Sip (细品) E2E 2: SubCast Underline Tabs, Aa Podcast Captions, Draggable
   await app.waitFor("text:免登录开放平台");
 
   await app.press("id:settings-nav-integrations");
-  await app.waitFor("id:sip-extension-guide");
+  await app.waitFor("id:settings-clipper-card");
   expect(app.shows("id:clipper-card-copy-code")).toBe(true);
   expect(app.shows("id:clipper-open-store")).toBe(true);
-  expect(app.shows("text:Sip 浏览器扩展")).toBe(true);
+  expect(app.shows("id:sip-extension-guide")).toBe(false);
+  expect(app.shows("text:乔木剪藏 · Chrome 扩展")).toBe(true);
   await app.waitFor("text:试试这样问");
   await app.waitFor("text:搜索阅读记录");
   expect(app.shows("text:测试 MCP")).toBe(false);

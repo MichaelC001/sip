@@ -215,7 +215,7 @@ XBookmarkDeleteDialog.tsx: 移除原文后刷新 X 书签与站内收藏。基�
 MediaStreamDialogs.tsx: 视听流管理弹窗集合（`MediaLinkImportDialog`、`MediaRenameDialog`、`MediaDeleteDialog`），基于统一 `SipDialog` + `SipDialogFooter`、带边框与剪贴板一键粘贴/清空的链接输入框、实时平台识别微标与支持站点卡片。
 
 SettingsLibraryTransferCard.tsx: 注册搜索定位点 transfer。在订阅设置中导入其他稍后读服务的书库。
-SettingsClipperCard.tsx: 区分 Sip 扩展安装指南与乔木剪藏商店。按系统显示剪藏快捷键。按需复制连接码。
+SettingsClipperCard.tsx: 展示乔木剪藏 Chrome 扩展推荐、商店入口与备用连接码复制。
 EpubMakerDialog.tsx: 编排文章和转写章节。预览封面后导出 EPUB。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

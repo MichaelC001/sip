@@ -1,5 +1,5 @@
 //! [INPUT]: 剪藏、笔记、媒体与本地检索。
-//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开剪藏或网页划线练习。提供问答、文件导入与导出。
+//! [OUTPUT]: 批注和译文独立写入。旧译冲突返回 409。按编号打开剪藏或网页划线练习。转写启动失败返回错误。提供问答、文件导入与导出。
 //! [POS]: 浏览器的书库操作。复用桌面端的内容入口。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::query_param;
@@ -506,8 +506,11 @@ pub(super) async fn media_transcribe_url(state: &Arc<SipState>, body_bytes: &[u8
                 .unwrap_or("")
                 .to_string();
             let mut transcribing = false;
-            if auto_transcribe && !ep_id.is_empty() {
-                if crate::media::start_transcribe_job(
+            if auto_transcribe {
+                if ep_id.is_empty() {
+                    return json_reply(StatusCode::BAD_REQUEST, json!({"ok":false,"error":"请打开具体单集后再转写"}));
+                }
+                if let Err(e) = crate::media::start_transcribe_job(
                     Arc::clone(state),
                     ep_id.clone(),
                     "local".into(),
@@ -516,11 +519,10 @@ pub(super) async fn media_transcribe_url(state: &Arc<SipState>, body_bytes: &[u8
                     false,
                     None,
                     None,
-                )
-                .is_ok()
-                {
-                    transcribing = true;
+                ) {
+                    return json_reply(StatusCode::CONFLICT, json!({"ok":false,"error":e.to_string()}));
                 }
+                transcribing = true;
             }
             json_reply(
                 StatusCode::OK,

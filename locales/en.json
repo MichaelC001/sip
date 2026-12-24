@@ -16,8 +16,7 @@
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes. The stop button stays in place between sentences when you listen to an answer.",
     "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
-    "browser": "With the Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Press H to highlight. Clips keep your notes and translations in Markdown."
+    "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it."
   },
   "release051": {
     "brief": "Today’s Sip keeps distinct stories in the same column separate, even when they share a newsletter footer.",
@@ -1051,19 +1050,22 @@
     "shufflePrompts": "More Ideas"
   },
   "browserExtension": {
-    "title": "Sip browser extension",
-    "connect": "Open Sip in the Safari or Chrome toolbar, choose “连接本机 Sip” to connect, then reload your article.",
-    "translate": "Hover over a paragraph and tap Shift to translate",
-    "highlight": "Select the original to annotate it, or select a translation to save both versions",
-    "clip": "Press %{keys} to clip, then “在 Sip 中读” to open your highlight in Sip",
-    "install": "Install Sip extension",
-    "manual": "If automatic setup fails, paste the code under “连接码” in the extension.",
-    "copy": "Copy connection code",
+    "title": "Qiaomu Clipper · Chrome Extension",
+    "badge": "Auto-discover · Zero-config",
+    "connect": "Send articles, logged-in long reads, and X bookmarks from Chrome straight into Sip with one click—no copy-pasting, no cloud relay.",
+    "paywallTitle": "Capture logged-in & long-form articles",
+    "paywallDesc": "Extract rendered content directly from WeChat, Zhihu, Substack, and X Articles with images saved locally.",
+    "highlightTitle": "Sync web highlights to your notebook",
+    "highlightDesc": "Chrome highlights arrive alongside the article in Sip for bilingual reading, word lookup, and quote posters.",
+    "bookmarkTitle": "Live X bookmarks sync",
+    "bookmarkDesc": "Automatically discovers and pairs with local Sip after install—bookmark posts on X to archive them locally.",
+    "manual": "Connects strictly over localhost (127.0.0.1). The official extension pairs automatically after install.",
+    "copy": "Copy connection code (fallback)",
     "copied": "Code copied",
-    "unavailable": "Sip is still starting. Try again in a moment.",
-    "qiaomu": "For X bookmark sync, you can also connect Qiaomu Clipper.",
-    "store": "Qiaomu Clipper for Chrome",
-    "copying": "Copying…"
+    "copying": "Loading…",
+    "copiedNotice": "Connection code copied. Paste it in Qiaomu Clipper under Settings → Sip.",
+    "unavailable": "Local connection service is not ready yet. Try again in a moment.",
+    "store": "Install from Chrome Web Store"
   },
   "assistant": {
     "title": "Learning Assistant",

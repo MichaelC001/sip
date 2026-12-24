@@ -1,7 +1,7 @@
 /**
  * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
  * [OUTPUT]: 0.5.2 说明包含划线练习、对读、Tab 追问、回答朗读与原文媒体。changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
- * [POS]: 设置页与 appStore 共用离线版本记录。0.5.2 先展示续读、对读和浏览器操作。热更缓存只覆盖匹配的更新提示。
+ * [POS]: 设置页与 appStore 共用离线版本记录。0.5.2 先展示续读与对读。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { runningPackage, shellInfo } from "nsh/updater";
@@ -17,11 +17,13 @@ export interface ChangelogEntry {
 const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
   {
     ver: "v0.5.2",
-    date: "2026-12-22",
+    date: "2026-12-24",
     get notes() {
       return [
-        t("release052.study"), t("release052.browser"), t("release052.unread"),
-        t("release052.switch"), t("release052.video"),
+        t("release052.study"),
+        t("release052.unread"),
+        t("release052.switch"),
+        t("release052.video"),
       ];
     },
   },

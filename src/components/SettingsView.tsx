@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SettingsReadingPanel 注册文章侧栏和音视频伴读标签。 SettingsJump 定位卡片。SipShell 分派快捷键并展开侧栏。appStore 保存返回目标。
- * [OUTPUT]: 搜索双击查词直达电子书偏好。可按翻译、剪藏或浏览器名称定位扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
+ * [OUTPUT]: 搜索双击查词直达电子书偏好。可按剪藏或浏览器名称定位乔木剪藏扩展。按内容类型直达对应的标签设置。 SettingsView 提供四组设置与原位编辑。方向键选择搜索结果。回车直达卡片。
  * [POS]: 设置占据主内容区。搜索阅读进度直达排版下的试读区。Esc 先清空搜索。离开后恢复原浏览位置。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -196,7 +196,7 @@ const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
     section: "integrations",
     get title() { return t("browserExtension.title"); },
     get desc() { return t("browserExtension.connect"); },
-    keywords: "sip clipper browser translate bilingual highlight safari chrome 浏览器 翻译 双语 划线 扩展 插件 连接码 乔木剪藏 网页剪藏 一键连接 商店 下载 安装 X 书签",
+    keywords: "clipper chrome browser highlight 浏览器 扩展 插件 乔木剪藏 网页剪藏 一键连接 商店 下载 安装 连接码 X 书签",
   },
   {
     section: "feeds",
