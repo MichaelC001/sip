@@ -321,12 +321,12 @@ fn invents_experience(text: &str) -> bool {
     REPORT.is_match(text)
 }
 
-// 只核对明确归给读者的那一小句。材料特有的词可以出现在助理自己的发现里。
+// 核对明确归给读者的那一小句，含冒号和破折号补充的细节。助理自己的发现另算。
 fn borrows_author_words(text: &str, rows: &[Trace]) -> bool {
     static ATTRIBUTION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)(?:你(?:曾经|曾經|之前|上次|当时|當時)?(?:说过|說過|提过|提過|提到|说|說|写过|寫過)|",
-            r"\byou (?:said|mentioned|wrote)\b|あなたが言った)[：: ]*([^，。！？；—,.!?;\n]{2,64})"
+            r"\byou (?:said|mentioned|wrote)\b|あなたが言った)[：: ]*([^，。！？；,.!?;\n]{2,80})"
         )).unwrap()
     });
     let mut speech = matching::Terms::new();
@@ -522,6 +522,7 @@ mod tests {
             prompt: String::new(),
         };
         assert!(!plan.accepts("你提到要用纸纹表现晨光，我会考虑给云朵留白。", &[]));
+        assert!(!plan.accepts("你提到的水彩画技法——纸纹与晨光——值得试试。", &[]));
         assert!(plan.accepts(
             "你提过云朵留白。这本书里用纸纹表现晨光，我觉得值得一试。",
             &[]

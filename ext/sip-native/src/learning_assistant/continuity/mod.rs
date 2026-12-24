@@ -104,9 +104,11 @@ impl Trace {
             return line;
         }
         let (label, kind) = match self.kind {
-            Kind::Article => ("文章阅读停留（仅标题）", "article"),
+            Kind::Article => ("文章阅读记录（系统提供篇名，读到哪里未知）", "article"),
             Kind::Book => ("书籍阅读记录", "book"),
-            Kind::Play if self.excerpt.is_none() => ("音视频播放（仅标题）", "media"),
+            Kind::Play if self.excerpt.is_none() => {
+                ("音视频播放（系统提供标题，听到哪里未知）", "media")
+            }
             Kind::Play => ("音视频播放", "media"),
             _ => ("保存的摘录", "highlight"),
         };
@@ -182,6 +184,29 @@ fn timeline(state: &SipState, messages: &[AssistantMessage], now: &DateTime<Loca
     rows
 }
 
+// 在同一时段已有不同日、不同作品的原句时，优先交给助理这些原句。
+// 只有标题的单集仍可按问题召回字幕。另一个时段即使只有标题，也保留对照。
+fn prefer_passages(rows: &mut Vec<Trace>, selected: &mut Vec<Trace>, today: NaiveDate, span: i64) {
+    for start in [0, span] {
+        let in_period = |t: &Trace| (start..start + span).contains(&(today - t.day).num_days());
+        let mut marks = rows
+            .iter()
+            .filter(|t| in_period(t) && matches!(t.kind, Kind::Note | Kind::Highlight));
+        let Some(first) = marks.next() else { continue };
+        let mut different_day = false;
+        let mut different_source = false;
+        if marks.any(|t| {
+            different_day |= t.day != first.day;
+            different_source |= t.origin != first.origin;
+            different_day && different_source
+        }) {
+            let keep = |t: &Trace| !in_period(t) || t.active() || t.excerpt.is_some();
+            selected.retain(keep);
+            rows.retain(keep);
+        }
+    }
+}
+
 // 样本不能推算总量。先保留笔记或划线，再向区间内其他日期取材，避免连续几天掩盖整个时段。
 fn periods(rows: &[Trace], today: NaiveDate, span: i64, selected: &[Trace]) -> Vec<String> {
     let mut result = Vec::new();
@@ -200,14 +225,14 @@ fn periods(rows: &[Trace], today: NaiveDate, span: i64, selected: &[Trace]) -> V
             .filter(|t| (start..end).contains(&(today - t.day).num_days()))
             .map(|t| t.day)
             .collect();
-        // 已有同题的跨期材料时，保留它们的上下文。避免零散标题被模型串成趋势。
-        let linked = selected.len() >= 2;
-        if linked && !dates.is_empty() {
+        // 已有同题材料时不补无关标题。
+        let linked = selected.len() >= 2 && !dates.is_empty();
+        if linked {
             period.retain(|t| t.active());
         }
         let mut sample = Vec::new();
         // 为读者留下的原句保留位置，同时至少一次优先拉开日期。
-        let slots = if linked && !dates.is_empty() { 1 } else { 3 };
+        let slots = if linked { 1 } else { 3 };
         for slot in 0..slots {
             let choice = period
                 .iter()
@@ -324,7 +349,7 @@ pub(super) fn reflect(
         parts.push(history);
     }
     parts.push(super::dialogue::CHAT.into());
-    parts.push("他想听你说点他自己也许没注意到的东西。挑一处最让你停下来的细节，为什么偏偏想把它说给他听？先找找反例，你也可以不同意他。只有标题时，能比较的是两部作品看问题的角度，不能断言他听到哪儿、划了什么、变得更频繁或转了兴趣。看不出变化就直说，照样可以聊聊两件事之间有意思的联系。平常用两三句聊透这一点就好。别列清单、讲统计或例行追问。只输出给他看的话。".into());
+    parts.push("他想听你说点他自己也许没注意到的东西。直接从最让你停下来的那个细节聊起。你从中读出了什么？哪一点值得说给他听？把判断留在具体例子里。引号里只放逐字核对过的原句。只有标题时，能比较的是两部作品看问题的角度，不能断言他听到哪儿、划了什么、变得更频繁或转了兴趣。若看不出变化，聊聊两件事之间有意思的联系就好。平常用两三句聊透这一点。不要介绍数据是否充足、列清单、讲统计或例行追问。只输出给他看的话。".into());
     super::chat::ModelTurn {
         system: parts.join("\n\n"),
         messages: vec![subcast_core::llm::Message {
@@ -355,6 +380,11 @@ pub(super) fn chat(
         && selected.iter().all(|t| t.origin != clip.origin)
     {
         selected.push(clip);
+    }
+    if let Some(span) = intent.span
+        && reflection(question)
+    {
+        prefer_passages(&mut rows, &mut selected, now.date_naive(), span);
     }
     let mut parts: Vec<_> = selected.iter().map(|t| t.line(true)).collect();
     if let Some(span) = intent.span {
@@ -477,6 +507,40 @@ mod sample_tests {
         let text = periods(&rows, now, 30, &linked).join(" ");
         assert!(text.contains("森林"));
         assert!(!text.contains("晚霞") && !text.contains("烘焙"));
-        assert!(linked[0].line(true).contains("仅标题"));
+        assert!(linked[0].line(true).contains("听到哪里未知"));
+    }
+
+    #[test]
+    fn real_passages_take_precedence_only_in_their_own_period() {
+        let today = Local::now().date_naive();
+        let mut a = Trace::new(today, Kind::Note, "a".into(), "花与树");
+        a.detail = "新梢".into();
+        let mut b = Trace::new(
+            today - chrono::Duration::days(6),
+            Kind::Highlight,
+            "b".into(),
+            "植物图鉴",
+        );
+        b.detail = "新芽".into();
+        let recent = Trace::new(
+            today - chrono::Duration::days(3),
+            Kind::Article,
+            "c".into(),
+            "旧刊标题",
+        );
+        let prior = Trace::new(
+            today - chrono::Duration::days(34),
+            Kind::Article,
+            "d".into(),
+            "上月标题",
+        );
+        let mut selected = vec![recent.clone(), prior.clone()];
+        let mut rows = vec![a, b, recent, prior];
+        prefer_passages(&mut rows, &mut selected, today, 30);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].title, "上月标题");
+        let rest = periods(&rows, today, 30, &selected).join(" ");
+        assert!(rest.contains("新梢") && rest.contains("新芽"));
+        assert!(!rest.contains("旧刊标题"));
     }
 }
