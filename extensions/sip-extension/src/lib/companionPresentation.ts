@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收伴读面板显示的标题、原文和词汇。
- * [OUTPUT]: 提供侧栏与抽屉共用的样式、文本显示和词汇发音。
+ * [OUTPUT]: 提供侧栏、抽屉和听写控件样式、文本显示和词汇发音。
  * [POS]: 伴读面板的呈现层。会话和来源判断留在伴读控制器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -142,6 +142,19 @@ export const COMPANION_STYLES = `
     font-size: 12.5px; white-space: pre-wrap; display: flex; flex-direction: column; gap: 6px;
   }
   .cb-ask-row { display: flex; gap: 6px; }
+  .cb-ask-row .cb-input { min-width: 0; }
+  .cb-ask-row button { flex: none; }
+  .cb-ask-row [hidden], .cb-voice-note [hidden] { display: none; }
+  .cb-mic { align-self: center; width: 30px; height: 30px; padding: 0; opacity: .85; }
+  .cb-mic:hover { background: rgba(233,111,26,.14); }
+  .cb-voice-note { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+  .cb-voice-note time {
+    font-size: 11px; font-variant-numeric: tabular-nums; font-weight: 600; margin-right: 7px;
+  }
+  .cb-voice-note time::before {
+    content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    margin-right: 5px; vertical-align: 1px; background: #e96f1a;
+  }
   .cb-input {
     flex: 1; border-radius: 8px; border: 1px solid rgba(36, 31, 26, 0.14);
     background: #fff; color: inherit; padding: 7px 9px; font-size: 12px; outline: none;

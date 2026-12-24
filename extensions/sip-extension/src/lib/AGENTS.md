@@ -23,9 +23,10 @@ webHighlighter.ts: 恢复并定位网页原文划线。在批注卡校订译文�
 vocabHighlighter.ts: 在原文中匹配已存词形和短语，精确读取命中位置的语境。
 difficultAnnotator.ts: 按难度扫描原文并展示词汇提示。
 companionSessions.ts: 按网页地址保留导读、对话与草稿。请求和笔记写回各自来源。
-companionPresentation.ts: 提供伴读共用样式、文字渲染和词汇发音。
-companionBrainUI.ts: 在侧栏与网页抽屉渲染当前来源的伴读会话。
-companionDrawer.ts: 把伴读界面挂到页面内。会话跨抽屉开关恢复并跟随当前地址。
+companionPresentation.ts: 提供伴读与听写样式、文字渲染和词汇发音。
+companionVoice.ts: 可信点击后调用浏览器语音识别。临时句仅预览。最终句只回填原草稿。
+companionBrainUI.ts: 侧栏和抽屉共用问答框。换来源或关闭时取消听写。
+companionDrawer.ts: 封闭影子树隔离听写和草稿。会话跨抽屉开关恢复并跟随当前地址。
 clipReceipt.ts: 合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
 knowledgeSpotlight.ts: 在网页内检索 Sip 知识库并展示按类型筛选的结果。
 sipMark.ts: 按显示尺寸生成同一折带 S。工具栏导出与网页入口共用。

@@ -1,9 +1,10 @@
 /**
- * [INPUT]: ArticleReader、两篇合成文章与可延迟的笔记写入。
+ * [INPUT]: voiceFixture 模拟听写。ArticleReader、两篇合成文章与可延迟的笔记写入。
  * [OUTPUT]: 暂停首篇追加。记录每次保存的目标文章和正文。
  * [POS]: aiChatNotes.test.ts 驱动真实阅读器切换文章。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import "./voiceFixture";
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
 import { mount, signal, Text, View } from "nsh";

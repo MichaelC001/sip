@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 使用 WXT 的 DOM 解析依赖挂载伴读界面。模拟标签事件和 Sip 后台应答。
- * [OUTPUT]: 验证来源切换、草稿、迟到回包、原位重试和笔记回链。
+ * [OUTPUT]: 验证抽屉隔离、来源切换、草稿、迟到回包、重试和笔记回链。
  * [POS]: 执行实际侧栏入口和伴读按钮，无需启动浏览器或连接 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -219,12 +219,21 @@ test("网页抽屉关闭重开后恢复当前来源草稿，保留 SPA 路由边
   let page = source("抽屉");
   const current = { href: page.url };
   bind("location", current);
+  // 从测试 DOM 捕获引用。页面脚本不能读取抽屉内的听写和草稿。
+  const proto = Object.getPrototypeOf(document.createElement("div"));
+  const attach = proto.attachShadow;
+  let tree: ShadowRoot;
+  t.mock.method(proto, "attachShadow", function(this: HTMLElement, options: ShadowRootInit) {
+    tree = attach.call(this, options);
+    return tree;
+  });
   const drawer = new CompanionDrawer(async () => page);
   t.after(() => drawer.close());
   const shadow = () => {
-    const root = document.getElementById("sip-ext-companion-drawer-host")?.shadowRoot;
-    assert.ok(root);
-    return root;
+    const host = document.getElementById("sip-ext-companion-drawer-host");
+    assert.ok(host);
+    assert.equal(host.shadowRoot, null);
+    return tree;
   };
   drawer.open();
   await settle();

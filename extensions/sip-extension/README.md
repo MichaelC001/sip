@@ -44,6 +44,9 @@ macOS 的 `Alt` 是 `Option`。在浏览器处于前台时使用快捷键。Chro
 - **剪藏**：保存当前页面提取的原文，保留正文链接。出现回执后，点击「在 Sip 中读」打开已保存文章。
 - **换书库复习**　桌面端允许剪藏文件夹写回时，Markdown 文件会保留原句、批注和译文。把文件加入新书库，学习助理也能用你改过的译文出提示。
 - **伴读**：Chrome 的 `Option+B` 打开侧栏。Safari 或侧栏无法打开时，在触发快捷键的网页打开抽屉。侧栏在网页间切换时保留各自的草稿和回答。浏览器重启后须开始新会话。
+- **语音提问**　点伴读输入框旁的麦克风，首次阅读提示后点「开始听写」。按 `Enter` 或点「完成」把文字填到光标处，也可先选中要替换的文字。修改后再提问。按 `Esc` 取消，切页或关闭面板也会取消。单次最长两分钟，部分浏览器会在停顿时提前结束。
+
+扩展使用[浏览器语音识别](https://developer.mozilla.org/zh-CN/docs/Web/API/SpeechRecognition)，语言跟随浏览器。浏览器可能把音频发往其识别服务，扩展不会将音频转交给 Sip 桌面端。网页抽屉中仅在信任的网站上允许麦克风访问。语音识别需要安全上下文和浏览器支持。[Safari 还需要启用 Siri](https://webkit.org/blog/11648/new-webkit-features-in-safari-14-1/)。识别不可用时，点输入框，在 Mac 的「编辑」菜单选择「开始听写」，或在 Windows 按 `Win+H`。
 
 扩展在获得站点访问权限的普通 HTTP 和 HTTPS 网页运行。浏览器内部页面和内置 PDF 阅读器无法使用网页内工具。正文由当前已加载的页面提取。
 
@@ -68,6 +71,7 @@ npm run build
 python3 -m playwright install chromium
 npm run build:chrome
 SIP_EXT_EVIDENCE="$(mktemp -d)" python3 tests/icons_e2e.py
+python3 tests/companion_voice_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 python3 tests/reading_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 python3 tests/selection_keyboard_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 python3 tests/selection_recovery_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
@@ -75,7 +79,7 @@ python3 tests/selection_practice_e2e.py --extension .output/chrome-mv3 --evidenc
 python3 tests/selection_engine_e2e.py --extension .output/chrome-mv3 --evidence "$(mktemp -d)"
 ```
 
-浏览器回归使用临时配置和合成回环服务，覆盖划线恢复、译文摘录、单段翻译、缺译重试、动态换段、连接重试、剪藏回执、离线保存、换译、补译、旧卡片冲突和对比的实际来源。指定练习另核对同句不同位置、双语摘录、改译和旧版提示。还会切换标签页，确认返回同一张卡片能接着写批注和再练一次。截图写入 `--evidence` 指定的目录。
+伴读听写回归运行打包后的侧栏页面，模拟浏览器语音识别和网页消息，不开启真实麦克风。其他浏览器回归使用临时配置和合成回环服务，覆盖划线恢复、译文摘录、单段翻译、缺译重试、动态换段、连接重试、剪藏回执、离线保存、换译、补译、旧卡片冲突和对比的实际来源。指定练习另核对同句不同位置、双语摘录、改译和旧版提示。还会切换标签页，确认返回同一张卡片能接着写批注和再练一次。截图写入 `--evidence` 指定的目录。
 
 在 macOS 上可用 `python3 tests/command_shortcuts_macos.py --extension .output/chrome-mv3` 验证原生快捷键。测试需要发送键盘事件的权限，只向临时 Chromium 进程发送按键。它验证 `Option+S` 剪藏回执、`Option+B` 打开侧栏，以及切换标签后仍在来源页回退到抽屉。Playwright 的页面按键适合测试网页交互，浏览器扩展命令由本测试的原生按键触发。
 

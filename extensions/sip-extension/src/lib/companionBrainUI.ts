@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取侧栏或网页抽屉提供的当前网页，接收 Sip 后台回包。
- * [OUTPUT]: 渲染当前来源的导读、问答、草稿和笔记回执。
+ * [OUTPUT]: 渲染导读、问答、听写与笔记回执。换来源时撤销听写。
  * [POS]: 两种伴读界面共用。会话状态按网页保存，DOM 只显示当前来源。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import {
   type CompanionSession,
   type CompanionSessions,
 } from "./companionSessions.ts";
+import { createCompanionVoice, voiceControls, voiceNotice } from "./companionVoice.ts";
 import { escapeHtml, findSentenceForWord, kindBadge, speakWord } from "./companionPresentation.ts";
 export { COMPANION_STYLES } from "./companionPresentation.ts";
 import { computeReadabilityStats } from "./readability.ts";
@@ -42,6 +43,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
 } {
   const sessions = opts.sessions ?? createCompanionSessions();
   const context = createCompanionContext();
+  const voice = createCompanionVoice(opts.root);
   let activeTab: CompanionTab = "guide";
   let activePage: PageContext | null = null;
   let activeSession: CompanionSession | null = null;
@@ -200,6 +202,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
     const askLoading = questions.some((item) => item.pending);
     const canAsk = Boolean(pageCtx && pageReadingText(pageCtx).trim());
     const sameView = session === renderedSession && activeTab === renderedTab;
+    if (!sameView) voice.reset();
     const rootTree = opts.root.getRootNode() as Document | ShadowRoot;
     const previousInput = sameView ? opts.root.querySelector<HTMLInputElement>("input[name='q']") : null;
     const keepFocus = previousInput && rootTree.activeElement === previousInput;
@@ -322,8 +325,10 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
                     `).join("")}</div>` : ""}
                     <form class="cb-ask-row" data-form="ask">
                       <input class="cb-input" name="q" placeholder="问一个关于当前页面的问题…" />
+                      ${canAsk ? voiceControls : ""}
                       <button type="submit" class="cb-btn-pri" ${!canAsk || askLoading ? "disabled" : ""}>提问</button>
                     </form>
+                    ${canAsk ? voiceNotice : ""}
                     ${!canAsk ? `<div class="cb-muted">尚未取得正文，刷新后可提问。</div>` : ""}
                   </div>
                   <div class="cb-card">
@@ -512,6 +517,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
     const askInput = opts.root.querySelector<HTMLInputElement>("input[name='q']");
     if (askInput && session) {
       askInput.value = session.draft;
+      if (canAsk) voice.attach(askInput, session);
       askInput.addEventListener("input", () => { session.draft = askInput.value; });
       if (keepFocus && caret) {
         askInput.focus({ preventScroll: true });
@@ -526,17 +532,17 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
     });
     opts.root.querySelectorAll<HTMLButtonElement>("[data-q]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (pageCtx) void sessions.ask(pageCtx, btn.dataset.q || "", sessionChanged);
+        if (pageCtx && !voice.blocksSend()) void sessions.ask(pageCtx, btn.dataset.q || "", sessionChanged);
       });
     });
     opts.root.querySelector<HTMLFormElement>("[data-form='ask']")?.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (pageCtx && askInput) void sessions.ask(pageCtx, askInput.value, sessionChanged);
+      if (pageCtx && askInput && !voice.blocksSend()) void sessions.ask(pageCtx, askInput.value, sessionChanged);
     });
     opts.root.querySelectorAll<HTMLButtonElement>("[data-retry-turn]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = questions[Number(btn.dataset.retryTurn)];
-        if (pageCtx && item) void sessions.ask(pageCtx, item.question, sessionChanged, item);
+        if (pageCtx && item && !voice.blocksSend()) void sessions.ask(pageCtx, item.question, sessionChanged, item);
       });
     });
     const sendTabAction = async (msg: Record<string, unknown>) => {
@@ -770,6 +776,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   return {
     refreshContext: loadPageContext,
     dispose() {
+      voice.reset();
       disposed = true;
       pageRevision += 1;
       context.invalidate();

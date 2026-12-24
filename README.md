@@ -141,7 +141,9 @@ Sip 是一款基于 **Native Shell（NSH 0.10）+ Rust** 的原生桌面 AI 信�
 
 ### AI 伴读、图文卡片与 1080p 讲解视频
 
-从「读懂」到「表达」，全部在同一张桌子上闭环完成。
+**用语音提问。** 在学习助理、练习题或文章、电子书、播客和视频的伴读框里，点麦克风开始，点 ✓ 完成。也可按住说话，松开结束。文字会填入光标处，选中文字时只替换选区。可以先修改，确认后再发。转写期间继续打字时，点 ✓ 才插入识别结果。
+
+桌面端每次可说两分钟。首次使用请允许麦克风访问。在语音设置里可下载本机模型，也可选用云服务。本机模式下录音留在设备上。选用云端时，会先显示服务名称，确认后该服务才会收到完成的录音。网页伴读使用[浏览器的语音识别能力](extensions/sip-extension/README.md)，识别服务取决于浏览器。
 
 - **可溯源 AI 伴读与交互 Artifact**：回答内置 `[S1]` 原文编号点击回跳脉冲高亮、`<think>` 推理过程自动折叠、行首 `/` 斜杠快捷指令、20 条自定义 Prompt；内联生成可全屏缩放拖拽的 **离线思维导图、SVG、HTML 沙盒、AntV 信息图** 与对话生图。
 - **多比例图文知识卡片**：把长文、社交动态、电子书或播客一键提炼为 **3:4 / 4:5 / 1:1 / 16:9 / 9:16** 多页小红书风知识卡片，支持多款版式、自定义页脚品牌、全屏灯箱预览与批量 PNG 导出。
@@ -222,6 +224,7 @@ shasum -a 256 Sip-macos-x86_64.dmg  # Intel
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 给助理听写 | 在输入框按 `⌘⇧M` 开始或完成。录音时按回车只结束听写，按 `Esc` 取消。 |
 | 专心读一篇长文 | 按 `F` 收起导航和文章列表，按 `Esc` 退出。播放页的 `F` 切换全屏。 |
 | 把精读或问答移到中间 | 点伴读栏顶部的双向箭头，与播放器交换位置。下次打开会保留顺序。 |
 | 专心读一集节目 | 点伴读栏顶部的专注按钮。底部可以播放、拖动进度、调速和展开视频。按 `Esc` 先收起画面，再退出专注。 |
@@ -347,6 +350,8 @@ Sip 自有代码使用 [AGPL-3.0-only](LICENSE)。第三方组件、字体、书
 **Read long answers at your pace.** Scroll back in a book conversation to pause automatic scrolling. Use the up arrow to revisit the question and the down arrow to follow new text again.
 
 **Take your highlights with you.** With write-back enabled for the clip folder, Sip saves the passage, your note and your translation in Markdown. Open the file in a fresh library to review it with the same hint. Older clips gain saved translations on their next write-back.
+
+**Dictate a question.** In assistant chats, practice cards and reading panels, click the microphone or hold it while speaking. In the input, press `Cmd+Shift+M` (Windows/Linux `Ctrl+Shift+M`) to toggle dictation. Enter finishes recording, Esc cancels. Edit the text before sending. Desktop dictation runs for up to two minutes using a local model or a cloud service you confirm. The browser extension uses the browser’s own speech recognition service.
 
 **Start with a question.** A suggested article, web clip or Markdown note can open at the highlighted sentence. The assistant prompts you to check a percentage, explanation or comparison. Continue the conversation with the passage and question together.
 
