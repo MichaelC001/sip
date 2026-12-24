@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 拖放传入完整事件。入库成功后定位本地书籍。desktopFiles 提供本机文件操作文案。ShelfFields 提供查找与切换。shelfSession 在窗口内保留筛选和位置。Popup 在根层显示菜单。SIP_ACCENT 提供品牌橙。本地书库、微信读书状态与 WeReadSettings、LocalShelfPanel、WeReadShelfPanel、DiscoverBooksPanel 和全局 Esc 事件。
- * [OUTPUT]: BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
+ * [OUTPUT]: 同步窗口的可滚动内容填满标题和底栏之间的空间。BookshelfView 以书源标签标识双书架，保留书架状态，提供发现好书与返回、本地导入和文件菜单。
  * [POS]: Dedicated Studio View rendered inside SipShell when activeChannel().mode === "books"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -504,7 +504,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
           height={592}
           maxWidth="92%"
           title="微信读书同步与书架"
-          bodyClass="p-0"
+          bodyClass="flex-1 min-h-0 p-0"
           onClose={() => options.set(false)}
           footerRight={
             <SipButton
@@ -515,7 +515,7 @@ function ShelfContent(props: { onDiscover: () => void; register: (f: ShelfFinder
             />
           }
         >
-          <Scroll smoothWheel class="flex-1" contentClass="p-5">
+          <Scroll testID="shelf-sync-body" smoothWheel class="flex-1" contentClass="p-5">
             <WeReadSettings />
           </Scroll>
         </SipDialog>
