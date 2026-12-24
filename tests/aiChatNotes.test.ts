@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", aiChatNotes helpers from ../src/utils/aiChatNotes, and slash menu helpers from ../src/utils/quickPrompts
- * [OUTPUT]: 验证切篇后丢弃迟到的听写。verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift 连选、历史裁剪、迟到回执、部分失败重试与 /笔记 入口
+ * [OUTPUT]: 切篇并输入新问题后才放行听写，验证旧回执失效。verifies AI companion note detection, thinking/prompt cleanup, timestamp extraction, single/merged/individual note formatting, Shift 连选、历史裁剪、迟到回执、部分失败重试与 /笔记 入口
  * [POS]: Automated regression suite for WeChat-style multi-select & instant save-to-note across Article, Book, and Media AI companions
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -298,7 +298,8 @@ test("文章伴读听写 · 切篇后迟到的转写不能改写新问题", asyn
   await app.press("id:switch-article");
   await app.waitFor("id:ai-composer-input");
   await app.type("id:ai-composer-input", "新文章的问题");
-  await app.wait(460);
+  await app.press("id:voice-deliver");
+  await app.waitUntil(() => app.storage()["voice.delivered"] === app.storage()["voice.finished"]);
   expect(app.storage()["voice.cancelled"]).toBe(app.storage()["voice.finished"]);
   expect(app.value("id:ai-composer-input")).toBe("新文章的问题");
   expect(app.shows("id:ai-voice-review")).toBe(false);

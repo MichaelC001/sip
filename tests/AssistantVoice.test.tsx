@@ -1,5 +1,5 @@
 /**
- * [INPUT]: AssistantStudy 中的原生输入框和模拟语音接口。
+ * [INPUT]: AssistantStudy 中的原生输入框和按键放行的听写结果。
  * [OUTPUT]: 验证点按、长按、编辑、取消、权限、切换以及题卡听写。听写和作答期间暂停自动提醒。窄窗核对确认与听写两种状态。
  * [POS]: 学习助理和伴读输入框共用的听写交互回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -125,6 +125,8 @@ test("转写期间改动原草稿，确认后才在新光标处插入", async ()
   await app.waitFor("id:ai-voice-transcribing");
   await app.keyboard.press("enter");
   await app.keyboard.press("x");
+  expect(app.value(input)).toBe("先想x");
+  await app.press("id:voice-deliver");
   await app.waitFor("id:ai-voice-review");
   expect(app.value(input)).toBe("先想x");
   await app.press(mic);
@@ -147,7 +149,8 @@ for (const mode of ["late", "late-open"]) {
     }
     await app.press(cancel);
     await app.waitFor(send);
-    await app.wait(460);
+    await app.press("id:voice-deliver");
+    await app.waitUntil(() => app.storage()["voice.delivered"] === app.storage()["voice.token"]);
     expect(app.storage()["voice.cancelled"]).toBe(app.storage()["voice.token"]);
     expect(app.value(input)).toBe("草稿");
     expect(app.shows(recording)).toBe(false);
