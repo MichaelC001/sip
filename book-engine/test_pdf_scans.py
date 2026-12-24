@@ -2,7 +2,7 @@
 """
 [INPUT]: Playwright、Pillow 和已打包的离线阅读资源。
 [OUTPUT]: 逐列核对 JPEG 2000、JBIG2 和 CCITT 图像的黑白分界。
-[POS]: 强制 WebAssembly 初始化失败。验证扫描页无需外部模块即可绘制。
+[POS]: 验证 WebAssembly 正常解码和强制初始化失败后的离线绘制。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
 import gzip
@@ -62,7 +62,7 @@ def sample():
     return bytes(pdf + refs + b"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % len(pdf))
 
 
-def check(browser, script):
+def check(browser, script, fallback):
     page = browser.new_page()
     files = {
         "index.html": ("text/html", (ASSETS / "index.html").read_bytes()),
@@ -80,17 +80,27 @@ def check(browser, script):
 
     page.route("http://sip.test/**", respond)
     page.add_init_script("""window.nsh = {postMessage() {}};
-        window.attempts = 0;
-        WebAssembly.instantiate = async () => { attempts++; throw new WebAssembly.CompileError("test"); };""")
+        window.attempts = window.successes = 0;
+        const instantiate = WebAssembly.instantiate;
+        WebAssembly.instantiate = async (...args) => {
+            attempts++;
+            if (window.forceFallback) throw new WebAssembly.CompileError("test");
+            const module = await instantiate(...args);
+            successes++;
+            return module;
+        };""")
+    if fallback:
+        page.add_init_script("window.forceFallback = true")
     page.goto("http://sip.test/engine/index.html")
     page.evaluate("""() => __sipBookController.openBook({url:'/sample.pdf', fileName:'sample.pdf'})""")
     img = page.locator(".sip-pdf-page-img").first
     img.evaluate("img => img.decode()", timeout=10000)
     pixels = Image.open(BytesIO(img.screenshot())).convert("L")
     row = [pixels.getpixel((pixels.width * i // 12, pixels.height // 2)) for i in range(1, 12, 2)]
-    assert page.evaluate("attempts") >= 2
+    attempts, successes = page.evaluate("[attempts, successes]")
+    assert attempts >= 2 and successes == (0 if fallback else attempts), (attempts, successes)
     page.close()
-    print("JPX / JBIG2 / CCITT", row)
+    print("JS" if fallback else "WASM", "JPX / JBIG2 / CCITT", row)
     assert not errors, errors
     assert all(abs(a - b) > 150 for a, b in zip(row[::2], row[1::2])), row
 
@@ -100,4 +110,5 @@ if __name__ == "__main__":
     assert script == (ASSETS / "book-engine.js").read_bytes()
     with sync_playwright() as driver:
         with driver.webkit.launch() as browser:
-            check(browser, script)
+            check(browser, script, fallback=False)
+            check(browser, script, fallback=True)
