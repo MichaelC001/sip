@@ -1,10 +1,11 @@
 /**
- * [INPUT]: 原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
- * [OUTPUT]: 流式和中断正文隐藏预测与未收全的标记。短划线先回忆原词。为单篇导读和两段对读提供原句与出处。按并列作用和适用条件追问。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
+ * [INPUT]: formatClock 格式化字幕起点。原生建议提供原文、笔记、来源及行为依据。词典提供四语文案。
+ * [OUTPUT]: 复制短聊时附上原句、时间和链接。朗读只补标题和节目名。流式和中断正文隐藏预测与未收全的标记。短划线先回忆原词。为单篇导读和两段对读提供原句与出处。按并列作用和适用条件追问。本地笔记独立说明阅读理由。练习将题面、原句、批注和作答与短问题分开传递。回忆题支持挖空、译文提示和核对。带符号小数按完整数值核对。命中后用原句出追问。只点评当前问题的作答。提取流式回复中已可读的正文。复制和朗读保留出处与试读问题。
  * [POS]: 助理卡片与测试共享纯函数。只从保存内容取材。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { AssistantMessage, AssistantNextStep, AssistantPracticeMaterial, AssistantStudy } from "../types";
+import { formatClock } from "./format";
 import { projectMarkdownWithSipUi } from "./sipUi";
 
 export type NextStepTranslate = (key: string, params?: Record<string, string | number>) => string;
@@ -52,12 +53,20 @@ function unwrapReply(text: string): string {
 
 // 复制和朗读不能只留下“先看这一段”。同一段已经出现在回复正文时不重复念。
 export function assistantAnswerText(
-  message: Pick<AssistantMessage, "content" | "picks">,
+  message: Pick<AssistantMessage, "content" | "picks" | "kind" | "refs">,
   question = "",
   mode: "markdown" | "speech" = "markdown"
 ): string {
   const projected = projectMarkdownWithSipUi(message.content, mode);
   const parts = [projected];
+  if (message.kind === "heartbeat_nudge") {
+    for (const ref of message.refs ?? []) {
+      const heading = [ref.titleZh || ref.title, ref.subtitle].filter(Boolean).join(" · ");
+      const time = ref.sourceStartSec == null ? "" : formatClock(ref.sourceStartSec);
+      const quote = [time, ref.sourceExcerpt].filter(Boolean).join(" ");
+      parts.push(mode === "speech" ? heading : [heading, quote, ref.url || ref.sipLink].filter(Boolean).join("\n"));
+    }
+  }
   for (const card of message.picks ?? []) {
     const quote = card.startQuote?.trim();
     const title = card.titleZh?.trim() || card.title.trim();

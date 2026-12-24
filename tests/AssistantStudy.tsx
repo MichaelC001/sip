@@ -1,6 +1,6 @@
 /**
  * [INPUT]: voiceFixture 按测试步骤返回迟到的听写结果。模拟录音。和 SipShell 注册同一练习入口。openArrivedClip 和知识本操作栏发起具名练习。装载真实的助理视图。用合成引文代替持久书库，拦截模型与反馈请求。
- * [OUTPUT]: 可手动触发自动提醒，记录启动与暂停。用不同的抽题和指定题检查错配。分开回传预测与正文。对读回执按原句顺序携带两处前后文。按需提供同主题文章的两个落点。用少推回执释放延迟的选读结果。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
+ * [OUTPUT]: 模拟带字幕起点的主动短聊。可手动触发自动提醒，记录启动与暂停。用不同的抽题和指定题检查错配。分开回传预测与正文。对读回执按原句顺序携带两处前后文。按需提供同主题文章的两个落点。用少推回执释放延迟的选读结果。用书库原文核对练习后返回题卡。提供长双语划线和可展开前后文、回到出处的百分比题。模拟流式中断、取消和模型不可用。记录重试的轮次与作答。练习按原划线回查出处。分离模拟列表延迟和正文加载。 追问回传可定位的出处。用带链接和粗体的 Markdown 长文验证主动推荐、长句选读与原文对照。模拟原始偏好主题和反馈重试。可生成单题和相隔多轮的搜索命中。
  * [POS]: 让学习卡片、窄窗和反馈独立于其他测试写入的划线。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -345,6 +345,19 @@ async function start() {
       activeChannel.set({ mode: "highlights", label: "知识本" });
       assistantConfig.set({ ...assistantConfig(), onboarded: false });
     }
+  }
+  if (scenario === "nudge") {
+    assistantMessages.set([{
+      id: "hb-42", role: "assistant", kind: "heartbeat_nudge", createdAt: 42,
+      content: "这期播客把产品分成了三个阶段，正好能用来搭框架。",
+      refs: [{
+        key: "media:ep1", kind: "media", id: "ep1", sipLink: "sip://open/media/ep1",
+        platform: "podcast", aspect: "square", title: "从工具到服务，访谈里的三个阶段",
+        subtitle: "技术访谈", progress: 0, durationSec: 3600, url: "https://example.org/ep1",
+        isExternal: false, inLibrary: true, playableAudio: true, needsEnrich: false,
+        sourceStartSec: 38, sourceExcerpt: "信息行业、软件行业，还有一个就是服务行业。" + timedEnding.repeat(2),
+      }],
+    }]);
   }
   if (scenario === "history" || scenario === "search" || browser) {
     assistantNextStep.set(article);

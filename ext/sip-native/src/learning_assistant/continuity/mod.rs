@@ -1,9 +1,10 @@
 //! [INPUT]: 当前问题、读者问答和本机三库。时间由调用者提供。
-//! [OUTPUT]: 返回带日期、角色和可核对出处的少量材料。区分标题、引文和发言。单轮问题不强行附加回顾。
+//! [OUTPUT]: 为短聊保留本机资料卡。返回带日期、角色和可核对出处的少量材料。区分标题、引文和发言。单轮问题不强行附加回顾。
 //! [POS]: 所有学习助理共用。核对跨期材料与知识库候选，不写读者画像。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 mod history;
 mod matching;
+pub(super) mod materials;
 pub(super) mod outreach;
 mod passages;
 mod sources;

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: assistantLinks 生成站内预览地址。assistantThinking 提供等待文案。aiErrorAction 识别登录与配置问题。AssistantChatRow 为问题带回原句。assistantNextStep 选择原句追问。assistantPickReason 为展示、复制和朗读提供推荐理由。助理聊天记录、流式回复、推荐反馈和会话滚动控制器。
- * [OUTPUT]: 显示工具调用的实际结果摘要。主动短聊按普通消息显示。练习只插在指定消息之后。推荐反馈使用卡片右上角图标。问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。回到对话时保留各段的展开状态。已完成与流式回复、提问气泡与原句引用统一跟随独立助理排版与主题样式，消除流式结束跳变。展示回复、选读、观点对照和生成状态。原卡展示续读原句和对读问题。双出处按原段顺序编号。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
+ * [OUTPUT]: 显示工具调用的实际结果摘要。主动短聊从本机资料卡打开出处和字幕起点。练习只插在指定消息之后。推荐反馈使用卡片右上角图标。问题上方保留完整引文。收起引文后回到问题。出处可展开答题时使用的前后文。回到对话时保留各段的展开状态。已完成与流式回复、提问气泡与原句引用统一跟随独立助理排版与主题样式，消除流式结束跳变。展示回复、选读、观点对照和生成状态。原卡展示续读原句和对读问题。双出处按原段顺序编号。中断时保留可读片段、原文入口和恢复动作。朗读和复制带上出处。
  * [POS]: 学习助理的聊天内容，独立于导航、首访及学习卡。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -640,6 +640,7 @@ export function AssistantConversation(props: {
           <If when={Boolean(msg.refs?.length && props.onOpenRef)}>
             <AssistantResourceCards
               refs={() => msg.refs ?? []}
+              onSourceLink={msg.kind === "heartbeat_nudge" ? props.onLink : undefined}
               onOpenRef={(ref) => props.onOpenRef?.(ref)}
               onPlayRef={(ref) => props.onPlayRef?.(ref)}
             />
@@ -656,8 +657,8 @@ export function AssistantConversation(props: {
           <If when={!msg.interruption} else={interruptionControls(msg)}>
             <AiAnswerActionBar
               modelLabel={() => msg.model || (msg.kind === "heartbeat_summary" ? t("assistant.localReview") : t("assistant.localSelection"))}
-              content={() => assistantAnswerText({ content: msg.content, picks }, question, "markdown")}
-              speechContent={() => assistantAnswerText({ content: msg.content, picks }, question, "speech")}
+              content={() => assistantAnswerText({ content: msg.content, picks, refs: msg.refs, kind: msg.kind }, question, "markdown")}
+              speechContent={() => assistantAnswerText({ content: msg.content, picks, refs: msg.refs, kind: msg.kind }, question, "speech")}
               readAloudOwnerId={() => `assistant:${msg.id}`}
             />
           </If>

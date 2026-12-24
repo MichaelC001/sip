@@ -1,10 +1,12 @@
 /**
- * [INPUT]: depends on nsh primitives (Scroll, signal, Text, View), SocialConfigStatus, SHOW_XHS_UI_ENTRY, Popup/SipPopoverCard, DiscoverPrimitives(chunkRows), Icons, and SIP_ACCENT
- * [OUTPUT]: exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes (hides EveryInfra-only scopes when unconfigured), scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown separating connected, public, and unauthenticated platforms)
+ * [INPUT]: format 识别链接。i18n 提供 Pinterest 搜图提示。depends on nsh primitives (Scroll, signal, Text, View), SocialConfigStatus, SHOW_XHS_UI_ENTRY, Popup/SipPopoverCard, DiscoverPrimitives(chunkRows), Icons, and SIP_ACCENT
+ * [OUTPUT]: 注册 Pinterest 图片搜索与 pin: 前缀。exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes (hides EveryInfra-only scopes when unconfigured), scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown separating connected, public, and unauthenticated platforms)
  * [POS]: Mounted inline inside the left side of the unified search bar in DiscoverView to scope live account & content search without adding extra pill rows or layout jitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { Scroll, signal, Text, View } from "nsh";
+import { looksLikeLink } from "../utils/format";
+import { t } from "../utils/i18n";
 import type { SocialConfigStatus } from "../types";
 import { SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
 import { SIP_ACCENT } from "../utils/tokens";
@@ -22,6 +24,7 @@ export type DiscoverSearchScope =
   | "bilibili"
   | "youtube"
   | "ted"
+  | "pinterest"
   | "reddit"
   | "github"
   | "hn"
@@ -69,6 +72,8 @@ export const SCOPE_PREFIX_MAP: Record<string, DiscoverSearchScope> = {
   "youtube:": "youtube",
   "ted:": "ted",
   "r:": "reddit",
+  "pin:": "pinterest",
+  "pinterest:": "pinterest",
   "reddit:": "reddit",
   "gh:": "github",
   "github:": "github",
@@ -108,6 +113,12 @@ export function parseScopePrefix(
   if (!scope) return null;
   if (scope === "xiaohongshu" && !SHOW_XHS_UI_ENTRY && !everyinfraConfigured) return null;
   return { scope, rest: match[2] ?? "" };
+}
+
+// -- 在 Pinterest 范围内，@用户名走作者搜索，避免被识别为 X 主页。 --
+export function isDiscoverLink(raw: string, scope: DiscoverSearchScope) {
+  if (scope === "pinterest" && raw.trimStart().startsWith("@")) return false;
+  return looksLikeLink(raw);
 }
 
 export function scopeSupportsContent(
@@ -157,6 +168,8 @@ export function scopePlaceholder(scope: DiscoverSearchScope, showSocial: boolean
       return "搜 YouTube 频道或视频…";
     case "ted":
       return "搜 TED 演讲或粘贴链接…";
+    case "pinterest":
+      return t("pinterest.searchHint");
     case "reddit":
       return "搜 Reddit 社区 (r/...) 或帖子…";
     case "github":
@@ -195,10 +208,20 @@ export function buildOrderedScopes(opts: {
   youtubeSignedIn: boolean;
   bilibiliSignedIn: boolean;
   tedSignedIn?: boolean;
+  pinterestSignedIn?: boolean;
   showSocial: boolean;
 }): { primary: DiscoverScopeOption[]; secondary: DiscoverScopeOption[] } {
   const c = opts.socialConfig;
   const allOptions: DiscoverScopeOption[] = [
+    {
+      id: "pinterest",
+      label: "Pinterest",
+      shortPrefix: "pin:",
+      connected: Boolean(opts.pinterestSignedIn),
+      requiresAuth: false,
+      supportsContent: true,
+      isSocialPlatform: true,
+    },
     {
       id: "x",
       label: "X",
@@ -421,6 +444,7 @@ export function DiscoverScopeBar(props: {
   youtubeSignedIn: () => boolean;
   bilibiliSignedIn: () => boolean;
   tedSignedIn?: () => boolean;
+  pinterestSignedIn: () => boolean;
   showSocial: () => boolean;
   onOpenSettings?: () => void;
 }) {
@@ -433,6 +457,7 @@ export function DiscoverScopeBar(props: {
       youtubeSignedIn: props.youtubeSignedIn(),
       bilibiliSignedIn: props.bilibiliSignedIn(),
       tedSignedIn: props.tedSignedIn ? props.tedSignedIn() : false,
+      pinterestSignedIn: props.pinterestSignedIn(),
       showSocial: props.showSocial(),
     });
     const all = [...primary, ...secondary];
