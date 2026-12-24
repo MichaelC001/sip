@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 按窗口语言加载词典。BookReaderInspector 展示合成电子书。sipApi 提供可分段追加的首答。
+ * [INPUT]: voiceFixture 模拟听写。按窗口语言加载词典。BookReaderInspector 展示合成电子书。sipApi 提供可分段追加的首答。
  * [OUTPUT]: 提供模拟生成与保存按钮。通过原有轮询向伴读栏传递增量正文。
  * [POS]: 供 BookChatScroll.test.tsx 验证滚动位置。无需模型或本机书库。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import "./voiceFixture";
 import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
 import { locale, mount, signal, Text, View } from "nsh";

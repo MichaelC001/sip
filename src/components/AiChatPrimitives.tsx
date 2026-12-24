@@ -1,6 +1,6 @@
 /**
- * [INPUT]: AnswerSpeechButton 负责回答朗读。i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, streamingReveal, appStore.notify
- * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [INPUT]: voiceInput 将识别文字交给原生输入框。AnswerSpeechButton 负责回答朗读。i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, streamingReveal, appStore.notify
+ * [OUTPUT]: 听写期间用同一工具栏显示计时、完成和取消。回车只结束录音。建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -60,6 +60,8 @@ import {
   Zap,
   Ico,
 } from "./Icons";
+import { createVoiceInput } from "./voiceInput";
+import { CancelVoice, VoiceButton, VoiceStatus } from "./VoiceControls";
 import { ChatModelPicker } from "./ChatModelPicker";
 import { openPopupCount, Popup, popupAnchor, SipPopoverCard } from "./Popup";
 import { QuickPromptsPopover } from "./QuickPromptsPopover";
@@ -2821,6 +2823,7 @@ export interface ComposerQuickPrompt {
  * - Integrated bottom toolbar: `+` popover menu (Draw mode / Quick Prompts / PDF / Clear) + quiet borderless ChatModelPicker on left, circular Send button on right
  */
 export function AiUnifiedComposer(props: {
+  voiceTarget: () => string;
   value: () => string;
   onChange: (val: string) => void;
   onSubmit: () => void;
@@ -2863,6 +2866,7 @@ export function AiUnifiedComposer(props: {
   const slashDismissedVal = signal<string | null>(null);
   const slashSelectedIdx = signal(0);
   const inputHeight = signal(28);
+  const compactModel = signal(false);
   const steerModHeld = signal(false);
   const previewPasteId = signal<string | null>(null);
   const pastePreviewAnchor = popupAnchor();
@@ -2870,8 +2874,19 @@ export function AiUnifiedComposer(props: {
   let localInputRef: InputRef | null = null;
   let lastEsc = escapeDismissTick();
   let lastEscStopAt = 0;
-  const focused = signal(false);
-  const composing = signal(false);
+  const voice = createVoiceInput({
+    target: props.voiceTarget,
+    value: props.value,
+    input: () => localInputRef,
+    beforeStart: () => {
+      plusOpen.set(false);
+      slashDismissedVal.set(props.value());
+      steerModHeld.set(false);
+      promptNav.reset();
+      lastEscStopAt = 0;
+    },
+  });
+  const { focused, composing } = voice;
 
   effect(() => {
     const t = escapeDismissTick();
@@ -2896,7 +2911,7 @@ export function AiUnifiedComposer(props: {
   });
   const slashMenuOpen = computed(
     () =>
-      !props.busy() &&
+      !voice.active() && !props.busy() &&
       slashQuery() !== null &&
       slashDismissedVal() !== props.value() &&
       slashItems().length > 0
@@ -2975,7 +2990,7 @@ export function AiUnifiedComposer(props: {
 
   // -- 只有空白的普通问答框接受整句。占位文字不会启用发送按钮。 --
   const suggestion = computed(() => {
-    if (!props.prediction || props.value() || props.busy() || props.mode() !== "ask"
+    if (voice.active() || !props.prediction || props.value() || props.busy() || props.mode() !== "ask"
       || composing() || plusOpen() || openPopupCount() || slashMenuOpen()
       || props.attachedQuote?.() || props.pastedBlocks?.().length) return "";
     return props.prediction.text();
@@ -3408,6 +3423,7 @@ export function AiUnifiedComposer(props: {
         <View class="px-0.5 py-0.5 flex-row items-start gap-2">
           <Input
             testID="ai-composer-input"
+            onSelectionChange={voice.onSelection}
             ref={(r) => {
               localInputRef = r;
               props.inputRef?.(r);
@@ -3417,7 +3433,7 @@ export function AiUnifiedComposer(props: {
             submitBehavior="submit"
             pasteBehavior="report"
             placeholder={
-              props.busy() && props.onQueueSubmit
+              voice.active() ? "" : props.busy() && props.onQueueSubmit
                 ? "正在回复… 输入可排队，⌘Enter 立即改问"
                 : props.mode() === "draw"
                   ? "描述想生成的图解、概念图或配图…"
@@ -3454,6 +3470,7 @@ export function AiUnifiedComposer(props: {
               }
             }}
             onKeyDown={(e) => {
+              if (voice.active()) return;
               if (e.key === "Meta" || e.key === "Control") {
                 steerModHeld.set(true);
               }
@@ -3506,6 +3523,7 @@ export function AiUnifiedComposer(props: {
               }
             }}
             onChange={(e) => {
+              voice.onEdit();
               slashDismissedVal.set(null);
               if (e.value !== props.value()) {
                 props.prediction?.dismiss();
@@ -3519,6 +3537,7 @@ export function AiUnifiedComposer(props: {
               if (nextH !== inputHeight()) inputHeight.set(nextH);
             }}
             onSubmit={() => {
+              if (voice.onSubmit()) return;
               if (slashMenuOpen()) {
                 const items = slashItems();
                 const picked = items[Math.min(slashSelectedIdx(), items.length - 1)];
@@ -3550,7 +3569,9 @@ export function AiUnifiedComposer(props: {
 
         {/* Integrated Bottom Toolbar Inside the Same Card */}
         <View class="flex-row items-center justify-between gap-2 pt-0.5">
-          <View class="flex-row items-center gap-1 flex-1 min-w-0">
+          <If when={!voice.active()} else={<VoiceStatus voice={voice} id="ai-voice" />}>
+          <View class="flex-row items-center gap-1 flex-1 min-w-0"
+            onLayout={e => compactModel.set(e.bounds.size.width < 218)}>
             {/* Qiaomu-agent / ChatGPT Style `+` Action Menu */}
             <View class="relative" style={{ flexShrink: 0 }}>
               <View
@@ -3733,14 +3754,16 @@ export function AiUnifiedComposer(props: {
             />
 
             {/* Magpie-Style Model & Reasoning Effort Switcher */}
-            <ChatModelPicker />
+            <ChatModelPicker compact={compactModel} />
 
             {/* Orca-Style Context Usage Ring */}
             <AiContextUsageRing usage={props.contextUsage} onClearChat={props.onClear} />
           </View>
-
+          </If>
           {/* Circular Send / Queue / Steer + Stop Controls */}
           <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
+            <VoiceButton voice={voice} id="ai-voice" />
+            <If when={!voice.active()} else={<CancelVoice voice={voice} id="ai-voice" />}>
             <If when={canQueue()}>
               <View
                 testID={steerModHeld() && props.onSteerSubmit ? "ai-composer-steer-send" : "ai-composer-queue-send"}
@@ -3821,6 +3844,7 @@ export function AiUnifiedComposer(props: {
               >
                 <Ico icon={Square} size={10} class="text-background" />
               </View>
+            </If>
             </If>
           </View>
         </View>

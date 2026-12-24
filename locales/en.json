@@ -12,11 +12,37 @@
     "confirm": "Got it",
     "unavailable": "View the full release notes for details about this version."
   },
+  "dictation": {
+    "start": "Dictate",
+    "hint": "Click to dictate or hold to talk",
+    "opening": "Starting microphone…",
+    "silent": "Check your microphone. No sound yet.",
+    "keys": "Enter to finish · Esc to cancel",
+    "review": "Select ✓ to insert",
+    "listening": "Listening",
+    "left": "%{n}s left",
+    "approve": "Recording goes to %{service} for transcription when finished. Select ✓ to start.",
+    "allow": "Allow and start recording",
+    "finish": "Finish dictation and insert text",
+    "cancel": "Cancel dictation",
+    "transcribing": "Transcribing…",
+    "insert": "Insert at cursor",
+    "settings": "Open settings",
+    "retry": "Record again",
+    "setup": "In Voice settings, download a local model or select a cloud service.",
+    "permission": "Allow microphone access for Sip in system settings.",
+    "device": "Check your microphone connection and input device.",
+    "busy": "Microphone busy. Finish shadowing or recording first.",
+    "empty": "No speech detected. Try again.",
+    "failed": "Transcription failed. Your draft is safe. Record again.",
+    "interrupted": "Recording interrupted. Try again.",
+    "length": "Over 500 characters. Try a shorter answer."
+  },
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes. The stop button stays in place between sentences when you listen to an answer.",
     "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
+    "study": "Dictate in assistant and reading chats. Click the mic or hold to talk, then edit before sending. Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
     "browser": "With the Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Press H to highlight. Clips keep your notes and translations in Markdown."
   },
   "release051": {

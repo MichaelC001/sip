@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: NSH、gh、ci_candidate.py、release-macos.sh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
+# [INPUT]: NSH、gh、ci_candidate.py、release-macos.sh、macos_sign.py、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
 # [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。--stage-ci 只写入未公开草稿。--from-ci 复核后直接采用同一批产物。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -213,10 +213,10 @@ else
 fi
 
 if [[ "$MODE" == "ota" && "$FORCE_OTA" != "1" ]]; then
-  # Guardrail: prevent accidental OTA release when native Rust, book-engine, icons, or nsh.json config changed since last app tag.
+  # 原生代码、图标、签名权限与 nsh.json 配置改动需要完整应用更新。
   LAST_APP_TAG="$(git tag --list 'v*' --sort=-v:refname | grep -Ev '(-ota\.|-beta)' | head -n 1 || true)"
   if [[ -n "$LAST_APP_TAG" ]]; then
-    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/AppIcon.icon 2>/dev/null || true)"
+    NATIVE_DIFF="$(git diff --name-only "$LAST_APP_TAG"..HEAD -- ext/ book-engine/ assets/app-icon.png assets/AppIcon.icon scripts/macos_sign.py 2>/dev/null || true)"
     NSH_JSON_NON_VER_CHANGED="$(python3 - "$LAST_APP_TAG" <<'PY'
 import json, subprocess, sys
 tag = sys.argv[1]
@@ -506,7 +506,7 @@ if [[ "$MODE" == "app" ]]; then
       x86_64) RUST_TARGET="x86_64-apple-darwin" ;;
     esac
     CLI_TARGET_DIR="$ROOT_DIR/ext/sip-cli/target"
-    echo "    ↳ [arch=$arch] 构建并签名内嵌 sip-cli ($RUST_TARGET)..."
+    echo "    ↳ [arch=$arch] 构建内嵌 sip-cli ($RUST_TARGET)..."
     cargo build --release --manifest-path "$ROOT_DIR/ext/sip-cli/Cargo.toml" --target "$RUST_TARGET" --target-dir "$CLI_TARGET_DIR"
     CLI_BUILT="$CLI_TARGET_DIR/$RUST_TARGET/release/sip-cli"
     if [[ ! -x "$CLI_BUILT" ]]; then
@@ -516,20 +516,9 @@ if [[ "$MODE" == "app" ]]; then
     cp -f "$CLI_BUILT" "$APP_BUNDLE/Contents/MacOS/sip-cli"
     chmod +x "$APP_BUNDLE/Contents/MacOS/sip-cli"
     strip "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    else
-      codesign --force --sign - "$APP_BUNDLE/Contents/MacOS/sip-cli"
-    fi
-
     echo "    ↳ [arch=$arch] 剥离本地调试符号 (strip -x) 并重新签名..."
     strip -x "$APP_BUNDLE/Contents/MacOS/Sip"
-    if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP_BUNDLE"
-    else
-      codesign --force --sign - "$APP_BUNDLE"
-    fi
-    codesign --verify --deep --strict "$APP_BUNDLE"
+    python3 -B scripts/macos_sign.py sign "$APP_BUNDLE" --identity "$SIGN_ID"
     ARCH_INFO="$(file "$APP_BUNDLE/Contents/MacOS/Sip")"
     echo "    ↳ [arch=$arch] 二进制架构：$ARCH_INFO"
     if ! grep -q "$arch" <<<"$ARCH_INFO"; then
