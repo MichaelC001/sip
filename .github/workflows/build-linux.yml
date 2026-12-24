@@ -1,4 +1,4 @@
-# [INPUT]: 固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
+# [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。固定 Linux NSH 发行包摘要。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
 # [OUTPUT]: 运行原文分句与定位回归。已启动验证的 Linux x64 压缩包与校验文件。无发布候选独立上传已验证的 AppImage。
 # [POS]: 用隔离书库复验拖放导入和回读。用隔离目录复验回收与还原。用模拟工具验收本机 AI 调用。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -121,6 +121,9 @@ jobs:
             .nsh/rust-describe/.built
             target/describe/nsh-app-*-describe
             target/runner/nsh-app-*-linux-app
+      - name: Align NSH and icon dependencies after cache restore
+        run: python3 -B scripts/check-build-cache.py seed
+
       - name: Measure restored Rust libraries
         if: inputs.release_tag == ''
         env:

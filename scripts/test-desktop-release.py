@@ -1,6 +1,6 @@
 """
 [INPUT]: 独立目录、模拟的 GitHub 任务和 Apple 工具、NSH 编译记录和微型安装包。
-[OUTPUT]: 用 Bash 验证制镜、签名和公证失败立即停止。核验缓存、临时下载隔离、版本、源码提交和跨进程续跑。
+[OUTPUT]: 验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -39,6 +39,29 @@ class NativeCacheTests(unittest.TestCase):
                               NATIVE_CACHE_HIT="true", NATIVE_CHECK="key", CACHE_HIT="")
         self.env.start()
         self.addCleanup(self.env.stop)
+
+    def test_nsh_seeds_both_workspaces_without_resetting_valid_locks(self):
+        source = Path("ext/sip-native/Cargo.lock")
+        source.parent.mkdir(parents=True)
+        core = '[[package]]\nname = "nsh-core"\nversion = "0.10.1"\n'
+        source.write_text(core)
+        runner = Path(".nsh/rust/Cargo.lock")
+        describe = self.records.parent / "Cargo.lock"
+        describe.write_text(core + core.replace("0.10.1", "0.11.0"))
+        CACHE["main"]("seed")
+        self.assertEqual(describe.read_text(), core)
+        self.assertEqual(runner.read_text(), core)
+        warm = core + '[[package]]\nname = "nsh-icon"\nversion = "0.2.5"\n'
+        runner.write_text(warm)
+        describe.write_text(core.replace("0.10.1", "0.11.0"))
+        CACHE["main"]("seed")
+        self.assertEqual(runner.read_text(), warm)
+        self.assertEqual(describe.read_text(), core)
+        for invalid in ["", core + core.replace("0.10.1", "0.11.0")]:
+            source.write_text(invalid)
+            with self.assertRaisesRegex(ValueError, "nsh-core"):
+                CACHE["main"]("seed")
+            self.assertEqual(runner.read_text(), warm)
 
     def program(self, profile):
         path = Path("target", profile, f"nsh-app-{profile}").resolve()
