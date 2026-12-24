@@ -1,6 +1,6 @@
 /**
  * [INPUT]: signal and Storage from "nsh"
- * [OUTPUT]: exports ImageAspectRatio, InfographicStyleId, ImageStylePresetId, DEFAULT_INFOGRAPHIC_STYLE, IMAGE_ASPECT_RATIOS, INFOGRAPHIC_STYLE_PRESETS, IMAGE_STYLE_PRESETS, InfographicStylePresetSpec, AiImageArtifactData, normalizeInfographicStyle, normalizeImageStylePreset, isInfographicLikePrompt, resolveEffectiveImageStyle, serializeImageArtifactBlock, parseImageArtifactBlock, extractImageRatioFromText, extractImageStyleFromText, applyImageStyleToPrompt, sharedImageRatio, sharedImageStyle, setSharedImageRatio, setSharedImageStyle, hydrateImagePrefsFromSettings
+ * [OUTPUT]: wantsDerivedImage 识别参考原图的创作指令。exports ImageAspectRatio, InfographicStyleId, ImageStylePresetId, DEFAULT_INFOGRAPHIC_STYLE, IMAGE_ASPECT_RATIOS, INFOGRAPHIC_STYLE_PRESETS, IMAGE_STYLE_PRESETS, InfographicStylePresetSpec, AiImageArtifactData, normalizeInfographicStyle, normalizeImageStylePreset, isInfographicLikePrompt, resolveEffectiveImageStyle, serializeImageArtifactBlock, parseImageArtifactBlock, extractImageRatioFromText, extractImageStyleFromText, applyImageStyleToPrompt, sharedImageRatio, sharedImageStyle, setSharedImageRatio, setSharedImageStyle, hydrateImagePrefsFromSettings
  * [POS]: Shared frontend contract for conversational AI image & infographic generation (5 aspect ratios, 8 publication-grade infographic styles with anti-clutter constraints, live NL ratio/style parsing, sip-image artifact serialization, and cross-reader default preference persistence)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -265,6 +265,16 @@ export function extractImageStyleFromText(raw: string): InfographicStyleId | nul
   if (/(?:手绘|白板|手账|针管笔|sketchnote|速写|清雅笔记)/i.test(text)) return "clean_sketchnote";
   if (/(?:瑞士|swiss|杂志|编辑|monocle|editorial)/i.test(text)) return "swiss_editorial";
   return null;
+}
+
+// 只有用户要求实际出图时才启动第二步。只分析、索要提示词和否定句不生图。
+export function wantsDerivedImage(raw: string): boolean {
+  const q = raw.trim();
+  if (/不要|不用|无需|无须|别画|不必|先别|不生成|不画|不做|只需|只要文字|仅描述|提示词|怎么|如何|能否|是否|为什么|怎麼|無需|提示詞|prompt|how (to|can)|do not|don't|without|説明だけ|生成しない/i.test(q)) return false;
+  const command = /(?:衍生|生成|做|绘制|创作|繪製|創作|[画畫](?=一|张|幅|个|張|個|新|类似))\s*(?:一?[张幅个張個]|一份)?\s*(?:类似的?|相似的?|新的?|同风格的?|不同的?|全新的?)?\s*(?:插画|插圖|插畫|插图|图片|圖像|圖|图像|图|画作|海报|封面|作品)(?!解|表|示|谱|文|片的|的教程)/;
+  const redraw = /(?:重画|重绘|重畫|重繪|再画一张|另画一幅|再畫一張|仿画一张|生成一张类似|画一个类似|二次创作一张|仿照.{0,12}画一|参考.{0,12}画一)/;
+  const localized = /(?:draw|make|create|generate|paint) (?:a |an )?(?:new |similar |another |different )*(?:image|illustration|picture|version|variation)|(?:画像|イラスト).{0,8}(?:描いて|作って|生成して)/i;
+  return command.test(q) || redraw.test(q) || localized.test(q);
 }
 
 /**

@@ -1,4 +1,4 @@
-//! [INPUT]: 调试版设置 SUBCAST_TEST_AGENT_DIR 时只认测试目录内的程序。其余读取用户路径、系统代理、语言和并发设置。
+//! [INPUT]: 本轮 JPEG 附件透传给 OAR。调试版设置 SUBCAST_TEST_AGENT_DIR 时只认测试目录内的程序。其余读取用户路径、系统代理、语言和并发设置。
 //! [OUTPUT]: installed 只查安装路径，detect 另查版本与登录状态。提供本机工具目录、登录状态、模型查询、流式问答、独立生图和退出清理。
 //! [POS]: 桌面端与命令行共用此入口。OAR 负责进程池和协议。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -408,6 +408,18 @@ pub async fn complete_with_status(
     on_delta: impl Fn(&str) + Send,
     on_status: impl Fn(&str) + Send,
 ) -> Result<String> {
+    complete_with_images(kind, &[], path, req, cancel, on_delta, on_status).await
+}
+
+pub(crate) async fn complete_with_images(
+    kind: Kind,
+    images: &[String],
+    path: &Path,
+    req: Request<'_>,
+    cancel: Arc<AtomicBool>,
+    on_delta: impl Fn(&str) + Send,
+    on_status: impl Fn(&str) + Send,
+) -> Result<String> {
     let reminded;
     let text = if req.json {
         reminded = format!(
@@ -425,6 +437,7 @@ pub async fn complete_with_status(
         .or_else(|| (kind == Kind::Codex).then_some("low"));
     let prompt = Prompt {
         text,
+        images,
         instructions: req.system,
         model: req.model,
         effort,
