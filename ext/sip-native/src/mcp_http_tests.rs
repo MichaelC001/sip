@@ -1,5 +1,5 @@
 //! [INPUT]: 独立书库、本地监听器和 HTTP 客户端。
-//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。核对指定练习的能力与失效回执。
+//! [OUTPUT]: 核对长连接、分块消息和扩展操作。验证换译权限、幂等和旧卡冲突。核对已选正文和指定练习的能力与失效回执。
 //! [POS]: 只在测试构建中装载。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -163,6 +163,7 @@ async fn run_checks(port: u16, accepted: &AtomicUsize) -> anyhow::Result<()> {
     let capabilities = hs_json["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("highlightTranslation")));
     assert!(capabilities.contains(&json!("highlightPractice")));
+    assert!(capabilities.contains(&json!("scopedClipV1")));
 
     let read_denied = client
         .post(format!("{base}/api/ext/vocab/add"))

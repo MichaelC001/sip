@@ -1,6 +1,6 @@
 /**
  * [INPUT]: article_media 在正文精简前提取直链视频、封面与清晰图。depends on dom_smoothie, dom_query, htmd, flate2, reqwest, regex, chrono, parking_lot, serde_json, state::SipState, wk_cookies::fetch_page_via_wkwebview_with_script
- * [OUTPUT]: 网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
+ * [OUTPUT]: scoped_markdown 清理指定正文并保留代码。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
  * [POS]: Unified 3-layer web content extraction engine in ext/sip-native (Layer 0 site-specific extractors -> Layer 1 pure-Rust HTML5 dom_smoothie -> Layer 2 macOS offscreen WKWebView + embedded Defuddle -> polite Wayback fallback) with Pandoc/footnote/MathML protection, Google Docs /mobilebasic, and X short-post auto-expansion
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -706,16 +706,50 @@ fn try_site_specific_extractor(doc: &Document, url: &str, base: Option<&Url>) ->
     })
 }
 
+// -- 浏览器已圈定正文。只做清理和格式转换，不再按字数筛选。 --
+pub(crate) fn scoped_markdown(html: &str, url: &str) -> Result<String> {
+    let base = Url::parse(url)?;
+    let doc = Document::from(html);
+    preprocess_document(&doc, Some(&base));
+    doc.select("object,embed,input,textarea,select,.sip-ext-root,.sip-ext-tr").remove();
+    for (selector, attr) in [("a[href]", "href"), ("img[src]", "src")] {
+        for node in doc.select(selector).iter() {
+            if let Some(value) = node.attr(attr) {
+                if attr == "href" && (value.starts_with('#') || value.starts_with("mailto:")) {
+                    continue;
+                }
+                if crate::article_media::web_url(Some(&base), &value).is_none() {
+                    node.remove_attr(attr);
+                }
+            }
+        }
+    }
+    let fragment = postprocess_fragment_html(&doc.select("body").inner_html(), Some(&base));
+    static SCOPED: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(true));
+    let md = SCOPED.convert(&fragment)?;
+    if md.trim().is_empty() {
+        if let Some(video) = crate::article_media::document_video(&doc, Some(&base)) {
+            return Ok(format!("<{}>", video.url));
+        }
+        return Err(anyhow!("正文清理后为空，请重新选择原文"));
+    }
+    Ok(md.trim().to_string())
+}
+
+fn markdown_converter(bare_pre_as_code_block: bool) -> htmd::HtmlToMarkdown {
+    htmd::HtmlToMarkdown::builder()
+        .options(htmd::options::Options {
+            bare_pre_as_code_block,
+            ..Default::default()
+        })
+        .skip_tags(vec!["script", "style", "noscript", "svg", "iframe", "form", "button"])
+        .build()
+}
+
 /// Converts cleaned article HTML into readable Markdown (Turndown-style via `htmd`).
 pub fn html_to_markdown(html: &str) -> String {
-    static CONVERTER: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| {
-        htmd::HtmlToMarkdown::builder()
-            .skip_tags(vec!["script", "style", "noscript", "svg", "iframe", "form", "button"])
-            .build()
-    });
-    let md = CONVERTER
-        .convert(html)
-        .unwrap_or_else(|_| plain_text_from_html(html));
+    static CONVERTER: Lazy<htmd::HtmlToMarkdown> = Lazy::new(|| markdown_converter(false));
+    let md = CONVERTER.convert(html).unwrap_or_else(|_| plain_text_from_html(html));
     static MULTI_NL: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
     MULTI_NL.replace_all(md.trim(), "\n\n").into_owned()
 }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -39,14 +39,7 @@ import { WebHighlighter } from "../lib/webHighlighter";
 import {readLocal} from "../lib/voicePanel";
 import { YouTubeSubtitlesController } from "../lib/youtubeSubtitles";
 
-function extractPageHtmlForClip(): {
-  url: string;
-  title: string;
-  html: string;
-  author: string;
-  siteName: string;
-  excerpt: string;
-} {
+function extractPageHtmlForClip() {
   const clean = buildCleanBilingualHtml("original");
   const siteName =
     document.querySelector('meta[property="og:site_name"]')?.getAttribute("content") ??
@@ -56,10 +49,8 @@ function extractPageHtmlForClip(): {
     document.querySelector('meta[property="og:description"]')?.getAttribute("content") ??
     "";
   return {
-    url: clean.url,
-    title: clean.title,
-    html: clean.html,
-    author: clean.author,
+    ...clean,
+    author: clean.author || undefined,
     siteName,
     excerpt,
   };

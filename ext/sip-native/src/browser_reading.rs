@@ -1,5 +1,5 @@
 //! [INPUT]: 扩展提供网页地址、划线锚点、新旧译文和剪藏后的文章编号。
-//! [OUTPUT]: 按网址索引预选后核实路径和查询串。把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对旧网页恢复、重复剪藏补视频、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
+//! [OUTPUT]: 按网址索引预选后核实路径和查询串。把网页划线和同源剪藏双向关联。按保存位置去重。按旧译原值更新同一条划线。返回继续阅读的目标。测试从隔离 Chromium 保存划线。核对快照逐篇回执、短片段和代码落盘。核对旧网页恢复、重复剪藏补视频、指定练习与继续阅读的顺序。助理按编号回查原句、译文和批注。
 //! [POS]: knowledge 与 web_clipper 共用的阅读定位逻辑。链接匹配与划线写入共用数据库锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use crate::{
@@ -368,6 +368,17 @@ mod integration {
                 Ok(value)
             };
 
+            let short = json!({
+                "url":"https://reading.example.invalid/Short", "clipScope":"article",
+                "html":"<p>只留这句。</p><pre><code>a\n    b</code></pre><script>bad()</script>",
+                "author":"小乔", "published":"2026-11-30", "openInSip":false
+            });
+            let receipt = post("clip/ingest", &short).await?;
+            let saved = fs::read_to_string(receipt["filePath"].as_str().unwrap())?;
+            assert!(saved.contains("只留这句。") && saved.contains("a\n    b") && !saved.contains("bad()"));
+            assert!(saved.contains("小乔") && saved.contains("published: \"2026-11-30\""));
+            web_clipper::take_pending_clip_arrival();
+
             let passage = "「A precise observation makes a better reading note.」";
             let markup = format!("<html><head><title>Field notes</title></head><body><article><h1>Field notes</h1><p>{passage}</p><p>{}</p></article></body></html>",
                 "A reader can revisit the original passage, follow the reasoning and revise a question after a second reading. ".repeat(8));
@@ -576,6 +587,20 @@ mod integration {
         assert_eq!(arrival["articleId"], id);
         assert_eq!(arrival["openInSip"], true);
         assert_eq!(arrival["focusHighlightId"], saved.id);
+        if std::env::var_os("SIP_CLIP_REPLAY").is_some() {
+            let batch = ui["batch"].as_array().expect("浏览器逐篇回执");
+            ensure!(!batch.is_empty(), "未执行网页回放");
+            for item in batch {
+                let queued = web_clipper::take_pending_clip_arrival().expect("后台保存回执");
+                assert_eq!(queued["articleId"], item["articleId"]);
+                assert_eq!(queued["openInSip"], false);
+                let record = db.get_article(item["articleId"].as_str().unwrap())?.unwrap();
+                assert_eq!(record.link, item["url"]);
+                let path = fs::canonicalize(record.local_path.unwrap())?;
+                assert_eq!(path.parent().unwrap(), folder.canonicalize()?);
+                ensure!(!fs::read_to_string(path)?.trim().is_empty(), "文件为空");
+            }
+        }
         assert!(web_clipper::take_pending_clip_arrival().is_none());
         drop(db);
 
