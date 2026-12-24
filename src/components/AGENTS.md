@@ -33,7 +33,7 @@ LearningAssistantView.tsx: 编辑与听写时暂停主动提醒。顶栏右上�
 AssistantMemoryModal.tsx: 按设备保存下一句预测开关。编辑想多看和少看的主题。设置跨午夜的安静时段。保留未保存的草稿。
 AssistantPersonaPicker.tsx: 首访与切换共用三张助理卡。收起时保留当前选择。用界面语言说明特长。
 AssistantPersonaModal.tsx: 上传或恢复头像。切换与完成前保存名字、回复篇幅、表达倾向和性格。写入失败保留输入。
-AssistantConversation.tsx: 在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句、对读出处和媒体/书籍封面卡（含推荐卡封面与破图回退）。每段前后文独立展开。已完成与流式回复、提问气泡和原句引用共用独立助理排版与主题样式（消除流式结束跳变）。重试保留已读正文。推荐卡按原句续读。
+AssistantConversation.tsx: 显示工具调用的实际结果摘要。在指定轮次后显示练习。将订阅和媒体地址改为站内预览。显示本轮原句、对读出处和媒体/书籍封面卡（含推荐卡封面与破图回退）。每段前后文独立展开。已完成与流式回复、提问气泡和原句引用共用独立助理排版与主题样式（消除流式结束跳变）。重试保留已读正文。推荐卡按原句续读。
 AssistantResourceCards.tsx: 渲染助理回复下方提及的小宇宙/YouTube/B站/TED/播客/电子书紧凑封面卡（1:1/16:9/2:3 固定宽高防抖），支持本机音频播客一键悬浮播放、双列自适应布局与只读外部元数据异步补全。
 AssistantRelatedPassage.tsx: 同一篇内容共用一次反馈写入。按内容编号同步少推，按原句确认喜欢。反馈成功后查询续读原句。会话保留一个续读入口。清除时忽略迟到回执。原句链接和对读按钮独立。卡片问题换行，给对读操作保留宽度。将原卡和续读出处按阅读顺序送入对话。
 AssistantOnboarding.tsx: 预览三位助理。各自保留名字草稿。可选本地头像。开始阅读时保存选择。
@@ -62,9 +62,9 @@ FontPicker.tsx: FontChipStrip 提供「管理字体」与本机选择入口。�
 SystemFontModal.tsx: 在 SipShell 挂载唯一字体窗口。根据常用项、导入副本和当前选择列出已添加项。扫描结果只用于本机筛选和标记缺失。
 OpenFontGallery.tsx: 先显示 43 款离线字样，支持 7 大分类筛选（全部 / 明朝宋体 / 楷体书法 / 现代黑体 / 圆体展示 / 英文衬线 / 英文无衬线 / 代码等宽）、实时关键词搜索、授权与风格说明、按需下载预览（OTF/TTF 及受限单条目 ZIP）并写入书库切换；底部附「更多官方免费字体（下载后导入）」导航卡与一键导入按钮。
 WeReadShelfPanel.tsx: 按书源独立检索并恢复书摘。微信读书筛选、同步与逐书菜单。封面打开详情，书名打开书摘。
-BookReaderWorkspace.tsx: 页脚目录和顶栏搜索直达伴读栏。窄窗工具换行。分页 PDF 按画布宽度重排。双击和生词点击沿用选文偏好。选区快捷键只指定本次动作。从书架进入时原路返回。按进度偏好显示或淡出底栏文字。流式书按宽度保留章名和百分比。固定版式只显示页码。按书籍与请求 ID 返回视频专用章节文本。仅在前台激活态累计阅读秒数，切书、失活与退出时强制落盘未满防抖周期的页码/CFI 与末尾秒数后再调度 WebDAV 同步。支持双击英文单词与点击书页生词细虚线原地弹出 `BookSelectionPopover`（离线词典秒查、一键收生词、原地翻译与一键存为双语划线）、选区单键快捷键（`T/D/S/H/A/N`）、PDF 跨行连字符断词清洗及 EPUB/TXT 整章内联双语对照（顶栏 `双语` 开关与 `T` 快捷键）。在画布就绪后加载目标位置。将书页选区换算成窗口坐标。向共用浮条提供章节、定位和朗读。
+BookReaderWorkspace.tsx: 分别标注本地有声书、同步播放和朗读。页脚目录和顶栏搜索直达伴读栏。窄窗工具换行。分页 PDF 按画布宽度重排。双击和生词点击沿用选文偏好。选区快捷键只指定本次动作。从书架进入时原路返回。按进度偏好显示或淡出底栏文字。流式书按宽度保留章名和百分比。固定版式只显示页码。按书籍与请求 ID 返回视频专用章节文本。仅在前台激活态累计阅读秒数，切书、失活与退出时强制落盘未满防抖周期的页码/CFI 与末尾秒数后再调度 WebDAV 同步。支持双击英文单词与点击书页生词细虚线原地弹出 `BookSelectionPopover`（离线词典秒查、一键收生词、原地翻译与一键存为双语划线）、选区单键快捷键（`T/D/S/H/A/N`）、PDF 跨行连字符断词清洗及 EPUB/TXT 整章内联双语对照（顶栏 `双语` 开关与 `T` 快捷键）。在画布就绪后加载目标位置。将书页选区换算成窗口坐标。向共用浮条提供章节、定位和朗读。
 BookSelectionPopover.tsx: 保存明确切换的标签与引擎。按选文和引擎复用请求。查词只访问本地词典。过期结果和翻译错误不写入收藏。电子书阅读器锚定式原地轻量浮卡（查词 / 翻译双模式切换，零全屏弹窗打断阅读心流，支持离线词典秒查、一键收藏单词、深度词卡展开；翻译模式下选英文单词/短词组自动切换为「收藏生词」，长句/段落则「存为双语划线」）。
-BookReadAlongBar.tsx: Modular Read-Along synchronization bar supporting native EPUB3 Media Overlays (SMIL word/sentence highlight, prev/next, speed) and local audiobook attachment with SRT/VTT/LRC cue preview and proportional page sync.
+BookReadAlongBar.tsx: 从本地选择音频文件并关联当前书籍。Modular Read-Along synchronization bar supporting native EPUB3 Media Overlays (SMIL word/sentence highlight, prev/next, speed) and local audiobook attachment with SRT/VTT/LRC cue preview and proportional page sync.
 BookMetaScraperModal.tsx: 使用统一 SipDialog。Multi-source metadata enrichment modal querying Douban, Google Books, and Open Library concurrently to apply high-res covers, author, publisher, ISBN, description, and tags.
 BookReaderInspector.tsx: 按书籍与会话编号隔离听写。在会话栏回到问题或底部。首次提问前确定会话编号。保存首答后保留手动翻阅的位置。目录分组保留层级。仅回传带链接的章节。PDF 自动页码跟随界面语言。逐条保存冻结原书和回跳位置。会话切换后保留当前选择。伴读栏统一对齐 `bg-sip-companion` 底色、纯文字轻胶囊标签与无多余横线会话栏。区分尚未搜索与搜索无结果。视频优先使用选文、已附 PDF 或当前章。Resizable 4-tab book reading companion (AI 伴读 with full Markdown TextView rendering + live streaming caret + 20 custom quick prompts + `/` slash menu + per-book chats/drafts & save-as-note | 目录·书签·全书搜索 | 本书笔记 with multiline Markdown editor + adaptive height + `MarkdownNoteView` + Obsidian MD 导出 | 读书知识卡片).
 WalkView.tsx: 页签保留固定点击区域与字重。收藏词、例句以及文章/播客的英文标题与摘要均支持英文单词直点查词与加生词本，全部中英文段落支持划词弹出 SelectionBar（翻译/查词/析句/收金句/复制）。查词保留自测状态。单条漫步、分类、双向历史游标与原文查词；底栏区分「下一条」与「换一条」并提示 `← → / J K / 空格 切换`。WalkTab 统一选项尺寸。WalkReturn 内嵌阅读器顶栏。英文标题和摘要支持原文、中文和对照。
@@ -199,7 +199,7 @@ PlaybackControls.tsx: SeekBar 禁用时禁止定位。拖动预览进度，松�
 
 DeepReader.tsx: 接入共享 `sipTts` 与 `TtsTransportBar`，支持按句拖动跳句、暂停态安全跳转、可搜索音色弹窗、最近 8 组历史、指纹持久化续播与自动跟随开关。
 TtsTransportBar.tsx: 零抖动统一朗读控制条，提供可搜索音色触发器、按句 `PanResponder` 进度滑块（拖动预览、松手跳转且保持暂停态）、常驻跟随/定位回读按钮与实时倍速切换，供电子书、文章与精读面板共用。
-TtsVoicePopover.tsx: 与设置共用系统音色和加载状态。一站式可搜索朗读语音选择器弹窗（显式滚动高度防塌陷、左对齐锚点），按就绪态优先排列引擎芯片、标记当前朗读引擎、弹窗内直接切换模型与音色、一键直切引擎、未配 Key 引导、最近 8 组「引擎+模型+音色」历史（不含密钥、可清空）、macOS 本机音色加载、无损试听（试听中选音色自动恢复并续播）及全局持久化保存。
+TtsVoicePopover.tsx: macOS 支持打开朗读设置并刷新音色。与设置共用系统音色和加载状态。一站式可搜索朗读语音选择器弹窗（显式滚动高度防塌陷、左对齐锚点），按就绪态优先排列引擎芯片、标记当前朗读引擎、弹窗内直接切换模型与音色、一键直切引擎、未配 Key 引导、最近 8 组「引擎+模型+音色」历史（不含密钥、可清空）、macOS 本机音色加载、无损试听（试听中选音色自动恢复并续播）及全局持久化保存。
 
 StudyDialog.tsx: 字幕导出沿用字幕字体和英文偏好。按实际译文启用导出选项。标明缺译句。字幕 PDF 导出可在后台任务中定位。字幕修改交给 applyEpisodeStudyDetail 保留当前收藏。章节、字幕轨、补译、校准、校订、导出、下载和队列共用一个弹窗。修改带上字幕版本。
 SocialStreamView.tsx: 640 pt 居中纸感动态卡片速览视图。仅在聚合「全部动态」保留轻量「找博主」按钮，自动隐藏 `uid:...`/UUID 内部 ID 并修复时间戳隔点；支持按已订阅平台筛选、`SocialAvatar` 头像角标、长文 5 行收起、长引用 2 行收起、微博截断正文与引用按需点击拉取完整长文（`/social/weibo-hydrate`）、顶栏 `双语 | 中文 | 原文` 模式切换与 4 套排印样式、内嵌 `SocialVideoPlayer`、多外链展示、`MediaLightbox` 全屏多图灯箱、收金句、做海报、自定义 `SipTooltip` 与一键切回三栏精读。

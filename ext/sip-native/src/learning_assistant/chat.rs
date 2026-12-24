@@ -1,5 +1,5 @@
 //! [INPUT]: refs 记录本轮实际引用的检索条目。prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、核对过话题的知识库命中与离线推荐卡。
-//! [OUTPUT]: 预测只随本次回执返回。普通对话按读者意图和篇幅偏好作答，推荐默认最多 1 条并按引用顺序裁剪。原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
+//! [OUTPUT]: 普通对话最多调用五轮工具。同一请求只执行一次。查询没有总结时明确报错。预测只随本次回执返回。普通对话按读者意图和篇幅偏好作答，推荐默认最多 1 条并按引用顺序裁剪。原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
 //! [POS]: 个人回顾只用选中的材料。需要检索或统计时保留工具。只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
@@ -16,8 +16,8 @@ use super::{
     refs,
     structured_ui,
     tools::{
-        annotate_tool_output_sip_links, execute_assistant_tool, extract_tool_calls,
-        tool_display_label,
+        annotate_tool_output_sip_links, canonical_tool_call_key, execute_assistant_tool,
+        extract_tool_calls, format_tool_output_for_llm, is_write_tool, tool_display_label,
     },
 };
 use anyhow::{Result, anyhow};
@@ -86,6 +86,7 @@ const SIP_PRODUCT_AND_TOOLS_GUIDE: &str = r#"【Sip（细品）产品能力手�
 【工具调用协议（重要）】
 仅在读者的请求确实需要时调用工具。读者分享感受时，别擅自搜索、订阅、改设置或写档案。工具执行结果以实际回执为准。调用时只输出指令：
 [SIP_TOOL] <工具名> <单行JSON参数>
+问某档播客、某篇文章或某本书讲了什么时：先列表/检索拿到 `id`，紧接着调用 `sip_get_episode` 或 `sip_get_document` 读取导读、字幕或正文后再总结；若返回 `contentStatus: "no_transcript_or_guide_yet"`，直接基于节目简介总结并说明尚未转写字幕，不要反复搜索。同一工具和相同参数不要重复调用；拿到足够信息后立刻用自然语言作答。
 
 常用工具：
 - sip_get_settings {} —— 读取当前 Sip 全部设置、心跳参数与账号快照
@@ -97,10 +98,12 @@ const SIP_PRODUCT_AND_TOOLS_GUIDE: &str = r#"【Sip（细品）产品能力手�
 - sip_preview_source {"input":"..."} —— 预览订阅源
 - sip_refresh_feeds {} —— 刷新订阅内容
 - sip_search_knowledge {"query":"..."} —— 检索用户全部划线、文章、播客字幕、书籍和笔记
-- sip_list_articles {"only_unread":true,"limit":10} —— 列出文章
-- sip_list_episodes {"limit":10} —— 列出播客/视频单集
+- sip_list_articles {"query":"关键词","only_unread":false,"limit":10} —— 列出或检索文章
+- sip_list_shows {"query":"..."} —— 列出已订阅播客/视频节目
+- sip_list_episodes {"show_query":"节目名关键词","limit":10} —— 按节目名或全库列出播客/视频单集
 - sip_get_episode {"id":"..."} —— 读取单集字幕/导读/精读
-- sip_list_books {} —— 列出电子书与进度
+- sip_get_document {"id":"..."} —— 读取文章、笔记、单集或书籍的正文详情
+- sip_list_books {"query":"书名或作者"} —— 列出电子书与进度
 - sip_list_highlights {"limit":15} —— 列出划线与笔记
 - sip_add_highlight {"source_title":"...","quote_orig":"...","note":"..."} —— 新增笔记
 - sip_save_url {"url":"https://..."} —— 剪藏网页
@@ -473,6 +476,15 @@ fn conversation(
     })
 }
 
+fn strip_tool_lines(raw: &str) -> String {
+    raw.lines()
+        .filter(|l| !l.trim().starts_with("[SIP_TOOL]"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Value> {
     let question = payload
         .get("question")
@@ -604,16 +616,17 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let mut refresh_highlights = false;
     let mut raw_final = String::new();
 
-    for round in 0..3 {
+    const MAX_TOOL_ROUNDS: usize = 5;
+    let stream_key_label = stream_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("assistant");
+    let mut seen_tool_calls: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for round in 0..MAX_TOOL_ROUNDS {
         request.require_active()?;
         let sink = state.stream_sink(stream_key);
-        let req_id = format!(
-            "{}:r{round}",
-            stream_key
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("assistant")
-        );
+        let req_id = format!("{stream_key_label}:r{round}");
         let answer_res = tokio::select! {
             biased;
             _ = request.cancelled() => Err(anyhow!("这次助理请求已取消")),
@@ -635,8 +648,11 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         } else {
             extract_tool_calls(&round_text)
         };
-        if calls.is_empty() || round == 2 {
-            if predict && calls.is_empty() {
+        if calls.is_empty() {
+            if !studying && !executed_tools.is_empty() && strip_tool_lines(&round_text).is_empty() {
+                break;
+            }
+            if predict {
                 next = candidate.filter(|s| s != prediction::example(payload));
             }
             raw_final = round_text;
@@ -646,6 +662,13 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         let mut tool_results_text = Vec::new();
         for (tool_name, tool_args) in calls.into_iter().take(4) {
             request.require_active()?;
+            let call_key = canonical_tool_call_key(&tool_name, &tool_args);
+            if !seen_tool_calls.insert(call_key) {
+                tool_results_text.push(format!(
+                    "【提示】工具 {tool_name} 刚才已用相同参数调用过，请勿重复调用；请更换参数或直接基于已有结果回复用户。"
+                ));
+                continue;
+            }
             let label = tool_display_label(&tool_name);
             if let Some(k) = stream_key {
                 state
@@ -681,36 +704,81 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
             let mut output_for_llm = outcome.output;
             ledger.record_tool_output(&output_for_llm);
             annotate_tool_output_sip_links(&mut output_for_llm);
-            let serialized = serde_json::to_string(&output_for_llm).unwrap_or_default();
-            tool_results_text.push(format!(
-                "【工具 {tool_name} 返回结果】\n{}",
-                truncate_chars(&serialized, 2400)
-            ));
+            let formatted = format_tool_output_for_llm(&tool_name, &output_for_llm);
+            tool_results_text.push(format!("【工具 {tool_name} 返回结果】\n{formatted}"));
         }
 
         llm_msgs.push(llm::Message {
             role: "assistant".to_string(),
             content: round_text,
         });
-        let tool_names: Vec<&str> = executed_tools.iter().map(|t| t.tool.as_str()).collect();
-        let tool_ui_kinds = if studying {
-            Vec::new()
+        let is_last_tool_round = round + 1 == MAX_TOOL_ROUNDS;
+        let follow_up_instruction = if is_last_tool_round {
+            "【强制要求】工具调用阶段已结束，禁止再输出任何 [SIP_TOOL] 指令。请直接基于以上所有真实工具结果，按对话要求的语言完整总结并回复用户；若缺少正文/字幕或未查到，请如实说明查到了什么、缺什么以及下一步建议。".to_string()
         } else {
-            structured_ui::detect_structured_ui_intent(question, &tool_names)
-        };
-        let tool_ui_hint = if tool_ui_kinds.is_empty() {
-            String::new()
-        } else {
-            format!("\n\n{}", structured_ui::build_structured_ui_prompt(&tool_ui_kinds))
+            let tool_names: Vec<&str> = executed_tools.iter().map(|t| t.tool.as_str()).collect();
+            let tool_ui_kinds = if studying {
+                Vec::new()
+            } else {
+                structured_ui::detect_structured_ui_intent(question, &tool_names)
+            };
+            let tool_ui_hint = if tool_ui_kinds.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "\n\n{}",
+                    structured_ui::build_structured_ui_prompt(&tool_ui_kinds)
+                )
+            };
+            format!(
+                "请基于以上真实工具结果，按对话要求的语言自然地回复用户（禁止再输出 [SIP_TOOL] 除非确实还需要下一步操作，禁止包在 JSON 里；所有链接优先使用结果里的 `sipLink` 即 `sip://preview/...` 或 `sip://open/...`，不要直接贴原始 `.xml`/RSS/订阅地址）。{tool_ui_hint}"
+            )
         };
         llm_msgs.push(llm::Message {
             role: "user".to_string(),
             content: format!(
-                "{}\n\n请基于以上真实工具结果，按对话要求的语言自然地回复用户（禁止再输出 [SIP_TOOL] 除非确实还需要下一步操作，禁止包在 JSON 里；所有链接优先使用结果里的 `sipLink` 即 `sip://preview/...` 或 `sip://open/...`，不要直接贴原始 `.xml`/RSS/订阅地址）。{}",
-                tool_results_text.join("\n\n"),
-                tool_ui_hint
+                "{}\n\n{follow_up_instruction}",
+                tool_results_text.join("\n\n")
             ),
         });
+    }
+
+    // 若工具阶段结束仍未产出非空正文，补充一轮强制总结。
+    let needs_forced_synthesis =
+        !studying && !executed_tools.is_empty() && strip_tool_lines(&raw_final).is_empty();
+    if needs_forced_synthesis {
+        if llm_msgs.last().is_none_or(|m| m.role != "user") {
+            llm_msgs.push(llm::Message {
+                role: "user".to_string(),
+                content: "你刚才没有输出回复正文。禁止再输出任何 [SIP_TOOL] 指令，请直接基于上面已经拿到的所有工具结果，用自然语言向用户完整总结并作答。".to_string(),
+            });
+        }
+        if let Some(k) = stream_key {
+            state
+                .stream_statuses
+                .lock()
+                .insert(k.to_string(), "正在整理回复…".to_string());
+        }
+        request.require_active()?;
+        let sink = state.stream_sink(stream_key);
+        let req_id = format!("{stream_key_label}:final");
+        let final_res = tokio::select! {
+            biased;
+            _ = request.cancelled() => Err(anyhow!("这次助理请求已取消")),
+            outcome = ops::llm_chat(
+                &state.subcast, &req_id, &resolved.provider, &system, &llm_msgs,
+                Some(1800), None, None, &sink,
+            ) => outcome,
+        };
+        request.require_active()?;
+        if let Some(k) = stream_key {
+            state.clear_stream(k);
+        }
+        let (final_text, final_candidate) = prediction::separate(&final_res?);
+        raw_final = final_text;
+        if predict && extract_tool_calls(&raw_final).is_empty() {
+            next = final_candidate.filter(|s| s != prediction::example(payload));
+        }
     }
 
     if let Some(k) = stream_key {
@@ -718,11 +786,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     }
 
     // 最终答复不展示残留的工具调用。
-    let cleaned_lines: Vec<&str> = raw_final
-        .lines()
-        .filter(|l| !l.trim().starts_with("[SIP_TOOL]"))
-        .collect();
-    let stripped_final = cleaned_lines.join("\n").trim().to_string();
+    let stripped_final = strip_tool_lines(&raw_final);
     let (mut clean_answer, mem_append, hb_append, user_append) =
         extract_memory_update(&stripped_final);
     if !allow_actions && clean_answer.is_empty() {
@@ -733,11 +797,20 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         }));
     }
     if clean_answer.is_empty() && !executed_tools.is_empty() {
-        let summaries: Vec<String> = executed_tools
-            .iter()
-            .map(|t| format!("{}（{}）", t.label, t.summary))
-            .collect();
-        clean_answer = format!("已为你完成：{}", summaries.join("、"));
+        if executed_tools.iter().all(|t| is_write_tool(&t.tool)) {
+            let summaries: Vec<String> = executed_tools
+                .iter()
+                .map(|t| format!("{}（{}）", t.label, t.summary))
+                .collect();
+            let label = if executed_tools.iter().all(|call| call.ok) {
+                "已为你完成"
+            } else {
+                "有操作未成功"
+            };
+            clean_answer = format!("{label}：{}", summaries.join("、"));
+        } else {
+            return Err(anyhow!("已执行查询，但模型未生成总结正文，请重试或切换模型"));
+        }
     }
 
     clean_answer = normalize_assistant_markdown_links(&clean_answer);
@@ -843,3 +916,7 @@ mod prediction;
 #[cfg(test)]
 #[path = "study_turn_tests.rs"]
 mod study_turn_tests;
+
+#[cfg(test)]
+#[path = "tool_loop_tests.rs"]
+mod tool_loop_tests;

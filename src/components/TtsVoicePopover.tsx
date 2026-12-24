@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ttsCatalog 提供本机音色、模型选项和共享加载状态。sipTts 立即试听并应用选择。
- * [OUTPUT]: TtsVoicePopover 只列出本机可用的系统音色。云端引擎沿用各自的模型与音色。
+ * [OUTPUT]: macOS 支持打开朗读设置并刷新音色。TtsVoicePopover 只列出本机可用的系统音色。云端引擎沿用各自的模型与音色。
  * [POS]: Reusable voice & model picker popup anchored to TtsTransportBar across BookReaderWorkspace, ArticleReader, and DeepReader
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -29,7 +29,7 @@ import {
 } from "../utils/ttsCatalog";
 import { sipTts } from "../utils/ttsController";
 import { SIP_ACCENT } from "../utils/tokens";
-import { Check, Cpu, History, Ico, Search, Settings, Square, Trash2, Volume2, X } from "./Icons";
+import { Check, Cpu, History, Ico, RefreshCw, Search, Settings, Square, Trash2, Volume2, X } from "./Icons";
 import { SipSpinner } from "./SipArt";
 import { SipTooltip } from "./SipTooltip";
 
@@ -160,6 +160,29 @@ export function TtsVoicePopover(props: {
     );
   });
   const guideDismissed = signal(false);
+  const refreshingVoices = signal(false);
+
+  async function refreshSystemVoices() {
+    if (refreshingVoices()) return;
+    refreshingVoices.set(true);
+    try {
+      const { voices } = await sipApi.listSystemVoices();
+      const next = voices ?? [];
+      systemVoices.set(next);
+      const hasHqZh = next.some(
+        (v) => /^zh/i.test(v.lang) && (v.quality === "premium" || v.quality === "enhanced")
+      );
+      notify(
+        hasHqZh
+          ? `已刷新：检测到 ${next.length} 个音色，包含自然中文人声`
+          : `已刷新：当前共 ${next.length} 个音色`
+      );
+    } catch (e) {
+      notify(`刷新音色失败：${String(e)}`, "error");
+    } finally {
+      refreshingVoices.set(false);
+    }
+  }
 
   const browseEngineReady = computed(() => isTtsEngineReady(browseEngine()));
 
@@ -378,7 +401,7 @@ export function TtsVoicePopover(props: {
           <View class="rounded-xl border border-border bg-muted/50 px-3 py-2.5 gap-2">
             <View class="flex-row items-start justify-between gap-2">
               <Text class="flex-1 text-[11.5px] text-foreground leading-[17px]">
-                可免费下载苹果离线自然中文人声（悦 / 丽莲 / 翰）：系统设置 → 辅助功能 → 朗读内容 → 系统声音。
+                在系统设置中下载中文音色后，点「刷新音色」即可选用。
               </Text>
               <View
                 onPress={() => guideDismissed.set(true)}
@@ -393,14 +416,30 @@ export function TtsVoicePopover(props: {
               <View
                 onPress={() => {
                   void sipApi
-                    .openSystemPath("x-apple.systempreferences:com.apple.Accessibility-Settings.extension")
-                    .catch(() => notify("请手动打开：系统设置 → 辅助功能 → 朗读内容", "error"));
+                    .openSystemPath("x-apple.systempreferences:com.apple.Accessibility-Settings.extension?AX_SPOKEN_VOICE")
+                    .catch(() => notify("请手动打开：系统设置 → 辅助功能 → 朗读内容 → 系统声音", "error"));
                 }}
                 role="button"
                 style={{ cursor: "pointer" }}
                 class="rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-75"
               >
                 <Text class={`text-[11px] font-medium ${SIP_ACCENT.text}`}>打开系统设置</Text>
+              </View>
+              <View
+                onPress={() => void refreshSystemVoices()}
+                role="button"
+                style={{ cursor: refreshingVoices() ? "default" : "pointer", opacity: refreshingVoices() ? 0.65 : 1 }}
+                class="flex-row items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-75"
+              >
+                <If
+                  when={refreshingVoices()}
+                  else={<Ico icon={RefreshCw} size={11} class="text-muted-foreground" />}
+                >
+                  <SipSpinner size={10} />
+                </If>
+                <Text class="text-[11px] font-medium text-foreground">
+                  {refreshingVoices() ? "刷新中…" : "刷新音色"}
+                </Text>
               </View>
             </View>
           </View>
