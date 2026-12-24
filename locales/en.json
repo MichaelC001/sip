@@ -16,7 +16,7 @@
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "It’s easier to tell whether a switch is on or off in dark themes. The stop button stays in place between sentences when you listen to an answer.",
     "video": "Feeds and clips can play directly embedded videos. The reader shows the full image when a thumbnail links to it. Titles in explainer videos now leave room for figure labels and fade out with the image.",
-    "study": "Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
+    "study": "Assistants can bring past conversations and reading into a chat when they fit. Choose Quiz me to practice the exact passage you highlighted. Compare two passages and open either source in context. Press Tab to edit a suggested follow-up and Enter to send it.",
     "browser": "With the Sip extension, tap Shift to translate a paragraph. Compare two versions or edit your own. Press H to highlight. Clips keep your notes and translations in Markdown."
   },
   "release051": {
@@ -1325,6 +1325,8 @@
   },
   "assistantPreferences": {
     "title": "Preferences and reminders",
+    "historyToggle": "Connect with earlier learning",
+    "historyDescription": "Sip selects relevant excerpts from up to a year of chats, reading, playback, highlights and notes for the current model. Turning this off removes saved chat excerpts and keeps the originals.",
     "predictionToggle": "Suggest my next message",
     "predictionDescription": "After a reply, show a suggestion in the empty message box. Press Tab to insert it or Esc to dismiss it.",
     "predictionError": "Couldn’t save your message box preference. Try again.",
@@ -1344,7 +1346,7 @@
     "hideAdvanced": "Hide advanced editor",
     "memoryAdvanced": "Edit the full reading memory (MEMORY.md). Topics added above are saved in this document.",
     "reminderToggle": "Allow proactive reminders",
-    "reminderDescription": "While Sip is open, the assistant can share one set of suggestions a day and offer a learning recap on Sunday evening. Reminders pause after two unread messages.",
+    "reminderDescription": "While Sip is open, an assistant may pick up an earlier topic, share a recommendation or offer a Sunday evening recap. All count toward the daily limit. Two unread messages pause reminders.",
     "quietHours": "Quiet hours",
     "quietDescription": "Uses your device’s local time and can span midnight. Matching hours leave reminders available all day.",
     "quietStart": "Start hour",

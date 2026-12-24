@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理偏好、提醒配置、学习日志与本地 Markdown。复用阅读记忆分段和弹窗控件。
- * [OUTPUT]: 在本机保存输入框预测开关。提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
+ * [OUTPUT]: 单独设置过往学习记录的使用范围。保留本机输入框预测开关。提供兴趣录入、安静时段和提醒节奏。高级区域保留原 Markdown，保存时仅提交用户改动。
  * [POS]: 学习助理的偏好与提醒入口。隔离每次开启的草稿，保护迟到的数据和并行写入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -73,6 +73,8 @@ export function AssistantMemoryModal() {
   const numbers = signal<Partial<Record<Setting, string>>>({});
   const predictionDraft = signal<boolean | undefined>(undefined);
   const predictionOn = () => predictionDraft() ?? assistantPredictionsEnabled();
+  const historyDraft = signal<boolean | undefined>(undefined);
+  const historyEnabled = () => historyDraft() ?? assistantConfig().learningHistoryEnabled ?? true;
   const enabledDraft = signal<boolean | undefined>(undefined);
   const saving = signal(false);
   const reading = signal(false);
@@ -88,6 +90,7 @@ export function AssistantMemoryModal() {
     additions.set({ more: [], less: [] });
     drafts.set({});
     numbers.set({});
+    historyDraft.set(undefined);
     enabledDraft.set(undefined);
     predictionDraft.set(undefined);
     invalid.set(false);
@@ -134,6 +137,7 @@ export function AssistantMemoryModal() {
   async function save() {
     if (saving()) return;
     const patch: Parameters<typeof updateAssistantConfig>[0] = {};
+    if (historyDraft() !== undefined) patch.learningHistoryEnabled = historyEnabled();
     if (enabledDraft() !== undefined) patch.heartbeatEnabled = heartbeatEnabled();
     for (const [key, , , min, max] of numberFields) {
       const text = numbers()[key];
@@ -272,6 +276,15 @@ export function AssistantMemoryModal() {
             <SipSwitch testID="assistant-prediction-toggle" checked={predictionOn}
               accessibilityLabel={t("assistantPreferences.predictionToggle")} disabled={() => saving()}
               onToggle={() => predictionDraft.set(!predictionOn())} />
+          </View>
+          <View class="flex-row items-center gap-3 w-full min-w-0">
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class={titleClass}>{t("assistantPreferences.historyToggle")}</Text>
+              <Text class={detailClass}>{t("assistantPreferences.historyDescription")}</Text>
+            </View>
+            <SipSwitch testID="assistant-history-toggle" checked={historyEnabled}
+              accessibilityLabel={t("assistantPreferences.historyToggle")} disabled={() => saving()}
+              onToggle={() => historyDraft.set(!historyEnabled())} />
           </View>
         </If>
         <If when={tab() === "memory" && !!files()}>

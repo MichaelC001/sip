@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Sip API 提供助理对话、配置与下一步。appStore 提供导航与流式读取。
- * [OUTPUT]: 主动消息沿用界面语言。输入、放弃与历史修改废弃本轮预测。指定划线按编号出题，核对后才进入助理。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。
+ * [OUTPUT]: 学习回顾和主动提醒开关独立。开始输入时取消自动提醒和迟到回执。主动消息沿用界面语言。输入、放弃与历史修改废弃本轮预测。指定划线按编号出题，核对后才进入助理。提问保留可见引文和作答。对读在等待、重试和回看时保持两段顺序。出处区分文章、划线和词条。历史消息从相邻短答恢复原句。问答携带界面语言。导读和练习使用当前模型与流式显示。限时选读与观点对照直接走本地选编。文章反馈携带展示的原句。写入阅读偏好后直接采用重排结果。隔离对话、配置、记忆和建议的回执。停止或断线保留已读片段。原句和作答重试沿用学习轮次。清空和回退废弃旧结果。
  * [POS]: 供助理页面、侧栏和设置弹窗共享。定时心跳独立于主动问答。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -42,6 +42,7 @@ const DEFAULT_CONFIG: AssistantConfig = {
   activePersonaId: "shiba-editor",
   personas: {},
   heartbeatEnabled: true,
+  learningHistoryEnabled: true,
   quietHoursStart: 22,
   quietHoursEnd: 8,
   dailyProactiveCap: 2,
@@ -78,6 +79,7 @@ export const assistantBusy = signal(false);
 export const assistantStreamText = signal("");
 export const assistantStatusText = signal("");
 export const assistantHeartbeatBusy = signal(false);
+let assistantWriting = false;
 export const assistantProfileRefreshing = signal(false);
 export const assistantAvatarPicking = signal(false);
 export const assistantMemoryFiles = signal<AssistantMemoryFiles | null>(null);
@@ -157,7 +159,7 @@ let memoryReadRevision = 0;
 let nextStepRevision = 0;
 let stateLoad: Promise<void> | undefined;
 let markSeenPending = false;
-let heartbeat: object | undefined;
+let heartbeat: { force: boolean } | undefined;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let initialHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -204,6 +206,14 @@ function setNextStep(step: AssistantNextStep | null) {
 function cancelHeartbeatReceipt() {
   heartbeat = undefined;
   assistantHeartbeatBusy.set(false);
+}
+
+export function setAssistantWriting(writing: boolean) {
+  if (assistantWriting === writing) return;
+  assistantWriting = writing;
+  if (!writing || !heartbeat || heartbeat.force) return;
+  cancelHeartbeatReceipt();
+  void sipApi.runAssistantHeartbeat({ kind: "pause_auto" }).catch(() => {});
 }
 
 function applyMemoryPatch(patch: Partial<AssistantMemoryFiles>) {
@@ -346,6 +356,7 @@ export async function updateAssistantConfig(payload: {
   activePersonaId?: string;
   personaOverride?: { id?: string } & AssistantPersonaOverride;
   heartbeatEnabled?: boolean;
+  learningHistoryEnabled?: boolean;
   quietHoursStart?: number;
   quietHoursEnd?: number;
   dailyProactiveCap?: number;
@@ -634,8 +645,9 @@ export async function triggerAssistantHeartbeat(opts?: {
 }): Promise<boolean> {
   if (heartbeat || activeTurn || historyEdit || configWrites > 0) return false;
   const cfg = assistantConfig();
-  if (!opts?.force && (!assistantLoaded() || !cfg.onboarded || !cfg.heartbeatEnabled)) return false;
-  const request = {};
+  if (!opts?.force && (!assistantLoaded() || !cfg.onboarded || !cfg.heartbeatEnabled ||
+      assistantWriting || assistantMemoryModalOpen() || assistantPersonaModalOpen())) return false;
+  const request = { force: Boolean(opts?.force) };
   heartbeat = request;
   if (opts?.force) assistantHeartbeatBusy.set(true);
   try {
