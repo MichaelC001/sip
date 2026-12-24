@@ -1,10 +1,11 @@
 /**
- * [INPUT]: sipApi 打开原生登录窗并查询会话。SocialPlatformSubsCard 维护公开订阅。
- * [OUTPUT]: PinterestAccount 打开登录或个人首页。PinterestSettings 提供本机退出和订阅。
+ * [INPUT]: openDiscoverWithScope 直达图库。sipApi 打开原生登录窗并查询会话。SocialPlatformSubsCard 维护公开订阅。
+ * [OUTPUT]: refreshPinterestSession 更新搜索菜单。PinterestAccount 打开登录或个人首页。PinterestSettings 提供图库入口、本机退出和订阅。
  * [POS]: 发现页和设置页共用会话。个人推荐留在 Pinterest 窗口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { cleanup, openUrl, signal, Text, View } from "nsh";
+import { openDiscoverWithScope, sipSettings } from "../store/appStore";
 import { sipApi } from "../api/client";
 import { t } from "../utils/i18n";
 import { SipButton } from "./SipButton";
@@ -13,6 +14,17 @@ import { SocialPlatformSubsCard } from "./SocialPlatformSubsCard";
 const HOME = "https://www.pinterest.com/";
 export const pinterestSessionActive = signal(false);
 let windowSession: number | undefined;
+let revision = 0;
+
+export async function refreshPinterestSession() {
+  const ticket = ++revision;
+  try {
+    const status = await sipApi.pinterestSession();
+    if (ticket === revision) pinterestSessionActive.set(status.hasSession);
+  } catch {
+    // -- 状态未知时仍允许打开图库，账号页提供手动检查。 --
+  }
+}
 
 export function PinterestAccount(props: { settings?: boolean }) {
   const busy = signal(false);
@@ -36,6 +48,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
       const status = await sipApi.pinterestSession(session);
       if (request !== epoch || disposed || session !== windowSession) return;
       supported.set(status.supported);
+      ++revision;
       pinterestSessionActive.set(status.hasSession);
       problem.set(status.loadFailed ? t("pinterest.loadFailed") : "");
       if (status.windowOpen && session !== undefined) {
@@ -75,6 +88,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
       windowSession = undefined;
       const cleared = await sipApi.clearSocialWebview("pinterest");
       if (!cleared.ok) throw new Error();
+      ++revision;
       pinterestSessionActive.set(false);
       if (!disposed) await check();
     } catch {
@@ -88,6 +102,10 @@ export function PinterestAccount(props: { settings?: boolean }) {
   return (
     <View class="gap-2">
       <View class="flex-row items-center gap-2 flex-wrap">
+        <If when={props.settings && sipSettings().showSocial !== false}>
+          <SipButton testID="pinterest-open-gallery" size="sm" variant="secondary"
+            label={() => t("pinterest.gallery")} onPress={() => openDiscoverWithScope("pinterest", "")} />
+        </If>
         <SipButton testID="pinterest-login" size="sm" variant="primary" loading={busy}
           label={() => !supported() ? t("pinterest.browser") : pinterestSessionActive() ? t("pinterest.home") : t("pinterest.login")}
           onPress={() => void launch(pinterestSessionActive() ? HOME : HOME + "login/")} />

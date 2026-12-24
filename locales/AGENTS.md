@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 release054 提供伴读看图、按图号追问与衍生创作的四语说明。
-pinterest 和 release054 提供图库、登录、公开订阅和更新说明。
+pinterest 和 release054 提供图库入口、三类搜索、登录、公开订阅和更新说明。
 release054 说明精读返回原搜索页与过期请求隔离。
 release053 提供 EveryInfra 快捷检索、YouTube 预览兜底、扫描 PDF、调研与扩展 0.4.0 及自动更新的四语说明。
 

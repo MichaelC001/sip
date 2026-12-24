@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sipApi 预览公开源。appStore 提供订阅与灯箱。AdaptiveMediaGrid 显示单张图片。
- * [OUTPUT]: PinterestGallery 按栏宽排图。切换主题时隔离迟到结果。
+ * [OUTPUT]: PinterestGallery 标明精选图库，按栏宽排图。切换主题时隔离迟到结果。
  * [POS]: 探索发现的社交图片页。PinterestAccount 单独打开个人首页。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,7 +24,7 @@ const TOPICS = [
 ] as const;
 const profile = (path: string) => "https://www.pinterest.com/" + path + "/";
 
-export function PinterestGallery(props: { source: () => string }) {
+export function PinterestGallery(props: { source: () => string; select: (url: string) => void }) {
   const selected = signal("");
   const preview = signal<SocialPreviewResult | null>(null);
   const loading = signal(false);
@@ -108,15 +108,16 @@ export function PinterestGallery(props: { source: () => string }) {
   return (
     <View testID="pinterest-gallery" class="gap-3">
       <View class="flex-row items-center justify-between flex-wrap gap-2">
-        <View class="flex-row items-center flex-wrap gap-1">
-          <Each of={[...TOPICS]}>
-            {topic => <SipButton testID={"pinterest-" + topic().key} size="sm"
-              label={() => t(`pinterest.${topic().key}` as const)}
-              variant={() => selected() === profile(topic().path) ? "secondary" : "ghost"}
-              onPress={() => void show(profile(topic().path))} />}
-          </Each>
-        </View>
+        <Text class="text-[16px] font-semibold text-foreground">{t("pinterest.gallery")}</Text>
         <PinterestAccount />
+      </View>
+      <View class="flex-row items-center flex-wrap gap-1">
+        <Each of={[...TOPICS]}>
+          {topic => <SipButton testID={"pinterest-" + topic().key} size="sm"
+            label={() => t(`pinterest.${topic().key}` as const)}
+            variant={() => selected() === profile(topic().path) ? "secondary" : "ghost"}
+            onPress={() => props.select(profile(topic().path))} />}
+        </Each>
       </View>
       <If when={feeds().length > 0}>
         <View class="flex-row items-center gap-1 flex-wrap">
@@ -124,7 +125,7 @@ export function PinterestGallery(props: { source: () => string }) {
           <Each of={feeds()}>
             {feed => <SipButton size="xs" label={() => feed().title}
               variant={() => preview()?.feedUrl === feed().url ? "secondary" : "ghost"}
-              onPress={() => void show(feed().url)} />}
+              onPress={() => props.select(feed().url)} />}
           </Each>
         </View>
       </If>

@@ -39,8 +39,15 @@
     "length": "Over 500 characters. Try a shorter answer."
   },
   "pinterest": {
+    "openFeed": "Preview in gallery",
+    "boards": "Boards",
+    "users": "Profiles",
+    "pins": "Pins",
+    "searchHint": "Search Pinterest for images, people or boards…",
+    "shortcut": "Pinterest gallery",
+    "gallery": "Featured gallery",
     "settings": "Account settings",
-    "hint": "Choose a topic or paste a public Pinterest profile or board link above.",
+    "hint": "Search Pinterest above, browse by topic, or paste a public board link.",
     "photo": "Photography",
     "art": "Art",
     "design": "Design",
@@ -70,13 +77,14 @@
     "logoutFailed": "Couldn’t sign out locally. Try again."
   },
   "release054": {
+    "searchNote": "Choose Pinterest in the search menu to find Pins, profiles or boards.",
     "vision": "Article chat sends post images alongside the text to your selected model. Vision models can describe the scene and read text in the images.",
     "order": "Images keep their original order. Ask about a specific one by number, such as “What does image 2 show?”",
     "draw": "Ask for a description and a new illustration in one message. Sip sends the resulting visual description to your configured image generator.",
     "back": "After reading a post from Xiaohongshu or another platform, use the back button or keyboard shortcut to return to your search results.",
     "results": "Your query, platform and scroll position are preserved without running the search again.",
     "pending": "Changing your query or leaving the results page stops a pending post from opening.",
-    "galleryNote": "Browse six Pinterest topics including photography, art and design in Social.",
+    "galleryNote": "Open the Pinterest gallery from Discover or account settings to browse six topics.",
     "accountNote": "Sign in to Pinterest to see recommendations and saved boards in a separate window.",
     "feedNote": "Subscribe with a public profile or board link and open the current Pin from the gallery."
   },

@@ -1,10 +1,11 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 覆盖 Pinterest 图库、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 覆盖 Pinterest 范围搜图、图库直达、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { expect, open, test } from "nsh/test";
+import { pinterestPreviewUrl, pinterestSearchUrl } from "../src/components/PinterestSearch";
 import { TextView } from "nsh/base";
 import { prepareDocumentImages } from "../src/utils/articleImages";
 import { classifyClipboardUrl } from "../src/utils/format";
@@ -723,7 +724,65 @@ test("Pinterest 公开画板与账号窗口各自独立", async () => {
   await app.press("id:pinterest-login");
   await app.press("id:pinterest-check");
   await app.waitFor("id:pinterest-session");
+  await app.press("id:pinterest-open-gallery");
+  await app.waitFor("text:精选图库");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.waitFor("text:我的 Pinterest");
+  await app.waitFor("id:pinterest-image-0");
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:pinterest-logout");
   await app.press("id:pinterest-logout");
   await app.waitFor("text:登录 Pinterest");
   expect(app.shows("id:pinterest-session")).toBe(false);
+});
+
+test("Pinterest 搜图可从平台菜单、图库和前缀进入，退出后恢复普通搜索", async () => {
+  expect(pinterestSearchUrl("@500px", "users")).toBe("https://www.pinterest.com/search/users/?q=500px");
+  expect(pinterestSearchUrl("a+b", "boards")).toBe("https://www.pinterest.com/search/boards/?q=a%2Bb");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/摄影/?ref=x")).toBe("https://www.pinterest.com/joe/摄影/");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/_created/")).toBe("https://www.pinterest.com/joe/");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/joe/_saved/")).toBe("");
+  expect(pinterestPreviewUrl("https://www.pinterest.com/search/users/?q=joe")).toBe("");
+  expect(pinterestPreviewUrl("https://www.pinterest.com.example.org/joe/")).toBe("");
+  expect(pinterestSearchUrl("  雪 山&湖#1  ")).toBe("https://www.pinterest.com/search/pins/?q=%E9%9B%AA%20%E5%B1%B1%26%E6%B9%96%231");
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1080, 680);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-pinterest");
+  await app.waitFor("text:精选图库");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.press("id:discover-tab-overview");
+  await app.waitFor("id:discover-scope-bar >> text:全部");
+  await app.press("id:discover-scope-bar");
+  await app.press("id:discover-scope-pinterest");
+  await app.waitFor("id:pinterest-gallery");
+  await app.press("id:pinterest-art");
+  await app.waitFor("text:Studio · 2");
+  await app.type("id:discover-search-input", "雪山");
+  await app.press("id:discover-submit");
+  await app.waitFor("id:pinterest-results");
+  await app.waitFor("text:Pinterest · 雪山");
+  expect(app.shows("id:discover-search-results")).toBe(false);
+  await app.press("id:pinterest-kind-users");
+  await app.press("id:pinterest-kind-boards");
+  await app.press("id:pinterest-return");
+  await app.waitFor("text:Studio · 2");
+  await app.type("id:discover-search-input", "@500px");
+  await app.waitFor("text:Pinterest · @500px");
+  expect(app.shows("id:discover-link-preview-btn")).toBe(false);
+  await app.press("id:discover-search-clear");
+  await app.press("id:discover-tab-social");
+  await app.press("id:discover-platform-pinterest");
+  await app.waitFor("id:discover-scope-bar >> text:Pinterest");
+  await app.type("id:discover-search-input", "海边");
+  await app.waitFor("text:Pinterest · 海边");
+  await app.press("id:discover-scope-bar");
+  await app.press("id:discover-scope-all");
+  await app.waitFor("id:discover-search-results");
+  expect(app.shows("id:pinterest-results")).toBe(false);
+  await app.press("id:discover-search-clear");
+  await app.type("id:discover-search-input", "pin: 湖泊");
+  await app.waitFor("text:Pinterest · 湖泊");
+  await app.press("id:discover-search-clear");
+  await app.waitFor("id:pinterest-gallery");
 });

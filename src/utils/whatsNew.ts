@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
- * [OUTPUT]: 0.5.4 说明伴读看图与衍生创作。0.5.4 说明 Pinterest 图库、登录与公开订阅。0.5.4 说明精读返回原搜索页与过期请求隔离。0.5.3 说明 EveryInfra 快捷检索与助理联动、YouTube 频道预览兜底、扫描 PDF、调研与扩展 0.4.0、自动更新优化。0.5.2 说明包含划线记忆色、深色输入框、学习回顾、听写、划线练习、对读、Tab 追问、回答朗读与原文媒体。changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
+ * [OUTPUT]: 0.5.4 说明伴读看图与衍生创作。0.5.4 说明 Pinterest 搜图、图库、登录与公开订阅。0.5.4 说明精读返回原搜索页与过期请求隔离。0.5.3 说明 EveryInfra 快捷检索与助理联动、YouTube 频道预览兜底、扫描 PDF、调研与扩展 0.4.0、自动更新优化。0.5.2 说明包含划线记忆色、深色输入框、学习回顾、听写、划线练习、对读、Tab 追问、回答朗读与原文媒体。changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
  * [POS]: 设置页与 appStore 共用离线版本记录。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,7 +24,7 @@ const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
         t("release054.draw"),
         [t("release054.back"), t("release054.results"), t("release054.pending")].join(" "),
         [t("release054.galleryNote"), t("release054.accountNote")].join(" "),
-        t("release054.feedNote"),
+        [t("release054.searchNote"), t("release054.feedNote")].join(" "),
       ];
     },
   },
