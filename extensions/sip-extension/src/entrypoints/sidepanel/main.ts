@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Chrome 标签激活与导航事件，内容脚本提取当前网页。
- * [OUTPUT]: 侧栏随当前标签和同标签导航切换来源。
+ * [OUTPUT]: 侧栏跟随当前标签切换来源。只在原标签读取选文、定位原句。
  * [POS]: Chrome 侧栏入口。核对标签和地址后把正文交给伴读会话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -21,6 +21,7 @@ interface PanelTab {
 }
 
 let panelWindow: number | undefined;
+let sourceTab: number | undefined;
 async function getActiveTabContext(): Promise<PageContext | null> {
   const tabsApi = getBrowserRuntime()?.tabs;
   if (!tabsApi) return null;
@@ -31,6 +32,7 @@ async function getActiveTabContext(): Promise<PageContext | null> {
   const [current]: PanelTab[] = await tabsApi.query({ active: true, currentWindow: true });
   if (current?.id !== tab.id) return null;
   panelWindow = current.windowId;
+  sourceTab = tab.id;
   const expected = current.url || tab.url;
   if (result?.url && (!expected || companionSourceKey(result.url) === companionSourceKey(expected))) {
     return result;
@@ -41,8 +43,24 @@ async function getActiveTabContext(): Promise<PageContext | null> {
   return null;
 }
 
+async function requestSource(type: string, url: string, id?: string) {
+  const tabs = getBrowserRuntime()?.tabs;
+  const expected = sourceTab;
+  if (!tabs || expected === undefined) return;
+  const [active] = await tabs.query({active: true, currentWindow: true});
+  if (active?.id !== expected || expected !== sourceTab) return;
+  const result = await tabs.sendMessage(expected, {type, id, url}) as {ok?: boolean; text?: string};
+  if (expected === sourceTab) return result;
+}
+
 const app = document.getElementById("app")!;
-const controller = mountCompanionBrainUI({ root: app, getPageContext: getActiveTabContext });
+const controller = mountCompanionBrainUI({
+  root: app, getPageContext: getActiveTabContext,
+  studyPage: {
+    async locate(id, url) { return (await requestSource("LOCATE_STUDY_QUOTE", url, id))?.ok === true; },
+    async selection(url) { return (await requestSource("READ_STUDY_SELECTION", url))?.text || ""; },
+  },
+});
 const chromeTabs = (globalThis as {
   chrome?: {
     tabs?: {

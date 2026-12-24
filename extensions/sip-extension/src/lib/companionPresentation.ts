@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收伴读面板显示的标题、原文和词汇。
- * [OUTPUT]: 提供侧栏、抽屉和听写控件样式、文本显示和词汇发音。
+ * [OUTPUT]: 提供学习助理的引文和追问布局。提供侧栏、抽屉和听写控件样式、文本显示和词汇发音。
  * [POS]: 伴读面板的呈现层。会话和来源判断留在伴读控制器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -89,7 +89,7 @@ export const COMPANION_STYLES = `
   }
   .cb-icon-btn:hover { opacity: 1; background: rgba(36, 31, 26, 0.07); }
   .cb-tabs {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
     padding: 8px 12px; background: #fcfaf6; border-bottom: 1px solid rgba(36, 31, 26, 0.08);
   }
   .cb-tab {
@@ -97,6 +97,34 @@ export const COMPANION_STYLES = `
     border-radius: 8px; padding: 6px 4px; font-size: 12px; font-weight: 600; cursor: pointer;
     transition: background-color 0.12s ease, opacity 0.12s ease, color 0.12s ease;
   }
+  .cb-study { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 10px; overflow-wrap: anywhere; }
+  .cs-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; }
+  .cs-row > :first-child { margin-right:auto; }
+  .cs-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+  .cs-link { color:#a5440a; cursor:pointer; background:transparent; font-size:12px; border:0; padding:4px 0; }
+  .cs-link:hover { text-decoration:underline; }
+  .cs-picker { position:relative; font-size:12px; border-radius:6px; background:rgba(146,116,82,.11); padding:3px 7px; }
+  .cs-picker:focus-within { outline:2px solid #dc7634; }
+  .cs-picker select { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+  .cb-study .cs-quote .cs-row strong { margin-right:0; }
+  .cs-quote .cs-picker { margin-right:auto; }
+  .cb-study .cb-btn-pri { background:#b84c09; }
+  .cb-study .cb-btn-pri:hover { background:#9c3c00; }
+  .cb-study .cb-muted { opacity:.84; }
+  @media (prefers-color-scheme:dark) {
+    .cb-study .cb-foot-note { color:#90dfac; }
+    .cb-study .cb-foot-note.err { color:#ffab86; }
+  }
+  .cs-quote blockquote { margin:4px 0; padding-left:10px; border-left:3px solid #dc7634; font-size:15px; line-height:1.7;
+    white-space:pre-wrap; max-height:12em; overflow:auto; }
+  .cs-quote summary { cursor:pointer; opacity:.8; font-size:12px; }
+  .cs-quote p { margin:6px 0; white-space:pre-wrap; }
+  .cs-question { border-top:1px solid rgba(125,117,109,.25); padding-top:9px; font-weight:600; }
+  .cs-answer { white-space:pre-wrap; line-height:1.75; }
+  .cs-conversation [role=status]:empty { display:none; }
+  .cb-study .cb-foot-note { text-align:left; }
+  @media (prefers-color-scheme: dark) { .cs-link { color:#ffb880; } }
+  @media (max-width:285px) { .cb-tabs { padding:6px 4px; } .cb-tab { padding:6px 1px; } }
   .cb-tab:hover { opacity: 1; background: rgba(36, 31, 26, 0.05); }
   .cb-tab.active { opacity: 1; background: rgba(233, 111, 26, 0.14); color: #b54e0b; }
   .cb-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }

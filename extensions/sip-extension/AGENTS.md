@@ -17,12 +17,13 @@ scripts/package-safari.sh: 构建 Safari 宿主，比对 WXT 产物与内嵌资�
 scripts/sip-ext-app.entitlements: Safari 宿主签名权限。
 scripts/sip-ext-appex.entitlements: Safari 扩展签名权限。
 safari-app/: [原生宿主](safari-app/AGENTS.md)。 Safari 宿主和扩展的 Xcode 工程。扩展按相对路径读取 WXT 产物。
+tests/study_e2e.py: 使用隔离的桌面进程与回环模型夹具，实测原句讲解、对读、临时选文、后台唤醒及指定练习回执。
 tests/voice.node.ts: 核对采样端序、分段、回环地址与下载权限。
 tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填。
 tests/core.node.ts: 覆盖新装和升级的悬浮球偏好、连接码、翻译、字幕、划词和域名规则。
 tests/passage.node.ts: 验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion_voice_e2e.py: 使用临时 Chromium 和模拟识别服务。核对选区替换、取消、切页、权限与手动提问。
-tests/companion.node.ts: 驱动侧栏和伴读按钮。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
+tests/companion.node.ts: 驱动侧栏和伴读按钮。验证对读与单句上下文隔离。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/highlightPractice.node.ts: 校验来源标签、练习回执编号、旧版响应与多标签先后点击。
 tests/clipReceipt.node.ts: 验证并发剪藏、原页重试和按已有编号打开。
 tests/companionShortcut.node.ts: 验证侧栏在命令回调内接收标签。覆盖 Safari 抽屉和失效标签。

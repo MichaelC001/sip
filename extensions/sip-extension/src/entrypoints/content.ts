@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import {
   isCodeOrFormElement,
 } from "../lib/bilingualPage";
 import { installClipReceipt } from "../lib/clipReceipt";
+import { companionSourceKey } from "../lib/companionSessions";
 import { CompanionDrawer } from "../lib/companionDrawer";
 import { DifficultAnnotator } from "../lib/difficultAnnotator";
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../lib/domainRules";
@@ -107,8 +108,27 @@ export default defineContentScript({
       };
     };
 
+    const locateQuote = (id: string, url: string) =>
+      !isDisabledOnHost() && settings.webHighlightsEnabled &&
+      companionSourceKey(url) === companionSourceKey(location.href) && webHighlights.jumpToHighlight(id);
+
+    const studySelection = (url: string) => {
+      if (isDisabledOnHost() || companionSourceKey(url) !== companionSourceKey(location.href)) return "";
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return "";
+      const range = sel.getRangeAt(0);
+      const node = range.commonAncestorContainer;
+      const el = node instanceof Element ? node : node.parentElement;
+      if (!el || isCodeOrFormElement(el) || el.closest(".sip-ext-root,input,textarea,select,[contenteditable]")) return "";
+      const text = range.toString().trim();
+      return text.length <= 18000 ? text : "";
+    };
+
     const drawer = new CompanionDrawer(extractPageContext, () => {
       void refreshVocab(true);
+    }, {
+      locate: async (id, url) => locateQuote(id, url),
+      selection: async url => studySelection(url),
     });
 
     const difficult = new DifficultAnnotator((hit) => {
@@ -696,6 +716,11 @@ export default defineContentScript({
           void promise.then((res) => sendResponse(res));
           return true;
         }
+        case "READ_STUDY_SELECTION":
+          return reply(sendResponse, {text: typeof msg.url === "string" ? studySelection(msg.url) : ""});
+        case "LOCATE_STUDY_QUOTE":
+          return reply(sendResponse, {ok: typeof msg.id === "string" && msg.id.length <= 256 &&
+            typeof msg.url === "string" && locateQuote(msg.id, msg.url)});
         case "EXPORT_HIGHLIGHTS_MD":
           return reply(sendResponse, { ok: true, markdown: webHighlights.exportPageHighlightsMarkdown() });
         case "EXTRACT_PAGE_CONTEXT": {

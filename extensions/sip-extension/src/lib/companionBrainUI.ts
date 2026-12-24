@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取侧栏或网页抽屉提供的当前网页，接收 Sip 后台回包。
- * [OUTPUT]: 渲染导读、问答、听写与笔记回执。换来源时撤销听写。
+ * [OUTPUT]: 挂载按本页划线学习的面板。渲染导读、问答、听写与笔记回执。换来源时撤销听写。
  * [POS]: 两种伴读界面共用。会话状态按网页保存，DOM 只显示当前来源。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import {
   type CompanionSession,
   type CompanionSessions,
 } from "./companionSessions.ts";
+import { mountStudy, type StudyPage } from "./companionStudy.ts";
 import { createCompanionVoice, voiceControls, voiceNotice } from "./companionVoice.ts";
 import { escapeHtml, findSentenceForWord, kindBadge, speakWord } from "./companionPresentation.ts";
 export { COMPANION_STYLES } from "./companionPresentation.ts";
@@ -31,11 +32,12 @@ export interface CompanionBrainOptions {
   root: HTMLElement;
   getPageContext: () => Promise<PageContext | null>;
   sessions?: CompanionSessions;
+  studyPage?: StudyPage;
   onClose?: () => void;
   onVocabChanged?: () => void;
 }
 
-type CompanionTab = "guide" | "ambient" | "vocab";
+type CompanionTab = "study" | "guide" | "ambient" | "vocab";
 
 export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   refreshContext: () => Promise<void>;
@@ -44,6 +46,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   const sessions = opts.sessions ?? createCompanionSessions();
   const context = createCompanionContext();
   const voice = createCompanionVoice(opts.root);
+  let unmountStudy: (() => void) | undefined;
   let activeTab: CompanionTab = "guide";
   let activePage: PageContext | null = null;
   let activeSession: CompanionSession | null = null;
@@ -224,6 +227,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
     const difficultList = scannedWords.filter((w) => w.kind === "difficult");
     const flashPool = scannedWords.slice(0, 25);
 
+    unmountStudy?.();
     opts.root.innerHTML = `
       <div class="cb-shell">
         <div class="cb-head">
@@ -246,6 +250,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         </div>
         <div class="cb-tabs">
           <button type="button" class="cb-tab ${activeTab === "guide" ? "active" : ""}" data-tab="guide">导读问答</button>
+          <button type="button" class="cb-tab ${activeTab === "study" ? "active" : ""}" data-tab="study">学习助理</button>
           <button type="button" class="cb-tab ${activeTab === "ambient" ? "active" : ""}" data-tab="ambient">知识联想</button>
           <button type="button" class="cb-tab ${activeTab === "vocab" ? "active" : ""}" data-tab="vocab">生词体检</button>
         </div>
@@ -253,6 +258,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
           ${
             !pageCtx
               ? `<div class="cb-card"><span class="cb-muted">${pageLoading ? "正在读取当前页面…" : "暂未读取到当前网页正文，请刷新网页或点击右上角重试。"}</span></div>`
+              : activeTab === "study" ? '<div class="cb-study"></div>'
               : activeTab === "guide"
                 ? `
                   <div class="cb-card">
@@ -512,6 +518,8 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       });
     });
 
+    const study = opts.root.querySelector<HTMLElement>(".cb-study");
+    if (study && pageCtx && session) unmountStudy = mountStudy(study, session, pageCtx, opts.studyPage);
     const nextBody = opts.root.querySelector<HTMLElement>(".cb-body");
     if (nextBody) nextBody.scrollTop = scrollTop;
     const askInput = opts.root.querySelector<HTMLInputElement>("input[name='q']");
@@ -776,6 +784,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   return {
     refreshContext: loadPageContext,
     dispose() {
+      unmountStudy?.();
       voice.reset();
       disposed = true;
       pageRevision += 1;
