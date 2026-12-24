@@ -1,6 +1,6 @@
 /**
  * [INPUT]: TextView 提供正文图片和链接。articleInk 校验字色。socialMeta 处理图片代理。wechatLinks 解包原文跳转。
- * [OUTPUT]: 正文和灯箱共用明确的原图地址。保留普通链接、装饰图片和缩图到原图的映射。
+ * [OUTPUT]: 正文和灯箱共用原图。原图按栏宽显示，保留加载中的点击区域。保留普通链接、装饰图片和缩图到原图的映射。
  * [POS]: RSS、剪藏、双语正文和助理 Markdown 共用的图片归一化与灯箱入口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -147,7 +147,7 @@ function extractSoleImageFromInlines(content: TextViewInline[]): (TextViewImage 
 function stripBlockImageDimensions(
   img: TextViewImage & { type: "image" }
 ): TextViewImage & { type: "image" } {
-  if (img.width === undefined && img.height === undefined) return img;
+  if (img.height === undefined && (img.width === undefined || img.width === "100%")) return img;
   // Preserve compact explicit dimensions (e.g. small diagrams/QR codes <= 360pt)
   // that fit comfortably inside any reading column without overflow or layout shift.
   const smallWidth = typeof img.width === "number" && img.width > 0 && img.width <= 360;
@@ -314,9 +314,9 @@ export function prepareDocumentImages(
       normalizedSrc && normalizedSrc !== img.src ? { ...img, src: normalizedSrc } : img;
     const originalSrc = linkedSrc !== nextImg.src ? linkedSrc : undefined;
     if (originalSrc) {
-      // 原图按正文宽度显示。缩图的固定尺寸不应套在原图上。
+      // 原图按栏宽显示。NSH 读取固有尺寸前仍需保留可点区域。
       const { width: _w, height: _h, ...rest } = nextImg;
-      nextImg = { ...rest, src: originalSrc };
+      nextImg = { ...rest, src: originalSrc, width: "100%" };
     }
     if (!isSkippableGalleryImage(nextImg) && nextImg.src) {
       const entry: ArticleImageItem = images.get(nextImg.src) ?? {

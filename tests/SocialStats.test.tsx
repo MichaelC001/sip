@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 核对正文和灯箱共用链接原图。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -533,7 +533,7 @@ test("RSS 和剪藏提升链接缩略图，保留普通链接、装饰图和有�
     const block = prepared.doc.blocks[0];
     expect(block).toMatchObject({ type: "paragraph", content: [{ type: "image", src: full, alt: "Map" }] });
     if (block.type === "paragraph" && block.content[0].type === "image") {
-      expect(block.content[0].width).toBeUndefined();
+      expect(block.content[0].width).toBe("100%");
       expect(block.content[0].height).toBeUndefined();
     }
     expect(prepared.images).toEqual([{ src: full, caption: "Map", thumbnailSources: [thumbnail] }]);
