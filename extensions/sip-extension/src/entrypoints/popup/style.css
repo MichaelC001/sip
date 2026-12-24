@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 弹窗主视图的操作区、提示和深浅主题。
- * [OUTPUT]: 为图标预留固定尺寸。定义弹窗布局、按钮状态和错误消息换行。
+ * [OUTPUT]: 为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -347,7 +347,6 @@ body {
   color: var(--err);
 }
 
-.btn-companion,
 .btn-pdf {
   width: 100%;
   border-radius: 10px;
@@ -360,16 +359,6 @@ body {
   justify-content: center;
   gap: 6px;
   transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
-}
-
-.btn-companion {
-  border: 1px solid rgba(233, 111, 26, 0.34);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.btn-companion:hover {
-  border-color: rgba(233, 111, 26, 0.56);
 }
 
 .btn-pdf {
@@ -389,3 +378,50 @@ body {
   opacity: 0.55;
   cursor: default;
 }
+
+[hidden] { display: none !important; }
+.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.actions button { display: flex; align-items: center; justify-content: center; gap: 6px; padding-inline: 4px; }
+.preferences { border-block: 1px solid var(--border); }
+.preferences details + details { border-top: 1px solid var(--border); }
+.preferences summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 4px;
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+.preferences summary::-webkit-details-marker { display: none; }
+.preferences summary span { margin-left: auto; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.preferences summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translate(-2px, 0) rotate(-45deg);
+}
+.preferences details[open] summary::after { transform: translate(-2px, -2px) rotate(45deg); }
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--card);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.options label { cursor: pointer; }
+
+/* -- 语音设置按需展开 -- */
+.voice-box,#voice-options {display:grid;gap:10px;min-width:0}
+.voice-box {padding:4px 12px 14px}
+.voice-box label {display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;font-size:13px}
+.voice-box button,.voice-box select {background:var(--card);color:var(--ink);border:1px solid var(--border);border-radius:8px;font:inherit;padding:7px;min-width:0;cursor:pointer}
+.voice-box button:hover {background:var(--accent-soft)}
+.voice-box a {color:var(--ink);text-underline-offset:3px;font-size:13px}
+.voice-actions {display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px}
+.voice-actions button:first-child {background:var(--ink);color:var(--bg)}
+#voice-note {white-space:normal;line-height:1.5;overflow-wrap:anywhere}

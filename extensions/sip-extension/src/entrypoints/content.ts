@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 从网页打开翻译和选区卡。分开应用网页与划词引擎。
+ * [OUTPUT]: 在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -35,6 +35,7 @@ import type {
 import { readSelectionAnchor, readTranslatedSelection } from "../lib/selectionAnchor";
 import { VocabHighlighter, wordAtPoint } from "../lib/vocabHighlighter";
 import { WebHighlighter } from "../lib/webHighlighter";
+import {readLocal} from "../lib/voicePanel";
 import { YouTubeSubtitlesController } from "../lib/youtubeSubtitles";
 
 function extractPageHtmlForClip(): {
@@ -148,6 +149,7 @@ export default defineContentScript({
       },
     );
 
+    let pillHiddenUntilReload = false;
     const floatingPill = new FloatingPill({
       getState: () => ({
         active: bilingual.isActive(),
@@ -179,15 +181,17 @@ export default defineContentScript({
       onExportEpub: () => exportToSipEpub(),
       onExportPdf: () => openCleanPrintPdf(),
       onClipPage: requestClip,
-      onHideOnHost: () => {
-        const nextHidden = matchesDomain(host, settings.hiddenPillDomains)
-          ? settings.hiddenPillDomains
-          : toggleDomainInList(host, settings.hiddenPillDomains);
-        settings = { ...settings, hiddenPillDomains: nextHidden };
-        void sendBgMessage({
-          type: "SIP_SAVE_SETTINGS",
-          patch: { hiddenPillDomains: nextHidden },
-        });
+      onHide: async (scope) => {
+        if (scope === "page") {
+          pillHiddenUntilReload = true;
+          syncFloatingPill();
+          return;
+        }
+        const patch = scope === "all"
+          ? { showFloatingPill: false }
+          : { hiddenPillDomains: toggleDomainInList(host, settings.hiddenPillDomains) };
+        const result = await sendBgMessage<{ ok: boolean }>({ type: "SIP_SAVE_SETTINGS", patch });
+        if (!result?.ok) throw new Error("未保存悬浮球设置");
       },
       onTopChange: (pct) => {
         settings = { ...settings, floatingPillTop: pct };
@@ -201,7 +205,8 @@ export default defineContentScript({
     function syncFloatingPill(): void {
       const showPill =
         !isDisabledOnHost() &&
-        settings.floatingPillEnabled &&
+        settings.showFloatingPill &&
+        !pillHiddenUntilReload &&
         !matchesDomain(host, settings.hiddenPillDomains) &&
         !ytSubs.isSupportedVideoPage();
       if (showPill) {
@@ -212,6 +217,7 @@ export default defineContentScript({
     }
 
     function applySettings(next: ExtSettings): void {
+      if (!next.showFloatingPill) pillHiddenUntilReload = false;
       settings = next;
       const active = !isDisabledOnHost();
       bilingual.setOptions({
@@ -286,7 +292,7 @@ export default defineContentScript({
       if (!isDisabledOnHost() && settings.webHighlightsEnabled) {
         void webHighlights.syncFromSip(location.href).then(() => floatingPill.refresh());
       }
-      floatingPill.refresh();
+      syncFloatingPill();
       pdfBanner.maybeMount();
     };
     window.addEventListener("popstate", handleRouteChange);
@@ -572,6 +578,14 @@ export default defineContentScript({
     api?.runtime?.onMessage.addListener((rawMsg, _sender, sendResponse) => {
       const msg = (rawMsg ?? {}) as Record<string, unknown>;
       switch (msg.type) {
+        case "LOCAL_VOICE": {
+          const ok=!isDisabledOnHost() && msg.url===location.href;
+          if (ok) {
+            if (msg.action==="media") ytSubs.transcribe();
+            else readLocal(String(msg.action));
+          }
+          return reply(sendResponse,{ok});
+        }
         case "GET_TAB_STATE":
           return reply(sendResponse, {
             ok: true,

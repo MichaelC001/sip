@@ -1,10 +1,11 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 按来源标签接收指定划线练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
+ * [OUTPUT]: 仅扩展弹窗可请求下载模型。按来源标签接收指定划线练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
+  localVoice,
   addHighlight,
   addVocabWord,
   analyzeSentence,
@@ -199,10 +200,14 @@ function registerMenusAndCommands(): void {
 
 async function handleMessage(
   msg: Record<string, unknown>,
-  sender?: { tab?: SourceTab },
+  sender?: { tab?: SourceTab; url?: string },
 ): Promise<unknown> {
   const type = String(msg?.type ?? "");
   switch (type) {
+    case "SIP_LOCAL_VOICE": {
+      const popup = new URL("popup.html", location.href);
+      return await localVoice(String(msg.action), msg.data, sender?.url === popup.href);
+    }
     case "SIP_STATUS":
       return await getBridgeStatus();
     case "SIP_AUTO_PAIR":

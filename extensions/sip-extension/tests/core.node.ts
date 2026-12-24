@@ -1,6 +1,6 @@
 /**
  * [INPUT]: Node 测试框架和扩展业务模块。
- * [OUTPUT]: 校验配对、翻译、字幕、划词与页面保护。
+ * [OUTPUT]: 校验悬浮球默认值、配对、翻译、字幕、划词与页面保护。
  * [POS]: 独立执行浏览器扩展单测。文件名避开桌面 NSH 的用例发现规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -36,6 +36,7 @@ import { detectInputTargetLang, TripleSpaceDetector } from "../src/lib/inputTran
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../src/lib/domainRules.ts";
 import { computeReadabilityStats, detectPdfOrArxivUrl } from "../src/lib/readability.ts";
 import { parseGoogleGtxResponse } from "../src/lib/standaloneTranslate.ts";
+import { loadSettings } from "../src/lib/storage.ts";
 import type { VocabIndexItem } from "../src/lib/types.ts";
 
 test("parsePairingCode validates loopback sip://connect URLs strictly", () => {
@@ -149,6 +150,28 @@ test("TripleSpaceDetector triggers only on 3 rapid spaces and detects target lan
 
   assert.equal(detectInputTargetLang("今天天气真不错"), "en");
   assert.equal(detectInputTargetLang("What a wonderful day"), "zh-CN");
+});
+
+test("悬浮球仅在用户明确开启后显示，升级保留原位置和站点选择", async (t) => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "chrome");
+  let stored: Record<string, unknown> = {};
+  const local = { get: async () => stored };
+  Object.defineProperty(globalThis, "chrome", { configurable: true, value: { storage: { local } } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "chrome", original);
+    else Reflect.deleteProperty(globalThis, "chrome");
+  });
+  assert.equal((await loadSettings()).showFloatingPill, false);
+  const old = { floatingPillEnabled: true, floatingPillTop: 64, hiddenPillDomains: ["example.org"] };
+  stored = { sip_ext_settings_v1: old };
+  const upgraded = await loadSettings();
+  assert.equal(upgraded.showFloatingPill, false);
+  assert.equal(upgraded.floatingPillTop, 64);
+  assert.deepEqual(upgraded.hiddenPillDomains, ["example.org"]);
+  for (const value of [false, "true", null, 1, true]) {
+    stored = { sip_ext_settings_v1: { ...old, showFloatingPill: value } };
+    assert.equal((await loadSettings()).showFloatingPill, value === true);
+  }
 });
 
 test("domainRules normalizes, matches subdomains, and toggles cleanly", () => {
