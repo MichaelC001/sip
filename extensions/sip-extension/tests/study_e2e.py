@@ -84,19 +84,33 @@ def run(ctx, out, port):
     assert first in QUOTES and not PROMPTS, (first, len(PROMPTS))
     panel.locator("[data-locate]").click()
     host.wait_for_function("scrollY>500", timeout=4000)
-    configure(data_dir / "subcast.db", port)
-    panel.locator("[data-explain]").click()
-    expect(panel.locator(".cs-answer")).to_have_count(1, timeout=18000)
+    # 首次启动会写回桌面偏好。提问前检查本次临时模型，以免走到默认路由。
+    def ask(selector="[data-explain]"):
+        db = data_dir / "subcast.db"
+        with sqlite3.connect(db) as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+        current = json.loads(row[0]) if row else {}
+        if current.get("bilingualProvider") != "fixture" or current.get("providers", {}).get("fixture", {}).get("baseUrl") != f"http://127.0.0.1:{port}/v1":
+            print("reset isolated provider after startup")
+            configure(db, port)
+        if selector == "[data-follow]":
+            panel.locator(selector).press("Enter")
+        else:
+            panel.locator(selector).click()
+        try:
+            expect(panel.locator(".cs-answer")).to_have_count(2 if selector == "[data-follow]" else 1, timeout=10000)
+        except AssertionError:
+            print(panel.locator(".cs-conversation").inner_text()[:330])
+            raise
+    ask()
     assert first in PROMPTS[-1] and next(q for q in QUOTES if q != first) not in PROMPTS[-1]
     panel.locator("[data-follow]").fill("能否再说明一下？")
-    panel.locator("[data-follow]").press("Enter")
-    expect(panel.locator(".cs-answer")).to_have_count(2)
+    ask("[data-follow]")
     assert "复习时，把练习分开安排" in PROMPTS[-1]
     panel.locator("[data-follow]").fill("原句草稿")
     panel.locator("[data-pair]").click()
     expect(panel.locator("blockquote")).to_have_count(2)
-    panel.locator("[data-explain]").click()
-    expect(panel.locator(".cs-answer")).to_have_count(1)
+    ask()
     assert all(q in PROMPTS[-1] for q in QUOTES) and "能否再说明一下" not in PROMPTS[-1]
     assert not any(s in p for s in ["未选中的正文", "私密译文", "个人批注", "原句草稿"] for p in PROMPTS)
     print("PASS jump, explanation, follow-up, comparison, bounded context")
@@ -135,8 +149,7 @@ def run(ctx, out, port):
     panel.locator("[data-selection]").click()
     expect(panel.locator("blockquote")).to_have_text("未选中的正文")
     assert not panel.locator("[data-practice]").count() and len(PROMPTS) == n
-    panel.locator("[data-explain]").click()
-    expect(panel.locator(".cs-answer")).to_have_count(1)
+    ask()
     assert "未选中的正文" in PROMPTS[-1] and not any(q in PROMPTS[-1] for q in QUOTES)
     panel.locator("[data-clear]").click()
     expect(panel.locator("[data-follow]")).to_have_value("原句草稿")
