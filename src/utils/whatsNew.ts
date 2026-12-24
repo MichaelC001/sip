@@ -1,6 +1,6 @@
 /**
  * [INPUT]: i18n 提供四语说明。nsh/updater 提供运行包和外壳版本。updater 提供发布页地址。
- * [OUTPUT]: 0.5.3 说明调研结果、扫描 PDF、自动下载、进度和失败提示。0.5.2 说明包含划线记忆色、深色输入框、学习回顾、听写、划线练习、对读、Tab 追问、回答朗读与原文媒体。changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
+ * [OUTPUT]: 0.5.3 说明剪藏范围与署名、调研结果、扫描 PDF、自动下载、进度和失败提示。0.5.2 说明包含划线记忆色、深色输入框、学习回顾、听写、划线练习、对读、Tab 追问、回答朗读与原文媒体。changelogThrough 按运行版本筛选 CHANGELOG_ITEMS。buildCurrentVersionNotice 和 evaluatePostUpdateNotice 按本版生成卡片。
  * [POS]: 设置页与 appStore 共用离线版本记录。热更缓存只覆盖匹配的更新提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -19,7 +19,10 @@ const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
     ver: "v0.5.3",
     date: "2026-12-24",
     get notes() {
-      return [t("release053.research"), t("release053.scan"), t("release053.download"), t("release053.progress"), t("release053.retry")];
+      return [
+        t("release053.clip"), t("release053.research"), t("release053.scan"),
+        t("release053.download"), [t("release053.progress"), t("release053.retry")].join(" "),
+      ];
     },
   },
   {

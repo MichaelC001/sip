@@ -39,6 +39,7 @@
     "length": "Over 500 characters. Try a shorter answer."
   },
   "release053": {
+    "clip": "With the updated extension, clips keep short passages and code from the selected article, along with the author and original publication date when available.",
     "scan": "Fixed blank pages when opening some scanned PDFs on Mac.",
     "research": "The learning assistant now shows how many results cross-platform research found. Podcast results exclude video channels.",
     "download": "On Mac, checking for updates manually now respects automatic downloads. You still choose whether to download a version you skipped.",

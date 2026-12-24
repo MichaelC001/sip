@@ -21,11 +21,12 @@ tests/study_e2e.py: 使用隔离的桌面进程与回环模型夹具，实测原
 tests/voice.node.ts: 核对采样端序、分段、回环地址与下载权限。
 tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填。
 tests/core.node.ts: 覆盖新装和升级的悬浮球偏好、连接码、翻译、字幕、划词和域名规则。
-tests/passage.node.ts: 验证重复引文定位、路径大小写、保留原文链接和正文清理。
+tests/clip-benchmark/: [网页快照与剪藏回放](tests/clip-benchmark/AGENTS.md)。独立安装评测依赖。
+tests/passage.node.ts: 核对署名、正文和整页裸代码。验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion_voice_e2e.py: 使用临时 Chromium 和模拟识别服务。核对选区替换、取消、切页、权限与手动提问。
 tests/companion.node.ts: 驱动侧栏和伴读按钮。验证对读与单句上下文隔离。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/highlightPractice.node.ts: 校验来源标签、练习回执编号、旧版响应与多标签先后点击。
-tests/clipReceipt.node.ts: 验证并发剪藏、原页重试和按已有编号打开。
+tests/clipReceipt.node.ts: 验证新旧握手与连接失败。验证并发剪藏、原页重试和按已有编号打开。
 tests/companionShortcut.node.ts: 验证侧栏在命令回调内接收标签。覆盖 Safari 抽屉和失效标签。
 tests/icons_e2e.py: 从 Chromium 的扩展详情和弹窗检查图源。验证首屏操作、偏好折叠、默认隐藏、三种隐藏范围、站点恢复和写入失败重试。覆盖五档缩放、图标拖动、焦点和小窗边界。
 tests/command_shortcuts_macos.py: 只向临时 Chromium 发送原生按键。核对伴读侧栏、原页回退与剪藏回执。
@@ -34,7 +35,7 @@ tests/selection_practice_e2e.py: 在隔离 Chromium 核对原句与译文划线�
 tests/selection_recovery_e2e.py: 提供指定练习与翻译夹具。验证翻译断网和重连、补译、过期写入和窄窗草稿。
 tests/selectionEngine.node.ts: 验证对比来源、选用译文、异步偏好写入与恢复。
 tests/selection_engine_e2e.py: 展开翻译设置。验证换译不重查、不改默认，并覆盖设置恢复和写入失败。
-tests/desktop_e2e.py: MV3 轻按 Shift 后对比、采用和手改译文。保存、改译和剪藏后练习同一句。Rust 复核同一划线、练习提示和阅读位置。
+tests/desktop_e2e.py: 回放 22 页并记录点击到回执的时间。验证扩展向桌面交付已选正文。MV3 轻按 Shift 后对比、采用和手改译文。保存、改译和剪藏后练习同一句。Rust 复核同一划线、练习提示和阅读位置。
 tests/reading_e2e.py: 隔离 Chromium 运行真实 MV3。样文显式开启悬浮球。复核划线批注和译文摘录。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

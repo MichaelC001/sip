@@ -1,6 +1,6 @@
 /**
  * [INPUT]: mcp_server 提供本机监听器、鉴权规则和 JSON-RPC 分派。Hyper 负责 HTTP/1 消息边界。
- * [OUTPUT]: 将已解析的浏览器请求交给 browser_api。本机语音、划线换译与打开练习要求写权限。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
+ * [OUTPUT]: 将剪藏的范围判断交给 web_clipper。将已解析的浏览器请求交给 browser_api。本机语音、划线换译与打开练习要求写权限。Activity 只累计外部请求次数。probe 发出初始化、通知和分块工具请求。Endpoint 在同一连接逐次消费完整请求。支持 Content-Length、分块正文与持续连接。
  * [POS]: MCP、剪藏和书签共享本机 HTTP 服务。解析与读写鉴权按请求执行。连接结束时先关闭发送端。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -395,44 +395,11 @@ async fn clipper(
     if method == "POST" && (path_only == "/api/clip/ingest" || path_only == "/api/clip/html") {
         let (status, reply) = match serde_json::from_slice::<Value>(body_bytes) {
             Ok(mut v) => {
-                // 仅有 HTML 时复用正文抽取器。
-                let has_md = v
-                    .get("markdown")
-                    .and_then(Value::as_str)
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(false);
-                let raw_html = v
-                    .get("html")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_default();
-                let url_str = v
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_default();
-                if !has_md && !raw_html.trim().is_empty() && !url_str.trim().is_empty() {
-                    match crate::readability::extract_from_html(&raw_html, &url_str) {
-                        Ok(ext) => {
-                            if let Some(obj) = v.as_object_mut() {
-                                obj.entry("title".to_string())
-                                    .or_insert_with(|| json!(ext.title));
-                                obj.insert("markdown".to_string(), json!(ext.content_markdown));
-                                obj.entry("author".to_string())
-                                    .or_insert_with(|| json!(ext.byline));
-                                obj.entry("siteName".to_string())
-                                    .or_insert_with(|| json!(ext.site_name));
-                                obj.entry("excerpt".to_string())
-                                    .or_insert_with(|| json!(ext.excerpt));
-                            }
-                        }
-                        Err(e) => {
-                            return json_reply(
-                                StatusCode::BAD_REQUEST,
-                                json!({ "ok": false, "error": e.to_string() }),
-                            );
-                        }
-                    }
+                if let Err(e) = crate::web_clipper::prepare_clip_html(&mut v) {
+                    return json_reply(
+                        StatusCode::BAD_REQUEST,
+                        json!({ "ok": false, "error": e.to_string() }),
+                    );
                 }
                 match crate::web_clipper::ingest_clipped_document(state, &v).await {
                     Ok(res) => (StatusCode::OK, res),

@@ -1,6 +1,6 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 轻按 Shift、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
+[OUTPUT]: 可选回放公开快照。验证正文范围握手。轻按 Shift、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
 [POS]: 仅显式验收时加载已构建的 MV3 包。只模拟段落和选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -13,6 +13,8 @@
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import time
 import json
 import os
 from pathlib import Path
@@ -40,7 +42,7 @@ ALLOWED = {ADD, UPDATE, TRANSLATION, PRACTICE, LIST, CLIP, OPEN, "/api/ext/hands
 
 
 @contextmanager
-def isolated_proxy(port, token):
+def isolated_proxy(port, token, replay=False):
     """只向这个测试进程刚启动的 Sip 转发白名单请求，忽略系统代理。"""
     if not (1024 < port <= 65535 and port != 41937 and token):
         raise ValueError("必须使用临时 Sip 端口和令牌")
@@ -87,9 +89,12 @@ def isolated_proxy(port, token):
                     "ok": True, "mode": "translate", "engine": body["engine"],
                     "translation": ALTERNATIVE if body["engine"] == "google" else CHOSEN,
                 }).encode())
-            if path == CLIP:
+            if path == CLIP and replay:
+                assert body["html"] and body["openInSip"] is False
+            elif path == CLIP:
                 assert body["url"] == article and body["openInSip"] is False
                 assert QUOTE in body["html"] and "<img" not in body["html"]
+                assert body.get("clipScope") == "article"
                 assert not body.get("image") and not body.get("markdown")
             headers = {k: v for k, v in self.headers.items()
                        if k.lower() in {"authorization", "content-type", "origin", "x-sip-extension"}}
@@ -221,13 +226,49 @@ def check_article(page, cdp, url, committed, opened, evidence):
     return [ALTERNATIVE, CHOSEN, "清楚的记录，让变化有迹可循。", CHOSEN]
 
 
-def run(port, token, expected_practices=None):
+def check_snapshots(page, events, committed, directory):
+    """在同一个浏览器中点击剪藏。快照不运行站点脚本。"""
+    ids = set(("js-00 js-01 py-00 py-01 vue-00 client-0 rust-00 mdn-00 webdev-00 go-00 redis-00 "
+               "k8s-00 cnblog-00 ghblog-00 wp-00 index-00 index-03 django-00 next-00 docker-00 book-00 sql-00").split())
+    manifest = Path(__file__).parent / "clip-benchmark/corpus.json"
+    reports = []
+    for item in json.loads(manifest.read_text()):
+        if item["id"] not in ids:
+            continue
+        url = item["url"]
+        raw = (directory / "pages" / (item["id"] + ".html")).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == item["sha256"]
+        html = raw.decode(item.get("encoding", "utf-8"))
+
+        def render(route):
+            route.fulfill(body=html, content_type="text/html; charset=UTF-8",
+                          headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'self'"})
+
+        page.route(url, render)
+        page.goto(url, wait_until="domcontentloaded", timeout=12000)
+        open_menu(page)
+        committed.clear()
+        start = time.monotonic()
+        page.get_by_role("button", name="剪藏到 Sip", exact=True).click()
+        assert committed.wait(15), item["id"]
+        elapsed = (time.monotonic() - start) * 1000
+        _, body, status, reply = [e for e in events if e[0] == CLIP][-1]
+        assert body["url"] == url and status == 200 and reply["ok"] and reply["articleId"]
+        reports.append(dict(id=item["id"], url=url, articleId=reply["articleId"],
+                            ms=round(elapsed, 1), scope=body.get("clipScope", "full"), status=status))
+        page.unroute(url, render)
+    assert len(reports) == len(ids) == sum(path == CLIP for path, *_ in events)
+    (directory / "clicks.json").write_text(json.dumps(reports, indent=2))
+    return reports
+
+
+def run(port, token, expected_practices=None, directory=None):
     extension = Path(os.getenv("SIP_MV3_DIR", Path(__file__).resolve().parents[1] / ".output/chrome-mv3")).resolve()
     manifest = json.loads((extension / "manifest.json").read_text())
     assert manifest["manifest_version"] == 3 and manifest["background"]["service_worker"]
     evidence = Path(os.environ["SIP_EXT_EVIDENCE"]).resolve()
     evidence.mkdir(parents=True, exist_ok=True)
-    with isolated_proxy(port, token) as (origin, bridge, events, committed, opened), \
+    with isolated_proxy(port, token, directory is not None) as (origin, bridge, events, committed, opened), \
             TemporaryDirectory(prefix="sip-mv3-desktop-") as profile, sync_playwright() as pw:
         context = pw.chromium.launch_persistent_context(
             profile, channel="chromium", headless=True, locale="en-US",
@@ -246,6 +287,8 @@ def run(port, token, expected_practices=None):
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             assert worker.url.startswith("chrome-extension://")
             set_settings(worker, bridge, token=token)
+            if directory is not None:
+                return check_snapshots(page, events, committed, directory)
             expected_versions = check_article(page, context.new_cdp_session(page), origin + "/article", committed, opened, evidence)
         except Exception:
             page.screenshot(path=evidence / "failure.png")
@@ -268,7 +311,7 @@ def run(port, token, expected_practices=None):
     if expected_practices is not None:
         assert len(attempts) == expected_practices
         handshakes = exchanges("/api/ext/handshake")
-        assert len(handshakes) == len(attempts)
+        assert len(handshakes) == len(attempts) + len(exchanges(CLIP))
         assert all(reply["protocolVersion"] == 4 and "highlightPractice" in reply["capabilities"]
                    for _, reply in handshakes)
     for request, receipt in attempts:
@@ -301,4 +344,8 @@ def run(port, token, expected_practices=None):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("请使用启用断言的 Python 运行验收")
-    json.dump(run(**json.load(sys.stdin), expected_practices=3), sys.stdout)
+    server = json.load(sys.stdin)
+    folder = os.getenv("SIP_CLIP_REPLAY")
+    batch = run(**server, directory=Path(folder)) if folder else []
+    result = run(**server, expected_practices=3)
+    json.dump(dict(result, batch=batch), sys.stdout)
