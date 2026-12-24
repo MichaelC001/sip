@@ -1754,54 +1754,22 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               <If
                 when={Boolean(inlinePopoverMode())}
                 else={
-                  <View class="items-center gap-1.5">
-                    <SelectionBar
-                      prefix="book"
-                      passage={selectedPassage}
-                      close={clearSelection}
-                      hold={(v) => held.set(v)}
-                      noteOpen={selectionNoteOpen}
-                      ask={askAboutSelection}
-                      read={() => {
-                        startReadAloud("selection");
-                        selection.set(null);
-                        held.set(false);
-                      }}
-                      onLookup={() => openSelectionPopover("lookup")}
-                      onTranslate={() => openSelectionPopover("translate")}
-                      canLookup={/[a-zA-Z]/.test(selection()?.text ?? "")}
-                    />
-                    <If when={isNetBookSourcesEnabled() && book()?.format === "legado" && (selection()?.text?.trim().length ?? 0) >= 2}>
-                      <SipButton
-                        label="净化此类干扰词"
-                        size="xs"
-                        variant="secondary"
-                        onPress={() => {
-                          const b = book();
-                          const pat = selection()?.text?.trim() ?? "";
-                          if (!b || !pat) return;
-                          const m = currentCfi().match(/\/6\/(\d+)!/);
-                          const chIdx = m ? Math.max(0, Math.floor(Number(m[1]) / 2) - 1) : (b.serialMeta?.currentChapterIdx ?? 0);
-                          const scope = b.serialMeta?.activeSourceUrl ? `source:${b.serialMeta.activeSourceUrl}` : `book:${b.id}`;
-                          clearSelection();
-                          void sipApi
-                            .addPurifyRule({ scope, pattern: pat, bookId: b.id, chapterIdx: chIdx })
-                            .then((res) => {
-                              postToCanvas({ type: "reloadCurrentSection", chapterIdx: chIdx });
-                              notify(`已净化干扰词并保存规则`, "info", {
-                                label: "撤销",
-                                onPress: () => {
-                                  void sipApi.deletePurifyRule(res.rule.id).then(() => {
-                                    postToCanvas({ type: "reloadCurrentSection", chapterIdx: chIdx });
-                                  });
-                                },
-                              });
-                            })
-                            .catch((e) => notify(`净化失败：${String(e)}`, "error"));
-                        }}
-                      />
-                    </If>
-                  </View>
+                  <SelectionBar
+                    prefix="book"
+                    passage={selectedPassage}
+                    close={clearSelection}
+                    hold={(v) => held.set(v)}
+                    noteOpen={selectionNoteOpen}
+                    ask={askAboutSelection}
+                    read={() => {
+                      startReadAloud("selection");
+                      selection.set(null);
+                      held.set(false);
+                    }}
+                    onLookup={() => openSelectionPopover("lookup")}
+                    onTranslate={() => openSelectionPopover("translate")}
+                    canLookup={/[a-zA-Z]/.test(selection()?.text ?? "")}
+                  />
                 }
               >
                 <If when={resolvedPopoverMode()}>

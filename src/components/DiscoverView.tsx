@@ -48,7 +48,7 @@ import {
   looksLikeLink,
   normalizePastedUrl,
 } from "../utils/format";
-import { platformBadgeMeta } from "../utils/socialMeta";
+import { platformBadgeMeta, SHOW_XHS_UI_ENTRY } from "../utils/socialMeta";
 import { t } from "../utils/i18n";
 import { SIP_ACCENT } from "../utils/tokens";
 import { bilibiliAuth, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
@@ -163,7 +163,8 @@ const isEveryInfraScope = (s: DiscoverSearchScope) =>
   s === "telegram" ||
   s === "threads" ||
   s === "substack" ||
-  s === "medium";
+  s === "medium" ||
+  s === "xiaohongshu";
 
 const isLazyDualModeScope = (s: DiscoverSearchScope) =>
   s === "x" ||
@@ -469,6 +470,18 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   const eiConfigured = () => Boolean(socialConfig()?.everyinfraConfigured);
 
+  effect(() => {
+    const cfg = socialConfig();
+    if (!cfg || SHOW_XHS_UI_ENTRY || cfg.everyinfraConfigured) return;
+    if (socialPlatform() === "xiaohongshu") {
+      socialPlatform.set("all");
+      void loadSocialDirectory(socialBrowseQuery(), "all");
+    }
+    if (searchScope() === "xiaohongshu") {
+      searchScope.set("all");
+    }
+  });
+
   function scheduleSearch(raw: string, delay?: number) {
     resetSearch();
     const q = raw.trim();
@@ -760,7 +773,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   }
 
   function handleSearchInputChange(raw: string) {
-    const parsed = parseScopePrefix(raw);
+    const parsed = parseScopePrefix(raw, eiConfigured());
     if (parsed) {
       searchScope.set(parsed.scope);
       resultMode.set(
@@ -2153,6 +2166,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                 }
               >
                 <DiscoverSocialTab failed={socialFailed} rankFailed={readwiseFailed} focusSearch={focusSearch}
+                  everyinfraConfigured={eiConfigured}
                   socialBrowseQuery={socialBrowseQuery}
                   setSocialBrowseQuery={(q) => socialBrowseQuery.set(q)}
                   socialPlatform={socialPlatform}

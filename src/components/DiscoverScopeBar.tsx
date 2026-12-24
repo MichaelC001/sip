@@ -75,6 +75,9 @@ export const SCOPE_PREFIX_MAP: Record<string, DiscoverSearchScope> = {
   "hn:": "hn",
   "bsky:": "bluesky",
   "bluesky:": "bluesky",
+  "xhs:": "xiaohongshu",
+  "xiaohongshu:": "xiaohongshu",
+  "小红书:": "xiaohongshu",
   "web:": "web",
   "全网:": "web",
   "news:": "news",
@@ -93,14 +96,17 @@ export const SCOPE_PREFIX_MAP: Record<string, DiscoverSearchScope> = {
 };
 
 /** Parse keyboard shortcut prefix such as `x: 宝玉` or `gh: claude` */
-export function parseScopePrefix(raw: string): { scope: DiscoverSearchScope; rest: string } | null {
+export function parseScopePrefix(
+  raw: string,
+  everyinfraConfigured = false,
+): { scope: DiscoverSearchScope; rest: string } | null {
   const trimmed = raw.trimStart();
   const match = trimmed.match(/^([a-zA-Z0-9\u4e00-\u9fff]+[:：])\s*(.*)$/);
   if (!match) return null;
   const key = match[1].replace("：", ":").toLowerCase();
   const scope = SCOPE_PREFIX_MAP[key];
   if (!scope) return null;
-  if (scope === "xiaohongshu" && !SHOW_XHS_UI_ENTRY) return null;
+  if (scope === "xiaohongshu" && !SHOW_XHS_UI_ENTRY && !everyinfraConfigured) return null;
   return { scope, rest: match[2] ?? "" };
 }
 
@@ -373,15 +379,15 @@ export function buildOrderedScopes(opts: {
       supportsContent: true,
       isSocialPlatform: false,
     },
-    ...(SHOW_XHS_UI_ENTRY
+    ...(SHOW_XHS_UI_ENTRY || Boolean(c?.everyinfraConfigured)
       ? [
           {
             id: "xiaohongshu" as const,
             label: "小红书",
             shortPrefix: "xhs:",
-            connected: Boolean(c?.xhsCookieConfigured),
+            connected: Boolean(c?.xhsCookieConfigured || c?.everyinfraConfigured),
             requiresAuth: true,
-            supportsContent: false,
+            supportsContent: Boolean(c?.everyinfraConfigured),
             isSocialPlatform: true,
           },
         ]

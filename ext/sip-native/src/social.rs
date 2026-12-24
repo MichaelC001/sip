@@ -6531,6 +6531,18 @@ async fn fetch_by_target(
             })
         }
         SocialTarget::XiaohongshuUser { id } => {
+            if get_secret(state, KEY_XHS_COOKIE).is_none() && crate::everyinfra::is_configured(state) {
+                let (name, av, site, arts) =
+                    crate::everyinfra::fetch_xiaohongshu_user_posts(state, feed_id, id).await?;
+                return Ok(SocialFetchOutcome {
+                    title: name,
+                    avatar: av,
+                    site_url: site,
+                    articles: arts,
+                    fetch_mode: "everyinfra",
+                    notice: None,
+                });
+            }
             match crate::xiaohongshu::fetch_xiaohongshu_user(state, feed_id, id).await {
                 Ok(out) => Ok(out),
                 Err(e) if crate::everyinfra::is_configured(state) => {
@@ -6888,7 +6900,8 @@ pub async fn refresh_all_social_feeds(state: &SipState) -> Result<(usize, usize,
     let now_ms = chrono::Utc::now().timestamp_millis();
     for feed in feeds {
         if feed.platform == "xiaohongshu"
-            && (crate::xiaohongshu::is_xhs_circuit_open().is_some()
+            && ((!crate::everyinfra::is_configured(state)
+                && crate::xiaohongshu::is_xhs_circuit_open().is_some())
                 || now_ms - feed.updated_at < 30 * 60 * 1000)
         {
             continue;
@@ -8013,7 +8026,7 @@ pub async fn search_people(
             "weiboAuthExpired": false,
             "zhihuLiveAvailable": has_zhihu_auth,
             "zhihuAuthExpired": false,
-            "xhsLiveAvailable": has_xhs_auth,
+            "xhsLiveAvailable": has_xhs_auth || crate::everyinfra::is_configured(state),
             "xhsAuthExpired": false,
             "xhsCircuitOpen": xhs_circuit_open,
         }));
@@ -8683,6 +8696,9 @@ async fn fetch_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
     }
 
     if platform == "xiaohongshu" {
+        if get_secret(state, KEY_XHS_COOKIE).is_none() && crate::everyinfra::is_configured(state) {
+            return crate::everyinfra::clip_url(state, "xiaohongshu", &url).await;
+        }
         match crate::xiaohongshu::clip_xiaohongshu_note(state, &url).await {
             Ok(res) => return Ok(res),
             Err(e) if crate::everyinfra::is_configured(state) => {
@@ -9043,6 +9059,19 @@ mod tests {
         assert!(picks.iter().any(|p| p.platform == "reddit"));
         assert!(picks.iter().any(|p| p.platform == "github"));
         assert!(picks.iter().any(|p| p.platform == "hn"));
+        assert!(!picks.iter().any(|p| p.handle == "xhs:search"));
+        assert!(
+            !picks
+                .iter()
+                .any(|p| p.input_url == "https://www.xiaohongshu.com/explore")
+        );
+        for p in picks.iter().filter(|p| p.platform == "xiaohongshu") {
+            assert!(
+                resolve_social_target(&p.input_url).is_some(),
+                "xiaohongshu pick must resolve to a subscribable target: {}",
+                p.input_url
+            );
+        }
     }
 
     #[test]

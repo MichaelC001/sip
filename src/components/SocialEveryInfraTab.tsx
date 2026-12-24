@@ -13,7 +13,7 @@ import { SipButton } from "./SipButton";
 import { SocialPlatformSubsCard } from "./SocialPlatformSubsCard";
 
 const EVERYINFRA_CONSOLE_URL = "https://everyinfra.com/app";
-const EVERYINFRA_SUB_PLATFORMS = ["telegram", "threads", "medium", "google_news"];
+const EVERYINFRA_SUB_PLATFORMS = ["telegram", "threads", "medium", "google_news", "xiaohongshu"];
 
 export function SocialEveryInfraTab(props: {
   cfg: () => SocialConfigStatus | null;
@@ -163,13 +163,13 @@ export function SocialEveryInfraTab(props: {
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
             <Text class="text-[12.5px] font-medium text-foreground">新增订阅源</Text>
             <Text class="text-[12px] leading-[1.55] text-muted-foreground">
-              支持 Telegram 公开频道（t.me/...）、Threads（threads.net/@...）、Medium 作者（medium.com/@...）与 Google News 主题（gnews:关键词）。
+              支持 Telegram 公开频道（t.me/...）、Threads（threads.net/@...）、Medium 作者（medium.com/@...）、Google News 主题（gnews:关键词）与小红书博主主页（xiaohongshu.com/user/profile/...）。
             </Text>
           </View>
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
             <Text class="text-[12.5px] font-medium text-foreground">新增信息检索</Text>
             <Text class="text-[12px] leading-[1.55] text-muted-foreground">
-              探索发现支持前缀 web: 全网、news: 新闻、scholar: 学术，以及 X / 微博 / 知乎 / Telegram / Threads / Substack / Medium 实时帖子检索。
+              探索发现支持前缀 web: 全网、news: 新闻、scholar: 学术、xhs: 小红书博主与笔记（配置 API Key 后自动在探索发现解锁小红书入口），以及 X / 微博 / 知乎 / Telegram / Threads / Substack / Medium 实时帖子检索。
             </Text>
           </View>
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
@@ -186,8 +186,8 @@ export function SocialEveryInfraTab(props: {
         platforms={EVERYINFRA_SUB_PLATFORMS}
         showPlatformBadge={true}
         title="已订阅的 EveryInfra 扩展来源"
-        addPlaceholder="粘贴 t.me/频道、threads.net/@账号、medium.com/@作者 或 gnews:关键词"
-        emptyTitle="还没有订阅 Telegram / Threads / Medium / Google News 来源"
+        addPlaceholder="粘贴 t.me/频道、threads.net/@账号、medium.com/@作者、小红书主页或 gnews:关键词"
+        emptyTitle="还没有订阅 Telegram / Threads / Medium / Google News / 小红书来源"
         emptyHint="配置 API Key 后，粘贴链接或输入 gnews:AI 即可订阅。"
       />
     </View>
