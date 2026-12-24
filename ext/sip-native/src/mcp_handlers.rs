@@ -723,9 +723,19 @@ pub fn handle_manage_highlight(state: &Arc<SipState>, args: &Value) -> Result<Va
             let note = args.get("note").and_then(Value::as_str).unwrap_or("");
             crate::knowledge::update_highlight_note(state, id, note)
         }
+        "update_color" | "color" => {
+            let color = non_empty_arg(args, "color")
+                .ok_or_else(|| invalid_params("Missing 'color'. Use amber, rose, violet, sky, or emerald."))?;
+            let norm = crate::rss_db::parse_strict_highlight_color(color).ok_or_else(|| {
+                invalid_params(format!(
+                    "Invalid color '{color}'. Use amber, rose, violet, sky, or emerald."
+                ))
+            })?;
+            crate::knowledge::update_highlight_color(state, id, norm)
+        }
         "delete" | "remove" => crate::knowledge::delete_highlight(state, id),
         _ => Err(invalid_params(format!(
-            "Invalid action '{action}'. Use 'update_note' or 'delete'."
+            "Invalid action '{action}'. Use 'update_note', 'update_color', or 'delete'."
         ))),
     }
 }
@@ -3460,5 +3470,64 @@ mod tests {
             .unwrap()
         });
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn mcp_manage_highlight_exposes_update_color_schema_and_rejects_invalid_colors() {
+        let tools = crate::capabilities::mcp_tools_schema(true);
+        let manage = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "sip_manage_highlight")
+            .expect("sip_manage_highlight in write schema");
+        let actions = manage["inputSchema"]["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(actions.iter().any(|v| v == "update_color"));
+        assert!(manage["inputSchema"]["properties"]["color"].is_object());
+        assert!(manage["description"].as_str().unwrap().contains("color"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = Arc::new(make_test_state(tmp.path()));
+        let added = execute_capability(
+            &state,
+            "sip_add_highlight",
+            &json!({ "quote": "Schema color test", "color": "sky" }),
+            true,
+        )
+        .unwrap();
+        let hl_id = added["highlight"]["id"].as_str().unwrap().to_string();
+
+        // Missing, empty, non-string, and misspelled colors must all be rejected without coercing to amber
+        for bad_args in [
+            json!({ "action": "update_color", "id": hl_id }),
+            json!({ "action": "update_color", "id": hl_id, "color": "" }),
+            json!({ "action": "update_color", "id": hl_id, "color": 123 }),
+            json!({ "action": "update_color", "id": hl_id, "color": "bleu" }),
+        ] {
+            assert!(
+                execute_capability(&state, "sip_manage_highlight", &bad_args, true).is_err(),
+                "expected error for {bad_args}"
+            );
+            assert_eq!(
+                state.rss_db.lock().get_highlight(&hl_id).unwrap().unwrap().color,
+                "sky"
+            );
+        }
+
+        // Valid color & alias succeed
+        let ok = execute_capability(
+            &state,
+            "sip_manage_highlight",
+            &json!({ "action": "update_color", "id": hl_id, "color": "green" }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(ok["color"], "emerald");
+        assert_eq!(
+            state.rss_db.lock().get_highlight(&hl_id).unwrap().unwrap().color,
+            "emerald"
+        );
     }
 }

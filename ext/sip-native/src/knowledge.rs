@@ -132,6 +132,7 @@ pub fn add_highlight(state: &SipState, payload: &Value) -> Result<Value> {
         anchor_json,
         position_order,
         external_id,
+        color_updated_at: 0,
     };
     {
         let db = state.rss_db.lock();
@@ -170,6 +171,9 @@ pub fn update_highlight_note(state: &SipState, id: &str, note: &str) -> Result<V
         return Ok(json!({ "ok": true }));
     }
     let existing = state.rss_db.lock().get_highlight(id)?;
+    if existing.as_ref().is_some_and(|h| h.source_kind == "weread") {
+        return Err(anyhow!("微信读书同步划线为只读，不支持编辑想法"));
+    }
     let source_id = existing.as_ref().map(|h| h.source_id.clone()).unwrap_or_default();
     state.rss_db.lock().update_highlight_note(id, trimmed)?;
     if existing.as_ref().is_some_and(|h| h.source_kind == "book") {
@@ -179,6 +183,28 @@ pub fn update_highlight_note(state: &SipState, id: &str, note: &str) -> Result<V
         let _ = crate::obsidian_source::writeback_article_to_obsidian(state, &source_id);
     }
     Ok(json!({ "ok": true }))
+}
+
+pub fn update_highlight_color(state: &SipState, id: &str, color: &str) -> Result<Value> {
+    if id.starts_with("docnote:") {
+        return Err(anyhow!("整篇笔记不支持更改划线颜色"));
+    }
+    let existing = state
+        .rss_db
+        .lock()
+        .get_highlight(id)?
+        .ok_or_else(|| anyhow!("未找到划线: {id}"))?;
+    if existing.source_kind == "weread" {
+        return Err(anyhow!("微信读书同步划线为只读，不支持更改颜色"));
+    }
+    let norm_color = state.rss_db.lock().update_highlight_color(id, color)?;
+    if existing.source_kind == "book" {
+        state.book_db.lock().mark_sync_dirty();
+    }
+    if !existing.source_id.is_empty() {
+        let _ = crate::obsidian_source::writeback_article_to_obsidian(state, &existing.source_id);
+    }
+    Ok(json!({ "ok": true, "color": norm_color }))
 }
 
 pub fn list_highlights_by_url(state: &SipState, raw_url: &str) -> Result<Vec<HighlightItem>> {
@@ -240,6 +266,9 @@ pub fn delete_highlight(state: &SipState, id: &str) -> Result<Value> {
         return Ok(json!({ "ok": true }));
     }
     let existing = state.rss_db.lock().get_highlight(id)?;
+    if existing.as_ref().is_some_and(|h| h.source_kind == "weread") {
+        return Err(anyhow!("微信读书同步划线为只读，不支持删除"));
+    }
     let source_id = existing.as_ref().map(|h| h.source_id.clone()).unwrap_or_default();
     state.rss_db.lock().delete_highlight(id)?;
     if let Some(ref hl) = existing {
@@ -876,5 +905,114 @@ mod tests {
         }
         let elapsed = t0.elapsed();
         assert!(elapsed.as_millis() < 200, "1000 lookups took {:?}", elapsed);
+    }
+
+    #[test]
+    fn update_highlight_color_enforces_guards_marks_book_dirty_and_writes_obsidian() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let state = crate::test_state::make_test_state(&tmp.path().join("data"));
+
+        assert!(update_highlight_color(&state, "docnote:art-1", "sky").is_err());
+
+        let weread_hl = HighlightItem {
+            id: "hl-wr-1".into(),
+            source_kind: "weread".into(),
+            source_id: "book-1".into(),
+            source_title: "Book".into(),
+            source_author: "Author".into(),
+            source_url: String::new(),
+            quote_orig: "WeRead quote".into(),
+            quote_zh: String::new(),
+            note: "WeRead note".into(),
+            time_label: String::new(),
+            timestamp_sec: None,
+            created_at: 1000,
+            color: "amber".into(),
+            tags: Vec::new(),
+            anchor_json: String::new(),
+            position_order: 0.0,
+            external_id: String::new(),
+            color_updated_at: 0,
+        };
+        state.rss_db.lock().insert_highlight(&weread_hl)?;
+        assert!(update_highlight_color(&state, &weread_hl.id, "rose").is_err());
+        assert!(delete_highlight(&state, &weread_hl.id).is_err());
+        assert!(state.rss_db.lock().get_highlight(&weread_hl.id)?.is_some());
+        assert_eq!(
+            state.rss_db.lock().get_highlight(&weread_hl.id)?.unwrap().color,
+            "amber"
+        );
+
+        let book_hl = HighlightItem {
+            id: "hl-book-1".into(),
+            source_kind: "book".into(),
+            source_id: "book-1".into(),
+            source_title: "Book".into(),
+            source_author: "Author".into(),
+            source_url: String::new(),
+            quote_orig: "Book quote".into(),
+            quote_zh: String::new(),
+            note: "Book thought".into(),
+            time_label: String::new(),
+            timestamp_sec: None,
+            created_at: 1001,
+            color: "amber".into(),
+            tags: Vec::new(),
+            anchor_json: String::new(),
+            position_order: 0.0,
+            external_id: String::new(),
+            color_updated_at: 0,
+        };
+        state.rss_db.lock().insert_highlight(&book_hl)?;
+        state.book_db.lock().clear_sync_dirty();
+        assert_eq!(state.book_db.lock().sync_dirty_at(), 0);
+
+        let res = update_highlight_color(&state, &book_hl.id, "blue")?;
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["color"], "sky");
+        assert!(state.book_db.lock().sync_dirty_at() > 0);
+        let updated_book = state.rss_db.lock().get_highlight(&book_hl.id)?.unwrap();
+        assert_eq!(updated_book.color, "sky");
+        assert_eq!(updated_book.note, "Book thought");
+
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(&vault)?;
+        let md_path = vault.join("note.md");
+        std::fs::write(&md_path, "---\ntitle: Vault Note\n---\n\nHello Obsidian quote.\n")?;
+        let folder = vault.to_str().unwrap();
+        let src = state.rss_db.lock().upsert_obsidian_source(
+            "Vault",
+            folder,
+            folder,
+            false,
+            "managed_block",
+        )?;
+        let art_id = crate::obsidian_source::index_single_markdown_file(&state, &src, &md_path)?
+            .expect("indexed markdown");
+        let added = add_highlight(
+            &state,
+            &json!({
+                "sourceKind": "obsidian",
+                "sourceId": art_id,
+                "sourceTitle": "Vault Note",
+                "quoteOrig": "Hello Obsidian quote.",
+                "note": "Keep note",
+                "color": "amber",
+            }),
+        )?;
+        let obs_hl_id = added["highlight"]["id"].as_str().unwrap().to_string();
+        let res2 = update_highlight_color(&state, &obs_hl_id, "emerald")?;
+        assert_eq!(res2["color"], "emerald");
+        let content = std::fs::read_to_string(&md_path)?;
+        assert!(
+            content.contains(&format!("sip-id:{obs_hl_id} color:emerald")),
+            "expected emerald color in obsidian managed block, got:\n{content}"
+        );
+
+        // Local book highlight and docnote: remain deletable
+        assert!(delete_highlight(&state, &book_hl.id).is_ok());
+        assert!(state.rss_db.lock().get_highlight(&book_hl.id)?.is_none());
+        assert!(delete_highlight(&state, &format!("docnote:{art_id}")).is_ok());
+        Ok(())
     }
 }

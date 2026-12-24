@@ -355,7 +355,8 @@ impl RssDb {
             "SELECT id, source_kind, source_id, source_title, source_author, source_url,
                     quote_orig, quote_zh, note, time_label, timestamp_sec, created_at,
                     COALESCE(color, 'amber'), COALESCE(tags_json, '[]'),
-                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, '')
+                    COALESCE(anchor_json, '{}'), COALESCE(position_order, 0), COALESCE(external_id, ''),
+                    COALESCE(color_updated_at, 0)
              FROM highlights
              WHERE source_id = ?1 AND deleted_at IS NULL
              ORDER BY position_order ASC, created_at ASC",
@@ -381,6 +382,7 @@ impl RssDb {
                 anchor_json: r.get(14)?,
                 position_order: r.get(15)?,
                 external_id: r.get(16)?,
+                color_updated_at: r.get(17)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())

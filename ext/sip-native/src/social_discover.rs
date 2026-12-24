@@ -206,9 +206,6 @@ pub fn curated_social_picks() -> Vec<SocialSearchPerson> {
         ("bluesky", "Dan Abramov", "@danabra.mov", "https://bsky.app/profile/danabra.mov", "React 核心思想与 Bluesky 协议工程深度思考。", "前端架构", Some("免费直连")),
         ("bluesky", "Jay Graber", "@jay.bsky.team", "https://bsky.app/profile/jay.bsky.team", "Bluesky CEO，开放社交协议与产品演进观察。", "产品趋势", Some("免费直连")),
         ("bluesky", "MIT Tech Review", "@techreview.com", "https://bsky.app/profile/techreview.com", "麻省理工科技评论前沿报道。", "科技媒体", Some("免费直连")),
-
-        // ── 小红书（当开启入口时可见）─────────────────────────────────────────
-        ("xiaohongshu", "小红书探索提示", "xhs:search", "https://www.xiaohongshu.com/explore", "登录后可直接在顶部搜索框输入博主昵称实时检索并订阅。", "生活与灵感", None),
     ];
 
     let mut out: Vec<SocialSearchPerson> = rows

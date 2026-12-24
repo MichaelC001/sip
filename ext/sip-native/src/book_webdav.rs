@@ -1993,6 +1993,13 @@ fn merge_book_states(local: &RemoteBookState, remote: &RemoteBookState) -> Remot
                 if cur.quote_zh.trim().is_empty() && !hl.quote_zh.trim().is_empty() {
                     cur.quote_zh = hl.quote_zh.clone();
                 }
+                if hl.color_updated_at > cur.color_updated_at
+                    || (hl.color_updated_at == cur.color_updated_at
+                        && hl.created_at > cur.created_at)
+                {
+                    cur.color = hl.color.clone();
+                    cur.color_updated_at = hl.color_updated_at;
+                }
             }
         } else {
             if !fp.0.is_empty() {
@@ -2088,7 +2095,7 @@ fn state_signature(s: &RemoteBookState) -> String {
         "desc": s.description,
         "tags": s.tags,
         "bm": s.bookmarks.iter().map(|b| (&b.id, &b.cfi, b.page)).collect::<Vec<_>>(),
-        "hl": s.highlights.iter().map(|h| (&h.id, &h.quote_orig, &h.note, &h.color)).collect::<Vec<_>>(),
+        "hl": s.highlights.iter().map(|h| (&h.id, &h.quote_orig, &h.note, &h.color, h.color_updated_at)).collect::<Vec<_>>(),
         "chats": s.chats.iter().map(|c| (&c.id, &c.title, c.turns.len(), c.updated_at)).collect::<Vec<_>>(),
         "draft": (&s.draft_text, s.draft_updated_at),
         "delBm": s.deleted_bookmarks,

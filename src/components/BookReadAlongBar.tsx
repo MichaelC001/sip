@@ -364,7 +364,7 @@ export function BookReadAlongBar(props: BookReadAlongBarProps) {
                     }}
                     onSubmit={() => void handleAttachAudio()}
                     placeholder="选择或粘贴本地音频路径（自动对齐同目录字幕）"
-                    class="h-8 rounded-lg border border-border bg-card px-2.5 text-[12px]"
+                    class="h-8 rounded-lg border border-border bg-card px-2.5 text-[12px] text-foreground"
                   />
                 </View>
                 <SipButton

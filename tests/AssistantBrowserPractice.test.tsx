@@ -1,5 +1,5 @@
 /**
- * [INPUT]: AssistantStudy 在长对话里模拟浏览器的指定练习。知识本使用真实操作栏。
+ * [INPUT]: HighlightDeleteAction 提供划线删除入口。AssistantStudy 在长对话里模拟浏览器的指定练习。知识本使用真实操作栏。
  * [OUTPUT]: 核验题目身份、改译后作答、旧题恢复、空回执、原文往返和首访。
  * [POS]: 不依赖网络和用户书库。Windows 与 macOS 共用真实视图。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -103,9 +103,10 @@ test("知识本窄栏可以用指定题开始首次练习，结束才显示角�
   });
   await app.setViewport(440, 740);
   await settled(app, "quote-practice-web-62");
-  for (const name of ["practice", "poster", "copy", "source", "delete"]) {
+  for (const name of ["practice", "poster", "copy", "source"]) {
     expect(Boolean(visible(app, "quote-" + name + "-web-62"))).toBe(true);
   }
+  expect(Boolean(visible(app, "kv-hl-del-web-62-btn"))).toBe(true);
   await app.press("id:quote-practice-web-62");
   await settled(app, "assistant-next-step-write");
   expect(app.storage()["assistant.selected"]).toBe("web-62");

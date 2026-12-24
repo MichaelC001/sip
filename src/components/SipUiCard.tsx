@@ -640,7 +640,7 @@ function RecallBody(props: {
         {/* Progress & stepper */}
         <If when={total() > 1}>
           <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-[11px] font-mono text-muted-foreground tabular-nums">
+            <Text class="text-[11px] text-muted-foreground tabular-nums">
               {`${Math.min(activeIdx() + 1, total())} / ${total()}`}
             </Text>
             <View class="flex-row items-center gap-1">

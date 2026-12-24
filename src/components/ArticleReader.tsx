@@ -37,6 +37,8 @@ import {
 import { colorScheme } from "nsh";
 import { Menu } from "nsh/desktop";
 import { SelectionBar,selectionAction } from "./SelectionTools";
+import { HighlightColorDotPicker, HighlightDeleteAction } from "./HighlightManageControls";
+import { findOverlappingHighlight } from "../utils/highlightOverlap";
 import { MarkdownNoteView } from "./MarkdownNoteView";
 import { FirstTouchQuickBar } from "./FirstTouchShowcase";
 import { TtsTransportBar } from "./TtsTransportBar";
@@ -2347,6 +2349,13 @@ export function ArticleReader(props: {
     return articlePassage(activeArticle()!,displayTitle(),value,sentence,wordStart,articleVersion(),normPlain);
   }
 
+  const matchedArticleHighlight = computed(() => {
+    if (!selectedText().trim() || !activeArticle()) return null;
+    const state = highlightRenderState();
+    const anchorResults = state && "results" in state ? state.results : undefined;
+    return findOverlappingHighlight(passage(), articleHighlights(), { anchorResults });
+  });
+
   function askSelectedText() {
     cancelDismissTimer();
     const quote = selectedText().trim();
@@ -4023,6 +4032,10 @@ export function ArticleReader(props: {
                         rawHtml={rawOriginalHtml}
                         format={rawBodyFormat}
                         baseUrl={() => art().link}
+                        origPlainText={() => {
+                          const prepared = preparedArticleDoc();
+                          return prepared ? extractDocumentPlainText(prepared.doc) : "";
+                        }}
                         translations={bilingualMap}
                         mode={bilingualMode}
                         order={() => sipSettings().bilingualOrder ?? "orig-first"}
@@ -4568,7 +4581,7 @@ export function ArticleReader(props: {
           <Overlay anchor={selectionAnchor()} placement="top" align="center" offset={8} margin={12}
             onPressOutside={dismissSelection} onCancel={dismissSelection}>
             <View onMouseEnter={()=>{pillHovered=true;cancelDismissTimer();}} onMouseLeave={()=>{pillHovered=false;}}>
-              <SelectionBar prefix="article" passage={passage} close={dismissSelection} ask={askSelectedText}
+              <SelectionBar prefix="article" passage={passage} matchedHighlight={matchedArticleHighlight} close={dismissSelection} ask={askSelectedText}
                 read={()=>{const t=selectedText();dismissSelection();if(t)startArticleReadAloud({selectionText:t});}}
                 noteOpen={selectionNoteOpen} hold={v=>{savingSelection.set(v);if(!v)selectionNoteOpen.set(false);}}
                 afterNote={() => {
@@ -6034,19 +6047,13 @@ export function ArticleReader(props: {
                               </If>
 
                               <View class="flex-row items-center justify-between pt-0.5">
-                                <View class="flex-row items-center gap-1.5">
-                                  <View
-                                    style={{
-                                      width: 8,
-                                      height: 8,
-                                      borderRadius: 4,
-                                      backgroundColor: col().dot,
-                                    }}
-                                  />
-                                  <Text class="text-muted-foreground" style={{ fontSize: metaFs() }}>
-                                    {col().label}
-                                  </Text>
-                                </View>
+                                <HighlightColorDotPicker
+                                  highlight={h}
+                                  size={8}
+                                  showLabel
+                                  labelFontSize={metaFs()}
+                                  testIDPrefix={`article-hl-color-${h().id}`}
+                                />
                                 <View class="flex-row items-center gap-1">
                                   <If when={!isEditing()}>
                                     <View
@@ -6085,14 +6092,11 @@ export function ArticleReader(props: {
                                       做海报
                                     </Text>
                                   </View>
-                                  <View
-                                    onPress={() => void deleteHighlightById(h().id)}
-                                    role="button"
-                                    style={{ cursor: "pointer" }}
-                                    class="p-1 rounded hover:bg-[#FEE2E2] dark:hover:bg-[#3B1818] active:opacity-75"
-                                  >
-                                    <Ico icon={Trash2} size={11.5} class="text-muted-foreground" />
-                                  </View>
+                                  <HighlightDeleteAction
+                                    highlight={h}
+                                    iconSize={11.5}
+                                    testIDPrefix={`article-hl-del-${h().id}`}
+                                  />
                                 </View>
                               </View>
                             </View>

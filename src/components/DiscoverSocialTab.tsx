@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
- * [OUTPUT]: 切换平台只展示对应账号。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
+ * [OUTPUT]: 切换平台只展示对应账号，并按 EveryInfra 配置动态显隐小红书入口。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -39,6 +39,7 @@ export interface DiscoverSocialTabProps {
   failed: () => boolean;
   rankFailed: () => boolean;
   focusSearch: () => void;
+  everyinfraConfigured: () => boolean;
   xLiveAvailable: () => boolean;
   jikeLiveAvailable: () => boolean;
   setJikeLiveAvailable: (v: boolean) => void;
@@ -76,9 +77,7 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
     return SOCIAL_PAGE_SIZE;
   });
 
-  const extraPlatforms = [
-    ...(SHOW_XHS_UI_ENTRY ? [{ id: "xiaohongshu", label: "小红书" }] : []),
-  ];
+  const showXhs = () => SHOW_XHS_UI_ENTRY || props.everyinfraConfigured();
 
   function PlatformPill(p: { id: string; label: string }) {
     const on = () => props.socialPlatform() === p.id;
@@ -129,31 +128,12 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
           />
         </View>
 
-        <View class="flex-col gap-1.5">
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            <Each of={[...PRIMARY_PLATFORMS]}>
-              {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
-            </Each>
-            <If when={extraPlatforms.length > 0}>
-              <View
-                testID="discover-social-more-platforms"
-                onPress={props.toggleMorePlatforms}
-                role="button"
-                style={{ cursor: "pointer" }}
-                class="rounded-full border border-border bg-card hover:bg-accent px-3 py-1 items-center justify-center active:opacity-75"
-              >
-                <Text class="text-[11.5px] text-muted-foreground">
-                  {props.morePlatformsOpen() ? "收起 ▴" : "更多平台 ▾"}
-                </Text>
-              </View>
-            </If>
-          </View>
-          <If when={extraPlatforms.length > 0 && props.morePlatformsOpen()}>
-            <View class="flex-row flex-wrap items-center gap-1.5">
-              <Each of={extraPlatforms}>
-                {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
-              </Each>
-            </View>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={[...PRIMARY_PLATFORMS]}>
+            {(opt) => <PlatformPill id={opt().id} label={opt().label} />}
+          </Each>
+          <If when={showXhs()}>
+            <PlatformPill id="xiaohongshu" label="小红书" />
           </If>
         </View>
       </View>
@@ -330,15 +310,38 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
         />
       </If>
 
+      <If when={props.socialPlatform() === "xiaohongshu"}>
+        <DiscoverNoticeBar
+          testID="discover-xhs-everyinfra-bar"
+          message="已通过 EveryInfra 启用小红书 · 在上方搜索框输入博主昵称即可检索并订阅，或切换「帖子 / 内容」搜笔记；也可直接粘贴博主主页或笔记链接。"
+          actionTestID="discover-xhs-focus-search-btn"
+          actionLabel="搜小红书博主"
+          actionVariant="primary"
+          onAction={props.focusSearch}
+        />
+      </If>
+
       {/* Creator Grid or Readwise X Leaderboard */}
       <If
         when={props.socialPlatform() === "readwise_x"}
         else={
           <View class="flex-col gap-2.5">
-            <DirectoryState id="discover-people" name={t("discover.tabSocial")} failed={props.failed()}
-              loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
-              emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
-              retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
+            <If
+              when={
+                !(
+                  props.socialPlatform() === "xiaohongshu" &&
+                  !props.socialBrowseQuery().trim() &&
+                  !props.socialBrowseLoading() &&
+                  !props.failed() &&
+                  props.socialBrowseItems().length === 0
+                )
+              }
+            >
+              <DirectoryState id="discover-people" name={t("discover.tabSocial")} failed={props.failed()}
+                loading={props.socialBrowseLoading()} empty={!props.socialBrowseItems().length}
+                emptyTitle={t("discover.actorEmpty")} hint={t("discover.actorHint")} search={props.focusSearch}
+                retry={()=>props.onSearchDirectory(props.socialBrowseQuery(),props.socialPlatform())}/>
+            </If>
             <Each of={chunkRows(props.socialBrowseItems().slice(0, socialVisibleLimit()), 2)}>
               {(row) => (
                 <View class="flex-row gap-3">

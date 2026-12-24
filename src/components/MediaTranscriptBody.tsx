@@ -76,6 +76,7 @@ export interface MediaTranscriptBodyProps {
   setEnginePickerOpen: (v: boolean) => void;
   onSeek: (sec: number) => void;
   embedded?: boolean;
+  onRegisterSelectForTest?: (fn: (idx: number, text: string, bounds?: Bounds | null) => void) => void;
 }
 
 export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
@@ -94,6 +95,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     return result;
   });
   const selectedLineIdx = signal<number | null>(null);
+  const toolsVisible = signal(false);
   const current = computed(() => recognition(unifiedSettings()));
   const retranslatingIdx = signal<number | null>(null);
   const startingTranscribe = signal(false);
@@ -117,6 +119,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
     try {
       if (await restoreTranscript(episode.id, previousTranscript)) {
         selectedLineIdx.set(null);
+        toolsVisible.set(false);
         excerpt.set(null);
       }
     } finally { restoring.set(false); }
@@ -284,8 +287,16 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
   effect(()=>{
     const d=props.detail(),next=d.episode.id+":"+d.study?.revision;
     if(next===key)return;
-    key=next;lastFollowedKey="";anchor.set(null);query.set("");hit.set(0);selectedLineIdx.set(null);excerpt.set(null);loopLine.set(null);follow.set(true);
+    key=next;lastFollowedKey="";anchor.set(null);query.set("");hit.set(0);selectedLineIdx.set(null);toolsVisible.set(false);excerpt.set(null);loopLine.set(null);follow.set(true);
   });
+  function selectSegment(i: number, text: string, b?: Bounds | null) {
+    follow.set(false);
+    excerpt.set({ episode: props.detail().episode.id, index: i, text });
+    selectedLineIdx.set(i);
+    toolsVisible.set(true);
+    anchor.set(b ?? null);
+  }
+  props.onRegisterSelectForTest?.(selectSegment);
   function renderSegments() {
     const det = props.detail;
     return (
@@ -308,15 +319,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                 ? saved.text : "";
             };
             const quote = () => term() || seg().text;
-            const select=(text:string,b?:Bounds|null)=>{
-              follow.set(false);
-              excerpt.set({episode:det().episode.id,index:idx(),text});
-              selectedLineIdx.set(idx());anchor.set(b??null);
-            };
-            const close=()=>anchor.set(null);
+            const select=(text:string,b?:Bounds|null)=>selectSegment(idx(),text,b);
+            const dismissOverlay=()=>anchor.set(null);
+            const closeSelectionTools=()=>{anchor.set(null);excerpt.set(null);toolsVisible.set(false);};
             const passage=()=>mediaPassage(det(),idx(),quote());
             const controls=(inline:boolean)=><SelectionBar inline={inline} prefix={"subtitle-"+idx()} passage={passage}
-              close={close} canLookup={/[a-zA-Z]/.test(quote())}/>;
+              close={closeSelectionTools} canLookup={/[a-zA-Z]/.test(quote())}/>;
             const source = () => ({
               sentence:seg().text, sentenceZh:zhLine()||undefined,
               episodeId:det().episode.id,episodeTitle:det().episode.title,
@@ -333,7 +341,13 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
             const toggleLineFocus = () => {
               anchor.set(null);
               excerpt.set(null);
-              selectedLineIdx.set(selectedLineIdx() === idx() ? null : idx());
+              if (selectedLineIdx() === idx() && !toolsVisible()) {
+                toolsVisible.set(true);
+                return;
+              }
+              const next = selectedLineIdx() === idx() ? null : idx();
+              selectedLineIdx.set(next);
+              toolsVisible.set(next !== null);
             };
             return (
               <View
@@ -351,7 +365,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                   <View role="button" testID={`subtitle-line-${idx()}`} accessibilityLabel={"从 "+timeStr()+" 播放"}
                     style={{ cursor: "pointer", flexShrink: 0 }}
                     class="py-0.5 px-1 -ml-1 hover:bg-accent rounded active:opacity-70" onPress={()=>{
-                      anchor.set(null);excerpt.set(null);selectedLineIdx.set(idx());props.onSeek(timeAt(seg().start));
+                      anchor.set(null);excerpt.set(null);selectedLineIdx.set(idx());toolsVisible.set(true);props.onSeek(timeAt(seg().start));
                     }}>
                   <Text
                     class={
@@ -392,7 +406,7 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
 
                     <If when={subMode() !== "zh" || !zhLine()}>
                       <If when={wordCardsEnabled() && /[A-Za-z]/.test(seg().text)}
-                        else={<View selectable onPress={()=>{follow.set(false);selectedLineIdx.set(idx());}} onSelectionChange={e=>{
+                        else={<View selectable onPress={()=>{follow.set(false);selectedLineIdx.set(idx());toolsVisible.set(true);}} onSelectionChange={e=>{
                         if(e.dragging){follow.set(false);return;}
                         const text=e.text.trim();
                         if(text)select(text,e.pageBounds);
@@ -482,10 +496,12 @@ export function MediaTranscriptBody(props: MediaTranscriptBodyProps) {
                     </View>
                     </If>
                   </View>
-                  <If when={anchor()} else={controls(true)}>
-                    <Overlay anchor={anchor()} placement="top" margin={12} offset={8} onPressOutside={close} onCancel={close}>
-                      {controls(false)}
-                    </Overlay>
+                  <If when={toolsVisible()}>
+                    <If when={anchor()} else={controls(true)}>
+                      <Overlay anchor={anchor()} placement="top" margin={12} offset={8} onPressOutside={dismissOverlay} onCancel={dismissOverlay}>
+                        {controls(false)}
+                      </Overlay>
+                    </If>
                   </If>
                 </If>
               </View>

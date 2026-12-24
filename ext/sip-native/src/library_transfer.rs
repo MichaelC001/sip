@@ -1014,6 +1014,7 @@ pub fn import_library_file(state: &SipState, path_str: &str) -> Result<Value> {
                 anchor_json,
                 position_order: h_idx as f64,
                 external_id: String::new(),
+                color_updated_at: 0,
             });
             highlights_added += 1;
         }

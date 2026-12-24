@@ -755,7 +755,7 @@ export function GlobalMiniPlayer(props: { walking: () => boolean }) {
             <View class="flex-row items-center gap-2">
               <Text
                 style={{ width: 46, flexShrink: 0 }}
-                class="text-[10.5px] leading-[14px] font-mono tabular-nums text-muted-foreground"
+                class="text-[10.5px] leading-[14px] tabular-nums text-muted-foreground"
               >
                 {isEpisode()
                   ? formatClock(epDisplayTime())
@@ -801,7 +801,7 @@ export function GlobalMiniPlayer(props: { walking: () => boolean }) {
 
               <Text
                 style={{ width: 46, flexShrink: 0, textAlign: "right" }}
-                class="text-[10.5px] leading-[14px] font-mono tabular-nums text-muted-foreground line-clamp-1"
+                class="text-[10.5px] leading-[14px] tabular-nums text-muted-foreground line-clamp-1"
               >
                 {isEpisode()
                   ? epDur() > 0
@@ -992,7 +992,7 @@ export function GlobalMiniPlayer(props: { walking: () => boolean }) {
                     }}
                     class="rounded-full border border-border bg-secondary/75 items-center justify-center hover:bg-accent active:opacity-75"
                   >
-                    <Text class="text-[11px] font-mono font-semibold text-foreground tabular-nums">
+                    <Text class="text-[11px] font-semibold text-foreground tabular-nums">
                       {rateLabel()}
                     </Text>
                   </View>

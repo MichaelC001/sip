@@ -1,17 +1,18 @@
 /**
- * [INPUT]: Storage 保存工具位置。文章、书籍与节目提供选文和定位信息。
- * [OUTPUT]: 工具偏好、电子书浮卡偏好、选文快照、金句和生词来源。
- * [POS]: 选文控件共享同一份不可变出处。异步翻译完成后不再读取当前页面。
+ * [INPUT]: Storage 保存工具位置、书内浮卡偏好与划线记忆色。文章、书籍与节目提供选文和定位信息。
+ * [OUTPUT]: 工具偏好、电子书浮卡偏好、划线记忆色读写与就绪解析、选文快照、金句和生词来源。
+ * [POS]: 选文控件共享同一份不可变出处与划线记忆色。异步翻译完成后不再读取当前页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {signal,Storage} from "nsh";
-import type {BookItem,EpisodeDetail,RssArticle} from "../types";
+import type {BookItem,EpisodeDetail,HighlightItem,RssArticle} from "../types";
 import type {sipApi} from "../api/client";
 import {formatClock} from "../utils/format";
 import {t} from "../utils/i18n";
 import {playbackTime} from "./study";
 import {notify} from "./appStore";
 import {createHighlightAnchor,normalizeText} from "../utils/highlightAnchor";
+import {HIGHLIGHT_PALETTE,type HighlightColorDef} from "../utils/textHighlights";
 
 export type Place="bar"|"more"|"off";
 export const names={color:"划线",translate:"翻译",analyze:"析句",quote:"收金句",lookup:"查词",note:"记笔记",ask:"问 AI",poster:"海报",read:"朗读",copy:"复制"};
@@ -76,6 +77,53 @@ export const bookPopoverPreference = {
   },
 };
 
+export type HighlightColorId = HighlightColorDef["id"];
+export const HIGHLIGHT_COLOR_KEY = "reading.selection.highlightColor";
+const defaultHighlightColor: HighlightColorId = "amber";
+const validHighlightColors = new Set<string>(HIGHLIGHT_PALETTE.map((c) => c.id));
+export function normalizeHighlightColor(raw: unknown): HighlightColorId {
+  return typeof raw === "string" && validHighlightColors.has(raw)
+    ? (raw as HighlightColorId)
+    : defaultHighlightColor;
+}
+
+const savedHighlightColor = signal<HighlightColorId>(defaultHighlightColor);
+let highlightColorChanged = false;
+let persistedHighlightColor: HighlightColorId | undefined;
+let highlightColorWrite = Promise.resolve();
+
+const highlightColorInit = Storage.getItem(HIGHLIGHT_COLOR_KEY)
+  .then((raw) => {
+    const loaded = normalizeHighlightColor(raw);
+    if (!highlightColorChanged) {
+      savedHighlightColor.set(loaded);
+      persistedHighlightColor = raw === loaded ? loaded : undefined;
+    }
+  })
+  .catch(() => {});
+
+export function highlightColor(): HighlightColorId {
+  return savedHighlightColor();
+}
+export async function resolveHighlightColor(): Promise<HighlightColorId> {
+  if (!highlightColorChanged) await highlightColorInit;
+  return savedHighlightColor();
+}
+export function setHighlightColor(next: HighlightColorId) {
+  const valid = normalizeHighlightColor(next);
+  highlightColorChanged = true;
+  savedHighlightColor.set(valid);
+  highlightColorWrite = highlightColorWrite.then(async () => {
+    if (persistedHighlightColor === valid) return;
+    try {
+      await Storage.setItem(HIGHLIGHT_COLOR_KEY, valid);
+      persistedHighlightColor = valid;
+    } catch {
+      notify("未能保存划线颜色", "error");
+    }
+  });
+}
+
 export type Quote=Parameters<typeof sipApi.addHighlight>[0];
 export type Passage={
   quote:Quote;
@@ -85,7 +133,7 @@ export type Passage={
   end?:number;
   engine?: "auto" | "bilibili" | "microsoft" | "google" | "google2" | "yandex" | "deepl" | "ai";
   target?:string;
-  onSaved?:()=>void;
+  onSaved?:(saved?: HighlightItem)=>void;
 };
 function stripHtmlTags(raw:string):string{
   return normalizeText(raw.replace(/<script[\s\S]*?<\/script>/gi," ").replace(/<style[\s\S]*?<\/style>/gi," ").replace(/<[^>]+>/g," "));

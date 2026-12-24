@@ -40,7 +40,7 @@
   },
   "release052": {
     "unread": "「全部订阅」会记住你是否开启了「仅未读」。",
-    "switch": "在深色主题下，开关的滑块和底色更容易分辨。朗读回答换句时，停止按钮保持原位。",
+    "switch": "一键划线会记住上次用的颜色，改色时保留批注和线型。深色主题下的输入文字和开关更清晰。",
     "video": "订阅和剪藏的原文可以播放直接嵌入的视频。缩略图链接到原图时，阅读器会显示大图。讲解视频中的标题会避开图名，并随原图一起淡出。",
     "study": "助理会适时聊起你学过的内容。点麦克风或按住说话，改好文字再发。用「考考我」练习原句，对读时点出处看上下文。按 Tab 填入建议的追问。",
     "reading": "书架支持导入 DOCX、ODT 和 RTF。切换栏目后可用悬浮播放器控制朗读。对话表格在窄栏里会按行显示成卡片。"
@@ -835,7 +835,24 @@
     "retry": "重试",
     "translating": "正在翻译…",
     "addVocab": "加入生词本",
-    "pickWordSave": "选词收藏"
+    "pickWordSave": "选词收藏",
+    "chooseHighlightColor": "选择划线颜色"
+  },
+  "highlight": {
+    "remove": "取消划线",
+    "removed": "已取消划线",
+    "removedWithThought": "已删除划线与想法",
+    "deletedNote": "已删除笔记",
+    "deleteFailed": "删除失败：%{error}",
+    "colorUpdated": "已更改划线颜色",
+    "colorUpdateFailed": "更改划线颜色失败：%{error}",
+    "deleteWithThoughtConfirm": "删除划线会同时删除关联想法？",
+    "deleteWithThoughtShort": "连同想法删除？",
+    "confirmDelete": "确认删除",
+    "changeColor": "更改划线颜色",
+    "addThought": "写想法",
+    "thought": "想法",
+    "viewInNotes": "在笔记栏查看"
   },
   "bookNav": {
     "contents": "目录",
