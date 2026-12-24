@@ -1,6 +1,6 @@
 """
-[INPUT]: 独立目录、模拟的 GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
-[OUTPUT]: 验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
+[INPUT]: 独立目录、模拟的 Rust 工具链、GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
+[OUTPUT]: 核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -402,6 +402,36 @@ class MicrophoneTests(unittest.TestCase):
                                check=True)
             with self.assertRaisesRegex(ValueError, "sip-cli"):
                 notarized.identity(app)
+
+
+@unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")
+class MacRustTests(unittest.TestCase):
+    def test_macos_toolchain_uses_host_llvm_only_when_installed(self):
+        script = Path(__file__).resolve().with_name("release-macos.sh")
+        with tempfile.TemporaryDirectory(prefix="sip rust ") as tmp:
+            root = Path(tmp)
+            (root / "lib").mkdir()
+            shell = r"""
+set -eu
+source "$1"
+rustup() { [[ "$*" = "which cargo" ]] && echo "$RUST_HOME/bin/cargo"; }
+[[ -z "$2" ]] || export DYLD_FALLBACK_LIBRARY_PATH="$2"
+sip_use_macos_rust
+printf '%s\n' "$PATH" "${DYLD_FALLBACK_LIBRARY_PATH:-}"
+"""
+            for llvm, prior, expected in [
+                (False, "/opt/test", "/opt/test"),
+                (True, "", f"{root}/lib:/usr/local/lib:/usr/lib"),
+                (True, "/opt/test", f"{root}/lib:/opt/test"),
+            ]:
+                if llvm:
+                    (root / "lib/libLLVM.dylib").touch()
+                result = subprocess.run(
+                    ["/bin/bash", "--noprofile", "--norc", "-c", shell, "test", script, prior],
+                    capture_output=True, check=True, text=True,
+                    env={"PATH": "/bin:/usr/bin", "RUST_HOME": tmp},
+                )
+                self.assertEqual(result.stdout.splitlines(), [f"{root}/bin:/bin:/usr/bin", expected])
 
 
 @unittest.skipUnless(Path("/bin/bash").is_file(), "需要 Bash")

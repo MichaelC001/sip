@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: check-build-cache.py 统一图标与宿主依赖。NSH、gh、ci_candidate.py、release-macos.sh、macos_sign.py、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
+# [INPUT]: release-macos.sh 为符号工具定位 LLVM。check-build-cache.py 统一图标与宿主依赖。NSH、gh、ci_candidate.py、macos_sign.py、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
 # [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。--stage-ci 只写入未公开草稿。--from-ci 复核后直接采用同一批产物。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -152,14 +152,11 @@ if [[ "$MODE" == app ]]; then
   case "${SIP_NATIVE_PROFILE:-parallel}" in
     parallel)
       export CARGO_PROFILE_RUNNER_LTO=off CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16
-      # 使用所选工具链的 Cargo，避免 PATH 中其他同名程序改写 NSH 的 target 路径。
-      if command -v rustup >/dev/null && TOOLCHAIN_CARGO="$(rustup which cargo 2>/dev/null)"; then
-        export PATH="${TOOLCHAIN_CARGO%/*}:$PATH"
-      fi
       ;;
     nsh) ;;
     *) echo "SIP_NATIVE_PROFILE 仅支持 parallel 或 nsh。" >&2; exit 1 ;;
   esac
+  sip_use_macos_rust
 fi
 
 for f in "$KEY_DIR/release.secret" "$KEY_DIR/release.cert" "$KEY_DIR/update.secret"; do

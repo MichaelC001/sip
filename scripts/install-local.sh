@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。用 macos_sign.py 签名。
+# [INPUT]: release-macos.sh 选择 Cargo 和 LLVM。check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。用 macos_sign.py 签名。
 # [OUTPUT]: 核对两个目录中最新 runner 后签名。复验两个程序的摘要与麦克风权限，再启动已安装的 Sip。
 # [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -30,6 +30,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+source "$ROOT_DIR/scripts/release-macos.sh"
+sip_use_macos_rust
 python3 -B scripts/check-build-cache.py seed
 echo "▶ 清理可能陈旧的本地 runner 缓存与旧产物..."
 rm -f target/runner/nsh-app-*-macos-app
