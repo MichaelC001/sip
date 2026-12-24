@@ -74,8 +74,8 @@ CindyAbsorption.test.tsx: 验证从 makecindy/cindy 吸收的流式 Markdown 自
 UpdateProgress.tsx: 用合成进度驱动关于与更新页。
 UpdateProgress.test.tsx: 检查三种栏宽下的下载按钮位移。核对解包和退出安装操作。
 Updater.test.ts: 覆盖跳过版本、安装权限、分片合并和差分回退。检查 Windows ZIP 地址和防降级规则。验证原生内核优先于 TSX 热更的更新判定、错误显露（不误报最新版）、字节与百分比进度文案格式化以及 AbortError 识别。
-ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.1 说明卡片，不请求网络。
-WhatsNew.test.ts: 核对本版四语说明不含待审入口。验证四语离线说明与词典顺序一致。关于页隐藏后续版本。覆盖手动查看与关闭、静默首装、升级去重及热更缓存。
+ReleaseNotice.tsx: 在最小桌面窗口挂载 0.5.4 说明卡片，不请求网络。
+WhatsNew.test.ts: 核对 0.5.4 五条说明与发布清单一致。验证四语离线说明与词典顺序一致。关于页隐藏后续版本。覆盖手动查看与关闭、静默首装、升级去重及热更缓存。
 AiMemory.test.ts: 验证记忆模板、表单回读与主题评分。覆盖四语标题、跨级继承和多行注释。
 Bilingual.tsx: 用合成长文挂载真实阅读器。记录逐批请求并控制首批响应。
 Bilingual.test.ts: 验证分批边界、漏译重试、预取缓存与切文后停止请求。

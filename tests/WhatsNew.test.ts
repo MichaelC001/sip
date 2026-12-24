@@ -1,6 +1,6 @@
 /**
  * [INPUT]: ReleaseNotice 窗口、nsh/test、四语词典、i18n 和 whatsNew 版本决策。
- * [OUTPUT]: 核对说明顺序、历史版本范围和卡片操作。覆盖静默首装、更新去重、同版增量与离线安装。
+ * [OUTPUT]: 核对四语说明条数、词典顺序、版本范围和卡片操作。覆盖静默首装、更新去重、同版增量与离线安装。
  * [POS]: 验证关于页和更新卡片各自的说明范围。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -192,7 +192,7 @@ test("关于页保留历史版本，隐藏比运行包更新的正式版", () =>
   expect(changelogThrough("0.5.2")[0].ver).toBe("v0.5.2");
 });
 
-test("0.5.2 的四语更新卡片、手动查看和关于页按词典顺序展示四项改动", () => {
+test("0.5.2 的四语更新卡片、手动查看和关于页按词典顺序展示五项改动", () => {
   const previous = currentUiLanguage();
   const current = { version: "0.5.2", kind: "app" as const, releaseKey: "0.5.2" };
   const entry = changelogThrough(current.version)[0];
@@ -209,6 +209,28 @@ test("0.5.2 的四语更新卡片、手动查看和关于页按词典顺序展�
       expect(notice.notes).toEqual(notes);
       expect(entry.notes).toEqual(notes);
       expect(notice.releaseUrl).toBe("https://github.com/joeseesun/sip/releases/tag/v0.5.2");
+    }
+  } finally {
+    applySipUiLanguage(previous);
+  }
+});
+
+test("0.5.4 的公开说明、离线卡片和关于页共用五条四语文案", () => {
+  const previous = currentUiLanguage();
+  const current = { version: "0.5.4", build: 35, kind: "app" as const, releaseKey: "0.5.4#35" };
+  const entry = changelogThrough(current.version)[0];
+  expect(entry.ver).toBe("v0.5.4");
+  expect(changelogThrough("0.5.3")[0].ver).toBe("v0.5.3");
+  try {
+    for (const [lang, dict] of [["zh-CN", zhCN], ["en", en], ["zh-TW", zhTW], ["ja", ja]] as const) {
+      applySipUiLanguage(lang);
+      const notes = Object.values(dict.release054);
+      expect(notes.length).toBe(5);
+      expect(parseReleaseNotes(notes.map((line) => "- " + line).join("\n"))).toEqual(notes);
+      const update = evaluatePostUpdateNotice({ current, lastSeenKey: "0.5.3#34", pending: null });
+      expect(update.payload?.notes).toEqual(notes);
+      expect(buildCurrentVersionNotice(current).notes).toEqual(notes);
+      expect(entry.notes).toEqual(notes);
     }
   } finally {
     applySipUiLanguage(previous);
