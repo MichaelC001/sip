@@ -70,7 +70,7 @@ Ted.test.ts: 验证 TED 演讲/主题 URL 识别、剪贴板分类标签及官�
 ClipsHub.tsx: 在 SipShell 中打开剪藏混排的文章和单集。
 ClipsHub.test.tsx: 验证混排顺序、切换和刷新。
 ClipsNarrow.tsx: 以实际 StreamList 打开空剪藏。文件选择和目录发现留在内存。
-ClipsNarrow.test.tsx: 验证 250 点栏宽、四语、字号放大及导入操作。原生窗口另存截图。
+ClipsNarrow.test.tsx: 验证 250 点栏宽和三项导入。原生窗口保留暗色和四语 115% 字号截图。
 aiChatNotes.test.ts: 文章切换丢弃迟到听写。校验多选顺序、会话切换和批注正文。
 EmptyState.tsx: 在 320px/250px/280px 窄列 `Scroll` 内挂载三按钮 `SipEmptyState` 的几何布局夹具。
 EmptyState.test.tsx: 验证窄列下 `SipEmptyState` 按钮自动换行且零裁切、零横向溢出。
@@ -114,7 +114,7 @@ AssistantStudyChecks.ts: 从输入框发出本地请求。返回原生截图是�
 AssistantRelated.test.tsx: 验证双原句重试、草稿保留与双出处各自展开和回跳。返回后核对展开状态和原位置。验证两类卡片喜欢后展示同主题原句。检查原卡保留、跨文定位和同文反馈同步。覆盖重试、迟到、无结果与英文窄窗的对读按钮边界。
 AssistantStudy.test.tsx: 验证普通问题中断回填与模型配置入口、空书库无伪造内容且旧置顶卡/快捷入口均已移除、窄窗顶栏布局稳健、搜索对话循环定位，以及书籍建议失败后可重试。
 voiceFixture.ts: 模拟录音、云服务确认、权限错误和迟到转写。拦截所有听写请求。
-AssistantVoice.test.tsx: 校验听写、题卡作答和自动提醒的互斥。验证麦克风点按、长按、快捷键、组字、草稿和题卡隔离。
+AssistantVoice.test.tsx: 校验听写、题卡作答和自动提醒的互斥。留存窄窗确认与录音按钮截图。验证麦克风点按、长按、快捷键、组字、草稿和题卡隔离。
 AssistantPrediction.test.tsx: 用真实助理输入框验证 Tab 采纳、回车发送、组字与撤销建议。验证预测开关和流式正文隔离。
 FolderTree.test.tsx: 验证父子目录、路径和分组顺序。
 LearningAssistant.test.tsx: 核验窄窗首访、九位助理、名字草稿、性格保存与重置。区分导入笔记、订阅和网页剪藏。确认小数与区间、比例差值、换场景与理解追问的作答边界。练习区分词义、例句与作答。验证六本示例书的试读问题与续读边界。校验无原词理由、多语理由和旧会话兼容、偏好短语、单篇追问、六类导读问题、回忆题防泄题、全半角和整句核对。验证跨来源链接与复制朗读的原句。

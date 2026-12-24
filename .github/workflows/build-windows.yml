@@ -1,5 +1,5 @@
 # [INPUT]: 从 sip-native 锁文件统一 NSH 与图标库的 nsh-core。自动候选以 source 核对实际提交。正式标签、指定提交或 release.sh 的版本与构建号。使用 NSH 0.10.1 的 runner 配置。
-# [OUTPUT]: 浏览器指定练习和知识本首次出题在原生窗口验收。运行原文分句与定位回归。独立构建原生测试窗口，留存同主题续读、剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开收起、四语重答、前后文、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
+# [OUTPUT]: 截图检查四语 115% 字号的剪藏窄栏与听写控件。浏览器指定练习和知识本首次出题在原生窗口验收。运行原文分句与定位回归。独立构建原生测试窗口，留存同主题续读、剪藏窄栏、深色开关、长文跳转、窄窗完整选句、短答原文入口、中断重试、长划线展开收起、四语重答、前后文、Markdown 选读、划线译文提示和助理窄窗截图。解压并启动验证后的 Windows x64 ZIP 与 SHA-256。独立保留合成文章的 A4 样张、逐帧录制和双语烧录测试片。
 # [POS]: 首启与重启均不得运行本机助手。用隔离书库复验拖放导入和回读。检查与打包并行。用 Node 测试本机工具启动与控制台可见性，在隔离资料目录验证 ZIP 和 480 次 MCP 请求。候选包只传到 Actions。已带桌面包的发布不重复编译。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 name: Build Windows Release
@@ -204,7 +204,7 @@ jobs:
           [profile.dev.package.sip-native]
           debug = 0
           '@ | Set-Content -Encoding utf8NoBOM .cargo/config.toml
-          nsh test --target windows -v --filter 'Windows clips 250' tests/ClipsNarrow.test.tsx
+          nsh test --target windows -v tests/ClipsNarrow.test.tsx
           if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/clips-narrow.png)) {
             throw 'Native Windows import layout or screenshot failed'
           }
@@ -229,6 +229,11 @@ jobs:
               !(Test-Path .nsh/assistant-daily-zh-CN.png) -or !(Test-Path .nsh/assistant-daily-article-zh-CN.png)) {
             throw 'Native Windows assistant actions or screenshot failed'
           }
+          # 使用合成回执，检查确认与听写两种状态。无需麦克风和识别服务。
+          nsh test --target windows -v --filter '窄窗保留按钮' tests/AssistantVoice.test.tsx
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-voice-approve.png) -or !(Test-Path .nsh/assistant-voice-narrow.png)) {
+            throw 'Native Windows narrow dictation actions or screenshots failed'
+          }
           nsh test --target windows -v tests/AssistantBrowserPractice.test.tsx
           if ($LASTEXITCODE -ne 0 -or !(Test-Path .nsh/assistant-browser-question.png) -or
               !(Test-Path .nsh/assistant-browser-review.png) -or !(Test-Path .nsh/assistant-knowledge-recall.png)) {
@@ -245,6 +250,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Native Windows recall failed for $locale" }
           }
           foreach ($locale in 'zh-CN', 'zh-TW', 'en', 'ja') {
+            if (!(Test-Path ".nsh/clips-narrow-115-$locale.png")) {
+              throw "Missing Windows narrow import screenshot for $locale"
+            }
             foreach ($stage in 'retry', 'reflection', 'context') {
               if (!(Test-Path ".nsh/assistant-$stage-$locale.png")) {
                 throw "Missing native Windows screenshot for $locale $stage"
@@ -276,6 +284,7 @@ jobs:
             .nsh/assistant-daily-zh-CN.png
             .nsh/assistant-daily-article-zh-CN.png
             .nsh/assistant-browser-*.png
+            .nsh/assistant-voice-*.png
             .nsh/assistant-knowledge-recall.png
             .nsh/assistant-related-*.png
           include-hidden-files: true
@@ -287,7 +296,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Sip-Windows-clips
-          path: .nsh/clips-narrow.png
+          path: .nsh/clips-narrow*.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

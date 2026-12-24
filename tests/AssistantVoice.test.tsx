@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantStudy 中的原生输入框和模拟语音接口。
- * [OUTPUT]: 验证点按、长按、编辑、取消、权限、切换以及题卡听写。听写和作答期间暂停自动提醒。
+ * [OUTPUT]: 验证点按、长按、编辑、取消、权限、切换以及题卡听写。听写和作答期间暂停自动提醒。窄窗核对确认与听写两种状态。
  * [POS]: 学习助理和伴读输入框共用的听写交互回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -92,14 +92,24 @@ test("云端需明确同意，结束前不转写，窄窗保留按钮", async ()
   await app.waitFor("id:ai-voice-approve");
   expect(app.storage()["voice.token"]).toBeUndefined();
   expect(app.texts().join("")).toContain("Test ASR");
+  const checkActions = () => {
+    const boxes = [mic, cancel].map(button => app.layout(button)!);
+    for (const box of boxes) {
+      expect(box.hidden || box.clipped).toBe(false);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(366);
+      expect(box.y + box.height).toBeLessThanOrEqual(770);
+    }
+    const [left, right] = boxes.sort((a, b) => a.x - b.x);
+    expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+  };
+  checkActions();
   await shot(app, "voice-approve");
   await app.press(mic);
   await app.waitFor(recording);
   expect(app.storage()["voice.source"]).toBe("cloud");
-  for (const button of [mic, cancel]) {
-    expect(app.layout(button)!.clipped).toBe(false);
-    expect(app.layout(button)!.x + app.layout(button)!.width).toBeLessThanOrEqual(366);
-  }
+  checkActions();
+  await shot(app, "voice-narrow");
   await app.press(cancel);
   await app.waitFor(send);
   expect(app.storage()["voice.finished"]).toBeUndefined();

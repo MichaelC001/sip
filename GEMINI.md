@@ -2,7 +2,7 @@
 Native Shell (nsh 0.10) + TSX (Solid Signals) + Embedded WKWebView Book Engine (`foliate-js` + `pdfjs-dist` + `marked`) + Rust (`ext/sip-native` + `subcast-core`) + SQLite + Lucide (`nsh-icon-lucide`)
 
 <directory>
-.github/ - Windows 在原生窗口检查同主题续读、重复引文定位与助理窄窗。所有者推送 main 后并行派发 Windows 和 Linux 构建。回执绑定触发提交。Windows 解压并启动验证。候选任务只生成 CI 产物。本机验收后委托云端复制八件草稿附件。仅 release.sh 复验并统一公开。
+.github/ - Windows 在原生窗口检查四语放大剪藏栏、听写按钮、同主题续读、重复引文定位与助理窄窗。所有者推送 main 后并行派发 Windows 和 Linux 构建。回执绑定触发提交。Windows 解压并启动验证。候选任务只生成 CI 产物。本机验收后委托云端复制八件草稿附件。仅 release.sh 复验并统一公开。
 docs/ - 发布与 Apple 公证手册（RELEASING.md）及 README 使用的界面截图和海报样张。
 locales/ - NSH 编译简体中文、繁体中文、英文和日文词典。I18n.test.ts 核对键和参数。
 licenses/ - 随源码分发的第三方许可。NOTICE.md 说明来源。
