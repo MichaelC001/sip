@@ -1,5 +1,5 @@
 //! [INPUT]: 已通过安静时段和额度检查的心跳、带日期的本机材料、最近一次尝试。
-//! [OUTPUT]: 生成可放弃的短聊请求。过滤复述、行动臆测、作品归属错误与命令。提交前重查原记录。
+//! [OUTPUT]: 生成可放弃的短聊请求。核对旧对话和作品归属。拦截预设计划成真的追问。提交前重查原记录。
 //! [POS]: 每个书库共享冷却时间。只保存尝试日期和摘要值，不缓存私密材料或模型推断。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::super::{AssistantConfig, AssistantRequest, load_config, save_config};
@@ -303,9 +303,20 @@ fn treats_plan_as_fact(answer: &str) -> bool {
         r"(?i)如果|假如|要是|倘若|原本|打算|准备去|準備去|计划|計劃|提过|提過|说过|說過|你(?:当时|當時)?(?:问|問|提|说|說)|\bif\b|予定|もし"
     ).unwrap()
     });
+    // 未确认的计划只问意愿或假设。二选一也可能预设读者已经做了这件事。
+    static OPEN_QUESTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)如果|假如|要是|倘若|你(?:现在|現在)?(?:最)?(?:想|愿意|願意|打算|更想)|",
+            r"\b(?:if|would you|do you want|do you plan)\b|もし|したい|つもり"
+        ))
+        .unwrap()
+    });
     answer
         .split_inclusive(['。', '！', '？', '?', '!', '.'])
-        .any(|line| ASSERTION.is_match(line) && !CONDITIONAL.is_match(line))
+        .any(|line| {
+            (line.ends_with(['?', '？']) && !OPEN_QUESTION.is_match(line))
+                || (ASSERTION.is_match(line) && !CONDITIONAL.is_match(line))
+        })
 }
 
 // 播放和停留是选材依据。即使一句话在字幕里逐字出现，也没有读者听到或停下来的证据。
@@ -329,9 +340,17 @@ fn borrows_author_words(text: &str, rows: &[Trace]) -> bool {
             r"\byou (?:said|mentioned|wrote)\b|あなたが言った)[：: ]*([^，。！？；,.!?;\n]{2,80})"
         )).unwrap()
     });
+    static PREVIOUS_CHAT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:上次|上回|上一次|之前)(?:我们|我們|咱们)?(?:说|說|聊到|提到)|",
+            r"\blast time (?:we|i) (?:said|discussed|mentioned)\b|前回話した"
+        ))
+        .unwrap()
+    });
     let mut speech = matching::Terms::new();
     let mut material = matching::Terms::new();
-    if !ATTRIBUTION.is_match(text) {
+    let mut advice = matching::Terms::new();
+    if !ATTRIBUTION.is_match(text) && !PREVIOUS_CHAT.is_match(text) {
         return false;
     }
     for t in rows {
@@ -340,8 +359,25 @@ fn borrows_author_words(text: &str, rows: &[Trace]) -> bool {
         } else {
             material.extend(matching::terms(&t.words()));
         }
-        material.extend(matching::terms(&t.reply));
+        advice.extend(matching::terms(&t.reply));
     }
+    // 旧对话可包括助理说过的话。作品里的新材料不能倒推成双方聊过的话。
+    for m in PREVIOUS_CHAT.find_iter(text) {
+        let phrase = text[m.end()..]
+            .trim_start_matches(['：', ':', ' '])
+            .split([
+                '，', '。', '！', '？', '；', '—', ',', '.', '!', '?', ';', '\n',
+            ])
+            .next()
+            .unwrap_or_default();
+        if matching::terms(phrase)
+            .intersection(&material)
+            .any(|w| !speech.contains(w) && !advice.contains(w))
+        {
+            return true;
+        }
+    }
+    material.extend(advice);
     ATTRIBUTION.captures_iter(text).any(|caps| {
         matching::terms(&caps[1])
             .intersection(&material)
@@ -484,6 +520,27 @@ mod tests {
         assert!(!treats_plan_as_fact("你现在最想先弄懂哪一点？"));
         assert!(!treats_plan_as_fact("你当时问的是选哪条路线。"));
         assert!(!treats_plan_as_fact("如果今天去跑步，你想先试哪条路？"));
+    }
+
+    #[test]
+    fn questions_about_plans_leave_the_outcome_open() {
+        assert!(treats_plan_as_fact(
+            "你是出门前就挑好了花，还是到花市才决定的？"
+        ));
+        assert!(treats_plan_as_fact("Were you surprised by their color?"));
+        assert!(!treats_plan_as_fact("如果去花市，最想找哪种花？"));
+        assert!(!treats_plan_as_fact(
+            "Would you like to try a white background?"
+        ));
+        let today = Local::now().date_naive();
+        let mut talk = Trace::new(today, Kind::Talk, "a".into(), "");
+        talk.detail = "我准备去花市买月季。".into();
+        talk.reply = "可以留意阳台日照。".into();
+        let work = Trace::new(today, Kind::Book, "b".into(), "日照与月季的叶斑病");
+        let rows = [talk, work];
+        assert!(borrows_author_words("上次说叶斑病的事。", &rows));
+        assert!(!borrows_author_words("上次说日照，这次还有个细节。", &rows));
+        assert!(borrows_author_words("你提到阳台日照。", &rows));
     }
 
     #[test]
