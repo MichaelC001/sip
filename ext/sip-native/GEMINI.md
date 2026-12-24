@@ -156,7 +156,7 @@ src/book_webdav.rs: 独立合并书内划线颜色和批注。全站与书籍云
 src/recommendation_tests.rs: 检查短暂打开不改变权重。用隔离数据库对照订阅与跨媒体推荐。验证主题偏好、连载期号、短摘要转载和本地选文比例。
 src/test_state.rs: 合成配置不读取日常钥匙串。隔离标题快照。在独立目录初始化运行时、书籍库、订阅库和媒体库。仅供测试。
 src/media_request_tests.rs: 对跨月交谈和主动消息提供可控回执。捕获九位助理实际发出的请求。核对角色、上下文与推荐边界。本机模型记录播客请求。核对模型覆盖、个人偏好和长文片段还原。
-src/webdav_tests.rs: 本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
+src/webdav_tests.rs: 共用进程同步锁的测试按顺序执行。本机 Mock WebDAV 与本地云盘双端集成测试，覆盖书籍无冲突合并、按需下载、网盘新书发现、墓碑删除、1 请求 ETag 快路径以及全站六大域双端同步合并与冲突保留。
 src/book_meta.rs: 查找作者和封面。按目录及子文件夹递归检查新书（跳过隐藏目录与包目录），以文件指纹和内容去重。
 src/book_extract.rs: 纯 Rust 零新增依赖 EPUB/CBZ 内嵌元数据与 5 级封面提取器，在本地复制/软链/文件夹导入时自动提取封面与作者，并在 `/books/list` 自动补全存量缺失封面。
 src/book_read_along.rs: Local audiobook attachment (`mp3`/`m4b`/`m4a`/`wav`/`ogg`/`flac`) and companion `.srt`/`.vtt`/`.lrc` timestamp cue parser backing Read-Along sync.
