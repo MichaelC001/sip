@@ -1,4 +1,4 @@
-//! [INPUT]: refs 记录本轮实际引用的检索条目。prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、核对过话题的知识库命中与离线推荐卡。
+//! [INPUT]: 调研按能力清单传 topic。refs 记录本轮实际引用的检索条目。prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、核对过话题的知识库命中与离线推荐卡。
 //! [OUTPUT]: 普通对话最多调用五轮工具。同一请求只执行一次。查询没有总结时明确报错。预测只随本次回执返回。普通对话按读者意图和篇幅偏好作答，推荐默认最多 1 条并按引用顺序裁剪。原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
 //! [POS]: 个人回顾只用选中的材料。需要检索或统计时保留工具。只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -111,7 +111,7 @@ const SIP_PRODUCT_AND_TOOLS_GUIDE: &str = r#"【Sip（细品）产品能力手�
 - sip_get_daily_briefing {} —— 读取今日简报
 - sip_get_recommendations {"limit":8} —— 获取个性化推荐
 - sip_get_learning_stats {} —— 读取跨模态学习统计
-- sip_research {"query":"..."} —— 跨平台深度调研
+- sip_research {"topic":"..."} —— 仅用公开关键词跨平台调研。限定本机时只用 sip_search_knowledge。按实际命中列出处，区分来源受限与没有匹配资料。
 - sip_fetch_content {"target":"..."} —— 抓取任意链接/单集/文章详情
 - sip_lookup_word {"word":"..."} —— 离线词典查词
 - sip_add_vocab {"word":"...","meaning":"..."} —— 加入生词本

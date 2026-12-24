@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [INPUT]: release-macos.sh 为符号工具定位 LLVM。check-build-cache.py 统一图标与宿主依赖。NSH、gh、ci_candidate.py、macos_sign.py、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
-# [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
+# [OUTPUT]: 两种架构都交给 Cargo 核对目标版本。清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。--stage-ci 只写入未公开草稿。--from-ci 复核后直接采用同一批产物。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
@@ -457,17 +457,9 @@ if [[ "$MODE" == "app" ]]; then
         STALE_RUNNER_DIR="$ROOT_DIR/target/x86_64-apple-darwin/runner"
         ;;
     esac
-    if [[ -d "$DESCRIBE_RUNNER_DIR" && -d "$STALE_RUNNER_DIR" ]]; then
-      shopt -s nullglob
-      stale_bins=( "$STALE_RUNNER_DIR"/nsh-app-*-macos-app )
-      describe_bins=( "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app )
-      shopt -u nullglob
-      if [[ ${#stale_bins[@]} -gt 0 && ${#describe_bins[@]} -gt 0 ]]; then
-        echo "    ↳ [arch=$arch] 清理双目录陈旧 runner 二进制（保留 deps/ 加速重链）..."
-        rm -f "${stale_bins[@]}" "${describe_bins[@]}"
-        rm -f "$ROOT_DIR"/.nsh/rust-describe/.built/*macos-app*profile-runner*.json
-      fi
-    fi
+    # NSH 的构建记录不含 SIP_RELEASE_APP_VERSION。保留 Cargo 依赖，强制核对本架构的编译版本。
+    rm -f "$STALE_RUNNER_DIR"/nsh-app-*-macos-app "$DESCRIBE_RUNNER_DIR"/nsh-app-*-macos-app
+    rm -f "$ROOT_DIR"/.nsh/rust-describe/.built/*macos-app*profile-runner*.json
 
     # 先核对未签名 runner。嵌入 CLI 后统一签名、公证。
     nsh package --target macos --arch "$arch" -o "$ARCH_OUT" --app-version "$NEW_VER" --build "$NEW_BUILD"

@@ -38,6 +38,12 @@
     "interrupted": "Recording interrupted. Try again.",
     "length": "Over 500 characters. Try a shorter answer."
   },
+  "release053": {
+    "research": "The learning assistant now shows how many results cross-platform research found. Podcast results exclude video channels.",
+    "download": "On Mac, checking for updates manually now respects automatic downloads. You still choose whether to download a version you skipped.",
+    "progress": "Download progress is steadier in Settings and the sidebar. The menu bar no longer refreshes with every chunk.",
+    "retry": "If a background download fails, open About & Updates to see why and try again."
+  },
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
     "switch": "Highlight in one click using your last color. Recoloring keeps your notes and line style. Text fields and switches are easier to read in dark themes.",

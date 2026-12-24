@@ -56,9 +56,9 @@ utils/videoArtifacts.ts: 新建默认自由定制与自动匹配。手作、动�
 utils/useChatVideoGen.ts: 按内容隔离后台视频与首镜预览。取消后忽略迟到响应。重试使用原任务配置。
 utils/imageArtifacts.ts: AI 问答生图围栏代码块（`sip-image`）序列化/解析、5 档画幅比例（`1:1`/`3:4`/`4:3`/`16:9`/`9:16` 含平台语义与微缩框尺寸）、8 套出版级信息图风格预设（默认 `swiss_editorial`，含三色色板与反丑化负面约束、旧风格 ID 迁移）、显式风格词与默认风格路由（`extractImageStyleFromText`/`resolveEffectiveImageStyle`）及跨三端持久化偏好。
 utils/useChatImageGen.ts: 文章、音视频与电子书三端共用的后台非阻塞 AI 生图调度 Hook（按 `targetKey` 隔离任务、同步 Activity Center、自动应用比例与默认/显式信息图风格并传给后端提示词导演、失败内联重试且不锁对话输入）。
-utils/updater.ts: Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
-utils/appMenu.ts: macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
-utils/whatsNew.ts: 按运行版本和构建号筛选离线更新。0.5.2 包含听写、续聊、文档导入、表格和播放。
+utils/updater.ts: 按开关、安装权限和跳过记录决定下载。合并分片回调。Windows 手动查询正式版，使用 ZIP 完整包。统一更新决策、Beta 频道解析（`defaultBetaChannel`/`resolveUpdateChannel`）、传输速度/ETA 平滑测速器、版本跳过键、相对检查时间与分类错误诊断工具（原生内核更新优先于 TSX 增量热更、不吞网络/签名异常、实时字节/速率/ETA 进度、AbortError 识别与 GitHub Releases 兜底链接）。
+utils/appMenu.ts: 下载时只安装一次菜单。macOS 原生顶部菜单栏（`Menu.setApplicationMenu`），响应式联动 `updaterState()` 与界面语言提供「检查更新… / 下载进度 / 立即重启更新」，同时完整保留系统标准编辑与窗口角色快捷键。
+utils/whatsNew.ts: 0.5.3 列出调研结果、自动下载、进度和失败提示。按运行版本和构建号筛选离线更新。0.5.2 包含听写、续聊、文档导入、表格和播放。
 store/walk.ts: 随机漫步抽取四类内容。文章与播客优先抽未遇内容，按阅读记忆加权。书摘先选书再选句。保留会话历史与双向游标。
 store/navigation.ts: 区分同栏目的直接跳转。只保存检索条件、标识、行号与滚动位置。
 store/saved.ts: 文章和音视频独立记录写入版本。跨写入的列表请求重读。侧栏与收藏页共用最新计数。
@@ -75,7 +75,7 @@ store/xBookmarks.ts: X 书签响应式状态、文件夹/忽略列表、双选�
 store/recommendation.ts: 用原句或摘要记录偏好。校验反馈写入结果。按内容种类和编号防重。降权操作另按来源编号防重。
 store/briefingSession.ts: 速览偏好按期次保留。重排后丢弃旧回执。原位更新同一期的缺译字段。保存期次、速览筛选和原位阅读前的滚动位置。
 store/briefingAudio.ts: 全局常驻「今日早报」播客化口播稿编排与跨页续播状态（去机械报数、绑定每段原文 `articleId`、支持离页不中断播报与声文同步定位）。
-store/updater.ts: 全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
+store/updater.ts: 检查与下载共用一把锁。阶段与传输进度分开通知。全局单例自动更新状态机（后台不中断下载、每 6 小时静默检查、`installOnQuit` 退出自动安装、速度/ETA、跳过此版本与单并发防重入）。
 
 utils/tagSuggestions.ts: 为标注提供标签候选和笔记投影。
 utils/aiArtifacts.ts: 解析对话中的图表。生成离线画布页面。

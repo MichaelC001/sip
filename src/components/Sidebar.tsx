@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
+ * [INPUT]: updaterPhase 切换更新操作，进度条独立刷新。书架拖入与主面板共用入库逻辑。savedTotal 汇总本地收藏数。SidebarHeader 承载字标、搜索与栏目历史。appStore 提供栏目开关与明暗/主题切换函数。SidebarSubscriptions 承担「订阅」区（跨模态分组、四维排序、拖拽重排、来源分支与多本地 Obsidian 文件夹）。SIP_THEMES 提供五套主题快捷菜单。SipTooltip 提供折叠导航栏与顶部/底部图标的自定义提示。
  * [OUTPUT]: 抽屉编辑完成后返回原面板。导航行公开选中状态与名称。覆盖列表时只关闭侧栏，不改变常规折叠偏好。提供订阅列表共用的滚动视口。探索发现和电子书架分列两组。电子书架隐藏角标。剪藏与导入通过 `isClipsHubChannel` 高亮并右键直达全部/文章/音视频。Sidebar 提供每日阅读、3 项聚合书房（电子书架/收藏/知识本）、订阅区委托及左下角设置/明暗切换。语言决定字标。
  * [POS]: SipShell 左栏。书架接收文件拖入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -71,7 +71,7 @@ import {
   restoreStarterLibrary,
 } from "../store/bookStore";
 import { showImportedBook } from "./shelfSession";
-import { restartToApplyUpdate, updaterState } from "../store/updater";
+import { restartToApplyUpdate, updaterPhase, updaterState } from "../store/updater";
 import {
   failedActivityCount,
   openActivityCenter,
@@ -1112,7 +1112,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
         </If>
 
         {/* Live Background Auto-Update Progress Strip or One-Click Ready Pill */}
-        <If when={updaterState().phase === "downloading" && Boolean(updaterState().update)}>
+        <If when={updaterPhase() === "downloading" && Boolean(availableUpdate())}>
           <View
             testID="sidebar-update-progress"
             role="button"
@@ -1122,7 +1122,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
           >
             <View class="flex-row items-center justify-between gap-2">
               <Text class="line-clamp-1 text-[11px] text-muted-foreground flex-1">
-                {() => `更新 v${updaterState().update?.version ?? ""}`}
+                {() => `更新 v${availableUpdate()?.version ?? ""}`}
               </Text>
               <Text class="text-[11px] tabular-nums text-sip-accent">
                 {() => (updaterState().pct > 0 ? `${updaterState().pct}%` : "连接中")}
@@ -1139,8 +1139,8 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
 
         <If
           when={
-            (updaterState().phase === "ready" || updaterState().phase === "scheduled") &&
-            Boolean(updaterState().update)
+            (updaterPhase() === "ready" || updaterPhase() === "scheduled") &&
+            Boolean(availableUpdate())
           }
         >
           <View
@@ -1154,10 +1154,10 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
               class="flex-1 min-w-0 hover:opacity-85 active:opacity-75"
             >
               <Text class="text-[11.5px] font-semibold text-foreground line-clamp-1">
-                {() => `v${updaterState().update?.version ?? ""} 已就绪`}
+                {() => `v${availableUpdate()?.version ?? ""} 已就绪`}
               </Text>
               <Text class="text-[10px] text-muted-foreground line-clamp-1">
-                {() => (updaterState().phase === "scheduled" ? "退出时自动安装" : "点击查看更新说明")}
+                {() => (updaterPhase() === "scheduled" ? "退出时自动安装" : "点击查看更新说明")}
               </Text>
             </View>
             <View
@@ -1204,7 +1204,7 @@ export function Sidebar(props: { width?: number; onDismiss?: () => void; navigat
                 kubai="settings"
                 active={() => activeChannel().mode === "settings"}
                 badge={() =>
-                  updaterState().phase === "available" ? t("common.updateAvailable") : ""
+                  updaterPhase() === "available" ? t("common.updateAvailable") : ""
                 }
                 accentBadge
                 onPress={() => openSettingsPage(availableUpdate() ? "about" : settingsSection())}

@@ -1,6 +1,6 @@
 """
 [INPUT]: 独立目录、模拟的 Rust 工具链、GitHub 任务和 Apple 工具、NSH 编译记录、微型安装包和 macOS 签名工具。
-[OUTPUT]: 核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
+[OUTPUT]: 隔离不同候选版本的原生程序。核查 macOS 符号工具的动态库路径。验证 NSH 首次解析和热缓存的版本一致。用 Bash 验证制镜、签名和公证失败立即停止。核验麦克风权限与本地化、缓存、临时下载隔离、版本、源码提交和跨进程续跑。
 [POS]: 与 test-sync-release.py 分别覆盖公开之前和之后的发布流程。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -95,8 +95,16 @@ class NativeCacheTests(unittest.TestCase):
             Path("nsh.json").write_text(json.dumps({**BASE, **config}))
             with patch.object(subprocess, "check_output", side_effect=[sources, b"toolchain"]):
                 return CACHE["native_key"]()
+        os.environ["SIP_CANDIDATE"] = ""
         initial = key(b"source")
-        self.assertEqual(initial, key(b"source", version="2.0.1", build=31))
+        self.assertEqual(initial, key(b"source", build=31))
+        self.assertNotEqual(initial, key(b"source", version="2.0.1"))
+        # Windows 在改写清单前取键，Linux 在改写后取键。
+        os.environ["SIP_CANDIDATE"] = CANDIDATE
+        candidate = key(b"source")
+        self.assertNotEqual(initial, candidate)
+        self.assertEqual(candidate, key(b"source", version="1.2.4", build=13))
+        os.environ["SIP_CANDIDATE"] = ""
         self.assertNotEqual(initial, key(b"new source"))
         self.assertNotEqual(initial, key(b"source", rust=["other"]))
 
