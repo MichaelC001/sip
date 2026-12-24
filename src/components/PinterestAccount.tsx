@@ -1,0 +1,129 @@
+/**
+ * [INPUT]: sipApi 打开原生登录窗并查询会话。SocialPlatformSubsCard 维护公开订阅。
+ * [OUTPUT]: PinterestAccount 打开登录或个人首页。PinterestSettings 提供本机退出和订阅。
+ * [POS]: 发现页和设置页共用会话。个人推荐留在 Pinterest 窗口。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
+import { cleanup, openUrl, signal, Text, View } from "nsh";
+import { sipApi } from "../api/client";
+import { t } from "../utils/i18n";
+import { SipButton } from "./SipButton";
+import { SocialPlatformSubsCard } from "./SocialPlatformSubsCard";
+
+const HOME = "https://www.pinterest.com/";
+export const pinterestSessionActive = signal(false);
+let windowSession: number | undefined;
+
+export function PinterestAccount(props: { settings?: boolean }) {
+  const busy = signal(false);
+  const supported = signal(true);
+  const problem = signal("");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let epoch = 0;
+  let disposed = false;
+
+  function stop() {
+    ++epoch;
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  cleanup(() => { disposed = true; stop(); });
+
+  // -- 只轮询本次打开的窗口。关闭窗口后保留网页会话。 --
+  async function check() {
+    const request = ++epoch;
+    const session = windowSession;
+    try {
+      const status = await sipApi.pinterestSession(session);
+      if (request !== epoch || disposed || session !== windowSession) return;
+      supported.set(status.supported);
+      pinterestSessionActive.set(status.hasSession);
+      problem.set(status.loadFailed ? t("pinterest.loadFailed") : "");
+      if (status.windowOpen && session !== undefined) {
+        timer = setTimeout(check, status.hasSession ? 5000 : 2000);
+      } else {
+        windowSession = undefined;
+      }
+    } catch {
+      if (request === epoch && !disposed) problem.set(t("pinterest.checkFailed"));
+    }
+  }
+
+  async function launch(url: string) {
+    if (busy()) return;
+    if (!supported()) return void openUrl(url);
+    stop();
+    busy.set(true);
+    problem.set("");
+    try {
+      const result = await sipApi.openNativeSocialLogin(url, "Pinterest");
+      if (!result.ok || result.nativeSession == null) throw new Error();
+      windowSession = result.nativeSession;
+      if (!disposed) timer = setTimeout(check, 1600);
+    } catch {
+      if (!disposed) problem.set(t("pinterest.loadFailed"));
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  }
+
+  async function logout() {
+    if (busy()) return;
+    stop();
+    busy.set(true);
+    try {
+      if (windowSession !== undefined) await sipApi.closeNativeSocialLogin(windowSession);
+      windowSession = undefined;
+      const cleared = await sipApi.clearSocialWebview("pinterest");
+      if (!cleared.ok) throw new Error();
+      pinterestSessionActive.set(false);
+      if (!disposed) await check();
+    } catch {
+      if (!disposed) problem.set(t("pinterest.logoutFailed"));
+    } finally {
+      if (!disposed) busy.set(false);
+    }
+  }
+
+  void check();
+  return (
+    <View class="gap-2">
+      <View class="flex-row items-center gap-2 flex-wrap">
+        <SipButton testID="pinterest-login" size="sm" variant="primary" loading={busy}
+          label={() => !supported() ? t("pinterest.browser") : pinterestSessionActive() ? t("pinterest.home") : t("pinterest.login")}
+          onPress={() => void launch(pinterestSessionActive() ? HOME : HOME + "login/")} />
+        <If when={supported() && pinterestSessionActive()}>
+          <Text testID="pinterest-session" class="text-[12px] text-muted-foreground">{t("pinterest.session")}</Text>
+          <If when={props.settings}>
+            <SipButton testID="pinterest-logout" size="xs" variant="ghost" disabled={busy}
+              label={() => t("pinterest.logout")} onPress={() => void logout()} />
+          </If>
+        </If>
+        <If when={supported() && (props.settings || Boolean(problem()))}>
+          <SipButton testID="pinterest-check" size="xs" variant="ghost" disabled={busy}
+            label={() => t("pinterest.check")} onPress={() => { stop(); void check(); }} />
+        </If>
+        <If when={Boolean(problem())}>
+          <SipButton size="xs" variant="ghost" label={() => t("pinterest.browser")} onPress={() => void openUrl(HOME)} />
+        </If>
+      </View>
+      <If when={Boolean(problem())}>
+        <Text class="text-[12px] text-muted-foreground">{problem()}</Text>
+      </If>
+    </View>
+  );
+}
+
+export function PinterestSettings() {
+  return (
+    <View class="gap-4">
+      <View class="rounded-2xl border border-border bg-card p-5 gap-3">
+        <Text class="text-[15px] font-semibold text-foreground">Pinterest</Text>
+        <Text class="text-[12px] text-muted-foreground">{t("pinterest.account")}</Text>
+        <PinterestAccount settings />
+      </View>
+      <SocialPlatformSubsCard platforms={["pinterest"]} title={t("pinterest.following")}
+        addPlaceholder="https://www.pinterest.com/contemporist/architecture/"
+        emptyTitle={t("pinterest.noFeeds")} emptyHint={t("pinterest.subscribeHint")} />
+    </View>
+  );
+}

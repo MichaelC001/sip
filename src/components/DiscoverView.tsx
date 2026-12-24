@@ -1,6 +1,6 @@
 /**
  * [INPUT]: DiscoverHeader 固定搜索和分类。DiscoverTedOverview 按需读取演讲。使用指南通过 activeChannel.tab 直达博客、音视频与图书。本地音视频导入提示从 Finder 复制路径。显示任务操作。recognition 选择本机模型。SIP_ACCENT 提供品牌橙。depends on nsh primitives, Input from "nsh/base", sipApi, appStore, DiscoverPrimitives, DiscoverSocialTab, DiscoverManageTab, WechatCatalogPanel, DiscoverBooksPanel, VideoPlatformHub, PreviewDrawer, JikeFollowsDialog, Icons, format utilities
- * [OUTPUT]: 按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
+ * [OUTPUT]: Pinterest 主页与画板直达图库。按节目语言和主题标签区分中文、AI 与视频。博客目录按筛选结果分页。后续页失败可原地重试。分开读取媒体、博客和专题目录。单个目录可重试。按分类保存滚动位置。查询与预览各自返回。跨栏目保留推荐与重试状态。换词立即作废旧结果。区分零条结果与分区请求失败。保留原词和重试入口。exports DiscoverView clean bookstore-style scrollable discovery workspace with unified editorial cards, compact top bar, in-place preview browsing, live search, and 8 harmonized discovery tabs
  * [POS]: Full-width Studio view inside SipShell reachable from Sidebar「探索发现」、专栏管理或「+」icon
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -46,6 +46,7 @@ import type {
 import {
   isLikelyMediaUrl,
   isLikelySocialUrl,
+  isPinterestFeed,
   looksLikeLink,
   normalizePastedUrl,
 } from "../utils/format";
@@ -234,6 +235,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
   const contentSearchNotice = signal<string | null>(null);
   const socialConfig = signal<SocialConfigStatus | null>(null);
   const starterPacks = signal<StarterPack[]>([]);
+  const pinterestSource = signal("");
   const socialBrowseQuery = signal(initialReturn?.socialBrowseQuery ?? "");
   const socialPlatform = signal<string>(initialReturn?.socialPlatform ?? "all");
   const morePlatformsOpen = signal(false);
@@ -381,6 +383,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   let socialSearchSeq = 0;
   async function loadSocialDirectory(q: string, platform: string) {
+    if (platform === "pinterest") {
+      ++socialSearchSeq;
+      socialBrowseLoading.set(false);
+      return;
+    }
     if (platform === "readwise_x") {
       await loadReadwiseLeaderboard(readwiseMode(), q, readwiseLimit(), false, false);
       return;
@@ -971,6 +978,15 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     const raw = trimmedQuery();
     if (!raw || !looksLikeLink(raw)) return;
     const clean = normalizePastedUrl(raw) || raw;
+    if (sipSettings().showSocial !== false && isPinterestFeed(clean)) {
+      pinterestSource.set(clean);
+      handleSearchInputChange("");
+      searchScope.set("all");
+      socialPlatform.set("pinterest");
+      activeTab.set("social");
+      scroll?.scrollTo({ y: 0, animated: false });
+      return;
+    }
     if (sipSettings().showSocial !== false && (isLikelySocialUrl(clean) || clean.startsWith("@"))) {
       const input = clean.startsWith("@") ? `x:${clean}` : clean;
       previewTarget.set({ kind: "social", input, title: clean });
@@ -2189,12 +2205,13 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
               >
                 <DiscoverSocialTab failed={socialFailed} rankFailed={readwiseFailed} focusSearch={focusSearch}
                   everyinfraConfigured={eiConfigured}
+                  pinterestSource={pinterestSource}
                   socialBrowseQuery={socialBrowseQuery}
                   setSocialBrowseQuery={(q) => socialBrowseQuery.set(q)}
                   socialPlatform={socialPlatform}
                   setSocialPlatform={(p) => {
                     socialPlatform.set(p);
-                    if (p === "all" || p === "readwise_x") {
+                    if (p === "all" || p === "readwise_x" || p === "pinterest") {
                       searchScope.set(p === "readwise_x" ? "x" : "all");
                     } else {
                       searchScope.set(p as DiscoverSearchScope);
