@@ -1,6 +1,6 @@
 /**
- * [INPUT]: i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, sipTts, ttsText, streamingReveal, appStore.notify
- * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（就地朗读/停止）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [INPUT]: AnswerSpeechButton 负责回答朗读。i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, streamingReveal, appStore.notify
+ * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -56,7 +56,6 @@ import {
   Send,
   Square,
   Trash2,
-  Volume2,
   X,
   Zap,
   Ico,
@@ -90,8 +89,7 @@ import {
   type QueuedChatPrompt,
 } from "../utils/chatInteractions";
 import { markComposerTyping } from "../utils/streamingReveal";
-import { sipTts } from "../utils/ttsController";
-import { cleanMarkdownForSpeech, splitSpeechSentences } from "../utils/ttsText";
+import { AnswerSpeechButton } from "./AnswerSpeechButton";
 import { summarizeBuiltInPrompt } from "./AiUserMessageBubble";
 import type { AiNoteSaveMode } from "../utils/aiChatNotes";
 import {
@@ -2098,38 +2096,6 @@ export function AiAnswerActionBar(props: {
   const moreMenuOpen = signal(false);
   let lastEscBar = escapeDismissTick();
 
-  const ttsOwner = () => props.readAloudOwnerId?.() ?? "";
-  const isTtsActive = computed(() => {
-    const id = ttsOwner();
-    if (!id || !sipTts.isOwner(id)) return false;
-    const st = sipTts.state();
-    return st === "loading" || st === "playing";
-  });
-  const isTtsLoading = computed(() => {
-    const id = ttsOwner();
-    return Boolean(id && sipTts.isOwner(id) && sipTts.state() === "loading");
-  });
-
-  function toggleReadAloud() {
-    const id = ttsOwner();
-    if (!id) return;
-    if (isTtsActive()) {
-      sipTts.stop();
-      return;
-    }
-    const clean = cleanMarkdownForSpeech(props.content());
-    const sentences = splitSpeechSentences(clean, { maxLength: 160, clauses: true });
-    if (sentences.length === 0) {
-      notify("没有可朗读的文字");
-      return;
-    }
-    sipTts.start({
-      ownerId: id,
-      items: sentences.map((text) => ({ text })),
-      selectionOnly: true,
-    });
-  }
-
   effect(() => {
     const t = escapeDismissTick();
     if (t !== lastEscBar) {
@@ -2213,40 +2179,7 @@ export function AiAnswerActionBar(props: {
         </If>
 
         <If when={Boolean(props.readAloudOwnerId)}>
-          <View
-            testID="ai-answer-read-aloud"
-            onPress={toggleReadAloud}
-            role="button"
-            focusable={false}
-            accessibilityLabel={isTtsActive() ? "停止朗读" : "朗读本条回答"}
-            activeStyle={sipPressStyle(false, 0.94)}
-            tooltip={<SipTooltip label={isTtsActive() ? "停止朗读" : "朗读本条回答"} />}
-            style={{
-              height: 26,
-              minWidth: 26,
-              cursor: "pointer",
-              ...sipButtonTransition(),
-            }}
-            class="flex-row items-center justify-center gap-1 rounded-md px-1.5 hover:bg-accent"
-          >
-            <If
-              when={isTtsLoading()}
-              else={
-                <Ico
-                  icon={isTtsActive() ? Square : Volume2}
-                  size={isTtsActive() ? 10 : 13.5}
-                  class={isTtsActive() ? SIP_ACCENT.icon : "text-muted-foreground"}
-                />
-              }
-            >
-              <SipSpinner size={11} color={SIP_ACCENT.mark} />
-            </If>
-            <If when={isTtsLoading() || isTtsActive()}>
-              <Text class={`text-[10px] ${SIP_ACCENT.text}`}>
-                {isTtsLoading() ? "合成中" : "停止"}
-              </Text>
-            </If>
-          </View>
+          <AnswerSpeechButton ownerId={() => props.readAloudOwnerId?.() ?? ""} content={props.content} />
         </If>
 
         <If when={Boolean(props.onRegenerate)}>

@@ -124,7 +124,8 @@ QuickPromptsPopover.tsx: 对话输入框闪电图标（`Zap`）快捷指令弹�
 SettingsQuickPrompts.tsx: 后台设置 › AI 模型与路由「快捷指令」子标签完整 CRUD 管理页（12 条精选内置高价值阅读/思辨/转化/生图 Prompt、搜索、分类筛选、新增、编辑、排序、内联二次确认删除与一键恢复默认）。
 ChatModelPicker.tsx: 基于 `MagpieModelPickerPanel` 与 `BrandIcon` 的对话模型/本机 Agent 双栏切换器（带彩色品牌图标胶囊、左侧图标纵栏、收藏与实时搜索），嵌入文章、音视频与电子书问答框。
 AiChatEmptyIntro.tsx: 跨文章/音视频/电子书三端共享的问答空状态（严格 4 颗精选药丸：核心观点/思维导图/交互图解/讲解视频 + 底部「↻ 换一批」切至费曼/红队/3 题自测/分享短文）与流式光标 `AiStreamCaret`。
-AiChatPrimitives.tsx: 输入框聚焦且有建议时才绑定 Tab 和 Esc。组字和菜单优先。减少动态效果时立即定位新问题。提供工具栏和悬浮两种跳转布局。回底中间帧保持跟随，手动上翻立即暂停。工具菜单公开展开状态。视频模式可打开语言、联网和画面设置。全面吸收 Orca + Cindy 交互体验：跨模态问答共享组件（含极简图标化回答动作条 `AiAnswerActionBar`〔左侧复制/存笔记/朗读/重试纯图标组 + 细竖线 + 一键画信息图/做视频纯图标 + 统一 `⋯` 更多菜单含「选风格画信息图…」与存笔记选项，右侧静音模型名〕、问答输入框 `AiUnifiedComposer` 含 8 套色板风格芯片、`/画图` 与风格中立 `buildDiagramPromptFromAnswer` 等全部共享原语）。
+AnswerSpeechButton.tsx: 按引擎分句。合成和播放共用固定停止键。等待超过 200 毫秒再显示外圈。
+AiChatPrimitives.tsx: 回答操作栏将消息编号和可读正文交给 AnswerSpeechButton。输入框聚焦且有建议时才绑定 Tab 和 Esc。组字和菜单优先。减少动态效果时立即定位新问题。提供工具栏和悬浮两种跳转布局。回底中间帧保持跟随，手动上翻立即暂停。工具菜单公开展开状态。视频模式可打开语言、联网和画面设置。全面吸收 Orca + Cindy 交互体验：跨模态问答共享组件（含极简图标化回答动作条 `AiAnswerActionBar`〔左侧复制/存笔记/朗读/重试纯图标组 + 细竖线 + 一键画信息图/做视频纯图标 + 统一 `⋯` 更多菜单含「选风格画信息图…」与存笔记选项，右侧静音模型名〕、问答输入框 `AiUnifiedComposer` 含 8 套色板风格芯片、`/画图` 与风格中立 `buildDiagramPromptFromAnswer` 等全部共享原语）。
 AiUserMessageBubble.tsx: 折叠长引文时通知会话。短引文完整展示。长划线可单独展开。窄侧边栏 AI 问答统一用户气泡与全量短标题映射器（柔和中性底色 `bg-secondary`、自动将所有内置/历史/自定义快捷模板折叠为图标+短标题并支持「提示词 ▾」展开、普通超长提问自动 4 行折叠），供音视频/文章/电子书三端问答共用。
 AsrQuickPickerPill.tsx: 音视频问答无逐字稿时的单行状态胶囊与内联语音模型切换弹层（一键切换已装本机模型/已配云端语音或直达语音设置）。
 AiImageArtifactCard.tsx: 极简 AI 问答内联生图结果卡片（支持点击放大灯箱预览、右键复制/下载图片，底部单一清爽操作行：左侧纯图标放大/定位/复制路径，右侧「换风格重画」打开 `ImageGenSetupDialog` 与「做视频」），以及后台非阻塞生图进度条 `ImageGenProgressBar` 与失败卡片 `ImageGenErrorCard`。
