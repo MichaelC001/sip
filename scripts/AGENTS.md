@@ -10,7 +10,7 @@ agent-startup-probe.rs: Windows CI 使用隔离程序记录助手是否被启动
 check-mcp.py: 从应用清单核对 MCP 初始化返回的版本。用隔离资料目录验证 480 次本机 MCP POST。覆盖长短连接、分段、分块、读写令牌和未鉴权请求。
 prepare-linux-appimage.sh: 核对固定打包工具与运行时的公开摘要。为 NSH 提供工具包装器。
 verify-linux-appimage.py: 启动最终 AppImage。核对实际程序、清单、TSX 包与两项本机握手。等程序和启动器依次退出。
-check-build-cache.py: seed 用 sip-native 的 Cargo.lock 初始化 NSH 两套工作区。已有同版锁保持不变。从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
+check-build-cache.py: Windows 与 Linux 按目标版本隔离原生程序。seed 用 sip-native 的 Cargo.lock 初始化 NSH 两套工作区。已有同版锁保持不变。从原生源码、配置和工具链计算缓存键。对比 NSH 构建记录与程序摘要。记录 Cargo 库复用量。
 check-video-pair.py: 运行 `python3 scripts/check-video-pair.py A.mp4 B.mp4`。用 FFmpeg 核对时钟与音频。列出低变化区间供复看。固定配音重绘时加 `--locked`。
 test-video-pair.py: 用合成片检验时基换算、缺声与变调。验证静帧只产生复看建议。
 ci_dispatch.py: 从主干 Git 树确定下个补丁。记录两端任务编号。初次查询缺字段时只重读原编号。只取消过时的自动候选。
@@ -31,12 +31,12 @@ release_transfer.py: 预传按草稿编号写入。只按旧摘要移除自有�
 test-agent-shutdown.py: 验证外部 PATH 的程序不可见。收到模拟程序的 ACP 初始化回执才释放真实 App。核对退出顺序、工作目录和进程清理。失败保留模拟轨迹。
 test-release-transfer.py: 模拟草稿上传。验证 AppImage 云端复验、上传顺序与旧草稿续传。覆盖远端半成品、目标变化、续传拒绝和清单顺序。
 test-appimage-release.py: 模拟 AppImage 候选、摘要、作业运行次数及线上响应。覆盖缓存损坏、链接替换与临时目录隔离。
-test-desktop-release.py: 核对 LLVM 缺失与已有动态库目录。核对 NSH 冷启动、混版锁修复和同版缓存复用。用 Bash 和模拟工具验证归档、公证、制镜与签名失败后停止移交。用微型 ZIP 和 tar.gz 验证候选包。用 NSBundle 逐语言读麦克风说明。拒绝 CLI 误签权限。覆盖临时包隔离、原生缓存损坏、公证失败、源码漂移、失败中断、缓存续跑与版本不符。
+test-desktop-release.py: 核对候选版本写入前后的原生缓存键。核对 LLVM 缺失与已有动态库目录。核对 NSH 冷启动、混版锁修复和同版缓存复用。用 Bash 和模拟工具验证归档、公证、制镜与签名失败后停止移交。用微型 ZIP 和 tar.gz 验证候选包。用 NSBundle 逐语言读麦克风说明。拒绝 CLI 误签权限。覆盖临时包隔离、原生缓存损坏、公证失败、源码漂移、失败中断、缓存续跑与版本不符。
 test-sync-release.py: 检查 Homebrew 两种架构和工作流范围。检查仓库 README 只含一组 AppImage 标记。覆盖完整版、热更新、缺件与中英文 AppImage 校验。测试清单原文、线上大小、完整包、热更新、查询重试、分批上传、超时和新版本抢先发布。
 sync-release.py: --with-cask 同步 Sip 的 Homebrew 配方，复验双架构校验值。从完整正式版读取 AppImage。校验文件与安装包匹配时更新官网和 README。校验各平台 GitHub 产物。仅对短暂读取错误重试。SIP_WAIT_FOR_DESKTOP=1 时等齐安装包与校验文件。并发校验官网五个入口，再提交 README。
 notarized_cache.py: 核对应用权限、签名摘要、归档和镜像。复验票据与镜像内应用后恢复双架构产物。
 manifest-cache.mjs: 复验 NSH 清单和热更新签名。比对代码、说明、归档与差分基准。只移交同一快照。
-release.sh: 应用打包使用所选工具链的 LLVM。构建前对齐 NSH 依赖。--stage-ci 只预传。--from-ci 复验原文件后公开并同步渠道。清单支持简中、繁中、英文和日文说明。全平台正式发布附带已验证的 AppImage。向 Rust 构建传递目标应用版本。全平台模式并行构建三端。Mac 串行编译两种架构。由 macos_sign.py 统一签名。权限变化拦截 OTA。并行公证、制镜与生成差分。全部通过后移交清单。--prepare 只准备候选包。--resume-draft 仅续传原草稿。并发校验线上下载。演练用临时 nsh.json 核对目标版本。按暂存目录大小加 128 MiB 生成 HFS+ 镜像。双轨双频道发版脚本（`ota`/`app` × `stable`/`beta`）：`ota` 模式内置 `git diff` 原生层改动护栏（`--force-ota` 可覆写）；`app` 模式生成剥离本地符号 (`strip -x`)、Developer ID 签名并经 Apple notarization 公证装订的双架构应用与 DMG、zstd 差分补丁、多语言 `--notes-en`/`--notes-zh-tw`、签名 `latest.json(.sig)`，上传后自动执行线上 HTTP 200 与 `content-length` 逐字节验真，正式版完成后同步官网与 README。仅发布时执行。
+release.sh: 每个架构先移除旧启动程序，让 Cargo 核对版本。应用打包使用所选工具链的 LLVM。构建前对齐 NSH 依赖。--stage-ci 只预传。--from-ci 复验原文件后公开并同步渠道。清单支持简中、繁中、英文和日文说明。全平台正式发布附带已验证的 AppImage。向 Rust 构建传递目标应用版本。全平台模式并行构建三端。Mac 串行编译两种架构。由 macos_sign.py 统一签名。权限变化拦截 OTA。并行公证、制镜与生成差分。全部通过后移交清单。--prepare 只准备候选包。--resume-draft 仅续传原草稿。并发校验线上下载。演练用临时 nsh.json 核对目标版本。按暂存目录大小加 128 MiB 生成 HFS+ 镜像。双轨双频道发版脚本（`ota`/`app` × `stable`/`beta`）：`ota` 模式内置 `git diff` 原生层改动护栏（`--force-ota` 可覆写）；`app` 模式生成剥离本地符号 (`strip -x`)、Developer ID 签名并经 Apple notarization 公证装订的双架构应用与 DMG、zstd 差分补丁、多语言 `--notes-en`/`--notes-zh-tw`、签名 `latest.json(.sig)`，上传后自动执行线上 HTTP 200 与 `content-length` 逐字节验真，正式版完成后同步官网与 README。仅发布时执行。
 pack-hackerbooks.py: `--verify-sample` 在内存重建六本示例，不写文件。将站点数据转换为内置快照（支持 `--slim` / `--slim-existing` 仅保留全量目录与榜单，封面与单本详情首次浏览按需缓存）。更新时运行 python3 scripts/pack-hackerbooks.py ../hackerbook/site。
 pack-dict.py: 将 `en.json` 编译为 `WITHOUT ROWID` 只读 SQLite 索引并 gzip 压缩为 `en.sqlite.gz`。
 check-sip-guards.mjs: 用 Cargo 离线确认导读依赖跨平台。自动化工程与设计守卫脚本（校验设置搜索索引全覆盖、禁用 AI 星星图标、禁用左竖线装饰、禁用原生弹窗、最小字号下限、`font-mono`/`tabular-nums` 分离，以及 Rust/TS `SipSettings` 字段漂移守卫）。

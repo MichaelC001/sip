@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 当前页正文和原文、译文节点。
- * [OUTPUT]: 剪藏与伴读只读原文。打印与 EPUB 保留已完成的翻译。
+ * [OUTPUT]: 剪藏与伴读只读原文。双语朗读按段读取已完成的译文。打印与 EPUB 保留已完成的翻译。
  * [POS]: 统一正文提取，清理导航和扩展浮层，不改原页面。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,11 +25,13 @@ function readingRoot(): HTMLElement {
 }
 
 // 顺序读取原文，达到上限即停。保留段落换行，避开浮层和已译副本。
-export function extractReadingContext(limit = 14_000): string {
+export function extractReadingContext(limit = 14_000, includeTranslations = false): string {
   const root = readingRoot();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const ignore = chrome + ",.sip-ext-tr,aside,button,textarea,select";
-  const block = "p,li,div,blockquote,h1,h2,h3,h4,h5,h6,figcaption,tr,section,pre";
+  const ignore = chrome + ",aside,button,textarea,select" + (includeTranslations
+    ? ",.sip-ext-tr[data-sip-loading],.sip-ext-tr[data-sip-error]"
+    : ",.sip-ext-tr");
+  const block = ".sip-ext-tr,p,li,div,blockquote,h1,h2,h3,h4,h5,h6,figcaption,tr,section,pre";
   let value = "";
   let previous: Element | null = null;
   for (let node = walker.nextNode(); node && value.length < limit; node = walker.nextNode()) {

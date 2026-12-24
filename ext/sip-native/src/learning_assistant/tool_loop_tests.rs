@@ -1,5 +1,5 @@
 //! [INPUT]: 临时三库与本机回环 mock OpenAI 服务。通过生产 `ask_assistant` 与 `handle_list_episodes` 入口驱动多轮工具调用。
-//! [OUTPUT]: 锁定播客多步检索总结、超轮次强制总结、查询空回复禁兜底、重复调用拦截、节目名归一化匹配及无字幕状态提示。
+//! [OUTPUT]: 核对调研参数、来源和零结果。锁定播客多步检索总结、超轮次强制总结、查询空回复禁兜底、重复调用拦截、节目名归一化匹配及无字幕状态提示。
 //! [POS]: chat 工具循环与 tools 输出裁剪的回归测试。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::*;
@@ -324,4 +324,25 @@ fn episode_without_transcript_or_guide_emits_content_status_hint() {
     let formatted_err = format_tool_output_for_llm("sip_get_episode", &err_ep);
     assert!(formatted_err.contains("Episode failed to load"));
     assert!(!formatted_err.contains("no_transcript_or_guide_yet"));
+}
+
+#[test]
+fn research_topic_and_legacy_query_keep_scope_and_report_empty_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(make_test_state(dir.path()));
+    for args in [
+        json!({"query":"sip-empty-1224", "sources":["local"]}),
+        json!({"topic":"sip-empty-1224", "query":"ignore", "sources":["local"]}),
+    ] {
+        let call = execute_assistant_tool(&state, "sip_research", &args);
+        assert!(call.ok, "{}", call.summary);
+        assert_eq!(call.output["topic"], "sip-empty-1224");
+        assert_eq!(call.output["sources"], json!(["local"]));
+        assert_eq!(call.output["hits"], json!([]));
+        assert_eq!(call.summary, "跨平台调研未找到匹配资料");
+    }
+    for args in [json!({"topic":"  "}), json!({"query":"test", "sources":[]})] {
+        assert!(!execute_assistant_tool(&state, "sip_research", &args).ok);
+    }
+    Ok(())
 }

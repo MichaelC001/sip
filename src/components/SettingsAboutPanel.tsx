@@ -1,6 +1,6 @@
 /**
- * [INPUT]: desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
- * [OUTPUT]: 分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
+ * [INPUT]: updaterPhase 切换操作区。updaterState 只向进度条和状态文字提供下载进度。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
+ * [OUTPUT]: 下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -23,6 +23,8 @@ import {
 import {
   isWindowsDesktop,
   autoDownloadUpdates,
+  availableUpdate,
+  updaterPhase,
   betaChannelEnabled,
   cancelUpdateDownload,
   checkForUpdatesNow,
@@ -484,17 +486,7 @@ export function SettingsAboutSection() {
   const windows = isWindowsDesktop();
   const pkg = updaterRunningPkg();
 
-  const checking = () => updaterState().phase === "checking";
-  const hasActionableUpdate = () => {
-    const st = updaterState();
-    return (
-      Boolean(st.update) &&
-      (st.phase === "available" ||
-        st.phase === "downloading" ||
-        st.phase === "ready" ||
-        st.phase === "scheduled")
-    );
-  };
+  const checking = () => updaterPhase() === "checking";
 
   function handlePrimaryUpdateAction() {
     const st = updaterState();
@@ -624,7 +616,7 @@ export function SettingsAboutSection() {
           <SettingsSwitchRow
             testID="about-auto-download-switch"
             title="自动后台下载并在退出时安装更新"
-            desc="每 6 小时静默检查并下载差分包，退出时无感升级。"
+            desc="启动时和每 6 小时检查一次。手动检查也会自动下载，退出 Sip 后安装。"
             checked={autoDownloadUpdates}
             onToggle={() => setAutoDownloadUpdates(!autoDownloadUpdates())}
           />
@@ -640,7 +632,7 @@ export function SettingsAboutSection() {
 
         </If>
         {/* Update Status Banner: Up to Date */}
-        <If when={updaterState().phase === "up_to_date"}>
+        <If when={updaterPhase() === "up_to_date"}>
           <View class="flex-row items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-3.5 py-2.5">
             <Ico icon={Check} size={13} class="text-emerald-700 dark:text-emerald-400" />
             <Text class="text-[12px] text-emerald-800 dark:text-emerald-300 flex-1">
@@ -650,17 +642,16 @@ export function SettingsAboutSection() {
         </If>
 
         {/* Update Status Banner: Available / Downloading / Ready / Scheduled */}
-        <If when={hasActionableUpdate()}>
+        <If when={Boolean(availableUpdate())}>
           <View class="rounded-xl bg-sip-dot/10 border border-[#E5D6C0] dark:border-[#3D3124] px-4 py-3.5 gap-3">
             <View class="flex-row items-start justify-between gap-3">
               <View class="flex-1 min-w-0 gap-1">
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Text class="text-[13.5px] font-semibold text-foreground">
                     {(() => {
-                      const st = updaterState();
-                      const u = st.update;
+                      const u = availableUpdate();
                       if (!u) return "";
-                      if (st.phase === "ready" || st.phase === "scheduled") {
+                      if (updaterPhase() === "ready" || updaterPhase() === "scheduled") {
                         return `Sip v${u.version} 已准备就绪`;
                       }
                       if (u.kind === "pkg") {
@@ -672,17 +663,17 @@ export function SettingsAboutSection() {
                   <View class="rounded-full bg-card/85 border border-border/70 px-2 py-0.5">
                     <Text class="text-[10.5px] font-mono text-muted-foreground">
                       {(() => {
-                        const u = updaterState().update;
+                        const u = availableUpdate();
                         if (!u) return "";
                         if (u.kind === "pkg") {
                           const sizeTag = u.size ? ` · ${formatUpdateBytes(u.size)}` : "";
                           return `轻量热更新 #${u.build}${sizeTag}`;
                         }
-                        return windows ? "Windows x64 · ZIP" : "原生内核 · zstd 差分";
+                        return windows ? "Windows x64 · ZIP" : "macOS 应用更新";
                       })()}
                     </Text>
                   </View>
-                  <If when={updaterState().phase === "scheduled"}>
+                  <If when={updaterPhase() === "scheduled"}>
                     <View class="flex-row items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5">
                       <Ico icon={Check} size={10} class="text-emerald-600 dark:text-emerald-400" />
                       <Text class="text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -694,7 +685,7 @@ export function SettingsAboutSection() {
 
                 <If
                   when={(() => {
-                    const u = updaterState().update;
+                    const u = availableUpdate();
                     return !windows && Boolean(u && u.kind === "app" && !u.canInstall);
                   })()}
                 >
@@ -702,21 +693,10 @@ export function SettingsAboutSection() {
                     请先将 Sip 拖入「应用程序」文件夹，再执行应用内更新。
                   </Text>
                 </If>
-
-                <If
-                  when={(() => {
-                    const ph = updaterState().phase;
-                    return ph === "downloading" || ph === "ready" || ph === "scheduled";
-                  })()}
-                >
-                  <Text class="text-[11.5px] tabular-nums text-muted-foreground">
-                    {() => updaterState().progressText || "已准备就绪，重启后立即生效"}
-                  </Text>
-                </If>
               </View>
 
               <View class="flex-row items-center gap-2 shrink-0">
-                <If when={!windows && updaterState().phase === "available"}>
+                <If when={!windows && updaterPhase() === "available"}>
                   <SipButton
                     testID="about-skip-update-btn"
                     size="sm"
@@ -725,12 +705,7 @@ export function SettingsAboutSection() {
                     onPress={() => skipCurrentUpdate()}
                   />
                 </If>
-                <If
-                  when={(() => {
-                    const st = updaterState();
-                    return st.phase === "downloading" && st.update?.kind === "app";
-                  })()}
-                >
+                <If when={updaterPhase() === "downloading" && availableUpdate()?.kind === "app"}>
                   <SipButton
                     size="sm"
                     variant="secondary"
@@ -738,7 +713,7 @@ export function SettingsAboutSection() {
                     onPress={() => cancelUpdateDownload()}
                   />
                 </If>
-                <If when={updaterState().phase === "ready"}>
+                <If when={updaterPhase() === "ready"}>
                   <SipButton
                     testID="about-install-on-quit-btn"
                     size="sm"
@@ -749,16 +724,17 @@ export function SettingsAboutSection() {
                 </If>
                 <SipButton
                   testID="about-apply-update-btn"
+                  deferSpinnerMs={0}
                   size="sm"
                   variant="primary"
                   safetyTimeoutMs={0}
                   slowThresholdMs={0}
-                  loading={() => updaterState().phase === "downloading"}
-                  loadingLabel="后台下载中…"
+                  loading={() => updaterPhase() === "downloading" || updaterPhase() === "preparing"}
+                  loadingLabel="正在更新…"
                   label={() => {
-                    const st = updaterState();
-                    if (st.update?.kind === "app" && !st.update.canInstall) return windows ? "下载 Windows 版" : "前往 GitHub 下载";
-                    if (st.phase === "ready" || st.phase === "scheduled") return "立即重启生效";
+                    const u = availableUpdate();
+                    if (u?.kind === "app" && !u.canInstall) return windows ? "下载 Windows 版" : "前往 GitHub 下载";
+                    if (updaterPhase() === "ready" || updaterPhase() === "scheduled") return "立即重启生效";
                     return "下载并更新";
                   }}
                   onPress={handlePrimaryUpdateAction}
@@ -766,7 +742,17 @@ export function SettingsAboutSection() {
               </View>
             </View>
 
-            <If when={updaterState().phase === "downloading"}>
+            <If when={updaterPhase() === "available" && Boolean(updaterState().error)}>
+              <Text class="text-[11.5px] text-muted-foreground">
+                {() => updaterState().error?.title || ""}
+              </Text>
+            </If>
+            <If when={updaterPhase() !== "available"}>
+              <Text class="text-[11.5px] tabular-nums line-clamp-1 text-muted-foreground">
+                {() => updaterState().progressText}
+              </Text>
+            </If>
+            <If when={updaterPhase() === "downloading" || updaterPhase() === "preparing"}>
               <View class="h-1.5 w-full rounded-full bg-border/70 overflow-hidden">
                 <View
                   class="h-full rounded-full bg-sip-accent"
@@ -777,11 +763,11 @@ export function SettingsAboutSection() {
               </View>
             </If>
 
-            <If when={Boolean(updaterState().update?.notes)}>
+            <If when={Boolean(availableUpdate()?.notes)}>
               <View class="rounded-lg bg-card/80 border border-border/70 px-3 py-2 gap-1">
                 <Text class="text-[11px] font-semibold text-muted-foreground">本次更新日志</Text>
                 <Text class="text-[11.5px] leading-[18px] text-foreground">
-                  {() => String(updaterState().update?.notes || "").trim()}
+                  {() => String(availableUpdate()?.notes || "").trim()}
                 </Text>
               </View>
             </If>
@@ -805,7 +791,7 @@ export function SettingsAboutSection() {
         </If>
 
         {/* Update Status Banner: Categorized Error Diagnosis + One-Click Resume Retry */}
-        <If when={updaterState().phase === "error" && Boolean(updaterState().error)}>
+        <If when={updaterPhase() === "error" && Boolean(updaterState().error)}>
           <View class="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 px-4 py-3 gap-2">
             <Text class="text-[12.5px] font-semibold text-red-700 dark:text-red-300">
               {() => updaterState().error?.title || "更新失败"}

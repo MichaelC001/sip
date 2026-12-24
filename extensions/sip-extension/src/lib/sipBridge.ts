@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 浏览器本地连接设置和 Sip 回环 HTTP 服务。
  * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。打开剪藏和练习只传目标编号。练习前确认桌面支持。跨标签仅提交最后选中的划线。
- * [POS]: 后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
+ * [POS]: 语音只发往本机。后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { ClipDocument, ClipResult } from "./clipReceipt.ts";
@@ -163,7 +163,15 @@ async function sipFetch<T>(
       throw new Error(paired.error || "未连接 Sip");
     }
   }
-  const url = `${normalizeBridgeUrl(settings.bridgeUrl)}${path}`;
+  const endpoint = () => {
+    const base = normalizeBridgeUrl(settings.bridgeUrl);
+    if (path.startsWith("/api/ext/voice/")) {
+      if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base)) throw new Error("语音仅可连接本机 Sip");
+      init.redirect = "error";
+    }
+    return base + path;
+  };
+  const url = endpoint();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${settings.token}`,
@@ -177,7 +185,7 @@ async function sipFetch<T>(
     if (paired.connected) {
       settings = await loadSettings();
       headers.Authorization = `Bearer ${settings.token}`;
-      res = await fetch(`${normalizeBridgeUrl(settings.bridgeUrl)}${path}`, {
+      res = await fetch(endpoint(), {
         ...init,
         headers,
       });
@@ -190,6 +198,7 @@ async function sipFetch<T>(
       if (errBody.errorCode === "highlight_missing") throw new Error("找不到这条划线，请刷新网页。");
       if (res.status === 404) throw new Error("请更新 Sip 桌面端后再试。");
     }
+    if (res.status === 404 && path.startsWith("/api/ext/voice/")) throw new Error("请更新 Sip 桌面端以使用本机语音");
     throw new Error(errBody.error || `HTTP ${res.status}`);
   }
   return (await res.json()) as T;
@@ -600,4 +609,11 @@ export async function exportBilingualEpub(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function localVoice(action: string, data: unknown, fromPopup = false) {
+  if (!["models", "start", "progress", "stop", "recognize", "speak"].includes(action) && !(action === "install" && fromPopup)) {
+    throw new Error("无法执行此语音操作");
+  }
+  return sipFetch("/api/ext/voice/" + action, {method:"POST",body:JSON.stringify(data ?? {})});
 }

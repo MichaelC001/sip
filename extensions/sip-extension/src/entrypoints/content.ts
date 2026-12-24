@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 从网页打开翻译和选区卡。分开应用网页与划词引擎。
+ * [OUTPUT]: 核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,6 +11,7 @@ import {
   isCodeOrFormElement,
 } from "../lib/bilingualPage";
 import { installClipReceipt } from "../lib/clipReceipt";
+import { companionSourceKey } from "../lib/companionSessions";
 import { CompanionDrawer } from "../lib/companionDrawer";
 import { DifficultAnnotator } from "../lib/difficultAnnotator";
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../lib/domainRules";
@@ -35,6 +36,7 @@ import type {
 import { readSelectionAnchor, readTranslatedSelection } from "../lib/selectionAnchor";
 import { VocabHighlighter, wordAtPoint } from "../lib/vocabHighlighter";
 import { WebHighlighter } from "../lib/webHighlighter";
+import {readLocal} from "../lib/voicePanel";
 import { YouTubeSubtitlesController } from "../lib/youtubeSubtitles";
 
 function extractPageHtmlForClip(): {
@@ -106,8 +108,27 @@ export default defineContentScript({
       };
     };
 
+    const locateQuote = (id: string, url: string) =>
+      !isDisabledOnHost() && settings.webHighlightsEnabled &&
+      companionSourceKey(url) === companionSourceKey(location.href) && webHighlights.jumpToHighlight(id);
+
+    const studySelection = (url: string) => {
+      if (isDisabledOnHost() || companionSourceKey(url) !== companionSourceKey(location.href)) return "";
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return "";
+      const range = sel.getRangeAt(0);
+      const node = range.commonAncestorContainer;
+      const el = node instanceof Element ? node : node.parentElement;
+      if (!el || isCodeOrFormElement(el) || el.closest(".sip-ext-root,input,textarea,select,[contenteditable]")) return "";
+      const text = range.toString().trim();
+      return text.length <= 18000 ? text : "";
+    };
+
     const drawer = new CompanionDrawer(extractPageContext, () => {
       void refreshVocab(true);
+    }, {
+      locate: async (id, url) => locateQuote(id, url),
+      selection: async url => studySelection(url),
     });
 
     const difficult = new DifficultAnnotator((hit) => {
@@ -148,6 +169,7 @@ export default defineContentScript({
       },
     );
 
+    let pillHiddenUntilReload = false;
     const floatingPill = new FloatingPill({
       getState: () => ({
         active: bilingual.isActive(),
@@ -179,15 +201,17 @@ export default defineContentScript({
       onExportEpub: () => exportToSipEpub(),
       onExportPdf: () => openCleanPrintPdf(),
       onClipPage: requestClip,
-      onHideOnHost: () => {
-        const nextHidden = matchesDomain(host, settings.hiddenPillDomains)
-          ? settings.hiddenPillDomains
-          : toggleDomainInList(host, settings.hiddenPillDomains);
-        settings = { ...settings, hiddenPillDomains: nextHidden };
-        void sendBgMessage({
-          type: "SIP_SAVE_SETTINGS",
-          patch: { hiddenPillDomains: nextHidden },
-        });
+      onHide: async (scope) => {
+        if (scope === "page") {
+          pillHiddenUntilReload = true;
+          syncFloatingPill();
+          return;
+        }
+        const patch = scope === "all"
+          ? { showFloatingPill: false }
+          : { hiddenPillDomains: toggleDomainInList(host, settings.hiddenPillDomains) };
+        const result = await sendBgMessage<{ ok: boolean }>({ type: "SIP_SAVE_SETTINGS", patch });
+        if (!result?.ok) throw new Error("未保存悬浮球设置");
       },
       onTopChange: (pct) => {
         settings = { ...settings, floatingPillTop: pct };
@@ -201,7 +225,8 @@ export default defineContentScript({
     function syncFloatingPill(): void {
       const showPill =
         !isDisabledOnHost() &&
-        settings.floatingPillEnabled &&
+        settings.showFloatingPill &&
+        !pillHiddenUntilReload &&
         !matchesDomain(host, settings.hiddenPillDomains) &&
         !ytSubs.isSupportedVideoPage();
       if (showPill) {
@@ -212,6 +237,7 @@ export default defineContentScript({
     }
 
     function applySettings(next: ExtSettings): void {
+      if (!next.showFloatingPill) pillHiddenUntilReload = false;
       settings = next;
       const active = !isDisabledOnHost();
       bilingual.setOptions({
@@ -286,7 +312,7 @@ export default defineContentScript({
       if (!isDisabledOnHost() && settings.webHighlightsEnabled) {
         void webHighlights.syncFromSip(location.href).then(() => floatingPill.refresh());
       }
-      floatingPill.refresh();
+      syncFloatingPill();
       pdfBanner.maybeMount();
     };
     window.addEventListener("popstate", handleRouteChange);
@@ -572,6 +598,14 @@ export default defineContentScript({
     api?.runtime?.onMessage.addListener((rawMsg, _sender, sendResponse) => {
       const msg = (rawMsg ?? {}) as Record<string, unknown>;
       switch (msg.type) {
+        case "LOCAL_VOICE": {
+          const ok=!isDisabledOnHost() && msg.url===location.href;
+          if (ok) {
+            if (msg.action==="media") ytSubs.transcribe();
+            else readLocal(String(msg.action));
+          }
+          return reply(sendResponse,{ok});
+        }
         case "GET_TAB_STATE":
           return reply(sendResponse, {
             ok: true,
@@ -682,6 +716,11 @@ export default defineContentScript({
           void promise.then((res) => sendResponse(res));
           return true;
         }
+        case "READ_STUDY_SELECTION":
+          return reply(sendResponse, {text: typeof msg.url === "string" ? studySelection(msg.url) : ""});
+        case "LOCATE_STUDY_QUOTE":
+          return reply(sendResponse, {ok: typeof msg.id === "string" && msg.id.length <= 256 &&
+            typeof msg.url === "string" && locateQuote(msg.id, msg.url)});
         case "EXPORT_HIGHLIGHTS_MD":
           return reply(sendResponse, { ok: true, markdown: webHighlights.exportPageHighlightsMarkdown() });
         case "EXTRACT_PAGE_CONTEXT": {

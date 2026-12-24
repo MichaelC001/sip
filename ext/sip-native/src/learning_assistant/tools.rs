@@ -1,5 +1,5 @@
 //! [INPUT]: 解析对话里的工具请求，复用 capability 分派与设置白名单。
-//! [OUTPUT]: 返回工具结果（附带 sipLink 内部预览/打开链接）、中文工具名与结果摘要、读写分类、去重键、按工具类型分级裁剪的模型输出，以及设置差异和刷新标识。
+//! [OUTPUT]: 调研摘要按 hits 与 notices 报告条数和受限来源。返回工具结果（附带 sipLink 内部预览/打开链接）、中文工具名与结果摘要、读写分类、去重键、按工具类型分级裁剪的模型输出，以及设置差异和刷新标识。
 //! [POS]: 对话与本机功能的边界。单独维护可修改的设置项。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::profile::{append_markdown_section, build_reader_dossier, merge_user_md, split_user_md};
@@ -111,15 +111,10 @@ pub(super) fn canonical_tool_call_key(tool: &str, args: &Value) -> String {
 }
 
 fn count_from_keys(val: &Value, keys: &[&str]) -> Option<usize> {
-    if let Some(c) = val.get("count").and_then(Value::as_u64) {
-        return Some(c as usize);
-    }
-    for k in keys {
-        if let Some(arr) = val.get(*k).and_then(Value::as_array) {
-            return Some(arr.len());
-        }
-    }
-    None
+    val.get("count")
+        .and_then(Value::as_u64)
+        .map(|c| c as usize)
+        .or_else(|| keys.iter().find_map(|k| val.get(*k)?.as_array().map(Vec::len)))
 }
 
 fn count_discover_results(val: &Value) -> usize {
@@ -231,7 +226,15 @@ fn summarize_capability_output(tool: &str, val: &Value) -> String {
             }
         }
         "sip_get_document" | "sip_fetch_content" => "已读取正文内容".to_string(),
-        "sip_research" => "已完成跨平台调研".to_string(),
+        "sip_research" => {
+            let n = val["hits"].as_array().map_or(0, Vec::len);
+            let limited = val["notices"].as_object().is_some_and(|m| !m.is_empty());
+            let suffix = if limited { "，部分来源受限" } else { "" };
+            match n {
+                0 => format!("跨平台调研未找到匹配资料{suffix}"),
+                _ => format!("跨平台调研找到 {n} 条资料{suffix}"),
+            }
+        }
         "sip_get_daily_briefing" => "已读取今日简报".to_string(),
         "sip_get_recommendations" => match count_from_keys(val, &["items", "picks"]).unwrap_or(0) {
             0 => "暂无新推荐".to_string(),

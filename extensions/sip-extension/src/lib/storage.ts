@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器扩展运行时、local 存储和默认设置。
- * [OUTPUT]: 串行合并设置补丁，读取划词和全局翻译偏好。
+ * [OUTPUT]: 串行合并设置补丁，只按明确选项显示悬浮球。
  * [POS]: 统一处理 Chrome 与 Safari 的存储和消息接口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -31,6 +31,11 @@ export async function loadSettings(): Promise<ExtSettings> {
     return {
       ...DEFAULT_EXT_SETTINGS,
       ...saved,
+      // 旧版保存任意偏好都会写入 floatingPillEnabled，无法据此判断用户是否主动开启。
+      showFloatingPill: saved.showFloatingPill === true,
+      hiddenPillDomains: Array.isArray(saved.hiddenPillDomains)
+        ? saved.hiddenPillDomains.filter((entry) => typeof entry === "string")
+        : [],
       selectionTranslateEngine: normalizeSelectionTranslateEngine(saved.selectionTranslateEngine),
       autoBilingualDomains: Array.isArray(saved.autoBilingualDomains)
         ? saved.autoBilingualDomains

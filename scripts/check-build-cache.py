@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-[INPUT]: sip-native 的 Cargo.lock、Git 原生源码、NSH 配置、Rust 版本、target 和 NSH 的 .built 构建记录。
+[INPUT]: sip-native 的 Cargo.lock、SIP_CANDIDATE 目标版本、Git 原生源码、NSH 配置、Rust 版本、target 和 NSH 的 .built 构建记录。
 [OUTPUT]: 首次解析时让两个 NSH 工作区共用原生库锁定的 nsh-core。为 CI 计算原生缓存键。核对两个程序的 SHA-256 并记录实际复用量。
 [POS]: NSH 仍逐次校验输入指纹。缓存缺失走 Cargo。校验失败拒绝复用。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -38,10 +38,11 @@ def seed_nsh_locks():
 
 
 def native_key():
-    # 版本写入每个安装包。原生特性由 NSH 随本次 TSX 打包重新判定。
+    # build.rs 把版本编入 MCP。Windows 恢复缓存时还没改写 nsh.json。
     config = json.loads(Path("nsh.json").read_text(encoding="utf-8"))
-    for key in ("version", "build"):
-        config.pop(key, None)
+    config.pop("build", None)
+    if candidate := os.environ.get("SIP_CANDIDATE"):
+        config["version"] = candidate.split("+", 1)[0]
     source = subprocess.check_output([
         "git", "ls-tree", "-r", "HEAD", "--", "ext/sip-native", "ext/subcast-core", "nsh.lock",
         "rust-toolchain.toml", ".cargo", "scripts/pack-hackerbooks.py", "scripts/sample-books.json",

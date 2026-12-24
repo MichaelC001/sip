@@ -1,6 +1,6 @@
 /**
  * [INPUT]: sipMark 图标、页面翻译状态、标注和内容脚本回调。
- * [OUTPUT]: FloatingPill 显示贴边图标、翻译状态和摘录数。支持拖动与键盘。
+ * [OUTPUT]: FloatingPill 显示贴边图标、翻译状态和摘录数。支持拖动与键盘。展开菜单后选择隐藏范围。
  * [POS]: 剪藏交给本页共享回执，避免菜单再计时或重复提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -20,7 +20,7 @@ export interface FloatingPillCallbacks {
   onExportEpub?: () => Promise<{ ok?: boolean; error?: string }>;
   onExportPdf?: () => void;
   onClipPage: () => Promise<{ ok?: boolean; error?: string }>;
-  onHideOnHost: () => void;
+  onHide: (scope: "page" | "site" | "all") => Promise<void>;
   onTopChange: (pct: number) => void;
 }
 
@@ -37,19 +37,23 @@ function escapeHtml(raw: string): string {
 export class FloatingPill {
   private host: HTMLDivElement | null = null;
   private shadow: ShadowRoot | null = null;
+  private listeners?: AbortController;
   private menuOpen = false;
   private topPct = 42;
   private callbacks: FloatingPillCallbacks;
 
   constructor(callbacks: FloatingPillCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private listen(signal: AbortSignal): void {
     document.addEventListener("mousedown", (ev) => {
       if (!this.menuOpen || !this.host) return;
       if (!ev.composedPath().includes(this.host)) {
         this.menuOpen = false;
         this.render();
       }
-    });
+    }, { signal });
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape" && this.menuOpen) {
         const restore = !!this.shadow?.activeElement;
@@ -57,7 +61,7 @@ export class FloatingPill {
         this.render();
         if (restore) this.focusHandle();
       }
-    });
+    }, { signal });
   }
 
   private focusHandle(): void {
@@ -67,6 +71,8 @@ export class FloatingPill {
   mount(topPct = 42): void {
     this.topPct = Math.min(85, Math.max(12, topPct));
     if (!this.host) {
+      this.listeners = new AbortController();
+      this.listen(this.listeners.signal);
       const host = document.createElement("div");
       host.id = PILL_HOST_ID;
       host.className = "sip-ext-root";
@@ -152,7 +158,14 @@ export class FloatingPill {
         }
         .item:hover { background: rgba(233, 111, 26, 0.09); }
         .item:active { opacity: 0.78; }
-        .item.muted { opacity: 0.7; font-size: 11px; }
+        summary.item { font-size: 11.5px; justify-content: space-between; }
+        summary::-webkit-details-marker { display: none; }
+        summary::after { content: "›"; font-size: 15px; }
+        details[open] summary::after { transform: rotate(90deg); }
+        details[open] { padding-bottom: 4px; }
+        .hide-options { display: flex; justify-content: space-between; gap: 2px; }
+        .hide-options .item { padding: 6px; font-size: 11.5px; }
+        .hide-note { opacity: 0.75; font-size: 11px; padding: 0 6px; }
         .item:disabled { opacity: 0.55; cursor: default; }
         .divider { height: 1px; background: rgba(36, 31, 26, 0.08); margin: 2px 0; }
         .hl-sec-title { font-size: 10.5px; font-weight: 600; opacity: 0.65; padding: 2px 8px 0; }
@@ -176,6 +189,8 @@ export class FloatingPill {
   }
 
   unmount(): void {
+    this.listeners?.abort();
+    this.listeners = undefined;
     this.menuOpen = false;
     this.host?.remove();
     this.host = null;
@@ -251,9 +266,16 @@ export class FloatingPill {
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
                 <span>剪藏到 Sip</span>
               </button>
-              <button type="button" class="item muted" data-act="hide">
-                <span>在此站隐藏悬浮球</span>
-              </button>
+              <div class="divider"></div>
+              <details>
+                <summary class="item">隐藏悬浮球</summary>
+                <div class="hide-options">
+                  <button type="button" class="item" data-hide="page" aria-label="仅本页隐藏，刷新后恢复" title="刷新后恢复">仅本页</button>
+                  <button type="button" class="item" data-hide="site" aria-label="在此站隐藏悬浮球">此网站</button>
+                  <button type="button" class="item" data-hide="all" aria-label="在所有网站隐藏悬浮球">所有网站</button>
+                </div>
+                <div class="hide-note" role="status">在 Sip 插件的「网页工具」中恢复</div>
+              </details>
             </div>`
           : ""
       }
@@ -379,11 +401,24 @@ export class FloatingPill {
       void this.callbacks.onClipPage();
     });
 
-    wrap.querySelector("[data-act='hide']")?.addEventListener("click", () => {
-      this.menuOpen = false;
-      this.callbacks.onHideOnHost();
-      this.unmount();
+    const hideMenu = wrap.querySelector("details");
+    hideMenu?.addEventListener("toggle", () => {
+      if (hideMenu.open) hideMenu.scrollIntoView({ block: "nearest" });
     });
+    for (const scope of ["page", "site", "all"] as const) {
+      wrap.querySelector(`[data-hide="${scope}"]`)?.addEventListener("click", async (ev) => {
+        if (!ev.isTrusted) return;
+        const buttons = wrap.querySelectorAll<HTMLButtonElement>("[data-hide]");
+        buttons.forEach((button) => { button.disabled = true; });
+        try {
+          await this.callbacks.onHide(scope);
+        } catch {
+          buttons.forEach((button) => { button.disabled = false; });
+          const note = wrap.querySelector(".hide-note");
+          if (note) note.textContent = "设置未保存，请重试";
+        }
+      });
+    }
 
     this.shadow.appendChild(wrap);
   }
