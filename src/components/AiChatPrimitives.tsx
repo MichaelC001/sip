@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AnswerSpeechButton 负责回答朗读。i18n 提供滚动操作名称。SIP_ACCENT 提供品牌橙。depends on nsh primitives (Canvas, cleanup, computed, signal, Text, View), Clipboard from "nsh", Icons, SipSpinner, streamingReveal, appStore.notify
- * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
+ * [OUTPUT]: 建议按原生占位文字换行。空框聚焦时 Tab 采纳建议，Esc 放弃。支持将回底和问题跳转嵌入工具栏。系统减少动态效果时直接定位新问题。回底动画期间保留流式跟随。手动上翻立即暂停。以正文末端测量清除已可见的新回复。公开问答工具菜单的无障碍名称和展开状态。视频模式从伴读输入框打开语言、联网和制作选项。全面吸收 Orca + Cindy 极致对话体验：createChatAutoScroll 隔离纯 JS 镜像 + 阅读位置记忆 + 未读新回复标记（unreadStartIndex/unreadCount）+ 上方提问回跳检测（prevQuestionAbove）；新增 AiPrevQuestionChip、AiNewRowsMarker、AiInterruptedContinueBanner、AiContextUsageRing（Canvas 进度环 + 悬停详情卡）；升级 AiScrollToBottomPill（未读数提示）、AiMessageNavRail（滚轮切轮 + 提问关键词筛选浮层）、AiComposerQueueTray（立即发送打断插话）、AiAnswerActionBar（回答操作栏保留固定朗读位）、AiSelectableMessageRow（回溯到此轮 + 自定义确认浮层）、AiMultiSelectActionBar（生成问答长图）、AiUnifiedComposer（长粘贴自动折叠胶囊 + ⌘Enter 插话纠偏 + 空框 ↑/↓ 历史提问回溯 + 上下文容量环 + 聚焦态通知 + 输入节流打点）。
  * [POS]: Shared Designme.dev-inspired conversational AI primitives reused across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -548,6 +548,8 @@ export interface ChatAutoScrollController {
   dispose: () => void;
 }
 
+const UNREAD_END_TOLERANCE_PX = 28;
+
 /**
  * Top-anchored AI chat scroll controller (Scheme A + Orca reading-position memory):
  * - Reactive signals are NEVER read inside imperative methods (resetToBottom, syncScope,
@@ -574,6 +576,7 @@ export function createChatAutoScroll(options?: {
   let showJumpPillVal = false;
   let activeTurnIndexVal: number | null = null;
   let unreadStartVal: number | null = null;
+  let pendingUnread: { start: number; visibleEnd: number } | null = null;
   let prevTurnCount = 0;
   let prevQuestionVisibleVal = false;
   let suppressedUserTurnIdx: number | null = null;
@@ -598,7 +601,7 @@ export function createChatAutoScroll(options?: {
 
   const maxScopes = options?.maxScopes ?? 60;
   const scopeMemory = new Map<string, { y: number; atBottom: boolean }>();
-  const turnYs = new Map<number, number>();
+  const turnBounds = new Map<number, { y: number; end: number }>();
   // Short grace only for synthetic onScroll events; never blocks onWheel or onScrollDragStart.
   const programmaticGuard = createProgrammaticScrollGuard(120);
 
@@ -651,19 +654,36 @@ export function createChatAutoScroll(options?: {
   }
 
   function clearUnread() {
+    pendingUnread = null;
     setUnreadStart(null);
+  }
+
+  function replyEndIsVisible(end = contentEndY || effectiveRealEndY()) {
+    return viewportH > 0 && end > 0 && end <= scrollY + viewportH + UNREAD_END_TOLERANCE_PX;
   }
 
   function syncTurnCount(count: number) {
     const safe = Math.max(0, Math.floor(count));
     if (safe < prevTurnCount) {
       // History cleared or rewound
-      setUnreadStart(null);
+      clearUnread();
+      for (const index of turnBounds.keys()) {
+        if (index >= safe) turnBounds.delete(index);
+      }
       prevTurnCount = safe;
       return;
     }
     if (!followBottom && prevTurnCount > 0 && safe > prevTurnCount && unreadStartVal === null) {
-      setUnreadStart(prevTurnCount);
+      const measuredTurn = turnBounds.get(safe - 1);
+      const end = Math.max(contentEndY || effectiveRealEndY(), measuredTurn?.end ?? 0);
+      if (replyEndIsVisible(end)) {
+        // 流式正文可以先布局，落盘也可以先于新正文布局。等正文确实伸出视口再记未读。
+        if (measuredTurn) pendingUnread = null;
+        else pendingUnread ??= { start: prevTurnCount, visibleEnd: scrollY + viewportH };
+      } else {
+        setUnreadStart(pendingUnread?.start ?? prevTurnCount);
+        pendingUnread = null;
+      }
     }
     prevTurnCount = safe;
   }
@@ -684,7 +704,7 @@ export function createChatAutoScroll(options?: {
       const turn = turns[i];
       if (!turn || turn.role !== "user") continue;
       if (suppressedUserTurnIdx === i) return null;
-      const y = turnYs.get(i);
+      const y = turnBounds.get(i)?.y;
       if (y === undefined) continue;
       if (y < scrollY - 28) {
         const raw = turn.content || "";
@@ -739,12 +759,12 @@ export function createChatAutoScroll(options?: {
   }
 
   function updateActiveTurn() {
-    if (turnYs.size === 0) {
+    if (turnBounds.size === 0) {
       setActiveTurnIndex(null);
       return;
     }
-    const sorted = Array.from(turnYs.entries())
-      .map(([turnIndex, y]) => ({ turnIndex, y }))
+    const sorted = Array.from(turnBounds.entries())
+      .map(([turnIndex, { y }]) => ({ turnIndex, y }))
       .sort((a, b) => a.turnIndex - b.turnIndex);
     setActiveTurnIndex(computeActiveTurnIndex(sorted, scrollY, TOP_ANCHOR_PADDING_PX));
   }
@@ -845,6 +865,7 @@ export function createChatAutoScroll(options?: {
     anchorHeight = 0;
     setSpacerHeight(0);
     setShowJumpPill(false);
+    clearUnread();
     revealEnd(false);
     settleTimer1 = setTimeout(() => {
       settleTimer1 = null;
@@ -865,12 +886,12 @@ export function createChatAutoScroll(options?: {
     currentScopeKey = scopeKey;
     contentEndY = 0;
     lastScrollContentH = 0;
-    turnYs.clear();
+    turnBounds.clear();
     prevTurnCount = 0;
     suppressedUserTurnIdx = null;
     clearPrevQTimer();
     setPrevQuestionVisible(false);
-    setUnreadStart(null);
+    clearUnread();
     setActiveTurnIndex(null);
     clearTimers();
     anchorActive = false;
@@ -920,7 +941,7 @@ export function createChatAutoScroll(options?: {
     anchorY = -1;
     anchorHeight = 0;
     setShowJumpPill(false);
-    setUnreadStart(null);
+    clearUnread();
     // Pre-seed runway so the upcoming anchor scroll has space immediately.
     if (contentEndY > 40 && viewportH > 0) {
       const seed = Math.max(0, Math.round(viewportH - 120));
@@ -946,7 +967,7 @@ export function createChatAutoScroll(options?: {
     }
     followBottom = streamingNow;
     setShowJumpPill(false);
-    setUnreadStart(null);
+    clearUnread();
     const targetEnd = effectiveRealEndY();
     if (scrollEl && viewportH > 0 && targetEnd > 0) {
       scrollToY(Math.max(0, targetEnd - viewportH), animated);
@@ -967,7 +988,7 @@ export function createChatAutoScroll(options?: {
 
   function scrollToTurn(turnIndex: number, animated = true) {
     detachForUserIntent();
-    const y = turnYs.get(turnIndex);
+    const y = turnBounds.get(turnIndex)?.y;
     if (y !== undefined && scrollEl) {
       scrollToY(Math.max(0, y - TOP_ANCHOR_PADDING_PX), animated);
       updateJumpPill();
@@ -1046,6 +1067,7 @@ export function createChatAutoScroll(options?: {
       recomputeSpacer();
       updateJumpPill();
       updateActiveTurn();
+      if (replyEndIsVisible()) setUnreadStart(null);
     },
     onAnchorLayout(e) {
       anchorY = e.bounds.origin.y;
@@ -1075,7 +1097,10 @@ export function createChatAutoScroll(options?: {
       }
     },
     onTurnLayout(turnIndex, e) {
-      turnYs.set(turnIndex, e.bounds.origin.y);
+      const y = e.bounds.origin.y;
+      const end = y + e.bounds.size.height;
+      turnBounds.set(turnIndex, { y, end });
+      if (pendingUnread && turnIndex === prevTurnCount - 1 && replyEndIsVisible(end)) pendingUnread = null;
       updateActiveTurn();
     },
     onBottomLayout(e) {
@@ -1089,6 +1114,14 @@ export function createChatAutoScroll(options?: {
         }
       }
       updateJumpPill();
+      if (pendingUnread && contentEndY !== prevEnd) {
+        const { start, visibleEnd } = pendingUnread;
+        pendingUnread = null;
+        if (!followBottom && contentEndY > visibleEnd + UNREAD_END_TOLERANCE_PX && !replyEndIsVisible()) {
+          setUnreadStart(start);
+        }
+      }
+      if (replyEndIsVisible()) setUnreadStart(null);
     },
     onScroll(e) {
       const prevY = scrollY;
@@ -1103,11 +1136,7 @@ export function createChatAutoScroll(options?: {
       updateJumpPill(e.contentSize.height);
       updateActiveTurn();
       saveCurrentScopePosition();
-      const realEndCheck = effectiveRealEndY(e.contentSize.height);
-      const distCheck = viewportH > 0 ? Math.max(0, realEndCheck - (scrollY + viewportH)) : 0;
-      if (unreadStartVal !== null && distCheck <= 28) {
-        setUnreadStart(null);
-      }
+      if (replyEndIsVisible()) setUnreadStart(null);
     },
     onScrollDragStart() {
       detachForUserIntent();
