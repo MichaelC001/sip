@@ -1,6 +1,6 @@
 /**
  * [INPUT]: book_import 通过 restore_book_file 修复遗失的原件。desktop_files 解析用户指定的书库位置。depends on rusqlite, serde, serde_json, sha2, hex, chrono, assets/starter-books/
- * [OUTPUT]: 保存在线书来源、章节、站点凭据和正文净化规则。exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
+ * [OUTPUT]: 移除失效封面时标记同步。保存在线书来源、章节、站点凭据和正文净化规则。exports BookDb SQLite engine, BookItem/BookBookmark/BookChatSession/BookPrompt/BookAppearance 多目录配置, and 6-book starter library seeder
  * [POS]: Local SQLite persistence layer for Sip Ebook Bookshelf, reading continuity, bookmarks, AI reading chats/drafts/prompts, and book settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -960,6 +960,16 @@ impl BookDb {
             "UPDATE books SET meta_updated_at = ?2 WHERE id = ?1",
             params![id, now],
         );
+        self.mark_sync_dirty();
+        Ok(())
+    }
+
+    pub fn clear_book_cover(&self, id: &str) -> Result<()> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.conn.execute(
+            "UPDATE books SET cover_path = NULL, meta_updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
         self.mark_sync_dirty();
         Ok(())
     }

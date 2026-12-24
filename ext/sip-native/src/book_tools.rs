@@ -1,6 +1,6 @@
 /**
  * [INPUT]: book_import 接收本地书籍。desktop_process 启动后台工具。Kindle 与笔记同步共用可移动卷列表。macOS 使用 say。其他系统通过 speech 查询和合成本机语音。desktop_files 转换本机路径与 file URL。depends on state::SipState, book_db, book_discovery, rusqlite, base64, std::process::Command, assets/book-engine/kindle-converter.cjs
- * [OUTPUT]: 字体入库由 book_fonts 提供。exports local book/cover importers, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
+ * [OUTPUT]: 拒绝持久化纯白封面。字体入库由 book_fonts 提供。exports local book/cover importers, native rusqlite Calibre library search & importer, Kindle wireless (KOReader & Native AZW3) transfer, and macOS native / extended TTS engines
  * [POS]: Desktop power-tool backend bringing full Qiaomu Reader Calibre, Kindle, Font, and TTS parity into Sip
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,6 +25,9 @@ pub fn save_book_cover_data_url(state: &SipState, book_id: &str, data_url: &str)
     let bytes = B64.decode(b64)?;
     if bytes.len() < 120 {
         return Ok(json!({ "ok": false }));
+    }
+    if crate::book_extract::is_blank_white_image_bytes(&bytes) {
+        return Ok(json!({ "ok": false, "reason": "blank_cover" }));
     }
     let db = state.book_db.lock();
     let cp = db
