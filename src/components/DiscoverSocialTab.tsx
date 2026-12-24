@@ -1,5 +1,5 @@
 /**
- * [INPUT]: PinterestGallery 展示公开画板。DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
+ * [INPUT]: PinterestGallery 回传选中的主题或公开画板。DiscoverDirectory 负责错页重试与空列表入口。depends on nsh primitives (Text, View), appStore (openSettingsPage, selectChannel, socialLoginPrompt), SocialSearchPerson, SHOW_XHS_UI_ENTRY, DiscoverPrimitives, and SipButton
  * [OUTPUT]: 切换平台只展示对应账号，并按 EveryInfra 配置动态显隐小红书入口。exports DiscoverSocialTab rendering the clean, compact social creator discovery workspace (platform pills, contextual login/import strips, Readwise X leaderboard, and 2-column creator grid, sharing the unified top search bar)
  * [POS]: Mounted inside DiscoverView when activeTab === "social"
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -32,6 +32,7 @@ const PRIMARY_PLATFORMS = [
 
 export interface DiscoverSocialTabProps {
   pinterestSource: () => string;
+  setPinterestSource: (url: string) => void;
   socialBrowseQuery: () => string;
   setSocialBrowseQuery: (q: string) => void;
   socialPlatform: () => string;
@@ -327,7 +328,7 @@ export function DiscoverSocialTab(props: DiscoverSocialTabProps) {
       </If>
 
       <If when={props.socialPlatform() === "pinterest"}>
-        <PinterestGallery source={props.pinterestSource} />
+        <PinterestGallery source={props.pinterestSource} select={props.setPinterestSource} />
       </If>
       <If when={props.socialPlatform() !== "pinterest"}>
       {/* Creator Grid or Readwise X Leaderboard */}
