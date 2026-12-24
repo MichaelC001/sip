@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 主动短聊复用 AssistantExcerpt、SipButton 和站内跳转。depends on nsh primitives (computed, effect, Image, signal, Text, View), sipApi (enrichAssistantRefs), appStore (sipSettings), globalAudio (globalEpisode, globalAudioPlaying, globalAudioBuffering), formatDuration, i18n (t), SIP_ACCENT, sipButtonTransition/sipIconPressStyle, SipSpinner, SipTooltip, Icons
- * [OUTPUT]: 主动短聊显示完整标题、节目名、片段、播放起点和复制原链接。exports AssistantResourceCards rendering crisp, zero-jitter podcast/video/book mention cards under Learning Assistant replies with fixed aspect-ratio cover slots (1:1 square, 16:9 video, 2:3 book), live Global Mini-Player play/pause button for local audio podcasts, batched read-only external metadata enrichment with deduplication, and 2-column responsive layout capped at 4 visible items
+ * [OUTPUT]: 短聊用浅底显示可选原句。sourcePlaybackLink 只按本机字幕生成播放入口。exports AssistantResourceCards rendering crisp, zero-jitter podcast/video/book mention cards under Learning Assistant replies with fixed aspect-ratio cover slots (1:1 square, 16:9 video, 2:3 book), live Global Mini-Player play/pause button for local audio podcasts, batched read-only external metadata enrichment with deduplication, and 2-column responsive layout capped at 4 visible items
  * [POS]: Companion card strip beneath Learning Assistant markdown replies, semantically separate from proactive recommendation picks (no like/dislike buttons)
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -340,7 +340,7 @@ function SourceCard(props: {
       <ResourceCardItem item={item()} source onPlay={props.onPlay}
         onOpen={(ref) => ref.inLibrary ? props.onLink(ref.sipLink) : notify(t("assistant.refRemoved"))} />
       <If when={Boolean(item().sourceExcerpt)}>
-        <View selectable class="px-2.5 py-1 border-l-2 border-border">
+        <View selectable class="rounded-lg bg-secondary/45 px-2.5 py-1.5">
           <Text class={excerpt.collapsed() ? "text-[13px] leading-[20px] text-foreground line-clamp-4" : "text-[13px] leading-[20px] text-foreground"}>
             {item().sourceExcerpt}
           </Text>
