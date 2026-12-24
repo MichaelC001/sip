@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # [INPUT]: release.sh 的签名应用、架构、归档路径和 Apple 公证配置。
-# [OUTPUT]: 单独公证、装订和复验每个架构的应用与镜像。保存已核验的公证缓存。
+# [OUTPUT]: 应用和镜像逐步验收。失败时停止该架构，保留首个错误。仅缓存和移交通过公证的产物。
 # [POS]: 由 release.sh 在启动长构建前载入。每个子任务只写所属架构的文件。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
 notarize() {
   # 等待公证结束，再检查输出。避免 grep 提前退出打断凭据读取。
-  local out sub_id
-  out=$(xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1) || true
+  local out sub_id rc=0
+  out=$(xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait 2>&1) || rc=$?
   printf '%s\n' "$out" >&2
-  if ! grep -q "status: Accepted" <<<"$out"; then
-    sub_id=$(printf '%s\n' "$out" | awk '/id:/ {print $2; exit}')
+  if (( rc != 0 )) || ! grep -Eq 'status:[[:space:]]+Accepted[[:space:]]*$' <<<"$out"; then
+    echo "❌ Apple 公证未通过（$1），已停止装订。" >&2
+    if grep -Eiq 'keychain|user interaction is not allowed' <<<"$out"; then
+      echo "请解锁 Mac 和登录钥匙串，确认公证配置可用，并保持解锁至公证完成。本机 CI 请执行 sip-ci retry。" >&2
+      return 1
+    fi
+    sub_id=$(awk '/^[[:space:]]*id:/ {print $2; exit}' <<<"$out")
     if [[ -n "$sub_id" ]]; then
       xcrun notarytool log "$sub_id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
     fi
@@ -22,39 +27,38 @@ finish_macos_arch() {
   local arch="$1" TAR_FILE="$2"
   local ARCH_OUT="$ROOT_DIR/.nsh/out-$arch"
   local APP_BUNDLE="$ARCH_OUT/Sip.app"
-  local APP_ZIP DMG_STAGE STAGE_KB DMG_MB
+  local ZIP_DIR APP_ZIP DMG_STAGE STAGE_KB DMG_MB
   local DMG_VER_FILE="$OUT_DIR/Sip-${NEW_VER}-macos-${arch}.dmg"
   local DMG_LATEST_FILE="$OUT_DIR/Sip-macos-${arch}.dmg"
   local -a cache_args=("$arch" "$APP_BUNDLE" "$TAR_FILE" "$DMG_VER_FILE")
   if [[ "$DO_NOTARIZE" == 1 && "${SIP_REUSE_NOTARIZED:-1}" == 1 ]] &&
      python3 -B scripts/notarized_cache.py restore "${cache_args[@]}"; then
-    cp "$DMG_VER_FILE" "$DMG_LATEST_FILE"
+    cp "$DMG_VER_FILE" "$DMG_LATEST_FILE" || return 1
     elapsed "[$arch] 复验应用、镜像和公证票据通过，复用已公证产物"
     return
   fi
   if [[ "$DO_NOTARIZE" == "1" ]]; then
     echo "    ↳ [arch=$arch] 提交 Apple 公证 Sip.app 并装订 (profile=$NOTARY_PROFILE)..."
-    APP_ZIP="$(mktemp -d)/Sip-${arch}.zip"
-    ditto -c -k --keepParent "$APP_BUNDLE" "$APP_ZIP"
-    if ! notarize "$APP_ZIP"; then
-      rm -f "$APP_ZIP"
-      rmdir "$(dirname "$APP_ZIP")"
+    ZIP_DIR="$(mktemp -d)" || return 1
+    APP_ZIP="$ZIP_DIR/Sip-$arch.zip"
+    if ! ditto -c -k --keepParent "$APP_BUNDLE" "$APP_ZIP" || ! notarize "$APP_ZIP"; then
+      rm -rf "$ZIP_DIR"
       return 1
     fi
-    rm -rf "$(dirname "$APP_ZIP")"
-    xcrun stapler staple "$APP_BUNDLE"
-    xcrun stapler validate "$APP_BUNDLE"
-    spctl -a -t exec -vv "$APP_BUNDLE" 2>&1
+    rm -rf "$ZIP_DIR" || return 1
+    xcrun stapler staple "$APP_BUNDLE" || return 1
+    xcrun stapler validate "$APP_BUNDLE" || return 1
+    spctl -a -t exec -vv "$APP_BUNDLE" 2>&1 || return 1
   fi
 
   local TAR_PID=""
   make_tar_archive() {
     if command -v pigz >/dev/null 2>&1; then
-      COPYFILE_DISABLE=1 tar -I pigz -cf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
+      COPYFILE_DISABLE=1 tar -I pigz -cf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app || return 1
     else
-      COPYFILE_DISABLE=1 tar -czf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app
+      COPYFILE_DISABLE=1 tar -czf "$TAR_FILE.part" -C "$ARCH_OUT" Sip.app || return 1
     fi
-    mv "$TAR_FILE.part" "$TAR_FILE"
+    mv "$TAR_FILE.part" "$TAR_FILE" || return 1
     elapsed "[$arch] 应用归档就绪"
   }
   wait_tar_archive() {
@@ -65,46 +69,47 @@ finish_macos_arch() {
       return "$rc"
     fi
   }
-  rm -f "$TAR_FILE.part"
+  rm -f "$TAR_FILE.part" || return 1
   make_tar_archive &
   TAR_PID=$!
 
   DMG_STAGE="$OUT_DIR/dmg-stage-${arch}"
-  rm -rf "$DMG_STAGE"
-  mkdir -p "$DMG_STAGE"
+  # 条件中的子 shell 会忽略 errexit。每一步显式退出，避免后续命令掩盖首次失败。
   if ! (
-    set -euo pipefail
-    cp -R "$APP_BUNDLE" "$DMG_STAGE/Sip.app"
-    ln -s /Applications "$DMG_STAGE/Applications"
+    set -uo pipefail
+    rm -rf "$DMG_STAGE" || exit 1
+    mkdir -p "$DMG_STAGE" || exit 1
+    cp -R "$APP_BUNDLE" "$DMG_STAGE/Sip.app" || exit 1
+    ln -s /Applications "$DMG_STAGE/Applications" || exit 1
     # APFS 自动估算在大应用上会低估镜像容量。为文件系统和签名预留空间。
-    STAGE_KB="$(du -sk "$DMG_STAGE" | awk '{print $1}')"
+    STAGE_KB="$(du -sk "$DMG_STAGE" | awk '{print $1}')" || exit 1
     DMG_MB="$((STAGE_KB / 1024 + 128))"
-    hdiutil create -size "${DMG_MB}m" -fs HFS+ -volname "Sip" -srcfolder "$DMG_STAGE" -ov -format ULFO "$DMG_VER_FILE" >/dev/null
-    rm -rf "$DMG_STAGE"
+    hdiutil create -size "${DMG_MB}m" -fs HFS+ -volname "Sip" -srcfolder "$DMG_STAGE" -ov -format ULFO "$DMG_VER_FILE" >/dev/null || exit 1
+    rm -rf "$DMG_STAGE" || exit 1
     if [[ -n "$SIGN_ID" ]]; then
-      codesign --force --sign "$SIGN_ID" --timestamp "$DMG_VER_FILE"
+      codesign --force --sign "$SIGN_ID" --timestamp "$DMG_VER_FILE" || exit 1
     fi
     if [[ "$DO_NOTARIZE" == "1" ]]; then
       echo "    ↳ [arch=$arch] 提交 Apple 公证 DMG 并装订..."
-      notarize "$DMG_VER_FILE"
-      xcrun stapler staple "$DMG_VER_FILE"
-      xcrun stapler validate "$DMG_VER_FILE"
-      spctl -a -t open --context context:primary-signature -v "$DMG_VER_FILE" 2>&1
+      notarize "$DMG_VER_FILE" || exit 1
+      xcrun stapler staple "$DMG_VER_FILE" || exit 1
+      xcrun stapler validate "$DMG_VER_FILE" || exit 1
+      spctl -a -t open --context context:primary-signature -v "$DMG_VER_FILE" 2>&1 || exit 1
     fi
   ); then
     rm -rf "$DMG_STAGE"
     wait_tar_archive || true
-    rm -f "$TAR_FILE.part"
+    rm -f "$TAR_FILE.part" "$DMG_VER_FILE"
     return 1
   fi
   if ! wait_tar_archive; then
-    rm -f "$TAR_FILE.part"
+    rm -f "$TAR_FILE.part" "$DMG_VER_FILE"
     return 1
   fi
   if [[ "$DO_NOTARIZE" == "1" ]]; then
-    python3 -B scripts/notarized_cache.py save "${cache_args[@]}"
+    python3 -B scripts/notarized_cache.py save "${cache_args[@]}" || return 1
   fi
-  cp "$DMG_VER_FILE" "$DMG_LATEST_FILE"
+  cp "$DMG_VER_FILE" "$DMG_LATEST_FILE" || return 1
   elapsed "[$arch] 制镜与验证完成"
 }
 
