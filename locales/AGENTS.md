@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 pinterest 提供画板筛选、图库、登录和搜索操作。
-release054 提供 Pinterest、读图、资料出处、书架和剪藏的五条说明。
+release054 提供 Pinterest、读图、资料出处、书架和剪藏的五条说明。书架条目包含封面与同步设置修复。
 
 release053 提供 EveryInfra 快捷检索、YouTube 预览兜底、扫描 PDF、调研与扩展 0.4.0 及自动更新的四语说明。
 

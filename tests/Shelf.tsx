@@ -1,5 +1,5 @@
 /**
- * [INPUT]: BookshelfView、应用存储与本地合成书籍。
+ * [INPUT]: BookshelfView、应用存储和本地合成书籍。用 setLocale 固定中文断言。
  * [OUTPUT]: 提供三档窗口的续读和新书样本。模拟书源延迟、空结果与失败。为书架测试挂载窗口，记录首屏实际读取过书名的书籍数。
  * [POS]: 只在测试入口替换发现、微信读书、单书策略和存储请求，生产入口不导入它。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -9,6 +9,7 @@ import "../src/store/firstTouch";
 import "../src/store/briefingVideo";
 import { mount, signal, Storage, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { setLocale } from "nsh/i18n";
 import { BookshelfView } from "../src/components/BookshelfView";
 import { BookSourceManagerModal } from "../src/components/BookSourceManagerModal";
 import { WebDavBrowserModal } from "../src/components/WebDavBrowserModal";
@@ -16,6 +17,9 @@ import { books, weReadStatus } from "../src/store/bookStore";
 import { posterDraft } from "../src/store/appStore";
 import { sipApi } from "../src/api/client";
 import type { BookItem, WeReadStatus, HighlightItem, WebDavStatus } from "../src/types";
+
+// 原生宿主按本机语言启动。让中文断言与无头测试一致。
+setLocale("zh-CN");
 
 const seen = new Set<string>();
 const stats = signal("");

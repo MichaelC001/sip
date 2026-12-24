@@ -96,7 +96,7 @@
     "pinterest": "Search Pinterest for Pins, creators and boards. Sign in to follow selected public boards.",
     "vision": "Ask a vision model about an article’s images by number, or use them as inspiration for a new image.",
     "sources": "Open the source from a study assistant card or start playback at the quoted passage.",
-    "shelf": "Resume up to three recent books and spot new titles on your shelf. Fixed blank covers on some PDFs.",
+    "shelf": "Resume up to three recent books and spot new titles on your shelf. Fixed blank PDF covers and a blank panel in shelf sync settings.",
     "reading": "Return to your place in search results. Substack previews are readable again, and the updated extension preserves more text and formulas in clips."
   },
   "release053": {
