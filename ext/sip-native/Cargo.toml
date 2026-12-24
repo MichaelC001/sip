@@ -17,7 +17,9 @@ anyhow = "1"
 libloading = "0.8.9"
 tempfile = "3"
 base64 = "0.22"
+boa_engine = { version = "0.22", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+encoding_rs = "0.8"
 qrcode = { version = "0.14", default-features = false }
 cosmic-text = "0.12"
 dirs = "5"

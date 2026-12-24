@@ -505,7 +505,11 @@
     "localShelf": "ローカル本棚",
     "weread": "WeRead",
     "importLocal": "書籍をインポート",
-    "discoverBooks": "書籍を探す"
+    "discoverBooks": "書籍を探す",
+    "newBadge": "新着",
+    "notes": "メモ",
+    "highlightsCount": "%{n} 件",
+    "viewAllReading": "読書中すべて (%{n})"
   },
   "discover": {
     "removeShort": "購読解除",

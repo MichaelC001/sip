@@ -50,10 +50,10 @@ WordCard.tsx: 使用 SipDialog。限定候选词范围。保留完整原句。�
 ShelfFields.tsx: 复用书源切换和查找。输入框按窗口宽度在顶栏与第二行切换（已移除冗余顶栏云同步图标 `ShelfSync`）。
 shelfSession.ts: 按书籍下标初始化视口。换列后校正行内偏移。成功导入后清空本地筛选并定位。按书源保存检索、首行与选中书。按书籍对象缓存检索文本，网格和列表按首行对齐。
 BookshelfView.tsx: 逐批导入拖放的文件。成功后定位首本。接入窗口内查找和分层退出。顶栏以书源标签区分双书架、本地导入与拖放（云同步与挑书入口保留在「导入书籍」下拉菜单中）。书架内的发现页保留原书架，支持返回和 Esc。`BookSourceManagerModal` 改为在 `SipShell` 全局单次挂载。
-LocalShelfPanel.tsx: 从上次首行挂载清单。键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
+LocalShelfPanel.tsx: 从上次首行挂载清单。键盘查找、格式与状态联动。列表和网格共用书籍定位。本地续读卡片（按宽度显示 1–3 本、含全部在读入口与无嵌套点击热区）、列表新书标记与筛选。空状态通过宿主打开书架内的发现页。在虚拟网格和列表间切换。
 ShelfJacket.tsx: 缺图书籍按标识选择版画，按标题长度排印。Canvas 随可见书格挂载。
-ShelfGrid.tsx: 按书籍下标定位首帧。按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面和缺图版式。
-shelfLayout.ts: 从可用宽度计算列数、书格高度和分栏边界。
+ShelfGrid.tsx: 按书籍下标定位首帧。按窗口改变列数并恢复首行。缺图时挂载 ShelfJacket。NSH List 按列复用书格。ShelfCover 解析封面、可选右上角新书徽章和缺图版式。
+shelfLayout.ts: 从可用宽度计算列数、书格高度、分栏边界、续读卡片数（1–3）与 7 天自动过期的新书徽章判定。
 ShelfNotes.tsx: 从 bookStore 获取书摘偏好键。按选中书籍读取个人划线与章节热门榜。保存宽度和书摘排版。
 ShelfQuote.tsx: 漫步页按独立版式显示出处和划线人数。区分原文和想法，想法使用 `MarkdownNoteView` 渲染。提供原文复制、带出处复制、海报与收藏。
 WeReadDetails.tsx: 点击封面后获取简介、出版资料和全书热门划线数。个人划线数来自书架快照。优先用阅读器链接打开书籍。
@@ -83,7 +83,7 @@ AmbientRecallCards.tsx: 主动记忆闪电（`AmbientRecallEndSection` 文末主
 BriefingQuickSection.tsx: 卡片和目录共用多看、减少推荐操作。写入期间锁定同一条反馈。按来源组合速览卡片与目录。只看未读时提供返回全部。
 hackerBooks.ts: 书架和命令面板共享书目、质量排序与书名作者索引。搜索可命中无评分图书。
 BookSearchState.tsx: 每个在线书源独立记录检索版本。按等待、空结果、失败显示下一步。
-DiscoverBooksPanel.tsx: 默认搜索精选书单和公版书库。乔木书库由实验开关控制。正式版关闭网络书源。
+DiscoverBooksPanel.tsx: 默认搜索精选书单和公版书库。乔木书库与自定义网络书源均由 Labs 实验开关控制。
 CalibreKindleModals.tsx: 用 metadata.db 说明 Calibre 根目录。导入和推送统一使用 SipDialog。Global desktop power-tool modals for native Rust Calibre `metadata.db` import and Kindle/KOReader wireless delivery + bidirectional progress & annotation sync (SSH `.sdr`, USB, and `My Clippings.txt`).
 SettingsBooksPanel.tsx: 书库位置显示跨平台路径提示。Standalone Settings › 书库与同步 panel with segmented sub-tabs (本地书库与云同步 / 微信读书), WebDAV cloud sync, WatchFolders auto-ingestion, copy/link storage mode, custom library folder, starter books restore, custom fonts, Calibre, and Kindle/KOReader sync.
 TranscriptionControls.tsx: 首次和重新识别共用引擎与语言选择。按任务阶段提供暂停、继续和停止。
@@ -179,7 +179,7 @@ subscriptionManagerModel.ts: createRowSearch 在筛选或排序变化后重建�
 SettingsObsidianPanel.tsx: 发现页可传入筛选后的文件夹。发现、侧栏「本地文件夹」和设置共用本地文件夹弹窗，支持连续添加多个 Obsidian 仓库或 Markdown 目录，选择后确认并按来源编辑别名和写入偏好。
 WeReadSettings.tsx: 书架弹窗与设置复用同步配置。列出暂停和隐藏的书并提供恢复。
 SettingsBrainMcpPanel.tsx: 诊断卡片展示外部请求计数。展示回环连接和工具查询的实际结果。注册搜索定位点 mcp、doctor。先显示三项可复制示例。展开后显示全部工具。手动配置和测试默认收起。
-SettingsAboutPanel.tsx: 进入下载时立即显示忙碌按钮，避免延迟改变宽度。下载状态独占一行。后台下载失败显示原因。Windows 手动查询正式版，使用 ZIP 完整包。按设置返回的真实路径打开数据目录。注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
+SettingsAboutPanel.tsx: 自定义网络书源由实验开关和口令控制。进入下载时立即显示忙碌按钮，避免延迟改变宽度。下载状态独占一行。后台下载失败显示原因。Windows 手动查询正式版，使用 ZIP 完整包。按设置返回的真实路径打开数据目录。注册搜索定位点 youtube、bilibili、storage。显示图片与书籍资料占用。分开清理。快捷键入口卡跳转至独立「快捷键」分页。支持连点应用图标 5 次解锁「实验功能（Labs）」开关卡片、点击版本号徽标弹出本版更新说明浮窗并在下载/重启前缓存 OTA Release Notes。Standalone Settings › 网络与通用 (proxy, RSS origin, live network diagnostics, optional YouTube WKWebView sign-in/sign-out card, shortcuts link, cache, data paths with Finder links) and About (native-first dual-track auto-updater with live byte progress bar, disabled 45s stall timeout, AbortController cancel, GitHub fallback, changelog, 使用指南, WeChat & Coffee Reward QR cards).
 ShortcutRecorderControl.tsx: Rockshot 风格键帽录制控件（`KeycapGroup`、`ShortcutPillSwitch`、`ShortcutRecorderControl`），支持点击录制、固定槽位零抖动清空/重置与冲突互换提示栏。
 SettingsShortcutsPanel.tsx: 说明栏目后退、前进和文末续读。按页面标注专注和全屏按键。支持自定义录制「文章专注阅读」快捷键（默认 `⌥F`/`Alt+F`，保留单键 `F` 与 `Esc`）。独立设置 › 快捷键分页，管理 5 项系统级全局快捷键（默认仅绑定 `⌥⌘O` 静默剪藏，其余留空按需录制；支持总开关、单项开关、冲突互换、恢复默认）及分组平台感知应用内快捷键速查。
 SubscriptionRemoveDialog.tsx: 侧栏和发现页共用单条退订确认。按类型展示影响范围。失败可原地重试。
@@ -230,8 +230,8 @@ SettingsLibraryTransferCard.tsx: 注册搜索定位点 transfer。在订阅设�
 SettingsClipperCard.tsx: 展示乔木剪藏 Chrome 扩展推荐、商店入口与备用连接码复制。
 EpubMakerDialog.tsx: 编排文章和转写章节。预览封面后导出 EPUB。
 
-BookSourceManagerModal.tsx: 正式版关闭入口。方案 A Legado 3.0 书源管理与导入弹窗（Picker-First 本地 `.json` + 订阅 URL 预检、四象限健康度雷达、测速/停用/移除、原生 WebKit 人工验证同步 Cookie 闭环）。
-DiscoverNetSourcesTab.tsx: 正式版关闭入口。导出可复用的 `NetBookCover`、`NetSearchResultsPanel`（含无盗版说明与引导卡片）及「发现好书 › 网络书源」榜单浏览视图（`exploreUrl` 发现榜单与分类弹窗）。
-BookSourceReaderControls.tsx: 正式版关闭入口。阅读器顶栏锚定换源胶囊（仅 `format === "legado"` 显现）、换源抽屉、后续 50 章缓存与零偏移 Spine EPUB 3 固化弹窗。
+BookSourceManagerModal.tsx: 由 Labs 口令开关门控。方案 A Legado 3.0 书源管理与导入弹窗（Picker-First 本地 `.json` + 订阅 URL 预检、四象限健康度雷达、测速/停用/移除、原生 WebKit 人工验证同步 Cookie 闭环）。
+DiscoverNetSourcesTab.tsx: 由 Labs 口令开关门控。导出可复用的 `NetBookCover`、`NetSearchResultsPanel`（含无盗版说明与引导卡片）及「发现好书 › 网络书源」榜单浏览视图（`exploreUrl` 发现榜单与分类弹窗）。
+BookSourceReaderControls.tsx: 由 Labs 口令开关门控。阅读器顶栏锚定换源胶囊（仅 `format === "legado"` 显现）、换源抽屉、后续 50 章缓存与零偏移 Spine EPUB 3 固化弹窗。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

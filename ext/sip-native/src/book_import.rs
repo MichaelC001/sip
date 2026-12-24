@@ -591,6 +591,7 @@ fn persist(state: &SipState, bytes: &[u8], format: &str, source: Import<'_>) -> 
         sync_status: "local".to_string(),
         remote_path: String::new(),
         meta_updated_at: now,
+        serial_meta: None,
     };
 
     if let Err(e) = db.upsert_book(&book) {

@@ -96,7 +96,7 @@
     "pinterest": "在 Pinterest 搜尋圖片、作者和圖板，登入後可勾選要訂閱的公開圖板。",
     "vision": "用支援讀圖的模型詢問文章配圖，可按圖片編號追問，也能參考原圖創作。",
     "sources": "從學習助理分享的資料卡回到原文，或從引用的字幕開始播放。",
-    "shelf": "從書架接著讀最近三本書，快速認出新書。修正部分 PDF 封面空白的問題。",
+    "shelf": "書架最多顯示三本最近在讀的書，並標出新書。修正部分 PDF 封面空白的問題。",
     "reading": "閱讀後回到原來的搜尋位置。修正 Substack 摘要亂碼，搭配新版擴充功能可更完整地保留剪藏內文和公式。"
   },
   "release053": {
@@ -505,7 +505,11 @@
     "localShelf": "本機書架",
     "weread": "微信讀書",
     "importLocal": "匯入本機書",
-    "discoverBooks": "探索圖書"
+    "discoverBooks": "探索圖書",
+    "newBadge": "新書",
+    "notes": "書摘",
+    "highlightsCount": "%{n} 劃線",
+    "viewAllReading": "全部閱讀中 (%{n})"
   },
   "discover": {
     "removeShort": "退訂",

@@ -505,7 +505,11 @@
     "localShelf": "Local Shelf",
     "weread": "WeRead",
     "importLocal": "Import Books",
-    "discoverBooks": "Discover Books"
+    "discoverBooks": "Discover Books",
+    "newBadge": "NEW",
+    "notes": "Notes",
+    "highlightsCount": "%{n} notes",
+    "viewAllReading": "All reading (%{n})"
   },
   "discover": {
     "removeShort": "Unsubscribe",

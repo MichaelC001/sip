@@ -317,6 +317,7 @@ fn add_sample_book(state: &SipState, name: &str, bytes: &[u8]) -> BookItem {
         sync_status: "local".to_string(),
         remote_path: String::new(),
         meta_updated_at: now - 5_000,
+        serial_meta: None,
     };
     db.upsert_book(&book).unwrap();
     book

@@ -39,7 +39,7 @@ utils/audioCues.ts: 由校准后的句子和原始词时间生成随听字幕句
 utils/subtitlePieces.ts: 词级时间推进（`segmentProgress`）、字幕分片（`pieceAt`）、中文双行均衡折行（`wrapCjkLines`）、并发云转写空洞检测（`isLiveGap`）及直播/首映未开播识别（`isUpcomingOrLiveError`）。
 utils/subtitleColors.ts: 视频双语字幕颜色色板、三套观影场景预设（经典白/学英语/影院黄）与对比度校验。
 utils/shadowing.ts: 跟读模式词级比对（`compareShadowWords`）、通过阈值与智能停顿时长计算。
-utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`isLabEnabled`、`isQiaomuEbookEnabled`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关与隐藏的 `qiaomuEbook` 乔木书库开关）。
+utils/labs.ts: 基于 NSH `Storage` 持久化的实验功能开关（`labsUnlocked`、`lockLabs`、`isLabEnabled`、`isQiaomuEbookEnabled`、`isNetBookSourcesEnabled`、`enableNetBookSourcesWithPasscode`、`setLabEnabled`，含同步写入后端 KV 的 `bypassBlueskyFilter` 测试开关、隐藏的 `qiaomuEbook` 乔木书库开关与校验口令摘要的 `netBookSources` 自定义网络书源开关）。
 utils/desktopPlatform.ts: 统一 NSH 与 Node 系统名。独立于账户、书架和主题状态。
 utils/desktopFiles.ts: revealFileLabel 统一文章与媒体菜单。按系统显示文件管理器和回收站名称。用 NSH 的 url 模块转换本地地址。
 utils/exportPdfHtml.ts: 在正文前预留原生字体样式位置。生成无脚本 A4 HTML。按原文、双语或译文标注字幕句数。文章、精读、导读、双语字幕和问答共用文件名提示及错误文案。

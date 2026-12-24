@@ -1,6 +1,6 @@
 /**
  * [INPUT]: updaterPhase 切换操作区。updaterState 只向进度条和状态文字提供下载进度。desktopFiles 提供本机路径或文件操作文案。SettingsJump 接收设置卡片位置。SIP_ACCENT 提供品牌橙。depends on ArtControls, nsh primitives (effect, Image, openUrl, signal, Text, View), Input from "nsh/base", store/updater (global auto-updater singleton with background download, installOnQuit, skip-version, and speed/ETA telemetry), utils/updater (formatUpdateBytes, formatLastChecked), SettingsPrimitives (SettingsSwitchRow), bundled QR assets (about-wechat-qr.jpg, about-reward-qr.png), sipApi, appStore, Icons
- * [OUTPUT]: 下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
+ * [OUTPUT]: 书源开关遮蔽输入。开启时校验口令，关闭时清空输入。下载按钮首帧显示忙碌态。分类查看和清理磁盘缓存。列出阅读与播放快捷键。关于页提供使用指南入口与全局后台增量自动更新（支持自动静默下载与退出时安装、实时速度/ETA进度条、离开页面不中断、可取消、跳过此版本、智能错误诊断与断点续传重试、GitHub 手动下载兜底）。exports SettingsGeneralSection and SettingsAboutSection
  * [POS]: Network/General and About/Update sections inside standalone SettingsView
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -63,7 +63,15 @@ import { SipButton } from "./SipButton";
 import { SipTooltip } from "./SipTooltip";
 import { bilibiliAuth, openBilibiliLogin, refreshBilibiliAuthStatus } from "./BilibiliLoginDialog";
 import { openYouTubeLogin, refreshYouTubeAuthStatus, youtubeSignedIn } from "./YouTubeLoginDialog";
-import { isLabEnabled, LAB_ITEMS, labsUnlocked, lockLabs, setLabEnabled, unlockLabs } from "../utils/labs";
+import {
+  enableNetBookSourcesWithPasscode,
+  isLabEnabled,
+  LAB_ITEMS,
+  labsUnlocked,
+  lockLabs,
+  setLabEnabled,
+  unlockLabs,
+} from "../utils/labs";
 
 function ReadingCache(){
   const sizes=signal<{images:number;books:number}|null>(null);
@@ -482,7 +490,21 @@ export function SettingsGeneralSection() {
 
 export function SettingsAboutSection() {
   const changelogOpen = signal(false);
+  const netPasscodeOpen = signal(false);
+  const netPasscodeInput = signal("");
+  const netPasscodeError = signal("");
   const shell = updaterShellInfo();
+
+  function submitNetPasscode() {
+    if (enableNetBookSourcesWithPasscode(netPasscodeInput())) {
+      netPasscodeInput.set("");
+      netPasscodeError.set("");
+      netPasscodeOpen.set(false);
+      notify("自定义网络书源已开启");
+    } else {
+      netPasscodeError.set("密码不正确");
+    }
+  }
   const windows = isWindowsDesktop();
   const pkg = updaterRunningPkg();
 
@@ -524,6 +546,9 @@ export function SettingsAboutSection() {
         notify("已开启实验功能（Labs）");
       } else {
         lockLabs();
+        netPasscodeOpen.set(false);
+        netPasscodeInput.set("");
+        netPasscodeError.set("");
         notify("已隐藏实验功能（Labs）");
       }
     }
@@ -865,22 +890,78 @@ export function SettingsAboutSection() {
           <View class="gap-2.5">
             {LAB_ITEMS.map((item) => {
               const on = () => isLabEnabled(item.id);
+              const isPasscodeGated = item.id === "netBookSources";
               return (
-                <View class="flex-row items-center justify-between gap-3 pt-2 border-t border-border/70">
-                  <View class="flex-1 gap-0.5">
-                    <Text class="text-[13px] font-medium text-foreground">{item.title}</Text>
-                    <Text class="text-[11.5px] text-muted-foreground">{item.desc}</Text>
+                <View class="gap-2 pt-2 border-t border-border/70">
+                  <View class="flex-row items-center justify-between gap-3">
+                    <View class="flex-1 gap-0.5">
+                      <Text class="text-[13px] font-medium text-foreground">{item.title}</Text>
+                      <Text class="text-[11.5px] text-muted-foreground">{item.desc}</Text>
+                    </View>
+                    <SipButton
+                      size="xs"
+                      variant={() => (on() ? "primary" : "secondary")}
+                      label={() => (on() ? "已开启" : "已关闭")}
+                      onPress={() => {
+                        const currentlyOn = on();
+                        if (isPasscodeGated && !currentlyOn) {
+                          netPasscodeOpen.update((v) => !v);
+                          netPasscodeError.set("");
+                          netPasscodeInput.set("");
+                          return;
+                        }
+                        const next = !currentlyOn;
+                        setLabEnabled(item.id, next);
+                        if (isPasscodeGated && !next) {
+                          netPasscodeOpen.set(false);
+                          netPasscodeInput.set("");
+                          netPasscodeError.set("");
+                        }
+                        notify(`${item.title}已${next ? "开启" : "关闭"}`);
+                      }}
+                    />
                   </View>
-                  <SipButton
-                    size="xs"
-                    variant={() => (on() ? "primary" : "secondary")}
-                    label={() => (on() ? "已开启" : "已关闭")}
-                    onPress={() => {
-                      const next = !on();
-                      setLabEnabled(item.id, next);
-                      notify(`${item.title}已${next ? "开启" : "关闭"}`);
-                    }}
-                  />
+                  <If when={isPasscodeGated && netPasscodeOpen() && !on()}>
+                    <View class="rounded-xl border border-border bg-secondary/40 p-3 gap-2">
+                      <View class="flex-row items-center gap-2">
+                        <Input
+                          testID="labs-net-passcode-input"
+                          masked
+                          value={netPasscodeInput()}
+                          onChange={(e) => {
+                            netPasscodeInput.set(e.value);
+                            netPasscodeError.set("");
+                          }}
+                          onSubmit={submitNetPasscode}
+                          placeholder="输入开启密码"
+                          class="flex-1 h-8 rounded-lg border border-border bg-background px-2.5 text-[12px] text-foreground"
+                        />
+                        <SipButton
+                          testID="labs-net-passcode-submit"
+                          size="xs"
+                          variant="primary"
+                          label="确认开启"
+                          disabled={() => !netPasscodeInput().trim()}
+                          onPress={submitNetPasscode}
+                        />
+                        <SipButton
+                          size="xs"
+                          variant="ghost"
+                          label="取消"
+                          onPress={() => {
+                            netPasscodeOpen.set(false);
+                            netPasscodeInput.set("");
+                            netPasscodeError.set("");
+                          }}
+                        />
+                      </View>
+                      <If when={Boolean(netPasscodeError())}>
+                        <Text class="text-[11.5px] text-rose-600 dark:text-rose-400">
+                          {netPasscodeError()}
+                        </Text>
+                      </If>
+                    </View>
+                  </If>
                 </View>
               );
             })}

@@ -64,10 +64,12 @@ import {
   bookServer,
   books,
   coverCacheBust,
+  getLegadoBookBlockReason,
   kindleModalBookId,
   metaScraperBookId,
   openBookReader,
   openBookshelf,
+  removeBookFromLibrary,
   scheduleWebDavAutoSync,
   trackBookProgressSave,
   updateBookAppearance,
@@ -400,6 +402,11 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
 
   const detail = computed(() => activeBookDetail());
   const book = computed(() => detail()?.book ?? null);
+  const legadoBlockReason = computed(() => {
+    const d = detail();
+    return d ? getLegadoBookBlockReason(d) : null;
+  });
+  const removingBlockedBook = signal(false);
 
   // 画布加载前沿用书架记录，避免闪现 0% 或前一本书的位置。
   const positionLabel = computed(() => {
@@ -529,6 +536,10 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
   function openCurrentBookInCanvas() {
     const d = detail();
     if (!d || !webViewReady || !webViewRef) return;
+    if (getLegadoBookBlockReason(d)) {
+      openedBookId = d.book.id;
+      return;
+    }
     if (openedBookId && openedBookId !== d.book.id) {
       flushBookReadingSession(true);
     }
@@ -1815,14 +1826,66 @@ export function BookReaderWorkspace(props: { canvasComponent?: (props: WebViewPr
               </View>
             }
           >
-            <BookCanvas
-              ref={(r) => {
-                webViewRef = r;
-              }}
-              src={detail()!.engineUrl}
-              onMessage={handleWebViewMessage}
-              class="flex-1 w-full h-full"
-            />
+            <If
+              when={!legadoBlockReason()}
+              else={
+                <View class="flex-1 items-center justify-center px-6">
+                  <View class="max-w-[440px] w-full rounded-xl border border-border bg-card p-6 gap-3">
+                    <Text class="text-[15px] font-semibold text-foreground">
+                      当前版本无法打开此网络书源书籍
+                    </Text>
+                    <Text class="text-[13px] leading-[20px] text-muted-foreground">
+                      {legadoBlockReason()}
+                    </Text>
+                    <View class="flex-row items-center gap-2.5 pt-2">
+                      <View
+                        testID="legado-fallback-back"
+                        role="button"
+                        style={{ cursor: "pointer" }}
+                        onPress={() => openBookshelf("all")}
+                        class="h-8 px-3.5 rounded-lg border border-border bg-background items-center justify-center hover:bg-muted active:opacity-75"
+                      >
+                        <Text class="text-[12.5px] font-medium text-foreground">返回书架</Text>
+                      </View>
+                      <View
+                        testID="legado-fallback-remove"
+                        role="button"
+                        aria-disabled={removingBlockedBook()}
+                        style={{ cursor: removingBlockedBook() ? "default" : "pointer" }}
+                        onPress={() => {
+                          const b = book();
+                          if (!b || removingBlockedBook()) return;
+                          removingBlockedBook.set(true);
+                          void removeBookFromLibrary(b.id, false)
+                            .then(() => {
+                              notify(`已从书架移除《${b.title}》`);
+                              openBookshelf("all");
+                            })
+                            .catch((e) => {
+                              notify(`移除失败：${String(e).replace(/^Error:\s*/i, "")}`, "error");
+                            })
+                            .finally(() => removingBlockedBook.set(false));
+                        }}
+                        class="h-8 px-3.5 rounded-lg border border-destructive/30 bg-destructive/10 items-center justify-center hover:bg-destructive/15 active:opacity-75"
+                      >
+                        <Text class="text-[12.5px] font-medium text-destructive">
+                          {() => (removingBlockedBook() ? "移除中…" : "从书架移除")}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              }
+            >
+              <BookCanvas
+                ref={(r) => {
+                  webViewRef = r;
+                }}
+                src={detail()!.engineUrl}
+                onMessage={handleWebViewMessage}
+                class="flex-1 w-full h-full"
+              />
+            </If>
           </If>
 
           <If when={selection() && selectionBounds() && book()}>

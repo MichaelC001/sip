@@ -1,6 +1,6 @@
 /**
- * [INPUT]: deriveImage 标识本轮看图创作请求。book_fonts 提供文件入库和移除。font_catalog 校验开源字体编号。本机工具检测区分前台请求与后台发现。desktop_files 校验并回收本地文章。回收失败时保留列表记录。换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
- * [OUTPUT]: Pinterest 只返回本机会话与窗口状态。/rss/article-fulltext 同时返回正文、视频与封面。按已确认的原句查另一篇文章。按编号定位划线原文。按编号练习本地划线，未指定时抽题。后台只取主动阅读与练习请求。新增 `/rss/folders/set-parent` 并在 `/bootstrap`、分组 CRUD 与 `/rss/opml/import` 返回 `folderParents`。/recommend/event 由推荐模块保存并刷新画像。/ai/refine-note 接收所选对话。社交登录区分主动读取并携带本次会话。/wechat/circuit-status 返回本机冷却秒数。/export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
+ * [INPUT]: book_source 提供书源和在线书接口。deriveImage 标识本轮看图创作请求。book_fonts 提供文件入库和移除。font_catalog 校验开源字体编号。本机工具检测区分前台请求与后台发现。desktop_files 校验并回收本地文章。回收失败时保留列表记录。换篇接收 issueDate。episode_query 解析节目分页请求。system_fonts 提供本机字体列表查询。study 提供字幕与校准操作。transcript_history 提供版本交换。reading_cache 提供书籍缓存。transcription 提供单集识别控制。depends on state::SipState, rss_db, rss_api, discovery, hackerbooks, hn, hn_discussion, media, walk_translation, quote_poster, weread_policy, weread_sync, serde_json
+ * [OUTPUT]: /books/sources/ 分发书源与章节操作。Pinterest 只返回本机会话与窗口状态。/rss/article-fulltext 同时返回正文、视频与封面。按已确认的原句查另一篇文章。按编号定位划线原文。按编号练习本地划线，未指定时抽题。后台只取主动阅读与练习请求。新增 `/rss/folders/set-parent` 并在 `/bootstrap`、分组 CRUD 与 `/rss/opml/import` 返回 `folderParents`。/recommend/event 由推荐模块保存并刷新画像。/ai/refine-note 接收所选对话。社交登录区分主动读取并携带本次会话。/wechat/circuit-status 返回本机冷却秒数。/export/pdf 接受 pdfFonts。/recommend/daily-briefing 可按 deferTranslation 先返回本机中文。 /fonts/catalog/preview 预览。/fonts/catalog/add 导入。/mcp/self-test 检查实际连接。/discovery/query 按匹配偏移返回一页和总数。/system/windows-release 读取正式发布信息。/tts/system-voices 接受旧的 macos-voices 路由。/media/episode/download-options 返回画质和字幕能力。caption-preview 绘制字样。/saved/counts 分列有效文章和单集数。/rss/bookmark 校验原文并保存预览。最新列表支持 afterId。/media/episodes 支持全库标题与状态筛选。/agents/pool/shutdown 只清理本机 Agent。/rss/articles/batch-read 只接收文章 ID。精选同步返回入库后的未读数。`/rss/article` 在 markRead 为 false 时只预取正文。移除短摘要个人 RSS 的同步整源重拉阻塞以实现本地亚毫秒直出；`/rss/articles` 与节目列表均支持 `offset`+`hasMore` 分页；`/rss/personal/refresh` 与 `/social/refresh` 直接返回最新 `personalFeeds` 省去前端全量 `/bootstrap`。提供精选源单体与批量更新（`/rss/qiaomu/update`、`/rss/qiaomu/batch`）、个人源批量更新/恢复/批量标已读（`/rss/personal/batch`、`/rss/personal/restore`、`/rss/sources/batch-read`）、节目自定义改名（`/media/show/update`）、本地文件夹分组（`/obsidian/source/group`）、分组拖拽排序（`/rss/folders/reorder`）与订阅桶手动排序（`/rss/subscriptions/order`）及 Hacker News 双轨接口（`/hn/stories`、`/hn/discussion`、`/hn/discussion/generate`、`/hn/comments/translate`）。 未指定转写模型时交给 media 解析。分组移动只接收名称与方向。exports dispatch(route, body) handling all JSON-RPC calls from the TSX UI
  * [POS]: Single unified IPC router bridging TSX UI requests to Rust RSS/SubCast/AI modules
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -58,6 +58,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             }
             let settings = media::get_unified_settings(&state)?;
             let mut books = state.book_db.lock().list_books()?;
+            crate::book_source::db::attach_serial_meta(&state.book_db.lock(), &mut books);
             for b in &mut books {
                 b.highlight_count = book_hl_counts.get(&b.id).copied().unwrap_or(0);
             }
@@ -80,6 +81,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     "baseUrl": state.book_server.base_url(),
                     "engineUrl": state.book_server.engine_url(),
                     "token": state.book_server.token,
+                    "legadoSupported": true,
                 },
                 "obsidianSources": obsidian_sources,
                 "subscriptionOrder": subscription_order,
@@ -2277,6 +2279,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/books/list" => {
             let mut books = state.book_db.lock().list_books()?;
             crate::book_extract::backfill_missing_covers(&state, &mut books);
+            crate::book_source::db::attach_serial_meta(&state.book_db.lock(), &mut books);
             let book_hls = state.rss_db.lock().list_highlights(Some("book"), None).unwrap_or_default();
             for b in &mut books {
                 b.highlight_count = book_hls.iter().filter(|h| h.source_id == b.id).count() as i64;
@@ -2287,6 +2290,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     "baseUrl": state.book_server.base_url(),
                     "engineUrl": state.book_server.engine_url(),
                     "token": state.book_server.token,
+                    "legadoSupported": true,
                 }
             })
         }
@@ -2300,14 +2304,20 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .lock()
                 .get_book(id)?
                 .ok_or_else(|| anyhow!("书籍不存在：{id}"))?;
-            if book.sync_status == "cloud_only"
-                || (!book.remote_path.is_empty()
-                    && (book.file_path.trim().is_empty()
-                        || !std::path::Path::new(&book.file_path).is_file()))
+            let is_legado = book.format == "legado";
+            if !is_legado
+                && (book.sync_status == "cloud_only"
+                    || (!book.remote_path.is_empty()
+                        && (book.file_path.trim().is_empty()
+                            || !std::path::Path::new(&book.file_path).is_file())))
             {
                 book = state
                     .rt
                     .block_on(book_webdav::ensure_book_downloaded(&state, &book.id))?;
+            }
+            if is_legado {
+                book.serial_meta =
+                    crate::book_source::db::get_serial_meta(&state.book_db.lock(), &book.id);
             }
             let effective_id = book.id.clone();
             let bookmarks = state.book_db.lock().list_bookmarks(&effective_id)?;
@@ -2317,9 +2327,14 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let appearance = state.book_db.lock().get_appearance();
             let audio_state = book_read_along::get_book_audio_state(&state, &book.id)
                 .unwrap_or_else(|_| json!({ "attached": false, "cues": [] }));
+            let book_url = if is_legado {
+                state.book_server.legado_manifest_url(&book.id)
+            } else {
+                state.book_server.book_url(&book.id)
+            };
             json!({
                 "book": book,
-                "bookUrl": state.book_server.book_url(&book.id),
+                "bookUrl": book_url,
                 "engineUrl": state.book_server.engine_url(),
                 "coverUrl": state.book_server.cover_url(&book.id),
                 "audioState": audio_state,
@@ -2373,6 +2388,25 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 chapter,
                 add_seconds,
             )?;
+            {
+                let parsed_idx = cfi
+                    .split_once("/6/")
+                    .and_then(|(_, rest)| rest.split('!').next())
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .and_then(|n| if n >= 2 && n % 2 == 0 { Some(n / 2 - 1) } else { None });
+                let db_g = state.book_db.lock();
+                if let Some(idx) = parsed_idx {
+                    let _ = db_g.conn().execute(
+                        "UPDATE legado_books SET current_chapter_idx = ?2, unread_new_chapters = 0 WHERE book_id = ?1",
+                        rusqlite::params![id, idx],
+                    );
+                } else {
+                    let _ = db_g.conn().execute(
+                        "UPDATE legado_books SET unread_new_chapters = 0 WHERE book_id = ?1",
+                        rusqlite::params![id],
+                    );
+                }
+            }
             json!({ "ok": true })
         }
         "/books/meta" => {
@@ -2753,6 +2787,29 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .block_on(crate::book_ocr::ocr_pdf_page(&state, book_id, page, prefetch))?
         }
         "/books/tts-synthesize" => state.rt.block_on(book_tools::synthesize_book_tts(&state, &payload))?,
+        // ── Legado 3.0 Book Sources (XIU2/Yuedu Compatible) ──────────────────
+        "/books/sources/list" => crate::book_source::rpc_list_sources(&state)?,
+        "/books/sources/sniff" => crate::book_source::rpc_sniff_json(&payload),
+        "/books/sources/import" => state.rt.block_on(crate::book_source::rpc_import_sources(&state, &payload))?,
+        "/books/sources/toggle" => crate::book_source::rpc_toggle_source(&state, &payload)?,
+        "/books/sources/delete" => crate::book_source::rpc_delete_source(&state, &payload)?,
+        "/books/sources/health-check" => state.rt.block_on(crate::book_source::rpc_health_check(&state, &payload))?,
+        "/books/sources/verify-open" => state.rt.block_on(crate::book_source::rpc_verify_open(&state, &payload))?,
+        "/books/sources/verify-complete" => state.rt.block_on(crate::book_source::rpc_verify_complete(&state, &payload))?,
+        "/books/sources/search" => state.rt.block_on(crate::book_source::rpc_search(&state, &payload))?,
+        "/books/sources/explore-list" => crate::book_source::rpc_explore_list(&state)?,
+        "/books/sources/explore-books" => state.rt.block_on(crate::book_source::rpc_explore_books(&state, &payload))?,
+        "/books/sources/add-book" => state.rt.block_on(crate::book_source::rpc_add_book(&state, &payload))?,
+        "/books/sources/check-updates" => state.rt.block_on(crate::book_source::rpc_check_updates(&state, &payload))?,
+        "/books/sources/switch-candidates" => state.rt.block_on(crate::book_source::rpc_switch_candidates(&state, &payload))?,
+        "/books/sources/switch-apply" => state.rt.block_on(crate::book_source::rpc_switch_apply(&state, &payload))?,
+        "/books/sources/cache-chapters" => state.rt.block_on(crate::book_source::rpc_cache_chapters(&state, &payload))?,
+        "/books/sources/solidify-epub" => state.rt.block_on(crate::book_source::rpc_solidify_epub(&state, &payload))?,
+        "/books/sources/purify/list" => crate::book_source::rpc_purify_list(&state, &payload)?,
+        "/books/sources/purify/add" => crate::book_source::rpc_purify_add(&state, &payload)?,
+        "/books/sources/purify/delete" => crate::book_source::rpc_purify_delete(&state, &payload)?,
+        "/books/sources/search-cached" => crate::book_source::rpc_search_cached(&state, &payload)?,
+        "/books/sources/recap-context" => crate::book_source::rpc_recap_context(&state, &payload)?,
 
         // ── For You Local Privacy-First Recommender & Behavior Signals ───────
         "/recommend/feed" => {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: NSH Storage 保存书摘排版。拖入保留原始文件 URL。选择器和无路径附件传入字节。depends on nsh (Picker, signal, computed), sipApi, appStore (selectChannel, notify, loadHighlights, forgetImportedFontSettings), utils/fonts (registerCustomFontNative, registeredCustomFamilies, 中英文字体预设), utils/i18n, types
- * [OUTPUT]: 文件选择器接收 DOCX、ODT、RTF。原生端转换为书库 HTML 副本。助理确认书籍可读才导航并保留返回点。书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
+ * [OUTPUT]: 打开在线书前核对引擎、书源和目录。文件选择器接收 DOCX、ODT、RTF。原生端转换为书库 HTML 副本。助理确认书籍可读才导航并保留返回点。书架与阅读器通过统一栏目入口切换。新增 `trackBookProgressSave` 串行等待阅读器退出/切书时的异步进度落盘，确保书架刷新与 WebDAV 同步永远读取最新进度。从金句打开时将目标位置随书籍详情交给画布。详情与书摘通过原生缓存复用全书热门榜和条数。提供书架可见性与双来源笔记。SHELF_NOTES_KEY 供书摘和字体移除共用。导入字体后同步原生注册。addCatalogFont 保存已预览字体的实际字族。deleteCustomFont 移除导入字体后清理注册名。isRetainedFontName 保护同名预设和其他导入项。exports reactive book library signals, BookReader state, Picker & Finder drag-and-drop importers (`importDroppedBooks`), local folder import and WeRead matching, deep-link jumper, Calibre/Kindle modal triggers, and reading themes catalog
  * [POS]: Dedicated ebook domain store working alongside appStore without bloating appStore.ts
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -378,6 +378,31 @@ export function openBookshelf(filter: "all" | "reading" | "serial" | "unread" | 
 }
 
 let openBookReqSeq = 0;
+
+export function getLegadoBookBlockReason(detail: BookDetailPayload): string | null {
+  if (detail.book.format !== "legado") return null;
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(detail.bookUrl);
+  } catch {
+    parsed = null;
+  }
+  if (
+    !parsed ||
+    parsed.protocol !== "http:" ||
+    parsed.hostname !== "127.0.0.1" ||
+    !parsed.pathname.startsWith("/legado-manifest/")
+  ) {
+    return "当前运行的 Sip 版本未内置网络书源引擎，无法直接阅读该书籍。请使用包含网络书源引擎的版本打开，或先将其固化为本地 EPUB 后再跨版本阅读。";
+  }
+  if (!detail.book.serialMeta) {
+    return "该网络书源书籍缺少书源目录信息，可能因历史数据残留导致。可返回书架重新搜索加入，或直接从书架移除。";
+  }
+  if ((detail.book.serialMeta.totalChapters ?? 0) <= 0) {
+    return "当前书源尚未解析到有效章节目录，请点击顶栏书源胶囊切换书源，或从书架移除后重新搜索加入。";
+  }
+  return null;
+}
 
 async function verifyBookFile(detail: BookDetailPayload) {
   // 详情也会返回本地文件已被移动的书籍。在线书源校验 manifest 200，本地书读一个字节。

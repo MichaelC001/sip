@@ -3256,6 +3256,7 @@ mod tests {
                 sync_status: "local".into(),
                 remote_path: String::new(),
                 meta_updated_at: now_ms,
+                serial_meta: None,
             };
             book_db.upsert_book(&book).unwrap();
             book_db
