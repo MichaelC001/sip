@@ -21,6 +21,7 @@ import {
   pendingDiscoverQiaomuDivider,
   pendingDiscoverQuery,
   pendingDiscoverReturn,
+  pendingDiscoverScope,
   personalFeeds,
   previewSession,
   qiaomuSources,
@@ -154,7 +155,7 @@ function requestedTab(): DiscoverTab | undefined {
 }
 
 const isContentOnlyScope = (s: DiscoverSearchScope) =>
-  s === "web" || s === "news" || s === "scholar";
+  s === "web" || s === "news" || s === "scholar" || s === "threads" || s === "medium";
 
 const isEveryInfraScope = (s: DiscoverSearchScope) =>
   s === "web" ||
@@ -200,6 +201,13 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
       query.set(pq);
       previewTarget.set(null);
       scheduleSearch(pq, 0);
+    }
+    const ps = pendingDiscoverScope();
+    if (ch.mode === "discover" && ps !== null) {
+      pendingDiscoverScope.set(null);
+      previewTarget.set(null);
+      handleSelectScope(ps);
+      queueMicrotask(() => finder?.focus());
     }
   });
 
@@ -759,8 +767,14 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
 
   function handleSelectScope(next: DiscoverSearchScope) {
     searchScope.set(next);
-    // Default HN and EveryInfra web/news/scholar searches to content mode
-    resultMode.set(next === "hn" || isContentOnlyScope(next) ? "content" : "accounts");
+    // Default HN, EveryInfra content-first scopes, and Xiaohongshu (when EI is configured) to content mode
+    resultMode.set(
+      next === "hn" ||
+        isContentOnlyScope(next) ||
+        (next === "xiaohongshu" && eiConfigured())
+        ? "content"
+        : "accounts",
+    );
     const q = query().trim();
     if (q && !looksLikeLink(q)) {
       void runUnifiedSearch(q, next);
@@ -777,7 +791,11 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
     if (parsed) {
       searchScope.set(parsed.scope);
       resultMode.set(
-        parsed.scope === "hn" || isContentOnlyScope(parsed.scope) ? "content" : "accounts",
+        parsed.scope === "hn" ||
+          isContentOnlyScope(parsed.scope) ||
+          (parsed.scope === "xiaohongshu" && eiConfigured())
+          ? "content"
+          : "accounts",
       );
       query.set(parsed.rest);
       scheduleSearch(parsed.rest);
@@ -1503,6 +1521,9 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       }
                       contentCount={() => contentSearchResults().length}
                       platformLabel={() => platformBadgeMeta(searchScope()).label}
+                      contentLabel={() =>
+                        searchScope() === "xiaohongshu" ? "笔记 / 内容" : "帖子 / 内容"
+                      }
                     />
                   </If>
 
@@ -1694,6 +1715,7 @@ export function DiscoverView(props: { register:(finder:DiscoverFinder|null)=>voi
                       query={trimmedQuery}
                       onOpenContent={handleOpenContentItem}
                       onSubscribeAuthor={handleSubscribeContentAuthor}
+                      onOpenSettings={() => openSettingsPage("social", "everyinfra")}
                     />
                   </If>
                 </View>

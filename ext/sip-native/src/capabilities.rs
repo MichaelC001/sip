@@ -141,7 +141,7 @@ fn schema_discover_web() -> Value {
         "properties": {
             "platform": {
                 "type": "string",
-                "description": "Target platform or comma-separated list: all | radar | reddit | youtube | bilibili | podcast | ted | hn | x | weibo | jike | zhihu | xiaohongshu | bluesky | github | wechat | blogs | wechat_catalog | packs | books"
+                "description": "Target platform or comma-separated list: all | radar | reddit | youtube | bilibili | podcast | ted | hn | x | weibo | jike | zhihu | xiaohongshu | bluesky | github | wechat | blogs | wechat_catalog | packs | books (plus EveryInfra-backed: web | news | scholar | telegram | threads | substack | medium)"
             },
             "platforms": {
                 "type": "array",
@@ -191,7 +191,7 @@ fn schema_research() -> Value {
         "type": "object",
         "properties": {
             "topic": { "type": "string", "description": "Research topic to investigate across Sip library and live platforms" },
-            "sources": { "type": "array", "items": { "type": "string" }, "description": "Default: ['local','reddit','hn','youtube','github']. Supports 'radar', 'bilibili', 'bluesky', 'podcast', 'blogs', 'wechat'." },
+            "sources": { "type": "array", "items": { "type": "string" }, "description": "Default: ['local','reddit','hn','youtube','github']. Supports 'radar', 'bilibili', 'bluesky', 'podcast', 'blogs', 'wechat', plus EveryInfra-backed 'web', 'news', 'scholar', 'xiaohongshu', 'telegram', 'threads', 'substack', 'medium'." },
             "sort": { "type": "string", "enum": ["latest", "relevance", "top", "hot"], "default": "latest" },
             "subreddit": { "type": "string" },
             "limit_per_source": { "type": "integer", "default": 4 },

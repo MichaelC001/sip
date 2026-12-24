@@ -37,6 +37,7 @@ App.test.tsx - 核对任意助理的切换入口和会话区。核对乔木剪�
 </config>
 
 <delivery>
+本地 `main` 只做 `origin/main` 镜像：开工前先执行 `git fetch origin && git checkout main && git pull --ff-only origin main`，再切功能分支开发；若发现本地 `main` 落后、分叉或有未提交改动，先建 `backup/<date>` 快照备份再重置对齐 `origin/main`，禁止在脏 `main` 上继续叠改。
 主干 CI 自动并行测试、备包和预传未公开草稿。它不改正式版本，不替换日用应用。下个补丁版本的三到五项说明随功能提交。同步更新 src/utils/whatsNew.ts 和四语词典。全平台正式发版前先读 docs/RELEASING.md，再执行 `sip-ci status`。只有用户明确要求公开、当前 main 对应 ready 时才执行 `sip-ci publish <完整主干提交>`。该命令调用 release.sh 复验并发布。用 `sip-ci verify <完整主干提交>` 只读复验。已有预传草稿时禁止另建同版 Release。
 每次功能开发或修复完成并通过 `nsh check && SIP_DATA_DIR="$(mktemp -d)" SUBCAST_DATA_DIR="$(mktemp -d)" nsh test` 后，统一执行 **`./scripts/install-local.sh`**（凡涉及 `ext/` Rust 改动时附带 `--verify-symbol <新增路由或字段名>`），由脚本自动清理陈旧 `target/runner/nsh-app-*-macos-app`（防止 NSH `.built` 缓存误复用旧二进制导致前端新/内核旧）、执行 Release 打包、校验 `.app/Contents/MacOS/Sip` 与最新 runner 的 SHA-256 完全一致、覆盖安装到 `/Applications/Sip.app`、刷新 LaunchServices 并自动启动供用户直接测试，禁止手敲裸 `nsh package` + `ditto`；Windows 桌面端由 `.github/workflows/build-windows.yml` 在 `windows-latest` 上自动构建。对外发版（`ota`/`app` × `stable`/`beta`）前**必须先阅读 `docs/RELEASING.md`**，一律通过 `scripts/release.sh` 执行（内含 OTA 原生改动护栏、双 target 目录防污染校验与发版后线上 HTTP 200/字节数自动验真），严禁手动拼装 `gh release`。
 </delivery>

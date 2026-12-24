@@ -4,6 +4,7 @@
  * [POS]: 剪藏与导入支持三栏混排（`mode: "clips"` / `visibleClipItems` / `clipsActiveDetailKind` / `loadOlderClips` / `openClipMixedItem`）。启动直接读信息流。仅在用户请求时打开使用指南。漫步不加载普通信息流。Central client state hub coordinating RSS, SubCast Media, Knowledge Studio, Keyboard Flow, and Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import type { DiscoverSearchScope } from "../components/DiscoverScopeBar";
 import type { AiSelectableTurn } from "../utils/aiChatNotes";
 import {
   buildInterruptedReplyMarkdown,
@@ -2405,6 +2406,7 @@ export const pendingAssistantPreview = signal<DiscoverPreviewTarget | null>(null
 export const pendingDiscoverReturn = signal<DiscoverReturnState | null>(null);
 export const pendingDiscoverQiaomuDivider = signal<string | null>(null);
 export const pendingDiscoverQuery = signal<string | null>(null);
+export const pendingDiscoverScope = signal<DiscoverSearchScope | null>(null);
 export const pendingDiscoverBookQuery = signal<string | null>(null);
 export const pendingHighlightFocus = signal<{ id: string; query: string } | null>(null);
 export const pendingPassage = signal<{ articleId: string; id: string; quoteOrig: string; anchorJson?: string } | null>(null);
@@ -2443,6 +2445,15 @@ export function openDiscoverPage(tab?: string, qiaomuDivider?: string, initialQu
     pendingDiscoverQuery.set(initialQuery.trim());
   }
   void selectChannel({ mode: "discover", tab, label: "探索发现" });
+}
+
+export function openDiscoverWithScope(scope: DiscoverSearchScope, initialQuery?: string) {
+  previewSession.set(null);
+  pendingDiscoverScope.set(scope);
+  if (initialQuery !== undefined) {
+    pendingDiscoverQuery.set(initialQuery.trim());
+  }
+  void selectChannel({ mode: "discover", label: "探索发现" });
 }
 
 export function openDiscoverPreviewFromCommand(target: DiscoverPreviewTarget) {
@@ -7633,11 +7644,12 @@ export async function openSingleUrlInReader(url: string, retried = false) {
     const feedUrl = res.authorFeedUrl || clean;
     const feedUrlLow = feedUrl.toLowerCase();
     const isRssLike =
-      res.platform === "wechat" ||
-      res.platform === "web" ||
-      res.article.origin !== "social" ||
-      feedUrlLow.startsWith("wechat-mp://") ||
-      feedUrlLow.includes("mp.weixin.qq.com");
+      !isLikelySocialUrl(feedUrl) &&
+      (res.platform === "wechat" ||
+        res.platform === "web" ||
+        res.article.origin !== "social" ||
+        feedUrlLow.startsWith("wechat-mp://") ||
+        feedUrlLow.includes("mp.weixin.qq.com"));
     await openPreviewArticle(
       res.article,
       [res.article],
@@ -7653,6 +7665,7 @@ export async function openSingleUrlInReader(url: string, retried = false) {
             kind: "social",
             input: feedUrl,
             title: feedTitle,
+            platform: res.platform ?? undefined,
           },
     );
   } catch (e) {

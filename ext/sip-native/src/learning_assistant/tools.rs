@@ -206,7 +206,22 @@ fn summarize_capability_output(tool: &str, val: &Value) -> String {
             }
         }
         "sip_discover_web" => match count_discover_results(val) {
-            0 => "未发现匹配内容".to_string(),
+            0 => {
+                let notice = val
+                    .get("notice")
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        val.get("content")
+                            .and_then(|c| c.get("notice"))
+                            .and_then(Value::as_str)
+                    })
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                match notice {
+                    Some(n) => truncate_chars(n, 48),
+                    None => "未发现匹配内容".to_string(),
+                }
+            }
             n => format!("发现 {n} 条结果"),
         },
         "sip_get_episode" => {
@@ -359,6 +374,114 @@ pub(super) fn format_tool_output_for_llm(tool: &str, val: &Value) -> String {
             }
             let serialized = serde_json::to_string(&Value::Object(compact)).unwrap_or_default();
             truncate_chars(&serialized, 10_000)
+        }
+        "sip_discover_web" => {
+            let mut compact = serde_json::Map::new();
+            if let Some(p) = val.get("platform") {
+                compact.insert("platform".to_string(), p.clone());
+            }
+            if let Some(n) = val
+                .get("notice")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                compact.insert("notice".to_string(), json!(n));
+            }
+            if let Some(content) = val.get("content") {
+                let mut c_out = serde_json::Map::new();
+                if let Some(cn) = content
+                    .get("notice")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    c_out.insert("notice".to_string(), json!(cn));
+                }
+                if let Some(arr) = content.get("items").and_then(Value::as_array) {
+                    let sliced: Vec<Value> = arr
+                        .iter()
+                        .take(10)
+                        .map(|it| {
+                            let mut o = serde_json::Map::new();
+                            for k in [
+                                "platform",
+                                "title",
+                                "author",
+                                "authorUrl",
+                                "url",
+                                "sipLink",
+                                "metricsText",
+                                "publishedText",
+                                "mediaKind",
+                            ] {
+                                if let Some(v) = it.get(k) {
+                                    o.insert(k.to_string(), v.clone());
+                                }
+                            }
+                            if let Some(sn) = it
+                                .get("snippet")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                o.insert("snippet".to_string(), json!(truncate_chars(sn, 180)));
+                            }
+                            Value::Object(o)
+                        })
+                        .collect();
+                    c_out.insert("items".to_string(), Value::Array(sliced));
+                }
+                if !c_out.is_empty() {
+                    compact.insert("content".to_string(), Value::Object(c_out));
+                }
+            }
+            if let Some(creators) = val.get("creators") {
+                let arr = creators.as_array().or_else(|| {
+                    ["results", "people", "accounts", "items"]
+                        .iter()
+                        .find_map(|k| creators.get(*k).and_then(Value::as_array))
+                });
+                if let Some(list) = arr {
+                    let sliced: Vec<Value> = list
+                        .iter()
+                        .take(6)
+                        .map(|it| {
+                            let mut o = serde_json::Map::new();
+                            for k in ["name", "handle", "inputUrl", "sipLink", "followers"] {
+                                if let Some(v) = it.get(k) {
+                                    o.insert(k.to_string(), v.clone());
+                                }
+                            }
+                            if let Some(bio) = it
+                                .get("bio")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                o.insert("bio".to_string(), json!(truncate_chars(bio, 100)));
+                            }
+                            Value::Object(o)
+                        })
+                        .collect();
+                    compact.insert("creators".to_string(), Value::Array(sliced));
+                }
+            }
+            for k in ["results", "items", "books"] {
+                if let Some(arr) = val.get(k).and_then(Value::as_array) {
+                    let mut sliced: Vec<Value> = arr.iter().take(10).cloned().collect();
+                    for item in &mut sliced {
+                        strip_noise_keys(
+                            item,
+                            &["cover", "thumbnail", "avatar", "audioUrl", "contentHtml", "imageData", "artwork"],
+                            0,
+                        );
+                    }
+                    compact.insert(k.to_string(), Value::Array(sliced));
+                }
+            }
+            let serialized = serde_json::to_string(&Value::Object(compact)).unwrap_or_default();
+            truncate_chars(&serialized, 6_000)
         }
         "sip_get_document"
         | "sip_fetch_content"

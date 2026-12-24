@@ -1,13 +1,15 @@
 /**
- * [INPUT]: depends on nsh primitives (openUrl, signal, Text, View), nsh/base (Input), sipApi, SocialConfigStatus, SipButton, SocialPlatformSubsCard, and Icons
- * [OUTPUT]: exports SocialEveryInfraTab managing EveryInfra API Key configuration, zero-cost balance/rate-limit verification, capability overview, and Telegram/Threads/Medium/Google News quick subscriptions
+ * [INPUT]: depends on nsh primitives (openUrl, signal, Text, View), nsh/base (Input), appStore (openDiscoverWithScope, selectChannel), sipApi, SocialConfigStatus, SipButton, SocialPlatformSubsCard, i18n, and Icons
+ * [OUTPUT]: exports SocialEveryInfraTab managing EveryInfra API Key configuration, zero-cost balance/rate-limit verification, plainspoken usage guide with quick-try buttons when configured, and Telegram/Threads/Medium/Google News/Xiaohongshu quick subscriptions
  * [POS]: [ EveryInfra ] tab mounted inside SettingsSocialPanel
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { openUrl, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { sipApi } from "../api/client";
+import { openDiscoverWithScope, selectChannel } from "../store/appStore";
 import type { SocialConfigStatus } from "../types";
+import { t } from "../utils/i18n";
 import { Check, ExternalLink, RefreshCw } from "./Icons";
 import { SipButton } from "./SipButton";
 import { SocialPlatformSubsCard } from "./SocialPlatformSubsCard";
@@ -158,27 +160,69 @@ export function SocialEveryInfraTab(props: {
 
       {/* 2. Capabilities Overview Card */}
       <View class="flex-col gap-2.5 rounded-xl border border-border bg-card p-4">
-        <Text class="text-[13.5px] font-semibold text-foreground">接入能力一览</Text>
+        <Text class="text-[13.5px] font-semibold text-foreground">怎么用（不用记前缀）</Text>
         <View class="flex-col gap-2">
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
-            <Text class="text-[12.5px] font-medium text-foreground">新增订阅源</Text>
+            <Text class="text-[12.5px] font-medium text-foreground">在探索发现直接搜</Text>
             <Text class="text-[12px] leading-[1.55] text-muted-foreground">
-              支持 Telegram 公开频道（t.me/...）、Threads（threads.net/@...）、Medium 作者（medium.com/@...）、Google News 主题（gnews:关键词）与小红书博主主页（xiaohongshu.com/user/profile/...）。
+              配置后，探索发现搜索框下方会出现快捷入口（全网 / 新闻 / 学术 / 小红书 / Telegram / Threads / Substack / Medium），点一下直接搜，不用记前缀。
             </Text>
           </View>
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
-            <Text class="text-[12.5px] font-medium text-foreground">新增信息检索</Text>
+            <Text class="text-[12.5px] font-medium text-foreground">在学习助手直接问</Text>
             <Text class="text-[12px] leading-[1.55] text-muted-foreground">
-              探索发现支持前缀 web: 全网、news: 新闻、scholar: 学术、xhs: 小红书博主与笔记（配置 API Key 后自动在探索发现解锁小红书入口），以及 X / 微博 / 知乎 / Telegram / Threads / Substack / Medium 实时帖子检索。
+              直接说「帮我找下小红书上的 xxx」「全网查一下 xxx 最新消息」「搜关于 xxx 的论文」，助手会自动调用检索并返回可点击精读的链接。
             </Text>
           </View>
           <View class="rounded-lg bg-muted/60 px-3 py-2.5 gap-0.5">
-            <Text class="text-[12.5px] font-medium text-foreground">免登录自动兜底</Text>
+            <Text class="text-[12.5px] font-medium text-foreground">新增订阅与免登录兜底</Text>
             <Text class="text-[12px] leading-[1.55] text-muted-foreground">
-              X / Reddit / 微博 / 知乎 / 公众号 / 小红书在未登录、直连限流或 Cookie 过期时自动切换，减少断流。
+              支持订阅 Telegram 频道（t.me/...）、Threads、Medium、Google News 主题（gnews:关键词）与小红书博主主页；X / Reddit / 微博 / 知乎 / 公众号 / 小红书在未登录或限流时自动兜底。
             </Text>
           </View>
         </View>
+        <If
+          when={configured()}
+          else={
+            <Text class="text-[11.5px] leading-[1.55] text-muted-foreground pt-0.5">
+              不配置也完全不影响日常使用：本地阅读、RSS、播客、YouTube、B 站、HN、Reddit 与 GitHub 均可免 Key 直接使用。
+            </Text>
+          }
+        >
+          <View testID="everyinfra-quick-try" class="flex-row flex-wrap items-center gap-2 pt-1">
+            <Text class="text-[12px] font-medium text-muted-foreground">立即试试：</Text>
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="去搜全网"
+              onPress={() => openDiscoverWithScope("web")}
+            />
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="搜新闻"
+              onPress={() => openDiscoverWithScope("news")}
+            />
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="搜学术"
+              onPress={() => openDiscoverWithScope("scholar")}
+            />
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="搜小红书"
+              onPress={() => openDiscoverWithScope("xiaohongshu")}
+            />
+            <SipButton
+              size="xs"
+              variant="secondary"
+              label="去学习助手问一问"
+              onPress={() => void selectChannel({ mode: "assistant", label: t("nav.assistant") })}
+            />
+          </View>
+        </If>
       </View>
 
       {/* 3. Quick Subscribe Card */}

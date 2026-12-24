@@ -10,6 +10,7 @@ import {
   parseScopePrefix,
   scopeSupportsContent,
 } from "../src/components/DiscoverScopeBar";
+import { classifyAssistantLink } from "../src/utils/assistantLinks";
 import { isLikelySocialUrl } from "../src/utils/format";
 
 test("EveryInfra 检索前缀与订阅链接识别准确", () => {
@@ -39,7 +40,12 @@ test("EveryInfra 检索前缀与订阅链接识别准确", () => {
     showSocial: true,
   });
   const allWithoutEi = [...scopesWithoutEi.primary, ...scopesWithoutEi.secondary];
-  expect(allWithoutEi.some((o) => o.id === "xiaohongshu")).toBe(false);
+  for (const hidden of ["web", "news", "scholar", "telegram", "threads", "substack", "medium", "xiaohongshu"]) {
+    expect(allWithoutEi.some((o) => o.id === hidden)).toBe(false);
+  }
+  for (const free of ["youtube", "bilibili", "reddit", "github", "hn", "bluesky", "blogs", "wechat"]) {
+    expect(allWithoutEi.some((o) => o.id === free)).toBe(true);
+  }
 
   const scopesWithEi = buildOrderedScopes({
     socialConfig: { everyinfraConfigured: true } as any,
@@ -47,15 +53,39 @@ test("EveryInfra 检索前缀与订阅链接识别准确", () => {
     bilibiliSignedIn: false,
     showSocial: true,
   });
-  const xhsScope = [...scopesWithEi.primary, ...scopesWithEi.secondary].find(
-    (o) => o.id === "xiaohongshu",
-  );
-  expect(xhsScope?.connected).toBe(true);
-  expect(xhsScope?.supportsContent).toBe(true);
+  const allWithEi = [...scopesWithEi.primary, ...scopesWithEi.secondary];
+  for (const eiScope of ["web", "news", "scholar", "telegram", "threads", "substack", "medium", "xiaohongshu"]) {
+    const found = allWithEi.find((o) => o.id === eiScope);
+    expect(found?.connected).toBe(true);
+    expect(found?.supportsContent).toBe(true);
+  }
 
   expect(isLikelySocialUrl("https://t.me/openai")).toBe(true);
   expect(isLikelySocialUrl("https://medium.com/@karpathy")).toBe(true);
   expect(isLikelySocialUrl("gnews:AI")).toBe(true);
+
+  expect(
+    classifyAssistantLink("https://www.xiaohongshu.com/user/profile/5f3f534a0000000001007a1a", "L."),
+  ).toEqual({
+    type: "preview",
+    target: {
+      kind: "social",
+      input: "https://www.xiaohongshu.com/user/profile/5f3f534a0000000001007a1a",
+      title: "L.",
+    },
+  });
+  expect(
+    classifyAssistantLink("https://t.me/openai", "OpenAI"),
+  ).toEqual({
+    type: "preview",
+    target: { kind: "social", input: "https://t.me/openai", title: "OpenAI" },
+  });
+  expect(
+    classifyAssistantLink("https://www.threads.net/@zuck", "Zuck"),
+  ).toEqual({
+    type: "preview",
+    target: { kind: "social", input: "https://www.threads.net/@zuck", title: "Zuck" },
+  });
 });
 
 test("EveryInfra 设置页支持保存 Key 并免费查余额测试", async () => {
@@ -64,12 +94,14 @@ test("EveryInfra 设置页支持保存 Key 并免费查余额测试", async () =
   await app.press("id:settings-tab-everyinfra");
   await app.waitFor("id:social-tab-everyinfra");
   await app.waitFor("text:未配置");
+  await app.waitFor("text:不配置也完全不影响日常使用：本地阅读、RSS、播客、YouTube、B 站、HN、Reddit 与 GitHub 均可免 Key 直接使用。");
 
   await app.type("id:everyinfra-key-input", "ei_test_1234567890");
   await app.press("id:everyinfra-save-btn");
 
   await app.waitFor("text:SAVED:ei_test_1234567890");
   await app.waitFor("text:已配置（ei_t••••7890）");
+  await app.waitFor("id:everyinfra-quick-try");
   await app.waitFor("id:everyinfra-test-result");
   await app.waitFor("text:✓ EveryInfra 已连通 · 余额 $12.50 · 限速 180 次/分 · 42ms");
   await app.waitFor("text:TESTS:1");

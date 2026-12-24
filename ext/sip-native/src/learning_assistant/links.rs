@@ -134,6 +134,24 @@ pub(super) fn is_social_profile_url(raw_url: &str) -> bool {
     if host == "bsky.app" {
         return clean_path.starts_with("/profile/") && !clean_path.contains("/post/");
     }
+    if host == "xiaohongshu.com" {
+        return clean_path.starts_with("/user/profile/");
+    }
+    if host == "threads.net" || host == "threads.com" {
+        let segs: Vec<&str> = clean_path.split('/').filter(|s| !s.is_empty()).collect();
+        return segs.len() == 1 && segs[0].starts_with('@');
+    }
+    if host == "t.me" || host == "telegram.me" {
+        let segs: Vec<&str> = clean_path.split('/').filter(|s| !s.is_empty()).collect();
+        return segs.len() == 1 || (segs.len() == 2 && segs[0] == "s");
+    }
+    if host == "medium.com" {
+        let segs: Vec<&str> = clean_path.split('/').filter(|s| !s.is_empty()).collect();
+        return segs.len() == 1 && segs[0].starts_with('@');
+    }
+    if host == "reddit.com" {
+        return clean_path.starts_with("/r/") && !clean_path.contains("/comments/");
+    }
     false
 }
 

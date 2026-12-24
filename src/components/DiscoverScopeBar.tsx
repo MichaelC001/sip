@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Scroll, signal, Text, View), SocialConfigStatus, SHOW_XHS_UI_ENTRY, Popup/SipPopoverCard, DiscoverPrimitives(chunkRows), Icons, and SIP_ACCENT
- * [OUTPUT]: exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes, scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown grouping connected & public platforms with zero wrapping)
+ * [OUTPUT]: exports DiscoverSearchScope, SCOPE_PREFIX_MAP, parseScopePrefix, buildOrderedScopes (hides EveryInfra-only scopes when unconfigured), scopePlaceholder, scopeSupportsContent, and DiscoverScopeBar (compact search-input prefix dropdown separating connected, public, and unauthenticated platforms)
  * [POS]: Mounted inline inside the left side of the unified search bar in DiscoverView to scope live account & content search without adding extra pill rows or layout jitter
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -316,69 +316,73 @@ export function buildOrderedScopes(opts: {
       supportsContent: true,
       isSocialPlatform: true,
     },
-    {
-      id: "web",
-      label: "全网",
-      shortPrefix: "web:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: false,
-    },
-    {
-      id: "news",
-      label: "新闻",
-      shortPrefix: "news:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: false,
-    },
-    {
-      id: "scholar",
-      label: "学术",
-      shortPrefix: "scholar:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: false,
-    },
-    {
-      id: "telegram",
-      label: "Telegram",
-      shortPrefix: "tg:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: true,
-    },
-    {
-      id: "threads",
-      label: "Threads",
-      shortPrefix: "threads:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: true,
-    },
-    {
-      id: "substack",
-      label: "Substack",
-      shortPrefix: "substack:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: true,
-    },
-    {
-      id: "medium",
-      label: "Medium",
-      shortPrefix: "medium:",
-      connected: Boolean(c?.everyinfraConfigured),
-      requiresAuth: true,
-      supportsContent: true,
-      isSocialPlatform: false,
-    },
+    ...(Boolean(c?.everyinfraConfigured)
+      ? [
+          {
+            id: "web" as const,
+            label: "全网",
+            shortPrefix: "web:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "news" as const,
+            label: "新闻",
+            shortPrefix: "news:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "scholar" as const,
+            label: "学术",
+            shortPrefix: "scholar:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+          {
+            id: "telegram" as const,
+            label: "Telegram",
+            shortPrefix: "tg:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "threads" as const,
+            label: "Threads",
+            shortPrefix: "threads:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "substack" as const,
+            label: "Substack",
+            shortPrefix: "substack:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: true,
+          },
+          {
+            id: "medium" as const,
+            label: "Medium",
+            shortPrefix: "medium:",
+            connected: true,
+            requiresAuth: true,
+            supportsContent: true,
+            isSocialPlatform: false,
+          },
+        ]
+      : []),
     ...(SHOW_XHS_UI_ENTRY || Boolean(c?.everyinfraConfigured)
       ? [
           {
@@ -435,7 +439,8 @@ export function DiscoverScopeBar(props: {
     return {
       all,
       connected: all.filter((o) => o.connected),
-      publicList: all.filter((o) => !o.connected),
+      publicList: all.filter((o) => !o.connected && !o.requiresAuth),
+      unauthList: all.filter((o) => !o.connected && o.requiresAuth),
     };
   };
 
@@ -600,9 +605,33 @@ export function DiscoverScopeBar(props: {
                   </View>
                 </If>
 
+                <If when={grouped().unauthList.length > 0}>
+                  <View class="flex-col gap-1 pt-1">
+                    <Text class="px-2 text-[10.5px] font-medium text-muted-foreground">
+                      未登录（含精选库）
+                    </Text>
+                    <View class="flex-col gap-0.5">
+                      <Each of={chunkRows(grouped().unauthList, 2)}>
+                        {(row) => (
+                          <View class="flex-row gap-1">
+                            <Each of={row()}>
+                              {(opt) => <ScopeMenuItem opt={opt()} />}
+                            </Each>
+                            <If when={row().length < 2}>
+                              <View class="flex-1" />
+                            </If>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  </View>
+                </If>
+
                 <View class="border-t border-border mt-1 pt-1.5 flex-col gap-1">
                   <Text class="px-2 text-[10.5px] text-muted-foreground">
-                    输入 x: / bili: / gh: 可限定范围
+                    {props.socialConfig()?.everyinfraConfigured
+                      ? "点选上方范围，或输入 web: / xhs: / x: 快捷切换"
+                      : "点选上方范围，或输入 x: / bili: / gh: 快捷切换"}
                   </Text>
                   <If when={Boolean(props.onOpenSettings)}>
                     <View
