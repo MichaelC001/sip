@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 release054 提供伴读看图、按图号追问与衍生创作的四语说明。
-pinterest 和 release054 提供图库入口、三类搜索、登录、公开订阅和更新说明。
+pinterest 和 release054 提供画板筛选、同步结果、图库入口、三类搜索、登录和更新说明。
 release054 说明精读返回原搜索页与过期请求隔离。
 release054 的 substack、postText 和 feedText 说明摘要与正文解码。
 

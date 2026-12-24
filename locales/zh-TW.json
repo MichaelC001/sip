@@ -39,6 +39,22 @@
     "length": "超過 500 字，請分段說。"
   },
   "pinterest": {
+    "import": "匯入我的圖板",
+    "publicOnly": "只同步勾選的公開圖板。私密圖板保留在 Pinterest。",
+    "filter": "依圖板名稱篩選",
+    "select": "全選目前清單",
+    "unselect": "取消全選",
+    "close": "關閉",
+    "sync": "同步所選",
+    "reading": "正在讀取你的 Pinterest 圖板…",
+    "readFailed": "無法讀取圖板。請在「我的 Pinterest」確認登入後重新整理。",
+    "noMatch": "沒有符合的圖板。",
+    "noBoards": "找不到可同步的公開圖板。",
+    "partial": "只讀取到部分圖板。請重新整理清單。",
+    "progress": "正在同步 %{n} / %{total}",
+    "imported": "已同步 %{count} 個圖板",
+    "importFailed": "%{count} 個未成功，已保留勾選",
+    "retryBoard": "同步失敗",
     "openFeed": "在圖庫預覽",
     "boards": "圖板",
     "users": "作者",
@@ -77,6 +93,7 @@
     "logoutFailed": "本機登出失敗，請重試。"
   },
   "release054": {
+    "boardImport": "登入後自動讀取圖板，勾選要同步的公開圖板即可加入動態訂閱。",
     "substack": "修正 Substack 搜尋預覽中中文摘要顯示為數字編碼的問題。",
     "postText": "開啟文章後，內文中的引號和表情符號也能正常顯示。",
     "feedText": "RSS 和 Atom 依解碼後的文字截取摘要，預覽能顯示更多內容。",

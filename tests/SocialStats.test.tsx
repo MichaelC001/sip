@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SocialStats.tsx 提供离线隔离窗口与合成数据。
- * [OUTPUT]: 覆盖 Pinterest 范围搜图、图库直达、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
+ * [OUTPUT]: 核对自动读画板、按筛选勾选与单项重试。覆盖 Pinterest 范围搜图、图库直达、订阅与账号状态。核对链接原图按栏宽显示，加载时也能进入灯箱。保留非图片链接与小图尺寸。验证图片失败后只重试单张图。验证动态订阅与开关、人物搜索、公众号/RSS 预览单篇直读与返回、跨模态学习统计工作台与热力图当日回放。
  * [POS]: 针对动态订阅、单期预览与学习统计三大特性的端到端无头回归测试。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -785,4 +785,48 @@ test("Pinterest 搜图可从平台菜单、图库和前缀进入，退出后恢�
   await app.waitFor("text:Pinterest · 湖泊");
   await app.press("id:discover-search-clear");
   await app.waitFor("id:pinterest-gallery");
+});
+
+test("Pinterest 登录自动读画板，只同步勾选项并保留失败选择", async () => {
+  using app = await open("./SocialStats.tsx", { locale: "zh-CN" });
+  await app.setViewport(1380, 860);
+  await app.press("text:探索发现");
+  await app.press("id:discover-tab-pinterest");
+  expect(app.shows("id:pinterest-import-boards")).toBe(false);
+  await app.press("id:pinterest-login");
+  await app.waitFor("text:导入我的画板 (3)", { timeout: 6000 });
+  await app.press("id:pinterest-import-boards");
+  await app.waitFor("text:现代设计");
+  expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
+  await app.press("id:pinterest-board-0");
+  await app.press("id:pinterest-dismiss");
+  await app.press("id:pinterest-import-boards");
+  await app.waitFor("text:同步所选 (0)");
+  await app.type("id:pinterest-filter", "山间");
+  await app.press("id:pinterest-select-visible");
+  await app.waitFor("text:同步所选 (2)");
+  await app.press("id:pinterest-sync");
+  await app.waitFor("text:已同步 1 个画板 · 1 个未成功，已保留勾选");
+  await app.waitFor("text:同步所选 (1)");
+  expect(app.accessibility("id:pinterest-board-0")?.disabled).toBe(true);
+  expect(app.accessibility("id:pinterest-board-2")?.disabled).toBe(false);
+  await app.press("id:pinterest-sync");
+  await app.waitFor("text:已同步 1 个画板");
+  expect(app.accessibility("id:pinterest-sync")?.disabled).toBe(true);
+  await app.press("id:pinterest-refresh-boards");
+  await app.waitFor("text:未能读取画板。请在「我的 Pinterest」确认登录，再点刷新。");
+  await app.press("id:pinterest-refresh-boards");
+  await app.waitFor("text:现代设计");
+  await app.press("id:pinterest-select-visible");
+  await app.waitFor("text:同步所选 (1)");
+  await app.press("id:pinterest-dismiss");
+  await app.waitFor("text:山间木屋");
+  await app.waitFor("text:山间森林");
+  expect(app.shows("text:现代设计")).toBe(false);
+  await app.press("id:discover-social-settings");
+  await app.waitFor("id:pinterest-import-boards");
+  expect(app.shows("text:还没有订阅 Pinterest")).toBe(false);
+  await app.press("id:pinterest-logout");
+  await app.waitFor("text:登录 Pinterest");
+  expect(app.shows("id:pinterest-import-boards")).toBe(false);
 });

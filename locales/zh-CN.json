@@ -39,6 +39,22 @@
     "length": "超过 500 字，请分段说。"
   },
   "pinterest": {
+    "import": "导入我的画板",
+    "publicOnly": "只同步勾选的公开画板。私密画板留在 Pinterest。",
+    "filter": "按画板名称筛选",
+    "select": "全选当前列表",
+    "unselect": "取消全选",
+    "close": "关闭",
+    "sync": "同步所选",
+    "reading": "正在读取你的 Pinterest 画板…",
+    "readFailed": "未能读取画板。请在「我的 Pinterest」确认登录，再点刷新。",
+    "noMatch": "没有匹配的画板。",
+    "noBoards": "未找到可以同步的公开画板。",
+    "partial": "只读取了部分画板。刷新可重新获取列表。",
+    "progress": "正在同步 %{n} / %{total}",
+    "imported": "已同步 %{count} 个画板",
+    "importFailed": "%{count} 个未成功，已保留勾选",
+    "retryBoard": "同步失败",
     "openFeed": "在图库预览",
     "boards": "画板",
     "users": "作者",
@@ -77,6 +93,7 @@
     "logoutFailed": "本机退出失败，请重试。"
   },
   "release054": {
+    "boardImport": "登录后自动读取画板，勾选要同步的公开画板即可加入动态订阅。",
     "substack": "修复了 Substack 搜索预览中中文摘要显示为数字编码的问题。",
     "postText": "打开文章后，正文中的引号和表情符号也能正常显示。",
     "feedText": "RSS 和 Atom 按解码后的文字截取摘要，预览能显示更多内容。",

@@ -115,7 +115,8 @@ PreviewDrawer.tsx: Full-height editorial preview canvas for SubCast Media shows 
 DiscoverPrimitives.tsx: 清空筛选后保留输入焦点。探索发现统一书店策展设计原语（`DiscoverSectionHeader` / `DiscoverFilterInput` / `DiscoverMonogram` / `DiscoverSourceCard` 含最多两行简介排版 / `DiscoverNoticeBar` / `cleanTemplateDescription` / `formatCleanHost` / `chunkRows`），负责消除重复模板文案、提供首字/图标视觉锚点、统一零抖动 `SipButton` 与紧凑筛选栏。
 PinterestSearch.tsx: 网页按图片、作者或画板搜索。只将用户选中的公开链接交回图库。
 PinterestGallery.tsx: 精选图库按主题或订阅预览公开图片。切换来源后丢弃迟到结果。
-PinterestAccount.tsx: 设置可直达图库。范围菜单复用本机会话状态。设置和图库共用原生窗口。只检测本地会话。个人推荐在站内浏览。
+PinterestBoards.tsx: 登录自动读取画板。按筛选范围勾选，逐项加入动态订阅，重试只保留失败项。
+PinterestAccount.tsx: 登录后启用画板导入。退出时清空候选。设置可直达图库。范围菜单复用本机会话状态。设置和图库共用原生窗口。只检测本地会话。个人推荐在站内浏览。
 DiscoverSocialTab.tsx: Pinterest 标签回传主题和画板，供搜索返回时恢复。账号与榜单独立重试。探索发现「社交动态」独立 Tab，整合紧凑单行搜索栏、多平台筛选胶囊、X/即刻/微博/知乎/HN 语境式登录与导入提示条及 Readwise 热藏榜。
 DiscoverManageTab.tsx: 统一筛选本地文件夹、订阅源和节目。退订先确认。探索发现「已订阅」独立 Tab，提供模态筛选、实时检索、分组圆角清单、干净域名显示与克制退订操作。
 DiscoverScopeBar.tsx: 注册 Pinterest 与 pin: 前缀。该范围内的 @用户名走作者搜索。搜索框左侧前置范围下拉选择器（`Popup` + `SipPopoverCard`），按「已连接 / 免登录公开」两列分组展示平台范围、快捷前缀提示与「管理平台连接与登录」入口，纯限定搜索范围且零换行抖动。

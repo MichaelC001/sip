@@ -18,7 +18,7 @@ assets/qiaomu-source-descriptions.json: 201 Qiaomu Featured source descriptions 
 src/font_assets.rs: 内嵌压缩默认霞鹜文楷（`wenkai.ttf.gz`），并提供四套可选内置字体的按需镜像下载、SHA-256 校验与本地缓存，供原生界面与阅读器共用单副本。
 src/font_catalog.rs: 固定三款 ButTaiwan 字体的版本、大小和 SHA-256。单款预览只存一份已验字节。添加成功释放预览。
 src/book_fonts.rs: 本机文件与开源字体按内容入库。保留旧名。同名不同内容编号区分。按受管路径读取和移除。
-src/lib.rs: 注册伴读取图模块。注册 Pinterest 来源解析。SipEngine.request 单独分发语音输入。通用路由不暴露麦克风输入。注册正文媒体解析与回归。注册选文偏好和隔离反馈测试。shortcutPointer 只向 NSH 返回屏幕坐标。注册 book_fonts 和 font_catalog。注册书籍入库模块。为诊断、MCP 与 CLI 提供 APP_VERSION。注册 rss_xml 和 rss_bookmarks。注册 rss_unsubscribe。声明 activity_history、card_ai、system_fonts、study、http_client、shadow_rpc、pdf_export 与 hn/hn_discussion/weibo/xiaohongshu/zhihu 模块。 转写子进程在窗口启动前分流至各自引擎。 NSH #[native_module("sip-native")] entry exporting SipEngine.request(route, body).
+src/lib.rs: 注册伴读取图模块。注册 Pinterest 来源解析。/social/pinterest-boards 只向桌面返回候选画板。SipEngine.request 单独分发语音输入。通用路由不暴露麦克风输入。注册正文媒体解析与回归。注册选文偏好和隔离反馈测试。shortcutPointer 只向 NSH 返回屏幕坐标。注册 book_fonts 和 font_catalog。注册书籍入库模块。为诊断、MCP 与 CLI 提供 APP_VERSION。注册 rss_xml 和 rss_bookmarks。注册 rss_unsubscribe。声明 activity_history、card_ai、system_fonts、study、http_client、shadow_rpc、pdf_export 与 hn/hn_discussion/weibo/xiaohongshu/zhihu 模块。 转写子进程在窗口启动前分流至各自引擎。 NSH #[native_module("sip-native")] entry exporting SipEngine.request(route, body).
 src/activity_history.rs: 清空任务只移除 PDF、下载和普通任务记录。使用本机文件管理器显示产出目录。SQLite 持久化后台任务和 AI 产出。`/activity/*` 提供历史、清理、回填和目录定位。按清理水位扫描 `generated-videos/` 与 `generated-images/`。跳过带 `.pending` 的视频目录。
 src/ai_notes.rs: /ai/refine-note 提炼三类伴读的勾选消息。完整保留原文引用。空消息或超出输入限制时拒绝请求。移除推理块，返回笔记标题与 Markdown。
 src/ai_memory.rs: 引导式 AI 阅读记忆生成器（`/ai/memory-generate`），采样本机订阅源、书架藏书、视听节目与近期金句足迹，结合用户勾选的话题/降权/风格偏好与旧版 `MEMORY.md`，由已配置模型生成兼容推荐引擎的规范中文 `MEMORY.md`。
@@ -90,7 +90,7 @@ src/pdf_cff.rs: 在 macOS 打印副本中统一 CFF 字形编号与 CID。多码
 src/pdf_fonts.rs: 只嵌入内置字体和 book_fonts 核验的导入文件。系统字体只引用名称。英文偏好单独作用于拉丁文字。macOS 时间戳保留原数字。
 src/pdf_text.rs: 核对原文后修正系统字体的康熙部首映射。只追加 ToUnicode。保留页面绘制指令。
 src/pdf_export.rs: 以导出时的字体排版。macOS 暂存前校对系统字体。Windows 回归核对 PDF 字体名。串行导出 A4 PDF。分发至 macOS 和 Windows 渲染器。批注副本并发保存也不覆盖原件。
-src/windows_reader.rs: 白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
+src/windows_reader.rs: Pinterest 等白名单站点复用 Sip 登录会话。公共正文在隔离目录中执行 Defuddle。只对当前站点轮询就绪状态。测试覆盖空闲与中断的预连接。
 src/windows_webview.rs: 在专用 STA 加载隔离或指定配置的页面。禁止弹窗、下载和宿主对象。关闭渲染器后释放配置目录。
 src/windows_pdf.rs: 检查内嵌字体状态。用隔离的 WebView2 在 STA 打印 A4。校验完整性后写入下载目录。
 src/pdf_layout_model.rs: 按需下载与 SHA-256 校验 67MB `PP-DocLayoutV3-FP16-ONNX` 本地深度版面模型（`/pdf/layout-model/{status,ensure}`）。
@@ -191,7 +191,8 @@ src/cohere_worker.rs: 直接从本地引擎目录加载签名的 transcribe.cpp 
 assets/transcribe-macos-arm64/: 保存 Apple 芯片引擎声明（NOTICES.txt），动态库按需下载缓存至用户数据目录。
 
 src/study.rs: 复用 SubCast 的字幕轨、章节、自动校准、离线下载和片段识别。按版本写入单句校订，按播放时间提取原声。
-src/pinterest.rs: 规范化公开主页、画板和 RSS 地址。为灯箱提供大图。
+src/pinterest_boards.js: 在临时网页中识别本人主页与已保存画板。滚动收集卡片，跳过带锁项。
+src/pinterest.rs: 读取登录画板，按当前作者过滤。规范化公开主页、画板和 RSS 地址。为灯箱提供大图。
 src/social.rs: Substack 等社交源先解码正文再截取摘要。Pinterest 预览、订阅和刷新共用社交 RSS。已配置 EveryInfra 时允许用它检索小红书。退出和更换账号废弃旧凭据回执。Reddit 状态查询不回写来源未知的 Cookie。Reddit 自动读取等登录页面结束。手动读取仍检查有效会话。社交登录和通用重置不改变公众号直连冷却。预览和订阅共用文章编号，仅隔离来源。社交预览和单篇直读回填本机收藏。全平台连接器注册表（X / 微博 / Bluesky / 即刻 / 知乎 / Reddit / GitHub / Hacker News / Mastodon / Substack / V2EX / 小红书 / Threads / B 站 / RSSHub），含微博/知乎/小红书原生引擎委托、Reddit 原生 WebKit Cookie 登录态 JSON API + 离屏 WKWebView 同源兜底 + 自建 RSSHub 四轨解析、小红书 30 分钟全量刷新冷却、即刻 `api.ruguoapp.com` Token 直连与自动刷新、即刻全站搜即友与圈子、`/topic/:id` 圈子订阅、关注列表导入（`/social/jike-following`）及 `/1.0/mediaMeta/interactive` 视频地址解析（`/social/jike-video`）与转发媒体提取、`zhihu:column:` 专栏解析、GitHub/V2EX/Substack 免登录原生解析、`SocialPostMeta.hn` 扩展字段、HN 委托 `hn`/`hn_discussion` 双轨引擎与单篇剪藏、`/social/clip-url` 单篇正文抓取、统一社交/文章 AI 上下文格式化（`format_article_content_with_social` / `build_article_ai_material`）、委托 `social_discover` 提供全平台精选与 GitHub/Reddit/B 站实时账号搜、及 `social_filter` 安全过滤、搬运/粉丝标注、跨平台本尊混排与可扩展 `limit` 深搜支持。
 src/social_discover.rs: 全平台探索发现与统一内容检索模块，维护 14 个平台 100+ 高质量热门精选账号（`curated_social_picks`）、5 套跨平台「主题一键订阅包」（`/social/starter-packs`）、GitHub/Reddit/B 站免登录或登录态实时账号检索，以及统一平台帖子/视频/仓库内容检索端点（`/social/search-content`：HN Algolia、Reddit、Bluesky、GitHub、B 站、YouTube、公众号）。
 src/weibo.rs: 微博原生引擎，支持 Cookie 登录态真实校验（`fetch_weibo_current_user`）、桌面/移动与 `$render_data` 四级兜底长文水合及单篇按需展开（`weibo_obj_needs_longtext` / `hydrate_weibo_article`）、微博超话时间线（`fetch_weibo_supertopic`）、桌面全站搜博主与超话（`/ajax/side/search`，识别认证状态并支持可配置抓取条数）、关注与超话分页批量导入（`list_weibo_following`）、单条微博结构化剪藏（`clip_weibo_single_post`）及过期视频地址按需刷新（`resolve_weibo_video_for_post`）。

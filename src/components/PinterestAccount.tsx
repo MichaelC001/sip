@@ -1,6 +1,6 @@
 /**
- * [INPUT]: openDiscoverWithScope 直达图库。sipApi 打开原生登录窗并查询会话。SocialPlatformSubsCard 维护公开订阅。
- * [OUTPUT]: refreshPinterestSession 更新搜索菜单。PinterestAccount 打开登录或个人首页。PinterestSettings 提供图库入口、本机退出和订阅。
+ * [INPUT]: PinterestBoards 接收本机会话变化。openDiscoverWithScope 直达图库。sipApi 打开原生登录窗并查询会话。SocialPlatformSubsCard 维护公开订阅。
+ * [OUTPUT]: refreshPinterestSession 更新搜索菜单。PinterestAccount 打开登录或个人首页。PinterestSettings 登录后自动读取画板，按选择订阅。
  * [POS]: 发现页和设置页共用会话。个人推荐留在 Pinterest 窗口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,6 +8,7 @@ import { cleanup, openUrl, signal, Text, View } from "nsh";
 import { openDiscoverWithScope, sipSettings } from "../store/appStore";
 import { sipApi } from "../api/client";
 import { t } from "../utils/i18n";
+import { createPinterestBoards } from "./PinterestBoards";
 import { SipButton } from "./SipButton";
 import { SocialPlatformSubsCard } from "./SocialPlatformSubsCard";
 
@@ -27,7 +28,9 @@ export async function refreshPinterestSession() {
 }
 
 export function PinterestAccount(props: { settings?: boolean }) {
+  const boards = createPinterestBoards();
   const busy = signal(false);
+  let browsing = false;
   const supported = signal(true);
   const problem = signal("");
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +44,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
   cleanup(() => { disposed = true; stop(); });
 
   // -- 只轮询本次打开的窗口。关闭窗口后保留网页会话。 --
-  async function check() {
+  async function check(refresh = false) {
     const request = ++epoch;
     const session = windowSession;
     try {
@@ -50,6 +53,8 @@ export function PinterestAccount(props: { settings?: boolean }) {
       supported.set(status.supported);
       ++revision;
       pinterestSessionActive.set(status.hasSession);
+      boards.session(status.hasSession, refresh || (browsing && !status.windowOpen));
+      if (!status.windowOpen) browsing = false;
       problem.set(status.loadFailed ? t("pinterest.loadFailed") : "");
       if (status.windowOpen && session !== undefined) {
         timer = setTimeout(check, status.hasSession ? 5000 : 2000);
@@ -70,6 +75,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
     try {
       const result = await sipApi.openNativeSocialLogin(url, "Pinterest");
       if (!result.ok || result.nativeSession == null) throw new Error();
+      browsing = url === HOME;
       windowSession = result.nativeSession;
       if (!disposed) timer = setTimeout(check, 1600);
     } catch {
@@ -89,6 +95,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
       const cleared = await sipApi.clearSocialWebview("pinterest");
       if (!cleared.ok) throw new Error();
       ++revision;
+      boards.session(false);
       pinterestSessionActive.set(false);
       if (!disposed) await check();
     } catch {
@@ -110,6 +117,7 @@ export function PinterestAccount(props: { settings?: boolean }) {
           label={() => !supported() ? t("pinterest.browser") : pinterestSessionActive() ? t("pinterest.home") : t("pinterest.login")}
           onPress={() => void launch(pinterestSessionActive() ? HOME : HOME + "login/")} />
         <If when={supported() && pinterestSessionActive()}>
+          <boards.Trigger />
           <Text testID="pinterest-session" class="text-[12px] text-muted-foreground">{t("pinterest.session")}</Text>
           <If when={props.settings}>
             <SipButton testID="pinterest-logout" size="xs" variant="ghost" disabled={busy}
@@ -118,12 +126,13 @@ export function PinterestAccount(props: { settings?: boolean }) {
         </If>
         <If when={supported() && (props.settings || Boolean(problem()))}>
           <SipButton testID="pinterest-check" size="xs" variant="ghost" disabled={busy}
-            label={() => t("pinterest.check")} onPress={() => { stop(); void check(); }} />
+            label={() => t("pinterest.check")} onPress={() => { stop(); void check(true); }} />
         </If>
         <If when={Boolean(problem())}>
           <SipButton size="xs" variant="ghost" label={() => t("pinterest.browser")} onPress={() => void openUrl(HOME)} />
         </If>
       </View>
+      <boards.Dialog />
       <If when={Boolean(problem())}>
         <Text class="text-[12px] text-muted-foreground">{problem()}</Text>
       </If>
