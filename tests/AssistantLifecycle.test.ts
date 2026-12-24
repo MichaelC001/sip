@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 助理状态仓库与可控制完成顺序的本地 RPC 替身。
- * [OUTPUT]: 取消迟到预测。验证两段对读的引文与出处顺序、中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
+ * [OUTPUT]: 编写草稿时取消在途自动提醒。取消迟到预测。验证两段对读的引文与出处顺序、中断片段、同题异源、迟到历史替换、清空、重试、原句偏好、偏好重排与跨请求回执。
  * [POS]: 助理状态的并发回归。无需模型或真实用户数据。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -18,6 +18,7 @@ import {
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
+  setAssistantWriting,
   assistantLoaded,
   assistantMemoryFiles,
   assistantMessages,
@@ -109,6 +110,51 @@ function isolated(run: () => Promise<void>) {
     }
   };
 }
+
+test("助理暂缓打断草稿，主动选读按钮仍可使用", isolated(async () => {
+  let calls = 0;
+  sipApi.runAssistantHeartbeat = async () => {
+    ++calls;
+    return { status: "HEARTBEAT_OK", spoke: false, config: assistantConfig(), unreadCount: 0 };
+  };
+  setAssistantWriting(true);
+  try {
+    await triggerAssistantHeartbeat();
+    expect(calls).toBe(0);
+    await triggerAssistantHeartbeat({ force: true, kind: "daily_pick" });
+    expect(calls).toBe(1);
+  } finally {
+    setAssistantWriting(false);
+  }
+  await triggerAssistantHeartbeat();
+  expect(calls).toBe(2);
+}));
+
+test("开始输入时取消还在生成的自动消息，忽略迟到的内容", isolated(async () => {
+  const heart = pending<HeartbeatReply>();
+  const calls: string[] = [];
+  sipApi.runAssistantHeartbeat = async (req) => {
+    calls.push(req?.kind ?? "auto");
+    if (req?.kind === "pause_auto") {
+      return { status: "HEARTBEAT_OK", spoke: false, config: assistantConfig(), unreadCount: 0 };
+    }
+    return heart.done;
+  };
+  const first = triggerAssistantHeartbeat();
+  setAssistantWriting(true);
+  try {
+    setAssistantWriting(true);
+    heart.finish({
+      status: "SPOKE", spoke: true, message: msg("旧消息", "assistant", true),
+      config: state(true).config, unreadCount: 1,
+    });
+    expect(await first).toBe(false);
+    expect(calls).toEqual(["auto", "pause_auto"]);
+    expect(assistantMessages().length).toBe(0);
+  } finally {
+    setAssistantWriting(false);
+  }
+}));
 
 test("助理后台心跳不占用聊天状态，停止后的迟到数据不覆盖新问答", isolated(async () => {
   expect(await saveAssistantPredictions(true)).toBe(true);

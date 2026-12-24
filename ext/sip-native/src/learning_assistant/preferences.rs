@@ -1,6 +1,6 @@
 //! [INPUT]: 助理状态文件、读者档案、提醒与本机设置。
 //! [OUTPUT]: 提供偏好读写（含角色性格覆盖、回复篇幅与表达倾向校验）、消息撤回与已读、头像保存。重算下一步建议。
-//! [POS]: 路由的同步入口。配置变更使未完成的主动提醒失效。
+//! [POS]: 路由的同步入口。关闭跨期回顾时清除旧摘录并取消在途回答。配置变更使主动提醒失效。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
     PRESETS, SipState, assistant_activity, assistant_md_path, atomic_write, avatars_dir,
@@ -74,6 +74,18 @@ pub fn update_config(state: &SipState, payload: &Value) -> Result<Value> {
     }
     if let Some(v) = payload.get("heartbeatEnabled").and_then(Value::as_bool) {
         cfg.heartbeat_enabled = v;
+    }
+    if let Some(enabled) = payload
+        .get("learningHistoryEnabled")
+        .and_then(Value::as_bool)
+    {
+        if !enabled {
+            super::continuity::erase(&state.data_dir)?;
+            cfg.last_learning_attempt_date.clear();
+            cfg.last_learning_attempt_key.clear();
+            activity.stop_chat();
+        }
+        cfg.learning_history_enabled = enabled;
     }
     if let Some(v) = payload.get("quietHoursStart").and_then(Value::as_u64) {
         cfg.quiet_hours_start = (v as u8).min(23);

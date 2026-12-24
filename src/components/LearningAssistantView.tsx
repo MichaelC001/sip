@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 输入框用当前会话标识隔离听写。assistantStudySession 提供指定题和草稿。对话与选读共用原文导航和滚动控制器。
- * [OUTPUT]: 仅在读者发起后插入练习。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
+ * [OUTPUT]: 仅在读者发起后插入练习。输入时取消在途自动提醒。原文往返保留作答和聊天位置。Tab 填入建议，发送前可编辑。
  * [POS]: SipShell 的学习助理页面。角色、偏好和输入框独立于对话滚动区。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,6 +14,7 @@ import {
   assistantBusy,
   assistantConfig,
   assistantHeartbeatBusy,
+  setAssistantWriting,
   assistantMemoryModalOpen,
   assistantMessages,
   assistantPersonaModalOpen,
@@ -128,7 +129,9 @@ export function LearningAssistantView() {
   const previewingUrl = signal(false);
   const openingStep = signal<string | null>(null);
   let mounted = true;
+  effect(() => { setAssistantWriting(Boolean(draft().trim())); });
   cleanup(() => {
+    setAssistantWriting(false);
     mounted = false;
     retainedDraft = draft();
   });

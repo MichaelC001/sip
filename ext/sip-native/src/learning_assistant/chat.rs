@@ -1,6 +1,6 @@
-//! [INPUT]: prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、近期日志、知识库命中与离线推荐卡。
+//! [INPUT]: prediction 隔离末行预测。dialogue 区分主动索取、多条意图与主题过滤。guided 通过书库核对原句、练习和前后文。普通问答读取已有自述、按需选出的历史问答与学习记录、知识库命中与离线推荐卡。
 //! [OUTPUT]: 预测只随本次回执返回。普通对话按读者意图和篇幅偏好作答，推荐默认最多 1 条并按引用顺序裁剪。原句和练习走单轮短答，按轮次读取原回执。五分钟选读和观点对照直接从本机选材。与流式问答共用写入和取消。
-//! [POS]: 只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
+//! [POS]: 个人回顾只用选中的材料。需要检索或统计时保留工具。只提交仍然有效的回答。工具执行和模型请求期间不持有会话锁。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{
     AssistantMessage, AssistantToolCall, SipState, assistant_activity, atomic_write,
@@ -9,9 +9,9 @@ use super::{
     save_messages, sip_open_link, truncate_chars, user_md_path,
 };
 use super::{
+    continuity,
     dialogue::{self, detect_recommend_intent},
     guided,
-    heartbeat::read_recent_daily_logs,
     profile::{append_markdown_section, extract_memory_update, merge_user_md, split_user_md},
     tools::{
         annotate_tool_output_sip_links, execute_assistant_tool, extract_tool_calls,
@@ -236,6 +236,7 @@ pub(super) struct ModelTurn {
     pub messages: Vec<llm::Message>,
     pub sources: Vec<super::AssistantPickCard>,
     pub max_picks: usize,
+    pub allow_actions: bool,
 }
 
 // -- 交谈只读已有自述。实时账号和订阅快照由设置查询与档案刷新提供。 --
@@ -255,7 +256,7 @@ fn conversation(
     language: &str,
     question: &str,
 ) -> Result<ModelTurn> {
-    let (messages, memory_md, heartbeat_md, user_md) = {
+    let (messages, memory_md, heartbeat_md, user_md, history_enabled) = {
         let _guard = request.activity.lock();
         request.require_active()?;
         let memory_md = state.rss_db.lock().get_sip_settings().ai_memory_markdown;
@@ -264,11 +265,9 @@ fn conversation(
             memory_md,
             ensure_heartbeat_md(&state.data_dir),
             saved_profile(state)?,
+            load_config(&state.data_dir).learning_history_enabled,
         )
     };
-    let recent_logs = read_recent_daily_logs(&state.data_dir, 3);
-    let brain_ctx = format_brain_context(state, question);
-
     let (picks, max_picks) = if let Some(kind_filter) = detect_recommend_intent(question) {
         let seed = chrono::Utc::now().timestamp() as u64;
         let budget = picks::time_budget(question);
@@ -278,13 +277,39 @@ fn conversation(
             3
         };
         let fetch_count = if budget.is_some() { 1 } else { 3 };
-        let mut candidates = picks::recommend(state, &messages, kind_filter, fetch_count, budget, seed);
+        let mut candidates =
+            picks::recommend(state, &messages, kind_filter, fetch_count, budget, seed);
         if let Some(topic) = dialogue::topic_query(question) {
             candidates.retain(|card| dialogue::card_matches_topic(card, &topic));
         }
         (candidates, max_picks)
     } else {
         (Vec::new(), 0)
+    };
+
+    let now = chrono::Local::now();
+    let history = if history_enabled && !picks.is_empty() && !continuity::refuses(question) {
+        continuity::for_picks(state, &messages, &picks, &now)
+    } else if history_enabled {
+        continuity::chat(state, &messages, question, &now)
+    } else {
+        String::new()
+    };
+    request.require_active()?;
+    if history_enabled && picks.is_empty() && continuity::reflection(question) {
+        return Ok(continuity::reflect(
+            voice,
+            language,
+            question,
+            history,
+            &split_user_md(&user_md).0,
+            &memory_md,
+        ));
+    }
+    let brain_ctx = if history.is_empty() && !continuity::refuses(question) {
+        format_brain_context(state, question)
+    } else {
+        String::new()
     };
 
     let mut sys_parts = vec![
@@ -312,13 +337,8 @@ fn conversation(
         "【心跳规则 HEARTBEAT.md】\n{}",
         truncate_chars(&heartbeat_md, 800)
     ));
-    if !recent_logs.is_empty() {
-        let logs_str = recent_logs
-            .iter()
-            .map(|(d, body)| format!("--- {d} ---\n{}", truncate_chars(body, 550)))
-            .collect::<Vec<_>>()
-            .join("\n");
-        sys_parts.push(format!("【近几日阅读日志】\n{logs_str}"));
+    if !history.is_empty() {
+        sys_parts.push(history.clone());
     }
     if !brain_ctx.is_empty() {
         sys_parts.push(format!("【本机知识库相关命中】\n{brain_ctx}"));
@@ -364,10 +384,13 @@ fn conversation(
         sys_parts.push(format!("{instruction}\n{pick_lines}"));
     }
     sys_parts.push("</reader_context>".to_owned());
+    if !history.is_empty() {
+        sys_parts.push(continuity::INVITATION.to_owned());
+    }
     sys_parts.push(dialogue::CHAT.to_owned());
     let system = sys_parts.join("\n\n");
 
-    // 仅附带最近十六条对话。
+    // 最近十六条保持原角色。相隔自然日时标明旧发言日期。
     let mut llm_msgs: Vec<llm::Message> = messages
         .iter()
         .rev()
@@ -396,11 +419,24 @@ fn conversation(
             },
         })
         .collect();
+    for (turn, original) in llm_msgs.iter_mut().rev().zip(messages.iter().rev()) {
+        if let Some(day) = continuity::local_day(original.created_at)
+            && day < now.date_naive()
+        {
+            turn.content = format!(
+                "【{} 的发言，今天是 {}】{}",
+                day,
+                now.date_naive(),
+                turn.content
+            );
+        }
+    }
     llm_msgs.push(llm::Message {
         role: "user".to_string(),
         content: question.to_string(),
     });
     Ok(ModelTurn {
+        allow_actions: true,
         sources: picks,
         system,
         messages: llm_msgs,
@@ -505,6 +541,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         mut system,
         messages: mut llm_msgs,
         max_picks,
+        allow_actions,
     } = match study {
         Some(turn) => turn,
         None => conversation(
@@ -551,7 +588,7 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         if predict && round_text.trim().is_empty() && executed_tools.is_empty() {
             return Err(anyhow!("本次助理没有返回正文"));
         }
-        let calls = if studying {
+        let calls = if !allow_actions {
             Vec::new()
         } else {
             extract_tool_calls(&round_text)
@@ -633,8 +670,12 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let stripped_final = cleaned_lines.join("\n").trim().to_string();
     let (mut clean_answer, mem_append, hb_append, user_append) =
         extract_memory_update(&stripped_final);
-    if studying && clean_answer.is_empty() {
-        return Err(anyhow!("本次导读没有返回内容"));
+    if !allow_actions && clean_answer.is_empty() {
+        return Err(anyhow!(if studying {
+            "本次导读没有返回内容"
+        } else {
+            "本次助理没有返回正文"
+        }));
     }
     if clean_answer.is_empty() && !executed_tools.is_empty() {
         let summaries: Vec<String> = executed_tools
@@ -651,8 +692,8 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
     let activity = request.activity.lock();
     request.require_active()?;
     let mut messages = load_messages(&state.data_dir);
-    // 短答只解读卡片。读者在普通对话里主动要求保存偏好。
-    let (mem_append, hb_append, user_append) = if studying {
+    // 导读和个人回顾只读材料。普通对话才接受保存偏好指令。
+    let (mem_append, hb_append, user_append) = if !allow_actions {
         (None, None, None)
     } else {
         (mem_append, hb_append, user_append)
