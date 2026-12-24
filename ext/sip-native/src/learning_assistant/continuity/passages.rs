@@ -1,5 +1,5 @@
 //! [INPUT]: 有播放证据的单集编号和读者的主题词。仅按主键读取已存字幕。
-//! [OUTPUT]: 字幕正文与原文定位分开返回。主动消息只用正文。
+//! [OUTPUT]: 字幕正文与原文定位分开返回。按短聊正文匹配片段内的原句。
 //! [POS]: 标题未写出话题时补充依据。限定单集数、总字节数和引文长度。
 //! [PROTOCOL]: Update this header on change, then check AGENTS.md
 use super::{Kind, SipState, Trace, clean, matching::Terms};
@@ -16,6 +16,36 @@ struct Sentence {
 pub(super) struct Excerpt {
     pub start_seconds: u64,
     pub text: String,
+    cues: Vec<(u64, String)>,
+}
+
+impl Excerpt {
+    // 只在发给模型的原文内找位置。保留上一句，避免从半句话开始播放。
+    pub(super) fn focus(&self, terms: &Terms) -> (u64, String) {
+        let mut best = 1;
+        let mut index = None;
+        for (i, (_, line)) in self.cues.iter().enumerate() {
+            let hits = super::matching::terms(line).intersection(terms).count();
+            if hits > best {
+                best = hits;
+                index = Some(i);
+            }
+        }
+        let Some(i) = index else {
+            return (self.start_seconds, self.text.clone());
+        };
+        let from = if i > 0 && self.cues[i].0.saturating_sub(self.cues[i - 1].0) <= 20 {
+            i - 1
+        } else {
+            i
+        };
+        let text = self.cues[from..=i]
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (self.cues[from].0, text)
+    }
 }
 
 fn excerpt(json: &str, words: &Terms) -> Option<(usize, Excerpt)> {
@@ -68,12 +98,30 @@ fn excerpt(json: &str, words: &Terms) -> Option<(usize, Excerpt)> {
         if body.is_empty() {
             continue;
         }
+        let mut cues = Vec::new();
+        let mut rest = body.as_str();
+        for s in rows[i..].iter().take(18) {
+            let line = clean(&s.text, 440);
+            if !s.start.is_finite()
+                || s.start < row.start
+                || s.start - row.start > 100.0
+                || line.is_empty()
+            {
+                break;
+            }
+            let Some(tail) = rest.trim_start().strip_prefix(&line) else {
+                break;
+            };
+            cues.push((s.start as u64, line));
+            rest = tail;
+        }
         best = score;
         winner = Some((
             score,
             Excerpt {
                 start_seconds: row.start as u64,
                 text: body,
+                cues,
             },
         ));
     }

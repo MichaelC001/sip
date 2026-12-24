@@ -38,6 +38,11 @@
     "interrupted": "録音が中断されました。もう一度お試しください。",
     "length": "500 文字を超えました。短く区切ってください。"
   },
+  "release054": {
+    "sources": "学習アシスタントから届いたメッセージに、資料のタイトルと出典が付きます。クリックして開けます。",
+    "excerpts": "字幕の抜粋を展開して、該当箇所から再生できます。",
+    "followup": "「どの回？」と聞くと、直前のメッセージの資料を使って回答できます。"
+  },
   "release053": {
     "everyinfra": "EveryInfra 設定時、「見つける」にプレフィックス不要の検索入口を追加し、学習アシスタントから自然な文章でウェブ・ニュース・論文・小紅書などを検索してプロフィールもプレビューできます。",
     "youtube": "未登録の YouTube チャンネルプレビューで RSS が利用できない場合、チャンネルページと InnerTube に自動フォールバックし、新しい動画カードにも対応しました。",
@@ -1395,6 +1400,11 @@
     "partnerCustom": "変更済み",
     "partnerStyleReset": "初期設定に戻す",
     "partnerStyleHelp": "話し方は個別に設定できます。読書の記録とツールは変わりません。",
+    "nudgeSources": "参考資料",
+    "refHighlight": "ハイライト",
+    "refCopyOriginal": "元のリンクをコピー",
+    "refPlayFrom": "%{time} から再生",
+    "refRemoved": "ライブラリから削除済み",
     "refsHeading": "言及されたコンテンツ",
     "refsExpandMore": "残り %{count} 件を表示",
     "refsCollapse": "折りたたむ",

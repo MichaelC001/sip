@@ -38,6 +38,11 @@
     "interrupted": "Recording interrupted. Try again.",
     "length": "Over 500 characters. Try a shorter answer."
   },
+  "release054": {
+    "sources": "Open books, articles, highlights and episodes directly from proactive assistant messages.",
+    "excerpts": "Expand transcript excerpts and play from the quoted passage.",
+    "followup": "Ask “Which episode?” and the assistant can use the sources from its previous message."
+  },
   "release053": {
     "everyinfra": "With EveryInfra configured, Discover adds prefix-free quick scopes and the learning assistant searches the web, news, academic papers, Xiaohongshu, and more in natural language with clickable profile previews.",
     "youtube": "Unsubscribed YouTube channel previews now fall back to the channel page and InnerTube when RSS is unavailable, with support for newer video cards.",
@@ -1395,6 +1400,11 @@
     "partnerCustom": "Custom",
     "partnerStyleReset": "Reset style",
     "partnerStyleHelp": "Style is set per partner. Reading history and tools stay the same.",
+    "nudgeSources": "Sources",
+    "refHighlight": "Highlight",
+    "refCopyOriginal": "Copy original link",
+    "refPlayFrom": "Play from %{time}",
+    "refRemoved": "Removed from library",
     "refsHeading": "Mentioned",
     "refsExpandMore": "Show %{count} more",
     "refsCollapse": "Show less",
