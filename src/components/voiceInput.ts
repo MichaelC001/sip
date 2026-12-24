@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原生端提供本次录音的音量和最终文字。输入框提供会话、选区和草稿。
- * [OUTPUT]: createVoiceInput 绑定听写的开始、完成、取消、重试和原生编辑。
+ * [OUTPUT]: voiceInputActive 指示已有输入框占用听写。createVoiceInput 绑定听写的开始、完成、取消、重试和原生编辑。
  * [POS]: 助理、伴读和题卡共用。每次只允许一个输入框持有麦克风。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -30,7 +30,9 @@ type Take = {
 export const VOICE_LIMIT = 120;
 const HOLD_MS = 450;
 let sequence = 0;
-let cancelOwner: (() => void) | undefined;
+// -- 听写从首次确认到转写回填都属于输入。始终由当前输入框释放。 --
+const cancelOwner = signal<(() => void) | undefined>(undefined);
+export const voiceInputActive = () => Boolean(cancelOwner());
 let approvedService = "";
 
 function issueFor(error: unknown): Issue {
@@ -106,7 +108,7 @@ export function createVoiceInput(options: {
   function cancel() {
     const run = take;
     take = undefined;
-    if (cancelOwner === cancel) cancelOwner = undefined;
+    if (untracked(cancelOwner) === cancel) cancelOwner.set(undefined);
     if (run) {
       if (run.engine && phase() !== "approve") void sipApi.voiceCancel(run.token).catch(() => {});
       release(run);
@@ -132,7 +134,7 @@ export function createVoiceInput(options: {
       return;
     }
     take = undefined;
-    cancelOwner = undefined;
+    cancelOwner.set(undefined);
     phase.set("idle");
     pending.set("");
     input.focus();
@@ -204,14 +206,14 @@ export function createVoiceInput(options: {
 
   async function start() {
     if (disposed || composing() || !target() || !options.input()) return;
-    cancelOwner?.();
+    untracked(cancelOwner)?.();
     options.beforeStart?.();
     const run: Take = {
       token: "sip-" + Date.now() + "-" + ++sequence,
       original: options.value(), range: caret(), target: target(),
     };
     take = run;
-    cancelOwner = cancel;
+    cancelOwner.set(cancel);
     seconds.set(0);
     peaks.set([]);
     hasSound.set(false);

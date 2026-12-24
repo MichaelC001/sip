@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 题号和答题轮次隔离听写。AssistantExcerpt 控制长摘录的可见行数。assistantStudySession 保存原题作答和临时练习。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
+ * [INPUT]: 题号和答题轮次隔离听写。AssistantExcerpt 控制长摘录的可见行数。assistantStudySession 提供统一的答题编号、原题作答和临时练习。助理仓库提供建议和反馈。assistantNextStep 从原文生成练习。
  * [OUTPUT]: 阅读建议展示可定位原句。保存文章偏好后追加同题原句和对读入口。将追问和出处交给页面。回忆题按轮次保存作答、译文提示和核对状态。仅在能填写时显示理解追问。答对后保留第二问的草稿。复习安排和原文操作分组换行。重答清空本题，不改复习间隔。查看出处不结束练习。长摘录与译文一起展开。
  * [POS]: 学习助理的单条阅读建议。页面负责打开出处及发起对话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -45,7 +45,7 @@ export function AssistantStudyCard(props: {
   const related = createAssistantRelatedPassage(props.relatedSession);
   const owner = () => JSON.stringify([step()?.key, step()?.startQuote, practice()?.round]);
   const practicing = () => Boolean(practice());
-  const attemptId = () => practicing() ? `practice:${practice()?.round}:${step().key}` : `daily:${step().key}`;
+  const attemptId = () => props.session.attemptId(step());
   const ownAnswer = () => attempt().id === attemptId() ? attempt().text : "";
   const isReview = () => step().mode === "review";
   const revealed = () => isReview() && revealedAttempt() === attemptId();

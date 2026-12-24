@@ -1,6 +1,6 @@
 /**
  * [INPUT]: AssistantStudy 中的原生输入框和模拟语音接口。
- * [OUTPUT]: 验证点按、长按、编辑、取消、权限、切换以及题卡听写。
+ * [OUTPUT]: 验证点按、长按、编辑、取消、权限、切换以及题卡听写。听写和作答期间暂停自动提醒。
  * [POS]: 学习助理和伴读输入框共用的听写交互回归。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -162,6 +162,33 @@ for (const mode of ["denied", "none", "empty", "failed"]) {
     expect(app.value(input)).toBe("保留b");
   });
 }
+
+test("空框开始听写就暂停自动提醒，取消后恢复，题卡作答也不插话", async () => {
+  using app = await open("./AssistantStudy.tsx", {
+    ...options, storage: { "assistant.scenario": "review", "assistant.testReminders": "yes" },
+  });
+  await app.waitFor(mic);
+  await app.waitUntil(() => app.storage()["auto.started"] === "1");
+  await app.press(mic);
+  await app.waitFor(recording);
+  expect(app.value(input)).toBe("");
+  expect(app.storage()["auto.paused"]).toBe("yes");
+  await app.press("id:auto-tick");
+  expect(app.storage()["auto.started"]).toBe("1");
+  await app.press(cancel);
+  await app.waitFor(mic);
+  await app.press("id:auto-tick");
+  await app.waitUntil(() => app.storage()["auto.started"] === "2");
+  await requestStudy(app);
+  await app.waitFor("id:assistant-next-step-write");
+  await app.type("id:assistant-next-step-write", "先想想原句中的条件");
+  await app.press("id:auto-tick");
+  expect(app.storage()["auto.started"]).toBe("2");
+  await app.press("id:assistant-next-step-reveal");
+  await app.waitFor("id:assistant-next-step-write", { state: "gone" });
+  await app.press("id:auto-tick");
+  expect(app.storage()["auto.started"]).toBe("3");
+});
 
 test("到达录音上限时自动收尾，不会直接提交", async () => {
   using app = await open("./AssistantStudy.tsx", { ...options, storage: { "voice.mode": "limit" } });
