@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 [INPUT]: 临时安装包、模拟 GitHub 发行记录、版本提交和云端复制回执。
-[OUTPUT]: 验证预传清单隔离、同版刷新、冲突停止、续传及正式清单上传顺序。
+[OUTPUT]: 模拟修改目标提交时缺少标签导致的临时标签。验证预传清单隔离、同版刷新、冲突停止、续传及正式清单上传顺序。
 [POS]: 在临时目录演练 ci_draft 与 release_transfer。所有外部调用都由替身接管。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -82,6 +82,8 @@ class DraftTests(unittest.TestCase):
                             assets=[], html_url="mock", upload_url=UPLOAD + "{?name,label}")
         else:
             self.assertEqual(path, "releases/90")
+        if method == "PATCH" and data.get("draft") and "target_commitish" in data and "tag_name" not in data:
+            self.row["tag_name"] = "untagged-test"
         self.row.update(data)
         return self.row
 
@@ -196,6 +198,7 @@ class DraftTests(unittest.TestCase):
         draft.promote(*args)
         self.assertEqual(self.writes, [("POST", True), ("PATCH", True), ("PATCH", False)])
         self.assertEqual(self.row["target_commitish"], STAMP)
+        self.assertEqual(self.row["tag_name"], TAG)
         self.assertEqual(set(self.transfers[-2:]), transfer.MANIFESTS)
         self.assertEqual(len(self.transfers), 20)
         self.assertTrue((transfer.RECORDS / "90.json").is_file())

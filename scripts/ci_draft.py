@@ -1,6 +1,6 @@
 """
 [INPUT]: 通过测试的本机候选凭据、两端任务编号、已知的非公开草稿编号及文件摘要。
-[OUTPUT]: 向同版自有草稿预传安装包，签名清单留在本机。显式发版才变更目标并公开。
+[OUTPUT]: 正式草稿同时指定版本标签和提交。核对后登记续传记录。向同版自有草稿预传安装包，签名清单留在本机。显式发版才变更目标并公开。
 [POS]: 仅经 release.sh 调用。复用 release_transfer 的八件云端复制、公开验包和续传记录。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -133,6 +133,11 @@ def check(data, proof, draft_id):
 
 
 def promote(tag, build, source, commit, body, *paths):
+    transfer.finish(*record_promotion(tag, build, source, commit, body, *paths))
+
+
+def record_promotion(tag, build, source, commit, body, *paths):
+    """复验同一份私有草稿。登记完成后，release.sh 才可提交签名清单。"""
     transfer.ensure_main(tag, commit)
     record = json.loads((BASE / "candidate.json").read_bytes())
     data = record["dispatch"]
@@ -152,7 +157,7 @@ def promote(tag, build, source, commit, body, *paths):
     require(transfer.signature(Path(body)) == proof["files"]["RELEASE_NOTES.md"], "发布说明发生变化")
     # 写入正式续传记录前，预传草稿没有公开权限。只在显式发布时指向版本提交。
     updated = transfer.write_release(f"releases/{plan['id']}", "PATCH",
-                                     dict(name="Sip · 细品 " + tag, draft=True, target_commitish=commit))
+                                     dict(tag_name=tag, name="Sip · 细品 " + tag, draft=True, target_commitish=commit))
     require(updated["draft"] is True and updated["id"] == plan["id"], "正式草稿编号不符")
     final = dict(plan, commit=commit)
     del final["prepared"], final["previous"]
@@ -160,4 +165,4 @@ def promote(tag, build, source, commit, body, *paths):
     path = transfer.RECORDS / f"{plan['id']}.json"
     with path.open("x", encoding="utf-8") as target:
         json.dump(dict(plan=final, expected=expected), target)
-    transfer.finish(final, files, expected)
+    return final, files, expected
