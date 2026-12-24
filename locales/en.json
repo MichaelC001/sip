@@ -70,6 +70,9 @@
     "logoutFailed": "Couldn’t sign out locally. Try again."
   },
   "release054": {
+    "substack": "Substack search previews now show Chinese text instead of numeric codes.",
+    "postText": "Quotation marks and emoji also display correctly when you open a post.",
+    "feedText": "RSS and Atom previews now count decoded characters, so more text fits in each summary.",
     "vision": "Article chat sends post images alongside the text to your selected model. Vision models can describe the scene and read text in the images.",
     "order": "Images keep their original order. Ask about a specific one by number, such as “What does image 2 show?”",
     "draw": "Ask for a description and a new illustration in one message. Sip sends the resulting visual description to your configured image generator.",

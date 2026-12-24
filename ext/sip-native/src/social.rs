@@ -1,5 +1,5 @@
 /**
- * [INPUT]: pinterest 将公开主页和画板映射到社交 RSS。depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
+ * [INPUT]: html_escape 解码去标签后的文本。pinterest 将公开主页和画板映射到社交 RSS。depends on state::SipState, rss_db::{PersonalFeed, RssArticle}, rss_api::{parse_feed_xml, sha256_short}, hn, social_filter, weibo, x_client, xiaohongshu, reqwest, regex, serde_json, chrono
  * [OUTPUT]: Reddit 凭据更新要求登录仍有效。后台查询在退出后丢弃旧结果。社交登录和通用重置保持公众号冷却。exports X / Weibo (users + SuperTopics + live search + following import + resilient longtext hydration + truncation metadata + single-post clip) / Bluesky / Jike (users + topics + live search + following import) / Xiaohongshu (delegated WKWebView search, profile notes & lazy note hydration) social target resolver, live person & topic search, platform connector registry, Bluesky 4-embed extractor, direct/Cookie fetchers, credential & circuit-breaker management, connection test, and unified social AI material builder
  * [POS]: 社交预览与订阅共用文章编号。预览只替换来源编号。预览和单篇直读通过 rss_bookmarks 回填本机收藏，供客户端与 MCP 共用。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -1532,13 +1532,7 @@ pub(crate) fn strip_tags_keep_breaks(html: &str) -> String {
     static TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
     let with_nl = BR_RE.replace_all(html, "\n");
     let plain = TAG_RE.replace_all(&with_nl, "");
-    let decoded = plain
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'");
+    let decoded = html_escape::decode_html_entities(&plain).replace('\u{a0}', " ");
     let mut lines: Vec<&str> = Vec::new();
     for line in decoded.lines() {
         let t = line.trim();
@@ -4658,7 +4652,10 @@ pub(crate) async fn fetch_social_rss_xml(
     for art in &mut articles {
         art.origin = "social".to_string();
         let html = art.content_html.as_deref().unwrap_or(&art.summary);
-        let plain = strip_tags_keep_breaks(html);
+        let plain = match art.content_html.as_deref() {
+            Some(body) => strip_tags_keep_breaks(body),
+            None => art.summary.clone(),
+        };
         let imgs: Vec<String> = extract_all_images(html)
             .into_iter()
             .map(|u| if platform == "pinterest" {
@@ -4703,7 +4700,7 @@ pub(crate) async fn fetch_social_rss_xml(
             links.push(SocialLinkCard {
                 url: href.to_string(),
                 title: if !anchor_txt.is_empty() && anchor_txt.chars().count() >= 4 {
-                    anchor_txt.to_string()
+                    html_escape::decode_html_entities(anchor_txt).into_owned()
                 } else {
                     dom.clone()
                 },
@@ -8945,6 +8942,17 @@ async fn fetch_single_url(state: &SipState, raw_url: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substack_entities_keep_breaks_and_escape_literal_markup() {
+        let raw = "<p>&#26366;&#32463;&#x62CD;&#20986;&#36807;&ldquo;中文&rdquo;</p>\
+                   <p>RSS&nbsp;&amp; &#x1F4DA;<br>&lt;b&gt; &amp;#65; &#xD800;</p>";
+        let plain = strip_tags_keep_breaks(raw);
+        assert_eq!(plain, "曾经拍出过“中文”\nRSS & 📚\n<b> &#65; &#xD800;");
+        let html = plain_social_text_to_html(&plain);
+        assert!(html.contains("&lt;b&gt; &amp;#65;"));
+        assert!(!html.contains("<b>"));
+    }
 
     #[test]
     fn resolves_x_weibo_bluesky_and_social_targets() {
