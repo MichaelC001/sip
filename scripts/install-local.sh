@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: 读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
+# [INPUT]: check-build-cache.py 统一图标与宿主依赖。读取 nsh.json、Rust 源码和可选的 --verify-symbol 参数。
 # [OUTPUT]: 核对两个目录中最新 runner 后签名。复验应用和 sip-cli，再启动已安装的 Sip。
 # [POS]: 只用本机临时签名。公开发布的 Developer ID 与公证由 release.sh 负责。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -30,6 +30,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+python3 -B scripts/check-build-cache.py seed
 echo "▶ 清理可能陈旧的本地 runner 缓存与旧产物..."
 rm -f target/runner/nsh-app-*-macos-app
 rm -f .nsh/rust-describe/.built/*macos-app*profile-runner*.json

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# [INPUT]: NSH、gh、ci_candidate.py、release-macos.sh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
+# [INPUT]: check-build-cache.py 统一图标与宿主依赖。NSH、gh、ci_candidate.py、release-macos.sh、desktop_release.py、release_transfer.py、notarized_cache.py、manifest-cache.mjs、本机签名与 Apple 公证凭证。
 # [OUTPUT]: 清单可附英文、繁体中文和日文说明。全平台正式发布包含已验证的 AppImage。SIP_RELEASE_APP_VERSION 指定 MCP 和 CLI 包版本。builds signed NSH OTA hot-update packages (.nshpkg) or full notarized macOS releases (.tar.gz + zstd binary diff patches + notarized DMG installer), writes signed latest.json + latest.json.sig, and publishes to GitHub Releases (joeseesun/sip)
 # [POS]: 并行构建三端。--stage-ci 只写入未公开草稿。--from-ci 复核后直接采用同一批产物。正式发布复核产物后同步官网和 README。
 # [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -396,6 +396,7 @@ if [[ "$MODE" == app ]]; then
 fi
 
 echo "==> 1/3 构建并签名 TSX 增量热更新包 (.nshpkg，剥离 source map 以缩小体积)..."
+python3 -B scripts/check-build-cache.py seed
 nsh publish \
   --key "$KEY_DIR/release.secret" \
   --cert "$KEY_DIR/release.cert" \

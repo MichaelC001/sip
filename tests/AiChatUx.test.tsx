@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on expect, test from "nsh/test", effect/signal/cleanup from "nsh", scrollFollowIntent, chatInteractions, streamingMarkdown, streamingReveal, and createChatAutoScroll
- * [OUTPUT]: 验证原生滚动中间帧不重显回底按钮。Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
+ * [OUTPUT]: 验证可见短答不报未读，长答待布局后报未读。验证原生滚动中间帧不重显回底按钮。Verifies core scroll-to-top bug fix (effect isolation), scope reading-position restore across tab remounts, unread new-rows tracking, prev-question jump detection, Cindy oversized-question guard, prompt queue state machine, in-chat search, quote formatting, LRU drafts, interrupted reply helpers, smooth streaming reveal pacing, live Markdown table repair, long paste folding, context usage estimation, prompt history nav, and multi-select poster draft formatting
  * [POS]: Regression suite for Orca/Cindy-inspired AI chat UX upgrades across ArticleReader, MediaCompanionPanel, and BookReaderInspector
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -361,6 +361,70 @@ test("Phase 2: createChatAutoScroll 未读新回复分割线与回问浮标检�
 
   ctrl.clearUnread();
   expect(ctrl.unreadStartIndex()).toBeNull();
+  expect(ctrl.unreadCount(3)).toBe(0);
+  ctrl.dispose();
+});
+
+test("已在视口中的短答落盘后无需再滚动，仍不显示新回复", () => {
+  const ctrl = createChatAutoScroll();
+  ctrl.onViewportLayout(makeBounds(0, 683));
+  ctrl.syncTurnCount(2);
+  ctrl.anchorNewTurn();
+  ctrl.onAnchorLayout(makeBounds(342, 42));
+  ctrl.onBottomLayout(makeBounds(811.5, 1));
+  ctrl.onScroll({
+    zoomScale: 1, offset: { x: 0, y: 330 }, contentSize: { width: 340, height: 1066 }, size: { width: 340, height: 683 },
+  });
+  expect(ctrl.spacerHeight()).toBe(202);
+  expect(ctrl.showJumpPill()).toBe(false);
+
+  ctrl.syncTurnCount(3);
+  expect(ctrl.unreadCount(3)).toBe(0);
+  ctrl.onTurnLayout(2, makeBounds(525, 286));
+  ctrl.onScroll({
+    zoomScale: 1, offset: { x: 0, y: 0 }, contentSize: { width: 340, height: 864 }, size: { width: 340, height: 683 },
+  });
+  ctrl.syncTurnCount(4);
+  expect(ctrl.unreadStartIndex()).toBe(3);
+  expect(ctrl.unreadCount(4)).toBe(1);
+  ctrl.dispose();
+});
+
+test("新回复先落盘后布局，留在下方的长答保留未读，滚到或跳回后清除", () => {
+  const ctrl = createChatAutoScroll();
+  const scroll = (y: number, h: number) => ctrl.onScroll({
+    zoomScale: 1, offset: { x: 0, y }, contentSize: { width: 340, height: h }, size: { width: 340, height: 400 },
+  });
+  ctrl.onBottomLayout(makeBounds(900, 1));
+  scroll(500, 900);
+  ctrl.syncTurnCount(2);
+
+  ctrl.syncTurnCount(3);
+  expect(ctrl.unreadCount(3)).toBe(0);
+  ctrl.onBottomLayout(makeBounds(1400, 1));
+  expect(ctrl.unreadStartIndex()).toBe(2);
+  expect(ctrl.unreadCount(3)).toBe(1);
+
+  scroll(1000, 1400);
+  expect(ctrl.unreadCount(3)).toBe(0);
+  scroll(400, 1400);
+  ctrl.syncTurnCount(4);
+  expect(ctrl.unreadCount(4)).toBe(1);
+  ctrl.jumpToBottom(false);
+  expect(ctrl.unreadCount(4)).toBe(0);
+  ctrl.dispose();
+});
+
+test("正文重新布局进入视口时，无需滚动也会清除未读", () => {
+  const ctrl = createChatAutoScroll();
+  ctrl.onBottomLayout(makeBounds(1000, 1));
+  ctrl.onScroll({
+    zoomScale: 1, offset: { x: 0, y: 250 }, contentSize: { width: 340, height: 1000 }, size: { width: 340, height: 400 },
+  });
+  ctrl.syncTurnCount(2);
+  ctrl.syncTurnCount(3);
+  expect(ctrl.unreadCount(3)).toBe(1);
+  ctrl.onBottomLayout(makeBounds(640, 1));
   expect(ctrl.unreadCount(3)).toBe(0);
   ctrl.dispose();
 });

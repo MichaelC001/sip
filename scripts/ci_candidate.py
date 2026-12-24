@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-[INPUT]: ci_runner.py 核验的主干回执、四语词典、两份相同提交的干净副本。
+[INPUT]: check-build-cache.py 统一 NSH 和图标依赖。ci_runner.py 核验的主干回执、四语词典、两份相同提交的干净副本。
 [OUTPUT]: 并行进行三端备包与本机回归。限制 NSH 并发。测试仅发现隔离目录的工具。只在全部通过后记录可复验的清单。
 [POS]: 预备和发布均调用 release.sh。verify 只读复核，不能自行写入版本或公开。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -110,6 +110,7 @@ def check(sha, env):
         for name in ("appimage-release", "desktop-release", "release-transfer", "sync-release",
                      "video-pair", "ci-dispatch", "ci-runner", "ci-candidate", "ci-draft"):
             run(sys.executable, "-B", f"scripts/test-{name}.py")
+        run(sys.executable, "-B", "scripts/check-build-cache.py", "seed")
         run("nsh", "check")
         run(sys.executable, "-B", "scripts/test-agent-shutdown.py")
         offset = output.tell()
