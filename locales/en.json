@@ -39,11 +39,11 @@
     "length": "Over 500 characters. Try a shorter answer."
   },
   "release053": {
+    "everyinfra": "With EveryInfra configured, Discover adds prefix-free quick scopes and the learning assistant searches the web, news, academic papers, Xiaohongshu, and more in natural language with clickable profile previews.",
+    "youtube": "Unsubscribed YouTube channel previews now fall back to the channel page and InnerTube when RSS is unavailable, with support for newer video cards.",
     "scan": "Fixed blank pages when opening some scanned PDFs on Mac.",
-    "research": "The learning assistant now shows how many results cross-platform research found. Podcast results exclude video channels.",
-    "download": "On Mac, checking for updates manually now respects automatic downloads. You still choose whether to download a version you skipped.",
-    "progress": "Download progress is steadier in Settings and the sidebar. The menu bar no longer refreshes with every chunk.",
-    "retry": "If a background download fails, open About & Updates to see why and try again."
+    "research": "Cross-platform assistant research now shows result counts and excludes video channels from podcasts; Sip browser extension 0.4.0 adds webpage explain, highlight comparison, and desktop assistant quizzes.",
+    "updates": "Improved Mac auto-updates: manual checks respect automatic downloads, progress updates more smoothly, and failed background downloads show the reason with retry in About & Updates."
   },
   "release052": {
     "unread": "All Subscriptions remembers whether you left the Unread filter on or off.",
