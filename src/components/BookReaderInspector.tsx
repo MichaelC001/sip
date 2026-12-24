@@ -3095,7 +3095,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                             );
                           }}
                           placeholder="按钮名称"
-                          class="h-7 rounded border border-border px-2 text-[12px]"
+                          class="h-7 rounded border border-border px-2 text-[12px] text-foreground"
                         />
                       </View>
                       <View
@@ -3118,7 +3118,7 @@ export function BookReaderInspector(props: BookReaderInspectorProps) {
                         );
                       }}
                       placeholder="实际发送给 AI 的完整 Prompt"
-                      class="min-h-[44px] rounded border border-border px-2 py-1 text-[11.5px]"
+                      class="min-h-[44px] rounded border border-border px-2 py-1 text-[11.5px] text-foreground"
                     />
                   </View>
                 )}
