@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 仅扩展弹窗可请求下载模型。只用标记唤醒侧栏翻译。独立预览页读取离线列表。只接受来源标签或本扩展侧栏发起的指定练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
+ * [OUTPUT]: 自定义键位取代相应浏览器默认命令。仅扩展弹窗可请求下载模型。只用标记唤醒侧栏翻译。独立预览页读取离线列表。只接受来源标签或本扩展侧栏发起的指定练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -38,6 +38,7 @@ import {
   updateHighlightNote,
   updateHighlightTranslation,
 } from "../lib/sipBridge.ts";
+import { commands } from "../lib/shortcutMap.ts";
 import { deskMessage, trustedPage } from "../lib/clipDesk.ts";
 import type { ClipDocument, ClipResult } from "../lib/clipReceipt";
 import { getBrowserRuntime, loadSettings, saveSettings } from "../lib/storage.ts";
@@ -139,6 +140,9 @@ async function clipSourceTab(source?: SourceTab, offline = false): Promise<ClipR
   return { ok: false, error: "无法读取此页，请刷新原网页后重试" };
 }
 
+// 热启动时，命令须在当前手势内同步交给原生侧栏。冷启动先排除已停用的命令。
+let overrides: Awaited<ReturnType<typeof loadSettings>>["shortcuts"] | undefined;
+const loaded = loadSettings().then(cfg => overrides ??= cfg.shortcuts);
 function registerMenusAndCommands(): void {
   const api = getBrowserRuntime();
   if (api?.contextMenus?.removeAll && api?.contextMenus?.create) {
@@ -184,7 +188,9 @@ function registerMenusAndCommands(): void {
     });
   }
 
-  api?.commands?.onCommand.addListener((command, tab?: SourceTab) => {
+  api?.commands?.onCommand.addListener(async (command, tab?: SourceTab) => {
+    const action = commands.get(command);
+    if (action && action in (overrides ?? await loaded)) return;
     if (command === "toggle-bilingual") {
       void sendToTab({ type: "TOGGLE_BILINGUAL" });
     } else if (command === "toggle-vocab-highlights") {
@@ -221,6 +227,7 @@ async function handleMessage(
     case "SIP_SAVE_SETTINGS": {
       const patch = (msg.patch ?? {}) as Record<string, unknown>;
       const next = await saveSettings(patch);
+      overrides = next.shortcuts;
       const selectionEngineOnly = Object.keys(patch).length === 1 && "selectionTranslateEngine" in patch;
       void broadcastToTabs(selectionEngineOnly
         ? { type: "SIP_SETTINGS_UPDATED", selectionTranslateEngine: next.selectionTranslateEngine }

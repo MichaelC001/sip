@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 播放器、字幕浮层和悬停开关。
- * [OUTPUT]: 鼠标停留半秒暂停。只恢复这一次由悬停暂停的播放。
+ * [OUTPUT]: 鼠标停留半秒暂停。拖动保留暂停归属。点词和点控件放弃自动恢复。
  * [POS]: 事件绑定在稳定浮层上。换句和译文回填不会重新开始计时。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -26,9 +26,14 @@ export function captionHover(root: HTMLElement, video: HTMLVideoElement, enabled
     cancel();
     if (resume) void video.play().catch(() => {});
   }
+  function press(e: PointerEvent) {
+    if (e.target instanceof Element && e.target.closest(".sip-yt-box") && !e.target.closest("input")) {
+      clearTimeout(timer);
+    } else cancel();
+  }
   root.addEventListener("pointerenter", enter);
   root.addEventListener("pointerleave", leave);
-  root.addEventListener("pointerdown", cancel, true);
+  root.addEventListener("pointerdown", press, true);
   video.addEventListener("play", cancel);
   video.addEventListener("seeking", cancel);
   document.addEventListener("visibilitychange", cancel);
@@ -38,7 +43,7 @@ export function captionHover(root: HTMLElement, video: HTMLVideoElement, enabled
       cancel();
       root.removeEventListener("pointerenter", enter);
       root.removeEventListener("pointerleave", leave);
-      root.removeEventListener("pointerdown", cancel, true);
+      root.removeEventListener("pointerdown", press, true);
       video.removeEventListener("play", cancel);
       video.removeEventListener("seeking", cancel);
       document.removeEventListener("visibilitychange", cancel);

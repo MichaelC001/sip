@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 字幕控制器创建的播放器容器、字幕浮层和学习控件。
- * [OUTPUT]: 控制双语间距与两级工具栏。提供浮层标识、字幕显隐类和各平台共用样式。
+ * [OUTPUT]: 提示可拖动范围并控制双语间距与两级工具栏。提供浮层标识、字幕显隐类和各平台共用样式。
  * [POS]: 集中维护字幕外观和控件显隐。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -35,6 +35,10 @@ export function ensureYtStyles(): void {
       --sip-yt-scale: 1;
     }
     #${YT_OVERLAY_ID}[hidden] {display:none!important}
+    #${YT_OVERLAY_ID} { max-height:100%;overflow:auto;scrollbar-width:none }
+    #${YT_OVERLAY_ID}[data-dragging] * { cursor:grabbing!important }
+    #${YT_OVERLAY_ID} .sip-yt-box { cursor:grab;user-select:none;touch-action:none;box-sizing:border-box }
+    #${YT_OVERLAY_ID} input {user-select:text}
     .sip-yt-box {
       display:flex;flex-direction:column;gap:3px;max-width:100%;overflow-wrap:anywhere;
       background: rgba(18, 16, 14, 0.82);

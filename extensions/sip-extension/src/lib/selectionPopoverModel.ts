@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 选区、来源位置和 Sip 词典与标注响应。
+ * [INPUT]: 目标语言、选区、来源位置和 Sip 词典与标注响应。
  * [OUTPUT]: 统一原句查询和选用的译文。分开跟踪已存译文、批注和练习回执。计算卡片位置和稳定划线编号。
  * [POS]: 网页划线与选区卡复用几何和来源判断。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -43,7 +43,7 @@ export interface PopoverOpenOptions {
   sourceTitle?: string;
   timestampSec?: number;
   thumbnail?: string;
-  targetLang?: "zh-CN" | "en";
+  targetLang?: import("./languages.ts").Language;
   onVocabChanged?: () => void;
   onHighlightAdded?: (item: WebHighlightItem) => void;
   onJumpToHighlight?: (id: string) => void;

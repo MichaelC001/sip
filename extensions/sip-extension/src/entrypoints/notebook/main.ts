@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 后台交接的 ClipDraft、离线回执和 Sip 既有翻译与问答接口。
- * [OUTPUT]: 预览、校对、导出与发送共用一份 Markdown。
+ * [OUTPUT]: 按所选语言补译字幕。预览、校对、导出与发送共用一份 Markdown。
  * [POS]: 独立扩展页。正文只经白名单渲染。离线记录只在用户操作后重发。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -243,7 +243,7 @@ function editor({ page, rows: cues, localFile }: ClipDraft) {
           const chunk = missing.slice(i, i + 20);
           status("正在补译 " + (i + 1) + " / " + missing.length);
           const { translations } = await request<{ translations?: string[] }>("SIP_TRANSLATE_BATCH", {
-            texts: chunk.map(row => row.text), target: "zh-CN", engine: cfg.translateEngine, title: page.title,
+            texts: chunk.map(row => row.text), target: cfg.targetLang, engine: cfg.translateEngine, title: page.title,
           });
           if (translations?.length !== chunk.length) throw new Error("译文不完整，可重试补译");
           chunk.forEach((row, j) => { row.zh = translations[j]?.trim(); });

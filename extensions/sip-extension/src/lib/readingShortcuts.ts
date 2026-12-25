@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 当前网页偏好、真实键盘事件和选区卡快照。
- * [OUTPUT]: 处理朗读与显示切换，向来源标签对应的侧栏交接一次选文。
+ * [OUTPUT]: 按自定义键位分派网页操作，向来源标签对应的侧栏交接一次选文。
  * [POS]: 正文只在内容脚本内短暂保留。唤醒消息不携带选文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { matchShortcut, type Shortcuts, type Action } from "./shortcutMap.ts";
 import { sendBgMessage } from "./storage.ts";
 import type { TranslationDraft } from "./companionTranslate.ts";
 
@@ -29,19 +30,21 @@ export async function openTranslation(draft: TranslationDraft) {
   return !!result?.ok;
 }
 
-export function bindReadingShortcuts(active: () => boolean, actions: {
-  page: () => boolean; speak: () => boolean; panel: () => void; captions: () => boolean;
-}) {
+
+export function bindReadingShortcuts(current: () => Shortcuts | null,
+  run: Record<Action, () => boolean | void>) {
   window.addEventListener("keydown", e => {
-    if (!e.isTrusted || !e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented ||
-        e.isComposing || e.keyCode === 229 || e.repeat || !active()) return;
+    if (!e.isTrusted || e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
+        e.repeat || e.getModifierState("AltGraph")) return;
+    const map = current();
+    if (!map) return;
     const node = e.composedPath()[0];
     if (node instanceof Element && ((node instanceof HTMLElement && node.isContentEditable) ||
         node.closest(".sip-ext-root, input, textarea, select, [role=textbox], [role=combobox]"))) return;
-    const handled = e.shiftKey && e.code === "KeyM" ? actions.page()
-      : !e.shiftKey && e.code === "KeyC" ? actions.captions()
-      : e.shiftKey && e.code === "KeyR" ? actions.speak()
-      : e.shiftKey && e.code === "KeyL" ? (actions.panel(), true) : false;
-    if (handled) { e.preventDefault(); e.stopPropagation(); }
+    const action = matchShortcut(map, e);
+    if (!action || (node instanceof Element && action === "selection" && node.closest("a[href],button"))) return;
+    if (run[action]() === false) return;
+    e.preventDefault();
+    e.stopPropagation();
   }, true);
 }

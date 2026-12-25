@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 提供选文工具条和侧栏改译入口。按需展开引擎设置。非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
+ * [OUTPUT]: 提供不依赖默认键位的选文工具条和侧栏改译入口。按需展开引擎设置。非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,8 +15,8 @@ export function selectionTools(label: string, open: () => void, read: () => void
   group.className = "selection-tools";
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", "选文操作");
-  group.innerHTML = `<button type="button" class="pill" title="打开选区卡 (Alt + Enter)"></button>
-    <button type="button" title="本机朗读 (Alt + Shift + R)">朗读</button>`;
+  group.innerHTML = `<button type="button" class="pill" title="打开选区卡"></button>
+    <button type="button" title="本机朗读">朗读</button>`;
   const [lookup, voice] = group.querySelectorAll("button");
   lookup.textContent = label;
   group.onmousedown = event => event.preventDefault();
