@@ -167,6 +167,38 @@ pub fn save_annotated_pdf_to_downloads(payload: &Value) -> Result<Value> {
     Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len() }))
 }
 
+pub fn save_csv_to_downloads(payload: &Value) -> Result<Value> {
+    let raw_name = payload
+        .get("filename")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("sip-table");
+    let stem = raw_name
+        .strip_suffix(".csv")
+        .or_else(|| raw_name.strip_suffix(".CSV"))
+        .unwrap_or(raw_name);
+    let csv = payload
+        .get("csv")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| anyhow!("CSV 内容为空"))?;
+    let downloads = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .ok_or_else(|| anyhow!("找不到下载文件夹"))?;
+    // Prepend UTF-8 BOM so Excel/Numbers opens CJK cells cleanly
+    let mut bytes = Vec::with_capacity(3 + csv.len());
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(csv.as_bytes());
+    let dest = crate::desktop_files::save_named(
+        bytes.as_slice(),
+        &downloads,
+        &sanitize_pdf_filename(stem),
+        "csv",
+    )?;
+    Ok(json!({ "path": dest.to_string_lossy(), "bytes": bytes.len() }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

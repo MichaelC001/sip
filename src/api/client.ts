@@ -1572,6 +1572,9 @@ export const sipApi = {
     sourceLabel?: string;
     sourceCfi?: string;
     sourcePage?: number;
+    images?: string[];
+    answerStyle?: "concise" | "standard" | "deep" | "audit";
+    extraBookIds?: string[];
     providerId?: string;
     model?: string;
     streamKey?: string;
@@ -1583,6 +1586,37 @@ export const sipApi = {
       session: BookChatSession;
       sessions: BookChatSession[];
     }>("/books/ask", payload),
+
+  getBookGlossary: (bookId: string) =>
+    rpc<{ entries: import("../types").BookGlossaryEntry[] }>("/books/glossary/get", { bookId }),
+
+  saveBookGlossary: (bookId: string, entries: import("../types").BookGlossaryEntry[]) =>
+    rpc<{ entries: import("../types").BookGlossaryEntry[] }>("/books/glossary/save", { bookId, entries }),
+
+  getBookPdfMarkup: (bookId: string) =>
+    rpc<import("../types").PdfMarkupState>("/books/pdf-markup/get", { bookId }),
+
+  saveBookPdfMarkup: (bookId: string, state: import("../types").PdfMarkupState) =>
+    rpc<import("../types").PdfMarkupState>("/books/pdf-markup/save", { bookId, ...state }),
+
+  generateBookSmartAnnotations: (payload: {
+    bookId: string;
+    page?: number;
+    contextText: string;
+    intensity?: "concise" | "standard" | "detailed";
+    providerId?: string;
+    model?: string;
+  }) =>
+    rpc<{ candidates: import("../types").SmartAnnotationCandidate[]; model: string }>(
+      "/books/smart-annotations",
+      payload
+    ),
+
+  exportBookNoteToFile: (id: string, filePath: string) =>
+    rpc<{ path: string; merged: boolean }>("/books/export-note-file", { id, filePath }),
+
+  savePdfTableCsv: (filename: string, csv: string) =>
+    rpc<{ path: string; bytes: number }>("/books/export-csv", { filename, csv }),
 
   renameBookChat: (id: string, title: string) =>
     rpc<{ ok: boolean }>("/books/chat/rename", { id, title }),
@@ -2410,7 +2444,7 @@ export const sipApi = {
 
   translateBilingualParagraphs: (
     paragraphs: string[],
-    opts?: boolean | { force?: boolean; title?: string; author?: string },
+    opts?: boolean | { force?: boolean; title?: string; author?: string; glossary?: Array<{ en: string; zh: string }> },
   ) => {
     const normalized = typeof opts === "boolean" ? { force: opts } : (opts ?? {});
     return rpc<{ translations: (string | null)[]; engine: string }>(

@@ -299,6 +299,11 @@ pub fn default_quick_prompts() -> Vec<BookQuickPrompt> {
             name: "精准翻译".into(),
             prompt: "请将这段原文精准、自然地翻译为简体中文，保留作者语气和专业术语一致性。".into(),
         },
+        BookQuickPrompt {
+            id: "builtin-paper-audit".into(),
+            name: "学术批判剖析".into(),
+            prompt: "请拒绝套话式摘要，严格对照原文按 5 个维度做技术审稿剖析：1) 核心主张与证据对齐（标出证据不足或夸大之处）；2) 消融实验与核心机制审查（区分真正突破与工程技巧）；3) 关键公式/假设的直觉推演；4) 实验公平性与基线对比；5) 局限盲点与可复用启发。".into(),
+        },
     ]
 }
 
@@ -575,6 +580,113 @@ impl BookDb {
 
     pub fn save_appearance(&self, appearance: &BookAppearance) -> Result<()> {
         self.set_kv("appearance", &serde_json::to_string(appearance)?)
+    }
+
+    pub fn get_book_glossary(&self, book_id: &str) -> Vec<serde_json::Value> {
+        let key = format!("glossary:{book_id}");
+        self.get_kv(&key)
+            .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_book_glossary(
+        &self,
+        book_id: &str,
+        entries: &[serde_json::Value],
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut seen = HashSet::new();
+        let mut clean = Vec::new();
+        let now = chrono::Utc::now().timestamp_millis();
+        for (idx, item) in entries.iter().enumerate() {
+            let en = item.get("en").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            let zh = item.get("zh").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            if en.is_empty() || zh.is_empty() {
+                continue;
+            }
+            let norm = en.to_ascii_lowercase();
+            if !seen.insert(norm) {
+                continue;
+            }
+            let id = item
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("g-{now}-{idx}"));
+            let updated_at = item
+                .get("updatedAt")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(now);
+            clean.push(serde_json::json!({
+                "id": id,
+                "en": en,
+                "zh": zh,
+                "updatedAt": updated_at,
+            }));
+            if clean.len() >= 120 {
+                break;
+            }
+        }
+        let key = format!("glossary:{book_id}");
+        self.set_kv(&key, &serde_json::to_string(&clean)?)?;
+        Ok(clean)
+    }
+
+    pub fn get_pdf_markup(&self, book_id: &str) -> serde_json::Value {
+        let key = format!("pdf_markup:{book_id}");
+        self.get_kv(&key)
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({ "strokes": [], "textBoxes": [] }))
+    }
+
+    pub fn save_pdf_markup(
+        &self,
+        book_id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let strokes: Vec<serde_json::Value> = payload
+            .get("strokes")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter(|item| {
+                        item.get("page").and_then(serde_json::Value::as_u64).unwrap_or(0) >= 1
+                            && item
+                                .get("points")
+                                .and_then(serde_json::Value::as_array)
+                                .is_some_and(|pts| !pts.is_empty() && pts.len() <= 2000)
+                    })
+                    .take(2000)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text_boxes: Vec<serde_json::Value> = payload
+            .get("textBoxes")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter(|item| {
+                        item.get("page").and_then(serde_json::Value::as_u64).unwrap_or(0) >= 1
+                            && item
+                                .get("text")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|t| !t.trim().is_empty())
+                    })
+                    .take(500)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let clean = serde_json::json!({
+            "strokes": strokes,
+            "textBoxes": text_boxes,
+        });
+        let key = format!("pdf_markup:{book_id}");
+        self.set_kv(&key, &serde_json::to_string(&clean)?)?;
+        Ok(clean)
     }
 
     fn removed_starter_ids(&self) -> HashSet<String> {
