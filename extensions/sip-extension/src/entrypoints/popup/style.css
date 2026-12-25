@@ -58,7 +58,7 @@ button, input, select, textarea { font-family: inherit; }
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
 }
 
 .header {
