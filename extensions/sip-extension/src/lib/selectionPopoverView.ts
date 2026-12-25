@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 按需展开引擎设置。非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
+ * [OUTPUT]: 提供选文工具条和侧栏改译入口。按需展开引擎设置。非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,21 @@ import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { SELECTION_ENGINE_LABELS, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import { currentTranslation, isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
 import type { LookupResponse } from "./types.ts";
+
+export function selectionTools(label: string, open: () => void, read: () => void) {
+  const group = document.createElement("div");
+  group.className = "selection-tools";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "选文操作");
+  group.innerHTML = `<button type="button" class="pill" title="打开选区卡 (Alt + Enter)"></button>
+    <button type="button" title="本机朗读 (Alt + Shift + R)">朗读</button>`;
+  const [lookup, voice] = group.querySelectorAll("button");
+  lookup.textContent = label;
+  group.onmousedown = event => event.preventDefault();
+  lookup.onclick = event => { if (event.isTrusted) open(); };
+  voice.onclick = event => { if (event.isTrusted) read(); };
+  return group;
+}
 
 export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
   const root = card.getRootNode();
@@ -420,6 +435,7 @@ export function lookupCardView(
                   .join("")}</div>`
               : ""
           }
+          ${!state.savedHighlight && !state.savingHighlight ? '<button type="button" class="btn-sec" data-act="panel" title="编辑原文、重译或追问">侧栏追问</button>' : ""}
           <button type="button" class="btn-sec" data-act="copy" ${state.loading ? "disabled" : ""} title="复制当前结果 (C)">复制</button>
           ${
             isTerm && !state.tips?.ok && data?.ok
@@ -465,14 +481,13 @@ export const SELECTION_POPOVER_CSS = `
         outline: 2px solid #e96f1a;
         outline-offset: 2px;
       }
-      .pill {
+      .selection-tools {
         pointer-events: auto;
         position: fixed;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 5px 10px;
-        border-radius: 999px;
+        padding: 3px;
+        border-radius: 10px;
         border: 1px solid rgba(233, 111, 26, 0.34);
         background: #fff;
         color: #241f1a;
@@ -482,7 +497,9 @@ export const SELECTION_POPOVER_CSS = `
         box-shadow: 0 6px 20px rgba(24, 18, 12, 0.14);
         transition: background-color 0.12s ease, border-color 0.12s ease;
       }
-      .pill:hover { background: #fff4e8; border-color: rgba(233, 111, 26, 0.56); }
+      .selection-tools button { background:transparent; font:inherit; color:inherit; padding:5px 10px; border-radius:7px; border:0; cursor:pointer }
+      .selection-tools button:hover { background:rgba(151,125,95,.14) }
+      .selection-tools .pill { color:#ab4210 }
       .pill:active { opacity: 0.78; }
       .dot { width: 7px; height: 7px; border-radius: 999px; background: #e96f1a; flex-shrink: 0; }
       .card {
@@ -501,8 +518,8 @@ export const SELECTION_POPOVER_CSS = `
         overflow: hidden;
       }
       @media (prefers-color-scheme: dark) {
-        .pill { background: #23201c; color: #f5f2ed; border-color: rgba(255, 154, 79, 0.38); }
-        .pill:hover { background: #2e2924; }
+        .selection-tools { background: #23201c; color: #f5f2ed; border-color: rgba(255, 154, 79, 0.38); }
+        .selection-tools .pill { color:#ffb583; }
         .card { background: #1e1c19; color: #f5f2ed; border-color: rgba(255, 255, 255, 0.12); }
         .head { background: rgba(255, 255, 255, 0.04) !important; border-color: rgba(255, 255, 255, 0.08) !important; }
         .box { background: rgba(255, 255, 255, 0.05) !important; border-color: rgba(255, 255, 255, 0.09) !important; }

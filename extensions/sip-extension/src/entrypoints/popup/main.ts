@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
- * [OUTPUT]: 剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
+ * [OUTPUT]: 控制网页译入语言、字幕模式与悬停暂停。剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -126,7 +126,7 @@ function render(): void {
   const paused = settings.showFloatingPill && settings.pillPausedUntil > Date.now();
   const modifier = /Mac/.test(navigator.platform) ? "Option" : "Alt";
   const triggerHint = settings.selectionTrigger === "shortcut" ? "选中文字后按 " + modifier + " + Enter"
-    : settings.selectionTrigger === "button" ? "选中后显示按钮，点击才翻译" : "选中后立即翻译";
+    : settings.selectionTrigger === "button" ? "选中后可翻译或朗读" : "选中后立即翻译";
   const pillHint = !settings.showFloatingPill ? "在网页右侧显示 Sip 快捷菜单"
     : isDisabled ? "此站已暂停 Sip"
     : tabState.videoPlatform ? "播放页自动隐藏，避免遮挡视频"
@@ -194,7 +194,7 @@ function render(): void {
         ${tabState.bilingualActive ? "还原当前网页原文" : "翻译当前网页"}
       </button>
       <div class="actions">
-        <button id="btn-companion" class="btn-sec" title="打开伴读（Alt+B）">
+        <button id="btn-companion" class="btn-sec" title="打开伴读（Alt+B） · 侧栏翻译（Alt+Shift+L）">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
           <span>伴读</span>
         </button>
@@ -315,7 +315,14 @@ function render(): void {
           <summary>翻译设置<span>${settings.bilingualDisplayMode === "bilingual" ? "双语对照" : "仅看译文"} · ${engines.find(([id]) => id === settings.translateEngine)?.[1] ?? "智能"}</span></summary>
           <div class="options">
             <div class="row">
-              <span class="row-desc">显示模式</span>
+              <span class="row-desc">网页译为</span>
+              <div class="seg" aria-label="网页目标语言" role="group">
+                <button id="lang-zh" data-pref="targetLang" value="zh-CN" class="${settings.targetLang === "zh-CN" ? "active" : ""}">中文</button>
+                <button id="lang-en" data-pref="targetLang" value="en" class="${settings.targetLang === "en" ? "active" : ""}">英文</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="row-desc" title="翻译中按 ${modifier} + Shift + M 切换">显示模式</span>
               <div class="seg">
                 <button data-dismode="bilingual" class="${settings.bilingualDisplayMode === "bilingual" ? "active" : ""}">双语对照</button>
                 <button data-dismode="translation-only" class="${settings.bilingualDisplayMode === "translation-only" ? "active" : ""}">仅看译文</button>
@@ -379,15 +386,28 @@ function render(): void {
         </details>
         ${voiceGroup}
         <details name="preferences" id="captions">
-          <summary>视频字幕<span>${settings.youtubeDualSubEnabled ? "双语字幕已开启" : "已关闭"}</span></summary>
+          <summary>视频字幕<span>${settings.youtubeDualSubEnabled ? "字幕已开启" : "已关闭"}</span></summary>
           <div class="options">
             <div class="row">
               <div class="row-label">
                 <span class="row-title">视频双语字幕与时间轴${videoLabel}</span>
-                <span class="row-desc">YouTube / B站 / Netflix · 截帧入生词本</span>
+                <span class="row-desc">${modifier} + C 临时显隐 · T 打开时间轴</span>
               </div>
               <input id="tog-yt" type="checkbox" class="toggle" ${settings.youtubeDualSubEnabled ? "checked" : ""} />
             </div>
+            ${settings.youtubeDualSubEnabled ? `
+            <div class="row">
+              <span class="row-title">显示</span>
+              <div class="seg" role="group" aria-label="字幕显示">
+                ${[["bilingual","双语"],["original","仅原文"],["translated","仅译文"]].map(([key,label]) =>
+                  `<button id="caption-${key}" data-pref="captionMode" value="${key}" aria-pressed="${settings.captionMode===key}" class="${settings.captionMode===key ? "active" : ""}">${label}</button>`).join("")}
+              </div>
+            </div>
+            ${settings.captionMode === "bilingual" ? `<label class="row"><span class="row-title">译文在上</span>
+              <input type="checkbox" id="caption-first" class="toggle" data-pref="captionFirst" ${settings.captionFirst ? "checked" : ""}></label>` : ""}
+            <label class="row"><span class="row-label"><span class="row-title">悬停暂停</span><span class="row-desc">停留半秒暂停，移开继续</span></span>
+              <input type="checkbox" id="caption-pause" class="toggle" data-pref="captionHoverPause" ${settings.captionHoverPause ? "checked" : ""}></label>
+            ` : ""}
             <div class="row" ${settings.youtubeDualSubEnabled ? "" : "hidden"}>
               <div class="row-label">
                 <span class="row-title">视频字幕智能断句合并</span>
@@ -499,6 +519,18 @@ function render(): void {
     } else {
       showMsg("当前标签页不支持注入，请刷新网页后重试", true);
     }
+  });
+
+  app.querySelectorAll<HTMLButtonElement | HTMLInputElement>("[data-pref]").forEach(control => {
+    const input = control instanceof HTMLInputElement;
+    const value = input ? control.checked : control.classList.contains("active");
+    if (!input) control.ariaPressed = String(value);
+    control.addEventListener(input ? "change" : "click", async () => {
+      const patch = { [control.dataset.pref!]: input ? control.checked : control.value };
+      const result = await sendBgMessage<{ok: boolean; settings: ExtSettings}>({type:"SIP_SAVE_SETTINGS", patch}).catch(() => null);
+      if (result?.ok) { settings = result.settings; render(); }
+      else showMsg("未能保存偏好，请重试", true);
+    });
   });
 
   app.querySelectorAll<HTMLButtonElement>("[data-dismode]").forEach((btn) => {

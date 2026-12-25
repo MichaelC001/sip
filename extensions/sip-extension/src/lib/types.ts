@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 页面、后台和 Sip 桌面桥接的消息约定。
- * [OUTPUT]: 声明划词触发方式、悬浮球显示与暂停、本机语音偏好、默认隐藏的悬浮球、独立划词引擎和桥接响应。网页划线带回外部编号，区分可改译的原文。
+ * [OUTPUT]: 声明字幕显示、悬停暂停和划词触发方式、悬浮球显示与暂停、本机语音偏好、默认隐藏的悬浮球、独立划词引擎和桥接响应。网页划线带回外部编号，区分可改译的原文。
  * [POS]: 为扩展入口和业务模块提供共享类型。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -68,6 +68,9 @@ export interface ExtSettings {
   inputTranslateEnabled: boolean;
   hoverModifier: HoverModifier;
   youtubeDualSubEnabled: boolean;
+  captionMode: "bilingual" | "original" | "translated";
+  captionFirst: boolean;
+  captionHoverPause: boolean;
   youtubeBlurZh: boolean;
   youtubeFontScale: number;
   autoBilingualDomains: string[];
@@ -102,6 +105,9 @@ export const DEFAULT_EXT_SETTINGS: ExtSettings = {
   inputTranslateEnabled: true,
   hoverModifier: "alt",
   youtubeDualSubEnabled: true,
+  captionMode: "bilingual",
+  captionFirst: false,
+  captionHoverPause: false,
   youtubeBlurZh: false,
   youtubeFontScale: 1,
   autoBilingualDomains: [],

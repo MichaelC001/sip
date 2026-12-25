@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 当前网页、选文或用户选取的文件。voiceClient 提供语音请求。
- * [OUTPUT]: 展示进度，控制播放与取消，导出字幕或发起学习笔记。页面切换后拒收旧结果。
+ * [OUTPUT]: 按选文快捷键开始或停止朗读。展示进度，控制播放与取消，导出字幕或发起学习笔记。页面切换后拒收旧结果。
  * [POS]: 用封闭影子树隔离网页控件。本地文件只在扩展页读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -152,8 +152,20 @@ function panel(title: string, full = false) {
 }
 
 let reader: ReturnType<typeof panel> | undefined;
+let readingSelection = false;
+export function toggleSelectionReader(text: string) {
+  if (readingSelection && reader?.active()) {
+    reader.close();
+    return true;
+  }
+  if (!text.trim()) return false;
+  readLocal("selection", text);
+  return true;
+}
+
 export function readLocal(kind: string, selected?: string) {
   reader?.close();
+  readingSelection = kind === "selection";
   const ui = (reader = panel(kind === "both" ? "双语朗读" : kind === "selection" ? "朗读选文" : "朗读正文"));
   const text =
     selected ??
@@ -214,6 +226,7 @@ export function readLocal(kind: string, selected?: string) {
       release();
       ui.meter.value = pos / lines.length;
       if (pos === lines.length) {
+        readingSelection = false;
         ui.note.textContent = "朗读完成";
         ui.actions.replaceChildren();
         ui.button("再听一次", retry, true);

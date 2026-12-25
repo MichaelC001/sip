@@ -1,12 +1,13 @@
 /**
  * [INPUT]: Chrome 标签激活与导航事件，内容脚本提取当前网页。
- * [OUTPUT]: 侧栏跟随当前标签切换来源。只在原标签读取选文、定位原句。
+ * [OUTPUT]: 只从活动标签接收一次性翻译。侧栏跟随当前标签切换来源。只在原标签读取选文、定位原句。
  * [POS]: Chrome 侧栏入口。核对标签和地址后把正文交给伴读会话。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { COMPANION_STYLES, mountCompanionBrainUI } from "../../lib/companionBrainUI.ts";
 import { companionSourceKey } from "../../lib/companionSessions.ts";
 import { getBrowserRuntime } from "../../lib/storage.ts";
+import type { TranslationDraft } from "../../lib/companionTranslate.ts";
 import type { PageContext } from "../../lib/types.ts";
 
 const style = document.createElement("style");
@@ -49,17 +50,22 @@ async function requestSource(type: string, url: string, id?: string) {
   if (!tabs || expected === undefined) return;
   const [active] = await tabs.query({active: true, currentWindow: true});
   if (active?.id !== expected || expected !== sourceTab) return;
-  const result = await tabs.sendMessage(expected, {type, id, url}) as {ok?: boolean; text?: string};
+  const result = await tabs.sendMessage(expected, {type, id, url}) as {ok?: boolean; text?: string; draft?: TranslationDraft};
   if (expected === sourceTab) return result;
 }
 
 const app = document.getElementById("app")!;
 const controller = mountCompanionBrainUI({
   root: app, getPageContext: getActiveTabContext,
+  takeTranslation: async url => (await requestSource("TAKE_TRANSLATION", url))?.draft,
   studyPage: {
     async locate(id, url) { return (await requestSource("LOCATE_STUDY_QUOTE", url, id))?.ok === true; },
     async selection(url) { return (await requestSource("READ_STUDY_SELECTION", url))?.text || ""; },
   },
+});
+getBrowserRuntime()?.runtime?.onMessage?.addListener((raw, sender) => {
+  if ((raw as {type?: string})?.type === "TRANSLATION_AVAILABLE" &&
+      (sender as {tab?: PanelTab})?.tab?.id === sourceTab) void controller.receive();
 });
 const chromeTabs = (globalThis as {
   chrome?: {

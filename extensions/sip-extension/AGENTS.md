@@ -2,7 +2,7 @@
 > L2 | Parent: ../AGENTS.md
 
 CLIPPER-COMPARISON.md: 对照乔木剪藏 1.20.0 的正文、标注、离线重试、媒体、笔记库和写作入口。
-README.md: 构建和安装双端扩展，说明悬浮球的开启和恢复、听写权限、按键、按划线出题、剪藏与跨书库复习。
+README.md: 对照陪读蛙的快捷键、翻译和视频字幕。构建和安装双端扩展，说明悬浮球的开启和恢复、听写权限、按键、按划线出题、剪藏与跨书库复习。
 package.json: 声明扩展版本以及 Chrome、Safari 和 Node 测试入口。
 package-lock.json: 锁定 npm ci 的依赖版本和完整性摘要。
 tsconfig.json: 继承 WXT 类型，允许运行时导入 TypeScript 测试依赖。
@@ -40,6 +40,7 @@ tests/selection_recovery_e2e.py: 提供指定练习与翻译夹具。验证翻�
 tests/selectionEngine.node.ts: 验证对比来源、选用译文、异步偏好写入与恢复。
 tests/selection_engine_e2e.py: 展开翻译设置。验证换译不重查、不改默认，并覆盖设置恢复和写入失败。
 tests/desktop_e2e.py: @desk 回放四份浏览器请求，确认文件落盘和重试编号。回放 22 页并记录点击到回执的时间。验证扩展向桌面交付已选正文。MV3 轻按 Shift 后对比、采用和手改译文。保存、改译和剪藏后练习同一句。Rust 复核同一划线、练习提示和阅读位置。
+tests/interaction_e2e.py: 原生侧栏与抽屉接收选文。验证旧译文隔离、朗读、字幕模式和悬停暂停。
 tests/reading_controls_e2e.py: 检查默认无请求、三种划词触发、系统字体、右键菜单、贴边与暂停到期。
 tests/reading_e2e.py: 隔离 Chromium 运行真实 MV3。样文显式开启悬浮球。复核划线批注和译文摘录。
 

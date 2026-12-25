@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 分派阅读快捷键与一次性选文。向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,7 @@ import {
 } from "../lib/bilingualPage";
 import { installClipReceipt } from "../lib/clipReceipt";
 import { companionSourceKey } from "../lib/companionSessions";
+import { bindReadingShortcuts, openTranslation, takeTranslation } from "../lib/readingShortcuts";
 import { CompanionDrawer } from "../lib/companionDrawer";
 import { DifficultAnnotator } from "../lib/difficultAnnotator";
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../lib/domainRules";
@@ -36,7 +37,7 @@ import type {
 import { readSelectionAnchor, readTranslatedSelection } from "../lib/selectionAnchor";
 import { VocabHighlighter, wordAtPoint } from "../lib/vocabHighlighter";
 import { WebHighlighter } from "../lib/webHighlighter";
-import {readLocal} from "../lib/voicePanel";
+import { toggleSelectionReader, readLocal } from "../lib/voicePanel";
 import { YouTubeSubtitlesController } from "../lib/youtubeSubtitles";
 
 function extractPageHtmlForClip() {
@@ -275,6 +276,7 @@ export default defineContentScript({
       });
       ytSubs.setOptions({
         enabled: active && next.youtubeDualSubEnabled,
+        mode: next.captionMode, first: next.captionFirst, hoverPause: next.captionHoverPause,
         blurZh: next.youtubeBlurZh,
         fontScale: next.youtubeFontScale,
         engine: next.translateEngine,
@@ -528,6 +530,26 @@ export default defineContentScript({
     document.documentElement.addEventListener("mouseleave", resetReadingPointer);
     window.addEventListener("blur", resetReadingPointer);
 
+    bindReadingShortcuts(() => !isDisabledOnHost(), {
+      page() {
+        if (!bilingual.isActive()) return false;
+        const mode = bilingual.getDisplayMode() === "bilingual" ? "translation-only" : "bilingual";
+        settings = { ...settings, bilingualDisplayMode: mode };
+        bilingual.setOptions({ displayMode: mode });
+        floatingPill.refresh();
+        void sendBgMessage({ type: "SIP_SAVE_SETTINGS", patch: { bilingualDisplayMode: mode } });
+        return true;
+      },
+      captions: () => ytSubs.toggleVisibility(),
+      speak: () => {
+        const handled = toggleSelectionReader(studySelection(location.href));
+        if (handled) popover.hideTrigger();
+        return handled;
+      },
+      panel: () => void openTranslation({ text: studySelection(location.href), result: "",
+        engine: settings.selectionTranslateEngine ?? settings.translateEngine, target: settings.targetLang }),
+    });
+
     // Cmd+Shift+K global Sip Knowledge Spotlight
     document.addEventListener("keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "k") {
@@ -695,6 +717,16 @@ export default defineContentScript({
           }
           return reply(sendResponse, { ok: true });
         }
+        case "TAKE_TRANSLATION": {
+          const sender = _sender as { url?: string };
+          const origin = (globalThis as { chrome?: { runtime?: { getURL?: (path: string) => string } } }).chrome?.runtime;
+          if (isDisabledOnHost() || !sender?.url || sender.url !== origin?.getURL?.("sidepanel.html")) return reply(sendResponse, {});
+          return reply(sendResponse, { draft: takeTranslation(String(msg.url)) });
+        }
+        case "OPEN_TRANSLATION_DRAWER":
+          if (isDisabledOnHost()) return reply(sendResponse, { ok: false });
+          drawer.translate();
+          return reply(sendResponse, { ok: true });
         case "TOGGLE_COMPANION_DRAWER": {
           const open = drawer.toggle();
           return reply(sendResponse, { ok: true, open });
