@@ -28,10 +28,12 @@ fn mcp_keeps_http_connections_but_not_the_previous_requests_permissions() -> any
             read_token: "read".into(),
         },
         legacy_token: String::new(),
+        port: AtomicU16::new(0),
     });
     state.rt.block_on(async move {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
+        endpoint.port.store(port, Ordering::Relaxed);
         let accepted = Arc::new(AtomicUsize::new(0));
         let mut connections = tokio::task::JoinSet::new();
         let checks = timeout(Duration::from_secs(15), run_checks(port, &accepted));
@@ -539,4 +541,121 @@ async fn check_translation(client: &reqwest::Client, base: &str) -> anyhow::Resu
         "highlight_missing"
     );
     Ok(())
+}
+
+#[test]
+fn mcp_origin_guard_blocks_dns_rebinding_cross_port_and_extension_mcp() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = Arc::new(crate::test_state::make_test_state(dir.path()));
+    let activity = Arc::new(Activity::default());
+    let endpoint = Arc::new(Endpoint {
+        activity: Arc::clone(&activity),
+        state: state.clone(),
+        tokens: PersistedMcpTokens {
+            write_token: "write".into(),
+            read_token: "read".into(),
+        },
+        legacy_token: String::new(),
+        port: AtomicU16::new(0),
+    });
+    state.rt.block_on(async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        endpoint.port.store(port, Ordering::Relaxed);
+        let mut connections = tokio::task::JoinSet::new();
+        let checks = timeout(Duration::from_secs(10), async {
+            let base = format!("http://127.0.0.1:{port}");
+            let client = reqwest::Client::builder().no_proxy().build()?;
+
+            // Evil origin rejected with 403 and no ACAO header
+            let evil = client
+                .post(format!("{base}/mcp"))
+                .bearer_auth("write")
+                .header("Origin", "https://evil.example")
+                .json(&json!({"id":1,"jsonrpc":"2.0","method":"ping"}))
+                .send()
+                .await?;
+            assert_eq!(evil.status(), StatusCode::FORBIDDEN);
+            assert!(evil.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+            // Other local port rejected
+            let other_port = client
+                .get(format!("{base}/health"))
+                .header("Origin", "http://127.0.0.1:3000")
+                .send()
+                .await?;
+            assert_eq!(other_port.status(), StatusCode::FORBIDDEN);
+
+            // DNS rebinding Host rejected
+            let rebind = client
+                .get(format!("{base}/health"))
+                .header("Host", format!("attacker.example:{port}"))
+                .send()
+                .await?;
+            assert_eq!(rebind.status(), StatusCode::FORBIDDEN);
+
+            // Extension origin forbidden on /mcp but allowed on /api/ext/handshake
+            let ext_mcp = client
+                .post(format!("{base}/mcp"))
+                .bearer_auth("write")
+                .header("Origin", "chrome-extension://jniolfihillilkoajpnonlbkhfkiicoo")
+                .json(&json!({"id":2,"jsonrpc":"2.0","method":"ping"}))
+                .send()
+                .await?;
+            assert_eq!(ext_mcp.status(), StatusCode::FORBIDDEN);
+
+            let ext_ok = client
+                .get(format!("{base}/api/ext/handshake"))
+                .bearer_auth("read")
+                .header("Origin", "chrome-extension://jniolfihillilkoajpnonlbkhfkiicoo")
+                .send()
+                .await?;
+            assert_eq!(ext_ok.status(), StatusCode::OK);
+            assert_eq!(
+                ext_ok.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                "chrome-extension://jniolfihillilkoajpnonlbkhfkiicoo"
+            );
+
+            // Cross-site Sec-Fetch-Site without Origin blocked
+            let cross = client
+                .post(format!("{base}/mcp"))
+                .bearer_auth("write")
+                .header("Sec-Fetch-Site", "cross-site")
+                .json(&json!({"id":3,"jsonrpc":"2.0","method":"ping"}))
+                .send()
+                .await?;
+            assert_eq!(cross.status(), StatusCode::FORBIDDEN);
+
+            // CLI/no-origin allowed without ACAO header
+            let cli = client.get(format!("{base}/health")).send().await?;
+            assert_eq!(cli.status(), StatusCode::OK);
+            assert!(cli.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+            // Same-origin reflected accurately
+            let same = client
+                .get(format!("{base}/health"))
+                .header("Origin", &base)
+                .send()
+                .await?;
+            assert_eq!(same.status(), StatusCode::OK);
+            assert_eq!(same.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], base.as_str());
+
+            // Activity counter must NOT increment on rejected requests
+            assert_eq!(activity.posts.load(Relaxed), 0);
+            Ok::<(), anyhow::Error>(())
+        });
+        tokio::pin!(checks);
+        let result = loop {
+            tokio::select! {
+                done = &mut checks => break done,
+                incoming = listener.accept() => {
+                    let (socket, _) = incoming?;
+                    connections.spawn(Arc::clone(&endpoint).serve(socket));
+                }
+            }
+        };
+        connections.shutdown().await;
+        result??;
+        Ok(())
+    })
 }

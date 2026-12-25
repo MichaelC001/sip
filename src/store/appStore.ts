@@ -12,6 +12,10 @@ import {
   clearChatInFlight,
   markChatInFlight,
 } from "../utils/chatInteractions";
+import {
+  type ChatTurnLedgerEntry,
+  reconcileChatTurnsSnapshot,
+} from "../utils/threadLedger";
 import { getFolderScopeNames } from "../utils/folderTree";
 import { savePreference, type Preference } from "./recommendation";
 import { moveInHistory, readingPosition, recordDeparture, sameFilters, type BrowseDirection, type BrowsePoint,
@@ -1413,6 +1417,15 @@ export async function loadOlderEpisodes() {
 export const translatedTitles = signal<Record<string, string>>({});
 export const streamLoading = signal(false);
 export const streamError = signal<string | null>(null);
+export const streamErrorRetryRemote = signal<boolean>(false);
+
+function formatStreamError(e: unknown): string {
+  return (
+    (e instanceof Error ? e.message : String(e))
+      .replace(/^Error:\s*/i, "")
+      .trim() || "请求失败，请稍后重试"
+  );
+}
 export const streamFilter = signal<StreamFilter>("all");
 const ALL_SUBSCRIPTIONS_UNREAD_KEY = "sip.allSubscriptions.unreadOnly";
 let allSubscriptionsUnreadOnly: boolean | undefined;
@@ -2780,6 +2793,7 @@ export async function openPreviewArticle(
       : {}),
   });
   streamError.set(null);
+  streamErrorRetryRemote.set(false);
   streamLoading.set(false);
   moreArticles.set(false);
   pagingArticles.set(false);
@@ -2963,6 +2977,7 @@ export function prepareToday() {
 export async function bootstrapApp() {
   streamLoading.set(true);
   streamError.set(null);
+  streamErrorRetryRemote.set(false);
   if (!dailyBriefingPrewarmed) {
     dailyBriefingPrewarmed = true;
     // Silently prewarm today's bilingual AI briefing 4s after launch (single-flight deduplicated in Rust),
@@ -3134,7 +3149,8 @@ export async function bootstrapApp() {
     await initialStream;
   } catch (e) {
     startTaskPolling();
-    streamError.set(`初始化失败：${String(e)}`);
+    streamErrorRetryRemote.set(false);
+    streamError.set(`初始化失败：${formatStreamError(e)}`);
     streamLoading.set(false);
   }
 }
@@ -3330,6 +3346,7 @@ export async function selectChannel(
     streamFilter.set(unreadOnly ? "unread" : "all");
   }
   streamError.set(null);
+  streamErrorRetryRemote.set(false);
   if (next.mode === "recommend" && restore?.briefing && restore.articleId) {
     streamLoading.set(false);
     activeForYouReadingTarget.set(restore.briefing);
@@ -3569,6 +3586,7 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
     searchQuery().trim() !== query;
   streamLoading.set(true);
   streamError.set(null);
+  streamErrorRetryRemote.set(false);
   try {
     if (ch.mode === "bookmarks" || ch.mode === "x_bookmarks") void refreshSavedCounts();
     if (ch.mode === "clips") {
@@ -3971,7 +3989,8 @@ export async function loadCurrentStream(remoteRefresh: boolean, preserveArticleI
     }
   } catch (e) {
     if (!isStale()) {
-      const msg = String(e);
+      const msg = formatStreamError(e);
+      streamErrorRetryRemote.set(Boolean(remoteRefresh));
       streamError.set(msg);
       notify(msg, "error");
     }
@@ -4019,8 +4038,10 @@ export async function syncQiaomuCurrent(showFeedback: boolean | "initial", expec
     }
   } catch (e) {
     if (showFeedback && !isStale()) {
-      streamError.set(String(e));
-      notify(`同步失败：${String(e)}`, "error");
+      const msg = formatStreamError(e);
+      streamErrorRetryRemote.set(true);
+      streamError.set(msg);
+      notify(`同步失败：${msg}`, "error");
     }
   } finally {
     if (showFeedback && !isStale()) streamLoading.set(false);
@@ -4412,6 +4433,15 @@ export async function finishAndAdvance() {
 }
 
 const articleChatMemory = new Map<string, ChatTurn[]>();
+const articleChatLedger = new Map<string, ChatTurnLedgerEntry>();
+function getArticleChatLedger(id: string): ChatTurnLedgerEntry {
+  let entry = articleChatLedger.get(id);
+  if (!entry) {
+    entry = { lastLiveWriteAt: 0, clearedAt: 0, inFlight: false };
+    articleChatLedger.set(id, entry);
+  }
+  return entry;
+}
 const MAX_ARTICLE_CHAT_CACHE = 64;
 
 function rememberArticleChat(id: string, turns: ChatTurn[]) {
@@ -4730,6 +4760,7 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
   }
   selectedArticleId.set(id);
   articleError.set(null);
+  const chatRequestedAt = Date.now();
   articleChat.set(articleChatMemory.get(id) ?? []);
   // Check in-memory preview articles first so unsubscribed RSS/WeChat/Social preview items open smoothly
   const previewHit = previewSession()?.articles?.find((a) => a.id === id);
@@ -4769,8 +4800,14 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
     };
     activeArticle.set({ ...stub, isRead: true, isBookmarked: initiallyBookmarked ?? false });
     if (prefetched) {
-      rememberArticleChat(id, prefetched.chat);
-      articleChat.set(prefetched.chat);
+      const reconciled = reconcileChatTurnsSnapshot(
+        articleChatMemory.get(id) ?? [],
+        prefetched.chat,
+        chatRequestedAt,
+        getArticleChatLedger(id)
+      );
+      rememberArticleChat(id, reconciled);
+      articleChat.set(reconciled);
     }
     if (stub.rewriteBody) {
       articleVersion.set("rewrite");
@@ -4822,8 +4859,14 @@ export async function openArticle(id: string, opts?: { keepReturnStack?: boolean
       void hydrateArticleFulltext(article, { silent: true });
     }
     const persistedChat = Array.isArray(chat) ? chat : [];
-    rememberArticleChat(id, persistedChat);
-    articleChat.set(persistedChat);
+    const reconciledChat = reconcileChatTurnsSnapshot(
+      articleChatMemory.get(id) ?? articleChat(),
+      persistedChat,
+      chatRequestedAt,
+      getArticleChatLedger(id)
+    );
+    rememberArticleChat(id, reconciledChat);
+    articleChat.set(reconciledChat);
     if (article.rewriteBody) {
       articleVersion.set("rewrite");
     } else if (article.translationMd) {
@@ -5197,6 +5240,9 @@ export function stopActiveArticleChat(articleId: string): { stopped: boolean; ha
   if (articleChatBusyId() === articleId) articleChatBusyId.set(null);
   void sipApi.cancelAiJob({ requestId: key }).catch(() => {});
   clearChatInFlight(`article:${articleId}`);
+  const ledger = getArticleChatLedger(articleId);
+  ledger.inFlight = false;
+  ledger.lastLiveWriteAt = Date.now();
 
   const savedPartial = buildInterruptedReplyMarkdown(partial);
   if (savedPartial) {
@@ -5229,6 +5275,9 @@ export async function askActiveArticle(question: string, deriveImage = false) {
   if (!art || !q) return;
   const prevHistory = articleChat();
   const optimistic = [...prevHistory, { role: "user" as const, content: q }];
+  const chatLedger = getArticleChatLedger(art.id);
+  chatLedger.inFlight = true;
+  chatLedger.lastLiveWriteAt = Date.now();
   articleChat.set(optimistic);
   articleChatMemory.set(art.id, optimistic);
   articleChatBusyId.set(art.id);
@@ -5271,6 +5320,7 @@ export async function askActiveArticle(question: string, deriveImage = false) {
         )
       : rawChat;
     articleChatMemory.set(art.id, nextChat);
+    getArticleChatLedger(art.id).lastLiveWriteAt = Date.now();
     if (activeArticle()?.id === art.id) {
       articleChat.set(nextChat);
       return res;
@@ -5291,6 +5341,7 @@ export async function askActiveArticle(question: string, deriveImage = false) {
     clearChatInFlight(`article:${art.id}`);
     if (activeArticleStreamKeys.get(art.id) === streamKey) {
       activeArticleStreamKeys.delete(art.id);
+      getArticleChatLedger(art.id).inFlight = false;
       articleChatStream.set(null);
       if (articleChatBusyId() === art.id) articleChatBusyId.set(null);
     }
@@ -5313,6 +5364,10 @@ export async function rewindActiveArticleChat(keepCount: number): Promise<boolea
   }
   const prev = articleChat();
   const sliced = prev.slice(0, safeKeep);
+  const rewindLedger = getArticleChatLedger(art.id);
+  rewindLedger.inFlight = false;
+  rewindLedger.clearedAt = Date.now();
+  rewindLedger.lastLiveWriteAt = rewindLedger.clearedAt;
   articleChat.set(sliced);
   articleChatMemory.set(art.id, sliced);
   try {
@@ -5339,6 +5394,10 @@ export async function clearActiveArticleChat() {
   const art = activeArticle();
   articleChat.set([]);
   if (!art) return;
+  const clearLedger = getArticleChatLedger(art.id);
+  clearLedger.inFlight = false;
+  clearLedger.clearedAt = Date.now();
+  clearLedger.lastLiveWriteAt = clearLedger.clearedAt;
   articleChatMemory.delete(art.id);
   try {
     await sipApi.clearArticleChat(art.id);

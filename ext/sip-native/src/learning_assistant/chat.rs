@@ -937,6 +937,11 @@ pub async fn ask_assistant(state: &Arc<SipState>, payload: &Value) -> Result<Val
         Value::Object(settings_patch_accum)
     };
 
+    state.rearview.record(
+        &[crate::rearview::Waypoint::Assistant, crate::rearview::Waypoint::Provider],
+        crate::rearview::Receipt::Ok,
+    );
+
     Ok(json!({
         "answer": clean_answer,
         "prediction": prediction::unique(next, &messages),

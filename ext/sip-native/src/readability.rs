@@ -1,6 +1,6 @@
 /**
  * [INPUT]: article_media 在正文精简前提取直链视频、封面与清晰图。depends on dom_smoothie, dom_query, htmd, flate2, reqwest, regex, chrono, parking_lot, serde_json, state::SipState, wk_cookies::fetch_page_via_wkwebview_with_script
- * [OUTPUT]: scoped_markdown 清理指定正文并保留代码。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
+ * [OUTPUT]: scoped_markdown 清理指定正文并保留代码。clean_html_fragment 复用水合懒加载与片段净化。is_wechat_verification_page 识别微信「环境异常」拦截并在抓取失败时回退 EveryInfra 云端提取。网页预览与剪藏共享视频地址。纯视频页保留标题和播放入口。exports ExtractedArticle, extract_from_html, fetch_and_extract_article, html_to_markdown, build_obsidian_clipper_markdown, google_doc_mobilebasic_url, is_google_doc_editor_shell, detect_x_short_link_post, and wayback_page_url
  * [POS]: Unified 3-layer web content extraction engine in ext/sip-native (Layer 0 site-specific extractors -> Layer 1 pure-Rust HTML5 dom_smoothie -> Layer 2 macOS offscreen WKWebView + embedded Defuddle -> polite Wayback fallback) with Pandoc/footnote/MathML protection, Google Docs /mobilebasic, and X short-post auto-expansion
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -29,6 +29,38 @@ const SIP_ANCHOR_PREFIX: &str = "#sip-anchor:";
 const X_SHORT_POST_MAX_WORDS: usize = 80;
 const WAYBACK_MIN_INTERVAL: Duration = Duration::from_secs(12);
 const WAYBACK_MAX_PER_MIN: u32 = 5;
+const WECHAT_VERIFY_BASE_MSG: &str = "微信触发「环境异常」人机验证，无法直接抓取正文；请点「打开原文」在浏览器查看后用 Sip 扩展剪藏";
+
+pub(crate) fn is_wechat_article_host(url: &str) -> bool {
+    Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("mp.weixin.qq.com")))
+        .unwrap_or(false)
+}
+
+/// Detects WeChat Official Account anti-bot verification / rate-limit interstitial pages.
+pub fn is_wechat_verification_page(html: &str, url: &str) -> bool {
+    if !is_wechat_article_host(url) {
+        return false;
+    }
+    if html.contains("id=\"js_content\"") || html.contains("id='js_content'") {
+        return false;
+    }
+    [
+        "环境异常",
+        "id=\"js_verify\"",
+        "id='js_verify'",
+        "wappoc_appmsgcaptcha",
+        "secitptpage/verify",
+        "访问过于频繁",
+    ]
+    .iter()
+    .any(|marker| html.contains(marker))
+}
+
+fn is_wechat_verify_err(err: &anyhow::Error) -> bool {
+    err.to_string().contains("环境异常")
+}
 
 #[derive(Default)]
 struct WaybackState {
@@ -123,6 +155,48 @@ fn is_placeholder_src(src: &str) -> bool {
         || s.ends_with("/pixel.png")
 }
 
+fn hydrate_lazy_images(doc: &Document, base: Option<&Url>) {
+    // 在正文提取器移除响应式候选前选图。
+    crate::article_media::upgrade_images(doc, base);
+    for img in doc.select("img").iter() {
+        let current = img.attr("src").map(|v| v.to_string()).unwrap_or_default();
+        if is_placeholder_src(&current) {
+            let candidate = ["data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url"]
+                .iter()
+                .find_map(|attr| {
+                    img.attr(attr)
+                        .map(|v| v.trim().to_string())
+                        .filter(|s| !is_placeholder_src(s))
+                });
+            if let Some(best) = candidate {
+                img.set_attr("src", &resolve_url(base, &best));
+            }
+        } else {
+            img.set_attr("src", &resolve_url(base, &current));
+        }
+        img.remove_attr("srcset");
+        img.remove_attr("data-srcset");
+        img.remove_attr("loading");
+    }
+}
+
+/// Cleans a pre-extracted HTML fragment (e.g. from EveryInfra or browser extension),
+/// hydrating lazy images, stripping scripts/styles, and returning `(cleaned_html, plain_text)`.
+pub(crate) fn clean_html_fragment(raw_html: &str, base: Option<&Url>) -> (String, String) {
+    let doc = Document::from(raw_html);
+    hydrate_lazy_images(&doc, base);
+    doc.select("script, style, noscript").remove();
+    let body = doc.select("body");
+    let inner = if body.exists() {
+        body.inner_html().to_string()
+    } else {
+        doc.html().to_string()
+    };
+    let cleaned = postprocess_fragment_html(&inner, base);
+    let plain_text = plain_text_from_html(&cleaned);
+    (cleaned, plain_text)
+}
+
 /// Normalizes a parsed DOM in place: hydrates lazy images, resolves relative URLs,
 /// protects Pandoc table headers, footnote anchors, and MathML formulas, removes chrome images & noise.
 fn preprocess_document(doc: &Document, base: Option<&Url>) {
@@ -193,28 +267,7 @@ fn preprocess_document(doc: &Document, base: Option<&Url>) {
         }
     }
 
-    // 在正文提取器移除响应式候选前选图。
-    crate::article_media::upgrade_images(doc, base);
-    for img in doc.select("img").iter() {
-        let current = img.attr("src").map(|v| v.to_string()).unwrap_or_default();
-        if is_placeholder_src(&current) {
-            let candidate = ["data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url"]
-                .iter()
-                .find_map(|attr| {
-                    img.attr(attr)
-                        .map(|v| v.trim().to_string())
-                        .filter(|s| !is_placeholder_src(s))
-                });
-            if let Some(best) = candidate {
-                img.set_attr("src", &resolve_url(base, &best));
-            }
-        } else {
-            img.set_attr("src", &resolve_url(base, &current));
-        }
-        img.remove_attr("srcset");
-        img.remove_attr("data-srcset");
-        img.remove_attr("loading");
-    }
+    hydrate_lazy_images(doc, base);
 
     // 2. Resolve relative href on links
     for a in doc.select("a[href]").iter() {
@@ -938,6 +991,9 @@ pub fn extract_from_html(raw_html: &str, url: &str) -> Result<ExtractedArticle> 
             "检测到 Google Docs 画布编辑壳，无法直接提取正文；请使用公开分享链接（/mobilebasic）或通过浏览器扩展剪藏"
         ));
     }
+    if is_wechat_verification_page(raw_html, url) {
+        return Err(anyhow!("{WECHAT_VERIFY_BASE_MSG}"));
+    }
     let base = Url::parse(url).ok();
     let doc = Document::from(raw_html);
     preprocess_document(&doc, base.as_ref());
@@ -1108,6 +1164,9 @@ async fn extract_via_wkwebview_defuddle(url: &str) -> Result<ExtractedArticle> {
         .to_string();
     let base = Url::parse(&final_url).ok();
     let raw_html = val.get("contentHtml").and_then(|v| v.as_str()).unwrap_or("");
+    if is_wechat_verification_page(raw_html, &final_url) {
+        return Err(anyhow!("{WECHAT_VERIFY_BASE_MSG}"));
+    }
     let content_html = postprocess_fragment_html(raw_html, base.as_ref());
     let text_content = plain_text_from_html(&content_html);
     let video = crate::article_media::html_video(raw_html, base.as_ref());
@@ -1563,12 +1622,25 @@ async fn fetch_and_extract_article_inner(
         Ok(art) if !allow_wkwebview_fallback || !looks_like_weak_or_js_shell(&art) => Ok(art),
         Ok(weak_art) => {
             // Try Layer 2 WebView + Defuddle and keep whichever extracted more meaningful text
+            let mut best = weak_art;
             if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
-                if wk_art.text_content.chars().count() > weak_art.text_content.chars().count() {
-                    return Ok(wk_art);
+                if wk_art.text_content.chars().count() > best.text_content.chars().count() {
+                    best = wk_art;
                 }
             }
-            Ok(weak_art)
+            if is_wechat_article_host(trimmed)
+                && looks_like_weak_or_js_shell(&best)
+                && crate::everyinfra::is_configured(state)
+            {
+                if let Ok(ei_art) =
+                    crate::everyinfra::fetch_wechat_article_extracted(state, trimmed).await
+                {
+                    if ei_art.text_content.chars().count() > best.text_content.chars().count() {
+                        return Ok(ei_art);
+                    }
+                }
+            }
+            Ok(best)
         }
         Err(http_err) => {
             let msg = http_err.to_string();
@@ -1578,6 +1650,26 @@ async fn fetch_and_extract_article_inner(
             if allow_wkwebview_fallback {
                 if let Ok(wk_art) = extract_via_wkwebview_defuddle(trimmed).await {
                     return Ok(wk_art);
+                }
+            }
+            if is_wechat_article_host(trimmed) {
+                if crate::everyinfra::is_configured(state) {
+                    match crate::everyinfra::fetch_wechat_article_extracted(state, trimmed).await {
+                        Ok(ei_art) => return Ok(ei_art),
+                        Err(ei_err) if is_wechat_verify_err(&http_err) => {
+                            return Err(anyhow!(
+                                "微信触发「环境异常」人机验证，云端备用提取也未成功（{ei_err}）；请点「打开原文」在浏览器查看后用 Sip 扩展剪藏"
+                            ));
+                        }
+                        Err(_) => {}
+                    }
+                } else if is_wechat_verify_err(&http_err) {
+                    return Err(anyhow!(
+                        "{WECHAT_VERIFY_BASE_MSG}（或在「设置 › 社交平台 › EveryInfra」配置云端备用提取）"
+                    ));
+                }
+                if is_wechat_verify_err(&http_err) {
+                    return Err(http_err);
                 }
             }
             if depth == 0 {
@@ -1903,5 +1995,47 @@ mod tests {
         assert!(text_looks_like_binary_garbage(garbage));
         assert!(extract_from_html(garbage, "https://lemmy.ml/pictrs/image/demo.jpeg").is_err());
         assert!(!text_looks_like_binary_garbage("这是一篇正常的中文技术文章，包含少量英文 Rust 与 JSON。"));
+    }
+
+    #[test]
+    fn detects_wechat_environment_abnormal_verification_page() {
+        let wx_url = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499385&idx=1&sn=fccb7eb679d2546018b5af8379bf149d";
+        let verify_html = r#"<!doctype html><html><body>
+            <div class="weui-msg">
+                <h2 class="weui-msg__title">环境异常</h2>
+                <p class="weui-msg__desc">当前环境异常，完成验证后即可继续访问。</p>
+                <a class="weui-btn weui-btn_primary" id="js_verify">去验证</a>
+            </div>
+        </body></html>"#;
+        assert!(is_wechat_verification_page(verify_html, wx_url));
+        let err = extract_from_html(verify_html, wx_url).unwrap_err().to_string();
+        assert!(err.contains("环境异常"), "unexpected error: {err}");
+
+        let real_html = r#"<!doctype html><html><body>
+            <h1 id="activity-name">为什么有些网页会提示环境异常</h1>
+            <div id="js_content">
+                <p>这篇文章讨论常见风控机制，有时网页会返回环境异常提示，但这里是真正的公众号正文内容，字数足够长，不应被误判为验证拦截页面。</p>
+            </div>
+        </body></html>"#;
+        assert!(!is_wechat_verification_page(real_html, wx_url));
+        assert!(!is_wechat_verification_page(verify_html, "https://example.com/post"));
+    }
+
+    #[test]
+    fn clean_html_fragment_hydrates_wechat_lazy_images_and_strips_scripts() {
+        let wx_url = Url::parse("https://mp.weixin.qq.com/s/demo").unwrap();
+        let raw = r#"<section>
+            <p>第一段正文。</p>
+            <img data-src="https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="插图" />
+            <script>window.__evil = 1;</script>
+            <style>.hide{display:none}</style>
+            <p>第二段正文。</p>
+        </section>"#;
+        let (html, text) = clean_html_fragment(raw, Some(&wx_url));
+        assert!(html.contains(r#"src="https://mmbiz.qpic.cn/mmbiz_png/abc/640?wx_fmt=png""#));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("<style"));
+        assert!(text.contains("第一段正文。"));
+        assert!(text.contains("第二段正文。"));
     }
 }

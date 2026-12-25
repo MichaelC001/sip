@@ -102,12 +102,14 @@ import { walk } from "../store/walk";
 import { isFromWalk, WalkView } from "./WalkView";
 import { ArticleReader } from "./ArticleReader";
 import { BookMetaScraperModal } from "./BookMetaScraperModal";
+import { BookPluginManagerModal } from "./BookPluginManagerModal";
 import { BookSourceManagerModal } from "./BookSourceManagerModal";
 import { SystemFontModal } from "./FontPicker";
 import { BookReaderWorkspace } from "./BookReaderWorkspace";
 import type { ShelfFinder } from "./shelfSession";
 import { BookshelfView } from "./BookshelfView";
 import { CalibreImportModal, KindleSendModal } from "./CalibreKindleModals";
+import { WeReadSendModal } from "./WeReadSendModal";
 import { WebDavBrowserModal } from "./WebDavBrowserModal";
 import { CommandModal, dismissCommandStep } from "./CommandModal";
 import { closeTopPopup, openPopupCount } from "./Popup";
@@ -1235,6 +1237,8 @@ export function SipShell(props: PosterOptions = {}) {
       <AiArtifactModal />
       <CalibreImportModal />
       <KindleSendModal />
+      <WeReadSendModal />
+      <BookPluginManagerModal />
       <WebDavBrowserModal />
       <BookSourceManagerModal />
       <BookMetaScraperModal />

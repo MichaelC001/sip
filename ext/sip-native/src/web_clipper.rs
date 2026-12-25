@@ -1,6 +1,6 @@
 /**
  * [INPUT]: images 将正文原图写入附件。article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: prepare_clip_html 区分已选正文、旧网页与 Markdown。普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [OUTPUT]: 回归测试串行核对到达队列与同文合并。prepare_clip_html 区分已选正文、旧网页与 Markdown。普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。整页扩展剪藏同时按标准化链接回填已有订阅文章的缺失正文。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1185,6 +1185,25 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
     };
 
     let (source, canon_md, clipped_article) = index_clip(state, &clip_dir, is_default, &md_path)?;
+    // Backfill matching subscription article when a full-page browser clip carries richer clean HTML
+    if payload["clipScope"] != "article" {
+        if let Some(raw_html) = non_empty_str(payload, "html") {
+            let (cleaned_html, plain_text) =
+                crate::readability::clean_html_fragment(raw_html, base.as_ref());
+            if plain_text.chars().count() >= 80
+                && !crate::readability::is_wechat_verification_page(&cleaned_html, &url)
+            {
+                let canonical_url = crate::wechat_mp::canonicalize_wechat_article_url(&url);
+                let _ = state.rss_db.lock().backfill_article_fulltext_by_link(
+                    &canonical_url,
+                    &url,
+                    &cleaned_html,
+                    extracted.video_url.as_deref(),
+                    extracted.lead_image.as_deref(),
+                );
+            }
+        }
+    }
     let article_id = clipped_article.id;
     let title = clipped_article.title;
     let mut highlights_imported = attach_clip_highlights(state, &url, &article_id)?;
@@ -1264,6 +1283,9 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
 mod tests {
     use super::*;
 
+    // 两个用例共享进程级回执队列。只锁测试，保留真实入队与取件路径。
+    static ARRIVAL_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn strips_leading_yaml_frontmatter_cleanly() {
         let raw = "---\ntitle: \"Hello\"\ntags:\n  - a\n---\n\n# Body\n\nParagraph.";
@@ -1320,6 +1342,7 @@ mod tests {
 
     #[test]
     fn pending_clip_arrival_drains_once() {
+        let _guard = ARRIVAL_TEST.lock();
         announce_clip(json!({ "articleId": "first" }));
         announce_clip(json!({ "articleId": "second" }));
         announce_clip(json!({ "articleId": "second", "openInSip": true, "title": "Test Arrival" }));
@@ -1367,6 +1390,109 @@ mod tests {
         );
         assert!(md.contains("cover: \"assets/clip-123/cover.jpg\"\n"));
         assert!(md.contains("video: \"assets/clip-123/video-01.mp4\"\n"));
+    }
+
+    #[test]
+    fn browser_clip_backfills_wechat_subscription_article_without_overwriting_longer_body() -> Result<()> {
+        let _guard = ARRIVAL_TEST.lock();
+        let dir = tempfile::tempdir()?;
+        let state = Arc::new(crate::test_state::make_test_state(dir.path()));
+        let clip_dir = dir.path().join("clips");
+        set_clip_folder(&state, clip_dir.to_str().unwrap())?;
+
+        let canonical_url = "https://mp.weixin.qq.com/s?__biz=MzkxNjY0MzM1MA==&mid=2247499385&idx=1&sn=fccb7eb679d2546018b5af8379bf149d";
+        let volatile_url = format!("{canonical_url}&chksm=abc123&scene=126#rd");
+        let existing = crate::rss_db::RssArticle {
+            id: "art:wechat-digest".into(),
+            source_id: "feed:wx".into(),
+            source_name: "甲木未来派".into(),
+            origin: "personal".into(),
+            title: "我电脑里装了十多个 Agent".into(),
+            title_zh: None,
+            summary: "有点东西~".into(),
+            link: canonical_url.into(),
+            image: None,
+            audio_url: None,
+            video_url: None,
+            published: Some("2026-12-24".into()),
+            published_ts: 1798168025000,
+            content_html: Some("<p>有点东西~</p>".into()),
+            rewrite_title: None,
+            rewrite_body: None,
+            translation_md: None,
+            is_read: false,
+            is_bookmarked: false,
+            has_rewrite: false,
+            has_translation: false,
+            local_path: None,
+            labels: Vec::new(),
+            doc_note: None,
+            triage_status: String::new(),
+            reading_minutes: 0,
+            highlight_count: 0,
+            social_meta_json: None,
+        };
+        state.rss_db.lock().upsert_articles(&[existing])?;
+
+        // 1. Partial selection clip (clipScope: "article") must NOT overwrite subscription body
+        let partial_body = "<div><p>这是通过浏览器局部选文剪藏的片段内容，虽然字数远远超过八十个字符，但因为明确标记为局部选文所以绝对不能覆盖订阅库里原有的文章正文，这里再多写一些测试文字确保长度绝对超过阈值并精准验证边界保护逻辑。</p></div>";
+        state.rt.block_on(ingest_clipped_document(
+            &state,
+            &json!({
+                "url": volatile_url,
+                "title": "我电脑里装了十多个 Agent",
+                "clipScope": "article",
+                "markdown": "局部选文片段内容",
+                "html": partial_body,
+            }),
+        ))?;
+        let after_partial = state
+            .rss_read()
+            .get_article("art:wechat-digest")?
+            .expect("article exists");
+        assert_eq!(after_partial.content_html.as_deref(), Some("<p>有点东西~</p>"));
+
+        // 2. Full-page browser clip with richer HTML backfills the canonicalized WeChat subscription article
+        let rich_body = "<div><p>这是在真实浏览器打开并通过 Sip 扩展完整剪藏回传的微信公众号正文第一段，包含详细操作步骤与实战经验分享，字数足够长以触发订阅回填逻辑，同时验证懒加载图片属性会被自动水合为标准图片地址。</p><img data-src=\"https://mmbiz.qpic.cn/demo.png\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" /><p>第二段补充完整教程结论、常见问题排查方式以及后续进阶玩法，确保整段 HTML 的字节长度显著大于后面的较短版本。</p></div>";
+        state.rt.block_on(ingest_clipped_document(
+            &state,
+            &json!({
+                "url": volatile_url,
+                "title": "我电脑里装了十多个 Agent",
+                "markdown": "完整正文 Markdown",
+                "html": rich_body,
+            }),
+        ))?;
+        let after_full = state
+            .rss_read()
+            .get_article("art:wechat-digest")?
+            .expect("article exists");
+        let filled = after_full.content_html.as_deref().unwrap_or("");
+        assert!(filled.contains("完整剪藏回传的微信公众号正文第一段"));
+        assert!(filled.contains(r#"src="https://mmbiz.qpic.cn/demo.png""#));
+
+        // 3. Shorter subsequent clip must NOT overwrite the already-backfilled longer body
+        let shorter_body = "<div><p>这是一段比已有全文更短的摘要内容，虽然也明确超过八十个字符阈值以便真正进入回填逻辑，但因为总长度小于数据库里已保存的完整正文所以绝对不能覆盖掉原来的完整内容。</p></div>";
+        let saved = state.rt.block_on(ingest_clipped_document(
+            &state,
+            &json!({
+                "url": volatile_url,
+                "title": "我电脑里装了十多个 Agent",
+                "markdown": "较短正文 Markdown",
+                "html": shorter_body,
+            }),
+        ))?;
+        let after_shorter = state
+            .rss_read()
+            .get_article("art:wechat-digest")?
+            .expect("article exists");
+        assert_eq!(after_shorter.content_html.as_deref(), Some(filled));
+
+        // 同一网页保存三次，只留下最后一次回执。
+        let arrival = take_pending_clip_arrival().expect("收到剪藏回执");
+        assert_eq!(arrival["articleId"], saved["articleId"]);
+        assert!(take_pending_clip_arrival().is_none());
+        Ok(())
     }
 }
 

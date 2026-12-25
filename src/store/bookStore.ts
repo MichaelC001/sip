@@ -14,12 +14,15 @@ import type {
   BookServerInfo,
   CustomFontEntry,
   HighlightItem,
+  InstalledBookPlugin,
   LegadoSourceImportPreview,
   LegadoSourceItem,
   LegadoSourceSummary,
+  OpdsCatalog,
   WebDavStatus,
   WeReadBook,
   WeReadStatus,
+  WeReadUploadAccount,
 } from "../types";
 import {
   ENGLISH_FONT_OPTIONS,
@@ -110,12 +113,49 @@ export function triggerBookReaderNav(
 }
 export const calibreModalOpen = signal(false);
 export const kindleModalBookId = signal<string | null>(null);
+export const weReadSendBookId = signal<string | null>(null);
+export const weReadUploadAccount = signal<WeReadUploadAccount | null>(null);
 export const metaScraperBookId = signal<string | null>(null);
 export const webDavStatus = signal<WebDavStatus | null>(null);
 export const webDavSyncing = signal(false);
 export const webDavModalOpen = signal(false);
 export const webDavBrowserOpen = signal(false);
 export const coverCacheBust = signal(1);
+
+// ── Neutral External Book Plugins (sip-book-plugin/v1) & OPDS 1.2 State ─────
+export const bookPlugins = signal<InstalledBookPlugin[]>([]);
+export const opdsCatalogs = signal<OpdsCatalog[]>([]);
+export const bookPluginsLoaded = signal(false);
+export const pluginManagerOpen = signal(false);
+export const pendingPluginManifestUrl = signal<string | null>(null);
+
+export async function reloadBookPlugins() {
+  try {
+    const res = await sipApi.listBookPlugins();
+    bookPlugins.set(res.plugins ?? []);
+    opdsCatalogs.set(res.opdsCatalogs ?? []);
+    bookPluginsLoaded.set(true);
+  } catch {
+    bookPluginsLoaded.set(true);
+  }
+}
+
+export function openPluginManager(manifestUrl?: string | null) {
+  void reloadBookPlugins();
+  if (manifestUrl && manifestUrl.trim()) {
+    pendingPluginManifestUrl.set(manifestUrl.trim());
+  }
+  pluginManagerOpen.set(true);
+}
+
+export async function reloadWeReadUploadAccount(refreshName = false) {
+  try {
+    const res = await sipApi.wereadUploadStatus(refreshName);
+    weReadUploadAccount.set(res);
+  } catch {
+    weReadUploadAccount.set({ loggedIn: false, vid: "", name: "" });
+  }
+}
 
 // ── Legado 3.0 Book Sources State ───────────────────────────────────────────
 export const bookSources = signal<LegadoSourceItem[]>([]);

@@ -68,6 +68,7 @@ pub struct SipState {
     pub stream_rank_sessions: Mutex<HashMap<String, StreamRankSession>>,
     pub stream_rank_order: Mutex<VecDeque<String>>,
     pub stream_profile_cache: Mutex<Option<(i64, Arc<crate::stream_ranker::StreamProfile>)>>,
+    pub rearview: Arc<crate::rearview::RearviewLedger>,
     pub data_dir: PathBuf,
 }
 
@@ -282,6 +283,7 @@ impl SipState {
                     stream_rank_order: Mutex::new(VecDeque::new()),
                     stream_profile_cache: Mutex::new(None),
                     media_titles: Default::default(),
+                    rearview: Arc::new(crate::rearview::RearviewLedger::new(&data_dir)),
                     data_dir,
                 });
                 let hook_state = Arc::clone(&arc);

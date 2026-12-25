@@ -31,8 +31,10 @@ pub mod book_discovery;
 pub mod book_extract;
 mod book_import;
 mod book_fonts;
+mod book_kindle_smtp;
 mod book_meta;
 mod book_ocr;
+mod book_plugins;
 mod book_read_along;
 mod book_server;
 pub mod book_source;
@@ -90,6 +92,10 @@ mod local_media;
 mod mcp_handlers;
 mod mcp_omni;
 pub mod mcp_server;
+pub mod origin_guard;
+pub mod rearview;
+#[cfg(test)]
+mod perf_baseline;
 pub mod media;
 mod media_titles;
 mod episode_query;
@@ -136,6 +142,7 @@ pub mod web_archive;
 pub mod web_clipper;
 mod webdav_client;
 pub mod weread_sync;
+mod weread_upload;
 pub mod youtube;
 #[cfg(target_os = "windows")]
 mod windows_cookies;
@@ -178,7 +185,8 @@ impl SipEngine {
         blocking(move || {
             // 麦克风不接入 CLI、MCP 和回环 HTTP 使用的通用路由。
             if route == "/social/pinterest-boards" {
-                pinterest::my_boards()
+                state::SipState::global()
+                    .and_then(|state| state.rt.block_on(pinterest::my_subscriptions(&state)))
             } else if route.starts_with("/voice/") {
                 voice_rpc::dispatch(&route, &body)
             } else {
