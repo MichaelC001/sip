@@ -9,6 +9,7 @@ build.mjs: 用 Binaryen 移除 OpenJPEG 对 Relaxed SIMD 的依赖。Foliate 等
 pdfjs-patch-plugin.mjs: esbuild 构建期插件，对 `pdfjs-dist/legacy/build/pdf.mjs` 精确应用对象级 `pageColors.mapColor`（保留 RGB 位图/渐变原色）、Knockout 透明组直绘与常量 Alpha 透明组原地绘制补丁。将 OpenJPEG、JBIG2 的备用模块编入离线脚本。WebAssembly 初始化失败时按需启用。
 src/pdf-theme.js: PDF 对象级配色映射器（深色/浅色纸张自适应 + 4096 项缓存）。
 src/pdf-annot-export.js: 基于 PDF.js `annotationStorage` + `saveDocument()` 的无损增量批注写回引擎（含 macOS 预览 1.5pt 下划线细条与图表区域批注）。
+package-lock.json: 固定 KaTeX 与 Binaryen 的安装版本。
 package.json: 管理离线 KaTeX（MathML 输出，零额外字体体积）及构建期 `binaryen` 依赖。
 src/pdf-math.js: 离线 KaTeX MathML 渲染、Unicode 数学符转 TeX 与翻译前公式占位保护/还原。
 src/pdf-xrefs.js: 无内链 PDF 的正则交叉引用补全（Fig/Table/Eq/Sec/`[N]`）与双向引用回跳索引。

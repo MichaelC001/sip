@@ -1,6 +1,6 @@
 /**
  * [INPUT]: PDF.js TextLayer 读取缓存的文本、字体与页坐标。qiaomu-reader 提供 CMaps 和 WASM。Foliate、Marked 与文本解析器加载其他书籍。book-engine.css 和系统滚动条决定可视范围。
- * [OUTPUT]: 通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
+ * [OUTPUT]: PDF 按页加载笔迹和文本框，向宿主提交变更。通过 window.nsh.postMessage 通知宿主。PDF 选区遵循原字宽和行尾。PDF 封面跳过近纯白画布避免保存解码失败页。文本章节按受限 HTML 加载。换页前清除旧页偏移。videoChapterReady 单独返回当前章。视频任务独立于普通问答的长度预算。
  * [POS]: WKWebView 与 WebView2 的离线阅读画布。支持 EPUB、PDF、MOBI、AZW3、FB2、CBZ、Markdown、TXT 和 HTML。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

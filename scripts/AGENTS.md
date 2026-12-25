@@ -1,6 +1,7 @@
 # scripts/
 > L2 | Parent: ../AGENTS.md
 
+perf-baseline.sh: 用合成数据复核查询计划，按需写入基准报告。
 prepare.sh: 构建前对齐 NSH 依赖。核验内嵌 SubCast 与压缩词典资产，缺少书目时生成示例。核验资产清单和可重建的示例。
 assets-manifest.py: 生成与核对资源摘要。`--verify` 默认严格匹配正式快照。仅源码准备允许 `--allow-sample`。
 sample-books.json: 仅提供六条书目与统计值。不含书评与封面。

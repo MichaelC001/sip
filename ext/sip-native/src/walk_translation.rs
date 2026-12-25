@@ -1,6 +1,6 @@
 /**
  * [INPUT]: SubCast 的 SQLite 译文缓存、分片工具、免费翻译和指定模型。
- * [OUTPUT]: 简报复用免费翻译的缓存键。 translate 按需返回漫步标题和摘要的中文译文；translate_lines_batch、translate_paragraphs 与 translate_titles_with_llm 提供 AI 优先+Google 兜底的批量翻译（适配本机 CLI Agent 冷启动与推理超时预算），允许单项成功。
+ * [OUTPUT]: 按本书术语表翻译段落。简报复用免费翻译的缓存键。 translate 按需返回漫步标题和摘要的中文译文；translate_lines_batch、translate_paragraphs 与 translate_titles_with_llm 提供 AI 优先+Google 兜底的批量翻译（适配本机 CLI Agent 冷启动与推理超时预算），允许单项成功。
  * [POS]: 漫步、文章和评论共用。逐片缓存，齐全后按原段落交付。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

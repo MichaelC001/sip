@@ -101,6 +101,13 @@
     "loadFailed": "無法開啟 Pinterest，請重試或使用瀏覽器。",
     "logoutFailed": "本機登出失敗，請重試。"
   },
+  "release055": {
+    "markup": "直接在 PDF 上框選、輸入文字和手繪，點選圖表引用跳到對應頁面。",
+    "study": "為每本書設定翻譯術語，將 PDF 表格匯出為 CSV，或將讀書筆記寫入 Markdown。",
+    "books": "連接 OPDS 書庫與外部書庫外掛，將個人電子書傳送至 Kindle 信箱或微信讀書。",
+    "pinterest": "在 Sip 內搜尋 Pinterest 圖片、作者和圖板，批次匯入追蹤的作者與公開圖板。",
+    "extension": "搭配新版 Sip 瀏覽器擴充功能，依語言自動翻譯網頁，按字幕時間點回看影片並整理筆記。"
+  },
   "release054": {
     "pinterest": "在 Pinterest 搜尋圖片、作者和圖板，登入後可勾選要訂閱的公開圖板。",
     "vision": "用支援讀圖的模型詢問文章配圖，可按圖片編號追問，也能參考原圖創作。",

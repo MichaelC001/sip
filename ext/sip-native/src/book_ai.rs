@@ -1,6 +1,6 @@
 /**
  * [INPUT]: knowledge 提供本地词典。depends on state::SipState, book_db, rss_db::HighlightItem, subcast_core::{agents, llm, ops, settings}, reqwest, serde_json
- * [OUTPUT]: 选文查词与翻译返回实际引擎。exports Book AI Companion streaming Q&A, local note-title extractor, 离线查词（offlineOnly）与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
+ * [OUTPUT]: 支持多书问答、选区附图、批注候选与笔记导出。选文查词与翻译返回实际引擎。exports Book AI Companion streaming Q&A, local note-title extractor, 离线查词（offlineOnly）与独立选文翻译（translateOnly）, AnkiConnect client, and Markdown reading-note exporter
  * [POS]: Intelligent reading, lookup, annotation export, and Anki synchronization engine for Sip Ebooks
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

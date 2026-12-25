@@ -101,6 +101,13 @@
     "loadFailed": "Couldn’t open Pinterest. Retry or use a browser.",
     "logoutFailed": "Couldn’t sign out locally. Try again."
   },
+  "release055": {
+    "markup": "Select regions, type and draw on PDFs, and follow figure and table references across pages.",
+    "study": "Set translation terms for each book, export PDF tables as CSV, and save reading notes to Markdown.",
+    "books": "Connect OPDS catalogs and external library plugins. Send personal ebooks to Kindle by email or to WeRead.",
+    "pinterest": "Search Pinterest images, creators and boards in Sip. Import creators you follow and public boards in batches.",
+    "extension": "Use the updated Sip browser extension to translate pages by language, replay captioned moments and take timestamped notes."
+  },
   "release054": {
     "pinterest": "Search Pinterest for Pins, creators and boards. Sign in to follow selected public boards.",
     "vision": "Ask a vision model about an article’s images by number, or use them as inspiration for a new image.",

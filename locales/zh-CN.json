@@ -101,6 +101,13 @@
     "loadFailed": "无法打开 Pinterest，请重试或使用浏览器。",
     "logoutFailed": "本机退出失败，请重试。"
   },
+  "release055": {
+    "markup": "在 PDF 上直接框选、写字和涂画，点击图表引用跳到对应页面。",
+    "study": "为每本书设置翻译术语，导出 PDF 表格为 CSV，或将读书笔记写入 Markdown。",
+    "books": "接入 OPDS 书库和外部书库插件，将个人电子书发送到 Kindle 邮箱或微信读书。",
+    "pinterest": "在 Sip 内搜索 Pinterest 图片、作者和画板，批量导入关注的作者和公开画板。",
+    "extension": "搭配新版 Sip 浏览器扩展，按语言自动翻译网页，按字幕时间点回看视频并整理笔记。"
+  },
   "release054": {
     "pinterest": "在 Pinterest 搜图片、作者和画板，登录后可勾选要订阅的公开画板。",
     "vision": "用支持读图的模型提问文章配图，可按图片编号追问，也可参考原图创作。",

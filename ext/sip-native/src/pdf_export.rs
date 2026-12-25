@@ -1,6 +1,6 @@
 /**
  * [INPUT]: pdf_fonts 将阅读字体写入打印页。pdf_text 校对系统字体的文字映射。批注 PDF 经 desktop_files 直接暂存到目标卷。desktop_files 清理文件名。dirs 定位下载目录。macos_pdf.m 和 windows_pdf 分别渲染 HTML。
- * [OUTPUT]: export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
+ * [OUTPUT]: 将表格 CSV 写入下载目录。export_pdf_to_downloads 串行生成 A4 文件。Windows 回归检查印刷字体。save_annotated_pdf_to_downloads 保留 PDF.js 批注。
  * [POS]: 供 router 的 /export/pdf 与 /export/annotated-pdf 共用文件命名规则。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

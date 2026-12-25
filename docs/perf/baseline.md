@@ -19,4 +19,3 @@
 | upsert_articles (single row) | 0.062 | 0.071 |
 | upsert_articles (batch 50 rows) | 0.253 | 0.318 |
 | BookDb::list_books | 0.278 | 0.285 |
-

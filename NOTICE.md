@@ -10,7 +10,7 @@ Copyright © 2026 向阳乔木。Sip 自有代码按 [AGPL-3.0-only](LICENSE) �
 - [SubCast 04af3af](https://github.com/joeseesun/subcast/tree/04af3af12764cc13dba8cc901d5ee5a9df2b1f41) 提供 subcast-core 和词典。核心库使用 AGPL-3.0-only，构建时读取相邻仓库。
 - [乔木阅读器 44c04ed](https://github.com/joeseesun/qiaomu-reader/tree/44c04ed3c501ffc5616e184530d0574174e9b4b9) 提供 PDF 资源、查词、主题及 Kindle 转换模块。保留 [GPL-3.0-only](licenses/reader-GPL-3.0.txt)、[Elton Reader](licenses/elton-reader-MIT.txt) 与 [Lyceum](licenses/lyceum-MIT.txt) 声明。Sip 自行接入 WKWebView，沿用上游对 PDF 文本标点的修补，并在阅读页面标记 Calibre 空段。
 - Foliate.js、Marked、xmldom、PostCSS 见[阅读引擎许可](licenses/book-engine.txt)。JSZip、pako 等见[压缩组件许可](licenses/zip.txt)。PDF.js 见 [Apache 2.0](licenses/pdfjs-Apache-2.0.txt) 和 [CMap、JBIG2、OpenJPEG、QCMS 声明](licenses/pdfjs-data.txt)。
-- [KaTeX](https://github.com/KaTeX/KaTeX)（MIT 许可）离线用于 PDF 双语重排与数学公式的 MathML 渲染。
+- [KaTeX](https://github.com/KaTeX/KaTeX)（[MIT 许可](licenses/book-engine.txt)）离线用于 PDF 双语重排与数学公式的 MathML 渲染。
 - PDF 精读交互设计（公式保护、跨页续段归并、文档术语表、智能批注候选、批判剖析与受管 Markdown 区块）参考了 [PaperRead](https://github.com/YuriyLin/PaperRead)（MIT 许可）的开源思路，未直接拷贝其代码。
 - [Joka 197c1fc](https://github.com/joeseesun/joka/tree/197c1fc65b9122d73fca1409db4b3b77f7887150) 的画布与主题用于金句海报。保留 [Joka](licenses/joka-MIT.txt) 和 [uqr](licenses/uqr-MIT.txt) 的 MIT 许可。Sip 调整了文字、标志和模板组合。
 - 本地转写动态库来自 transcribe.cpp 0.6.0（macOS arm64 与 Windows x64 cpu-vulkan 运行时均按需下载）。见 [transcribe.cpp、ggml、Silero VAD 和 miniz 声明](ext/sip-native/assets/transcribe-macos-arm64/NOTICES.txt)。模型权重另行下载，适用各自的模型条款。

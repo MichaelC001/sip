@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Node 测试宿主加载 PDF 布局、公式、引用与批注模块。
+ * [OUTPUT]: 验证公式往返、段落拼接、表格导出、引用跳转与笔迹擦除。
+ * [POS]: 用合成页隔离阅读引擎和桌面窗口。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";

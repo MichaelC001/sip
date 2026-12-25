@@ -1,6 +1,6 @@
 /**
  * [INPUT]: depends on nsh primitives (Clipboard, Text, View), AmbientConnection from ../types, formatRelativeTime from ../utils/format, SIP_ACCENT/SIP_LAYOUT from ../utils/tokens, Icons (no sparkles), SipArt (SipSpinner), and SipTooltip
- * [OUTPUT]: exports AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
+ * [OUTPUT]: 返回按钮隐藏长篇名。exports AmbientRecallSection (right-panel cross-modal cards), AmbientRecallEndSection (end-of-article primary reading flow section), ReaderReturnButton (compact top-bar return-to-previous-article pill), isAmbientAudioSource, isAmbientExtension, ambientModalityLabel, and ambientSourceActionLabel
  * [POS]: Active Recall ("记忆闪电") experience inside ArticleReader surfacing multi-source personal memories (highlights, doc notes, clippings, bookmarks, genuinely read articles, episodes, books) and clearly labeled library extensions with one-sentence AI connection reasons
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

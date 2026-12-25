@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# [INPUT]: Rust 合成书库与文章的查询基准。
+# [OUTPUT]: 显示延迟分位数。--write 更新 docs/perf/baseline.md。
+# [POS]: 本机复现实验。正式发布不运行基准。
+# [PROTOCOL]: Update this header on change, then check AGENTS.md
 set -euo pipefail
 
 # Reproducible SQLite EXPLAIN QUERY PLAN & latency baseline runner for Sip.
