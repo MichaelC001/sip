@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器命令、右键菜单和扩展页消息。
- * [OUTPUT]: 仅扩展弹窗可请求下载模型。只接受来源标签或本扩展侧栏发起的指定练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
+ * [OUTPUT]: 仅扩展弹窗可请求下载模型。只用标记唤醒侧栏翻译。独立预览页读取离线列表。只接受来源标签或本扩展侧栏发起的指定练习。划线译文和批注分开更新。剪藏和伴读抽屉跟随来源标签。Chrome 侧栏在浏览器手势内打开。单独广播划词引擎补丁。
  * [POS]: 分派内容脚本和扩展弹窗请求，复用本机桥接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -38,6 +38,7 @@ import {
   updateHighlightNote,
   updateHighlightTranslation,
 } from "../lib/sipBridge.ts";
+import { deskMessage, trustedPage } from "../lib/clipDesk.ts";
 import type { ClipDocument, ClipResult } from "../lib/clipReceipt";
 import { getBrowserRuntime, loadSettings, saveSettings } from "../lib/storage.ts";
 import type { GlossaryEntry, TranslatePersona, VocabIndexResponse } from "../lib/types";
@@ -92,7 +93,7 @@ async function sendToTab(message: Record<string, unknown>, source?: SourceTab): 
 }
 
 async function openCompanionBrain(
-  source?: SourceTab,
+  source?: SourceTab, translation = false,
 ): Promise<{ ok: boolean; mode: "sidepanel" | "drawer"; error?: string }> {
   const chromeSidePanel = (
     globalThis as {
@@ -115,20 +116,20 @@ async function openCompanionBrain(
       // Fall back to in-page drawer
     }
   }
-  const drawer = await sendToTab({ type: "TOGGLE_COMPANION_DRAWER" }, source) as { ok?: boolean } | null;
+  const drawer = await sendToTab(translation ? { type: "OPEN_TRANSLATION_DRAWER" } : { type: "TOGGLE_COMPANION_DRAWER" }, source) as { ok?: boolean } | null;
   return drawer?.ok ? { ok: true, mode: "drawer" }
     : { ok: false, mode: "drawer", error: "无法打开此页的 Sip 伴读，请刷新原网页后重试" };
 }
 
 // -- 菜单、网页与弹窗都传入来源标签。只有缺少标签参数的快捷键查询一次。 --
-async function clipSourceTab(source?: SourceTab): Promise<ClipResult> {
+async function clipSourceTab(source?: SourceTab, offline = false): Promise<ClipResult> {
   const tabs = getBrowserRuntime()?.tabs;
   try {
     const tab = source ?? (await tabs?.query({ active: true, currentWindow: true }))?.[0];
     if (tabs && typeof tab?.id === "number") {
       const result = await tabs.sendMessage(tab.id, {
         type: "CLIP_PAGE_WITH_RECEIPT",
-        sourceUrl: tab.url,
+        sourceUrl: tab.url, offline,
       }) as ClipResult | null;
       if (result) return result;
     }
@@ -203,6 +204,7 @@ async function handleMessage(
   sender?: { tab?: SourceTab; url?: string },
 ): Promise<unknown> {
   const type = String(msg?.type ?? "");
+  if (type.startsWith("SIP_DESK_")) return deskMessage(msg, sender ?? {});
   switch (type) {
     case "SIP_LOCAL_VOICE": {
       const popup = new URL("popup.html", location.href);
@@ -380,22 +382,22 @@ async function handleMessage(
       return await openCompanionBrain(sender?.tab ?? {
         id: typeof msg.tabId === "number" ? msg.tabId : undefined,
         windowId: typeof msg.windowId === "number" ? msg.windowId : undefined,
-      });
+      }, msg.translation === true);
     case "SIP_OPEN_SPOTLIGHT":
       await sendToTab({ type: "TOGGLE_SPOTLIGHT" });
       return { ok: true };
     case "SIP_CLIP_PAGE":
-      return clipSourceTab(sender?.tab ?? {
+      return clipSourceTab((trustedPage(sender ?? {}, "popup") ? undefined : sender?.tab) ?? {
         id: typeof msg.tabId === "number" ? msg.tabId : undefined,
         url: typeof msg.sourceUrl === "string" ? msg.sourceUrl : undefined,
-      });
+      }, msg.offline === true);
     case "SIP_CLIP_INGEST": {
       const page = msg.page as ClipDocument | undefined;
       if (!sender?.tab || !page?.url) return { ok: false, error: "未收到网页正文" };
       return clipPage(page);
     }
     case "SIP_CLIP_OPEN":
-      if (!sender?.tab || typeof msg.articleId !== "string" || !msg.articleId.trim()) {
+      if ((!sender?.tab && !trustedPage(sender ?? {}, "notebook")) || typeof msg.articleId !== "string" || !msg.articleId.trim()) {
         return { ok: false, error: "缺少剪藏编号" };
       }
       return openClippedArticle(msg.articleId);

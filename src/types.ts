@@ -459,6 +459,73 @@ export interface SocialPreviewResult {
   articles: RssArticle[];
 }
 
+export interface PinterestSearchPin {
+  id: string;
+  title: string;
+  image: string;
+  width?: number | null;
+  height?: number | null;
+  link: string;
+  authorName?: string | null;
+  authorHandle?: string | null;
+  authorUrl?: string | null;
+  authorAvatar?: string | null;
+  boardTitle?: string | null;
+  boardUrl?: string | null;
+}
+
+export interface PinterestSearchUser {
+  username: string;
+  fullName: string;
+  handle: string;
+  feedUrl: string;
+  avatar?: string | null;
+  followers?: string | null;
+  pinCount?: number | null;
+  boardCount?: number | null;
+  previews?: string[];
+}
+
+export interface PinterestSearchBoard {
+  title: string;
+  description?: string | null;
+  feedUrl: string;
+  pinCount?: number | null;
+  cover?: string | null;
+  ownerName?: string | null;
+  ownerHandle?: string | null;
+  ownerAvatar?: string | null;
+  previews?: string[];
+}
+
+export interface PinterestSearchResult {
+  kind: "pins" | "users" | "boards";
+  query: string;
+  bookmark?: string | null;
+  pins: PinterestSearchPin[];
+  users: PinterestSearchUser[];
+  boards: PinterestSearchBoard[];
+}
+
+export interface PinterestImportItem {
+  title: string;
+  url: string;
+  handle?: string | null;
+  avatar?: string | null;
+  cover?: string | null;
+  followers?: string | null;
+  pinCount?: number | null;
+  kind?: "user" | "board";
+}
+
+export interface PinterestImportList {
+  account: string;
+  following?: PinterestImportItem[];
+  boards: PinterestImportItem[];
+  partial: boolean;
+  hidden: boolean;
+}
+
 export interface ClipSingleUrlResult {
   article: RssArticle;
   authorFeedUrl?: string | null;
@@ -779,6 +846,28 @@ export interface DiagnosticCheck {
   detail: string;
 }
 
+export interface RearviewEntry {
+  id: string;
+  ts: string;
+  chain: string;
+  receipt: string;
+}
+
+export interface RearviewStats {
+  total: number;
+  ok: number;
+  fail: number;
+  unknown: number;
+}
+
+export interface RearviewSnapshot {
+  ok: boolean;
+  count: number;
+  stats: RearviewStats;
+  snapshotText: string;
+  filePath: string;
+}
+
 export interface DiagnosticsReport {
   ok: boolean;
   generatedAt: string;
@@ -788,6 +877,8 @@ export interface DiagnosticsReport {
   assetCount: number;
   checks: DiagnosticCheck[];
   markdown: string;
+  rearviewStats?: RearviewStats;
+  rearviewRecent?: RearviewEntry[];
 }
 
 export interface PosterDraft {
@@ -1858,6 +1949,167 @@ export interface KindleConfig {
   user: string;
   paired: boolean;
   remoteDir: string;
+}
+
+export interface KindleSmtpConfig {
+  preset: "qq" | "163" | "gmail" | "outlook" | "custom" | string;
+  to: string;
+  from: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: "auto" | "tls" | "starttls" | string;
+  checkContent: boolean;
+}
+
+export interface KindleSmtpStatus {
+  config: KindleSmtpConfig;
+  hasPassword: boolean;
+}
+
+export interface KindleSmtpSendResult {
+  ok: boolean;
+  blockedByCheck?: boolean;
+  warnings?: string[];
+  fileName?: string;
+  to?: string;
+  latencyMs?: number;
+}
+
+export interface WeReadUploadAccount {
+  loggedIn: boolean;
+  vid: string;
+  name: string;
+}
+
+export interface WeReadUploadQrStart {
+  sessionId: string;
+  qrDataUrl: string;
+  expiresAt: number;
+}
+
+export interface WeReadUploadQrPoll {
+  status: "pending" | "ok" | "need_otp" | "otp_mismatch" | "expired" | "declined";
+  account?: WeReadUploadAccount;
+  error?: string;
+}
+
+export interface WeReadUploadTask {
+  taskId: string;
+  bookId: string;
+  fileName: string;
+  stage:
+    | "prepare"
+    | "upload"
+    | "process"
+    | "done"
+    | "error"
+    | "cancelled"
+    | "session_expired"
+    | "verification_required";
+  sent: number;
+  total: number;
+  attempt: number;
+  attempts: number;
+  remoteBookId?: string | null;
+  alreadyExisted: boolean;
+  error?: string | null;
+  cancelled: boolean;
+}
+
+export interface BookPluginManifest {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  homepage: string;
+  author: string;
+  license: string;
+  kind: string;
+  runtime: {
+    binaryName: string;
+    detectInPath: boolean;
+    githubRelease?: {
+      repo: string;
+      tag: string;
+      checksumsAsset?: string;
+      assets: Record<string, string>;
+      binaryPathInArchive?: string;
+    };
+  };
+  auth?: {
+    checkArgs: string[];
+    loginTerminalCommand?: string;
+    loginHint?: string;
+  };
+}
+
+export interface InstalledBookPlugin {
+  manifest: BookPluginManifest;
+  manifestUrl: string;
+  binaryPath: string;
+  binarySource: "managed" | "system" | "custom" | string;
+  installedVersion: string;
+  enabled: boolean;
+  installedAt: number;
+}
+
+export interface BookPluginPreview {
+  manifest: BookPluginManifest;
+  manifestUrl: string;
+  platform: string;
+  alreadyInstalled: boolean;
+  detectedPathBinary?: string | null;
+  release: {
+    ok: boolean;
+    repo?: string;
+    tag?: string;
+    assetName?: string;
+    assetUrl?: string;
+    assetSize?: number;
+    hasChecksumVerification?: boolean;
+    error?: string;
+  };
+}
+
+export interface BookPluginStatus {
+  ok: boolean;
+  loggedIn: boolean;
+  authRequired?: boolean;
+  binaryVersion?: string;
+  accountName?: string;
+  accountEmail?: string;
+  quotaUsed?: number | null;
+  quotaLimit?: number | null;
+  quotaRemaining?: number | null;
+  error?: string;
+}
+
+export interface OpdsCatalog {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  hasPassword?: boolean;
+  enabled: boolean;
+  createdAt: number;
+}
+
+export interface ExternalBookCandidate {
+  id: string;
+  title: string;
+  authors: string[];
+  year: string;
+  language: string;
+  format: string;
+  size: string;
+  coverUrl: string;
+  publisher: string;
+  description: string;
+  downloadUrl: string;
+  sourceId: string;
+  sourceName: string;
+  sourceKind: "plugin" | "opds" | string;
 }
 
 export interface MacOsVoiceItem {

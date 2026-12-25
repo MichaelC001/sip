@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 选区卡状态、查询响应和当前引擎。
- * [OUTPUT]: 非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
+ * [OUTPUT]: 提供选文工具条和侧栏改译入口。按需展开引擎设置。非单词选区提供本机朗读。区分选用译文、对比结果和已存译文。按回执显示保存状态和练习入口。重绘后保持输入框可见。
  * [POS]: 展示查词与笔记状态。快捷键和桥接写入由控制器负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,6 +9,21 @@ import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { SELECTION_ENGINE_LABELS, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
 import { currentTranslation, isAnalyzableSentence, isShortEnglishTerm, lookupTextResult, type CardUiState, type PopoverOpenOptions } from "./selectionPopoverModel.ts";
 import type { LookupResponse } from "./types.ts";
+
+export function selectionTools(label: string, open: () => void, read: () => void) {
+  const group = document.createElement("div");
+  group.className = "selection-tools";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "选文操作");
+  group.innerHTML = `<button type="button" class="pill" title="打开选区卡 (Alt + Enter)"></button>
+    <button type="button" title="本机朗读 (Alt + Shift + R)">朗读</button>`;
+  const [lookup, voice] = group.querySelectorAll("button");
+  lookup.textContent = label;
+  group.onmousedown = event => event.preventDefault();
+  lookup.onclick = event => { if (event.isTrusted) open(); };
+  voice.onclick = event => { if (event.isTrusted) read(); };
+  return group;
+}
 
 export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
   const root = card.getRootNode();
@@ -21,7 +36,9 @@ export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
   const caret = active instanceof HTMLInputElement ? [active.selectionStart, active.selectionEnd] as const : null;
   const scrollTop = card.querySelector(".body")?.scrollTop ?? 0;
 
+  const expanded = card.querySelector("[data-act=engine-settings]")?.getAttribute("aria-expanded") === "true";
   card.innerHTML = html;
+  if (expanded) setEnginePanel(card, true);
   const body = card.querySelector(".body");
   if (body) body.scrollTop = scrollTop;
   if (!preserveFocus) return;
@@ -38,6 +55,12 @@ export function replacePopoverCardHtml(card: HTMLElement, html: string): void {
     if (field.bottom > bounds.bottom - 4) body.scrollTop += field.bottom - bounds.bottom + 4;
     else if (field.top < bounds.top + 4) body.scrollTop -= bounds.top - field.top + 4;
   }
+}
+
+export function setEnginePanel(card: HTMLElement, expanded: boolean): void {
+  const panel = card.querySelector<HTMLElement>(".engine-panel");
+  if (panel) panel.hidden = !expanded;
+  card.querySelector("[data-act=engine-settings]")?.setAttribute("aria-expanded", String(expanded));
 }
 
 function sourceKindBadge(kind?: string): string {
@@ -169,6 +192,10 @@ export function lookupCardView(
               : ""
           }
         </div>
+        <div class="engine-tools">
+          <button type="button" data-act="engine-settings" aria-label="翻译引擎，当前${SELECTION_ENGINE_LABELS[engine]}" aria-expanded="false">${SELECTION_ENGINE_LABELS[engine]}<span aria-hidden="true"></span></button>
+          <button type="button" data-act="compare" ${state.loading ? "disabled" : ""} aria-expanded="${Boolean(state.compareOpen)}" class="${state.compareOpen ? "active" : ""}">对比</button>
+        </div>
         <button type="button" class="icon-btn" data-act="close" aria-label="关闭 (Esc)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
       </div>
       <div class="head-sub">
@@ -185,6 +212,8 @@ export function lookupCardView(
               : ""
           }
         </div>
+      </div>
+      <div class="engine-panel" hidden>
         <div class="seg" role="group" aria-label="本次翻译引擎">
           <span class="engine-current" aria-hidden="true">本次</span>
           ${engines
@@ -193,17 +222,16 @@ export function lookupCardView(
                 `<button type="button" data-engine="${id}" aria-pressed="${engine === id}" class="${engine === id ? "active" : ""}">${lbl}</button>`,
             )
             .join("")}
-          <button type="button" data-act="compare" ${state.loading ? "disabled" : ""} aria-expanded="${Boolean(state.compareOpen)}" class="${state.compareOpen ? "active" : ""}">对比</button>
         </div>
-      </div>
-      <div class="engine-default" role="group" aria-label="后续划词">
-        <span role="status">
-          划词默认 · ${defaultEngine ? SELECTION_ENGINE_LABELS[defaultEngine] : "跟随网页"}
-          ${saving ? " · 保存中…" : message ? ` · ${escapeHtml(message)}` : ""}
-        </span>
-        <div>
-          <button type="button" data-act="save-default-engine" aria-disabled="${saving || engine === defaultEngine}">设为默认</button>
-          <button type="button" data-act="follow-page-engine" aria-disabled="${saving || defaultEngine === null}">跟随网页</button>
+        <div class="engine-default" role="group" aria-label="后续划词">
+          <span role="status">
+            划词默认 · ${defaultEngine ? SELECTION_ENGINE_LABELS[defaultEngine] : "跟随网页"}
+            ${saving ? " · 保存中…" : message ? ` · ${escapeHtml(message)}` : ""}
+          </span>
+          <div>
+            <button type="button" data-act="save-default-engine" aria-disabled="${saving || engine === defaultEngine}">设为默认</button>
+            <button type="button" data-act="follow-page-engine" aria-disabled="${saving || defaultEngine === null}">跟随网页</button>
+          </div>
         </div>
       </div>
     </div>
@@ -243,7 +271,7 @@ export function lookupCardView(
       }
       ${
         !isTerm
-          ? `<div class="box"><span class="badge neutral">原文</span><div class="orig-text">${escapeHtml(opts.text)}</div></div>`
+          ? `<div class="orig-text" aria-label="原文">${escapeHtml(opts.text)}</div>`
           : ""
       }
       ${
@@ -407,6 +435,7 @@ export function lookupCardView(
                   .join("")}</div>`
               : ""
           }
+          ${!state.savedHighlight && !state.savingHighlight ? '<button type="button" class="btn-sec" data-act="panel" title="编辑原文、重译或追问">侧栏追问</button>' : ""}
           <button type="button" class="btn-sec" data-act="copy" ${state.loading ? "disabled" : ""} title="复制当前结果 (C)">复制</button>
           ${
             isTerm && !state.tips?.ok && data?.ok
@@ -447,21 +476,20 @@ export function lookupCardView(
 
 export const SELECTION_POPOVER_CSS = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
       button:focus-visible, input:focus-visible, textarea:focus-visible {
         outline: 2px solid #e96f1a;
         outline-offset: 2px;
       }
-      .pill {
+      .selection-tools {
         pointer-events: auto;
         position: fixed;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 5px 10px;
-        border-radius: 999px;
+        padding: 3px;
+        border-radius: 10px;
         border: 1px solid rgba(233, 111, 26, 0.34);
-        background: #fffdf9;
+        background: #fff;
         color: #241f1a;
         font-size: 12px;
         font-weight: 600;
@@ -469,7 +497,9 @@ export const SELECTION_POPOVER_CSS = `
         box-shadow: 0 6px 20px rgba(24, 18, 12, 0.14);
         transition: background-color 0.12s ease, border-color 0.12s ease;
       }
-      .pill:hover { background: #fff4e8; border-color: rgba(233, 111, 26, 0.56); }
+      .selection-tools button { background:transparent; font:inherit; color:inherit; padding:5px 10px; border-radius:7px; border:0; cursor:pointer }
+      .selection-tools button:hover { background:rgba(151,125,95,.14) }
+      .selection-tools .pill { color:#ab4210 }
       .pill:active { opacity: 0.78; }
       .dot { width: 7px; height: 7px; border-radius: 999px; background: #e96f1a; flex-shrink: 0; }
       .card {
@@ -482,14 +512,14 @@ export const SELECTION_POPOVER_CSS = `
         flex-direction: column;
         border-radius: 16px;
         border: 1px solid rgba(36, 31, 26, 0.12);
-        background: #fffdf9;
+        background: #fff;
         color: #241f1a;
-        box-shadow: 0 20px 52px rgba(20, 15, 10, 0.22);
+        box-shadow: 0 10px 32px rgba(24, 24, 24, .14), 0 2px 6px rgba(24, 24, 24, .05);
         overflow: hidden;
       }
       @media (prefers-color-scheme: dark) {
-        .pill { background: #23201c; color: #f5f2ed; border-color: rgba(255, 154, 79, 0.38); }
-        .pill:hover { background: #2e2924; }
+        .selection-tools { background: #23201c; color: #f5f2ed; border-color: rgba(255, 154, 79, 0.38); }
+        .selection-tools .pill { color:#ffb583; }
         .card { background: #1e1c19; color: #f5f2ed; border-color: rgba(255, 255, 255, 0.12); }
         .head { background: rgba(255, 255, 255, 0.04) !important; border-color: rgba(255, 255, 255, 0.08) !important; }
         .box { background: rgba(255, 255, 255, 0.05) !important; border-color: rgba(255, 255, 255, 0.09) !important; }
@@ -508,12 +538,21 @@ export const SELECTION_POPOVER_CSS = `
       }
       .head {
         display: flex; flex-direction: column; gap: 6px;
-        padding: 10px 12px 8px; background: #faf6f0; border-bottom: 1px solid rgba(36, 31, 26, 0.08);
+        padding: 10px 12px 8px; background: transparent; border-bottom: 1px solid rgba(36, 31, 26, 0.08);
       }
+      .card:focus { outline: none; }
+      .card:focus-visible { outline: 2px solid #dd733d; outline-offset: 2px; }
+      .engine-tools { display: flex; align-items: center; gap: 2px; }
+      .engine-tools button { cursor: pointer; border: none; background: transparent; color: inherit; opacity: .77; border-radius: 6px; font-size: 12px; padding: 5px 7px; }
+      .engine-tools button:disabled { opacity: .45; cursor: default; }
+      .engine-tools button:hover, .engine-tools button[aria-expanded=true] { background: rgba(128,128,128,.12); opacity: 1; }
+      .engine-tools span { display: inline-block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-3px) rotate(45deg); margin-left: 7px; }
+      .engine-panel:not([hidden]) { display: grid; gap: 6px; }
+      .head-sub:not(:has(.ipa, .audio-pill)) { display: none; }
       .head-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .head-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; flex-wrap: wrap; }
       .title-row { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; flex-wrap: wrap; }
-      .term { font-size: 16px; font-weight: 700; word-break: break-word; }
+      .term { font-size: 15px; font-weight: 600; word-break: break-word; }
       .ipa-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
       .ipa { font-size: 11px; font-family: ui-monospace, SFMono-Regular, monospace; opacity: 0.68; white-space: nowrap; }
       .audio-pill {
@@ -577,9 +616,9 @@ export const SELECTION_POPOVER_CSS = `
       }
       .badge.neutral { background: rgba(36, 31, 26, 0.07); color: inherit; opacity: 0.85; }
       .badge.blue { background: rgba(37, 99, 235, 0.12); color: #1d4ed8; }
-      .main-tr { font-size: 14.5px; line-height: 1.62; font-weight: 500; }
+      .main-tr { font-size: 15px; line-height: 1.6; font-weight: 450; }
       .muted { opacity: 0.68; font-size: 11.5px; }
-      .orig-text { font-size: 12.5px; line-height: 1.5; opacity: 0.82; }
+      .orig-text { font-size: 13px; line-height: 1.55; opacity: .72; }
       .chips { display: flex; flex-wrap: wrap; gap: 4px; }
       .chip {
         padding: 2px 7px; border-radius: 6px; font-size: 11px;
@@ -628,11 +667,11 @@ export const SELECTION_POPOVER_CSS = `
         border: 1px solid transparent; transition: opacity 0.12s ease, background-color 0.12s ease;
         display: inline-flex; align-items: center; gap: 4px;
       }
-      .btn-pri { background: #e96f1a; color: #fff; }
+      .btn-pri { background: #bb4e0d; color: #fff; }
       .btn-pri:hover { background: #d56213; }
       .btn-pri:active { opacity: 0.82; }
       .btn-pri:disabled { opacity: 0.55; cursor: default; }
-      .btn-sec { background: #f2ede6; color: #2d2721; border-color: rgba(36, 31, 26, 0.1); }
+      .btn-sec { background: #f6f6f5; color: #282828; border-color: rgba(36, 31, 26, 0.1); }
       .btn-sec:hover { background: #e8e1d7; }
       .btn-sec:active { opacity: 0.78; }
       .btn-sec:disabled { opacity: 0.55; cursor: default; }
@@ -649,7 +688,7 @@ export const SELECTION_POPOVER_CSS = `
       .foot .hl-bar { width: auto; }
       .hl-bar { display: flex; align-items: center; gap: 6px; width: 100%; }
       .hl-dot {
-        width: 17px; height: 17px; border-radius: 999px; border: 2px solid transparent; cursor: pointer; padding: 0;
+        width: 16px; height: 16px; border-radius: 999px; border: 2px solid transparent; background-clip: content-box !important; cursor: pointer; padding: 0;
         flex-shrink: 0; transition: border-color 0.12s ease;
       }
       .hl-dot.active { border-color: #241f1a; }

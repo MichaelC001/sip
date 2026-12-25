@@ -37,6 +37,13 @@ import { assistantReplyPreview } from "../utils/assistantNextStep";
 import { hydrateSipUiStates } from "./sipUiState";
 import { resolvedUiLocale, t } from "../utils/i18n";
 import { reloadBooks } from "./bookStore";
+import {
+  createThreadLedger,
+  markLiveWrite,
+  markResetFence,
+  reconcileThreadSnapshot,
+  sendKeyOf,
+} from "../utils/threadLedger";
 
 const DEFAULT_CONFIG: AssistantConfig = {
   onboarded: false,
@@ -69,6 +76,7 @@ interface InterruptedTurn {
   detail?: string;
 }
 export type AssistantChatRow = AssistantMessage & {
+  sendKey?: string;
   studyQuote?: string;
   studyTurnId?: string;
   interruption?: InterruptedTurn;
@@ -151,6 +159,7 @@ interface AssistantTurn {
 }
 
 let activeTurn: AssistantTurn | undefined;
+const assistantLedger = createThreadLedger();
 let turnSequence = 0;
 let historyRevision = 0;
 let historyEdit: Promise<boolean> | undefined;
@@ -185,18 +194,56 @@ function setMessages(messages: AssistantChatRow[]) {
   assistantUnreadCount.set(messages.filter((m) => m.role === "assistant" && m.unread).length);
 }
 
-function mergeMessages(incoming: AssistantMessage[], replacing?: string) {
+function reconcileMessages(
+  incoming: AssistantMessage[],
+  requestedAt: number,
+  opts?: { replacing?: string; replacementUserId?: string }
+) {
+  const reconciled = reconcileThreadSnapshot<AssistantChatRow>(
+    assistantMessages(),
+    incoming as AssistantChatRow[],
+    requestedAt,
+    assistantLedger,
+    {
+      activeLocalIds: activeTurn ? new Set([activeTurn.user.id]) : undefined,
+      replaceOptimisticId: opts?.replacing,
+      replacementUserId: opts?.replacementUserId,
+      mergeOnly: true,
+    }
+  );
+  setMessages(reconciled);
+}
+
+function mergeMessages(incoming: AssistantMessage[], replacing?: string, requestedAt?: number) {
   const previous = assistantMessages();
-  const rows = new Map(previous.filter((m) => m.id !== replacing).map((m) => [m.id, m]));
-  let changed = rows.size !== previous.length;
+  const replacementUserId = replacing
+    ? findReplacementUserId(previous, incoming, replacing)
+    : undefined;
+  const now = requestedAt ?? Date.now();
   for (const message of incoming) {
-    const existing = rows.get(message.id);
-    if (!existing || (existing.unread && message.unread === false)) {
-      rows.set(message.id, message);
-      changed = true;
+    if (!previous.some((m) => m.id === message.id)) {
+      markLiveWrite(assistantLedger, message.id, now);
     }
   }
-  if (changed) setMessages([...rows.values()].sort((a, b) => a.createdAt - b.createdAt));
+  reconcileMessages(incoming, now, { replacing, replacementUserId });
+}
+
+function findReplacementUserId(
+  previous: readonly AssistantChatRow[],
+  incoming: readonly AssistantMessage[],
+  optimisticId: string
+): string | undefined {
+  const prevIds = new Set(previous.map((m) => m.id));
+  const optimistic = previous.find((m) => m.id === optimisticId);
+  for (let i = incoming.length - 1; i >= 0; i--) {
+    const row = incoming[i]!;
+    if (row.role === "user" && !prevIds.has(row.id)) {
+      if (!optimistic || row.content.trim() === optimistic.content.trim()) {
+        return row.id;
+      }
+    }
+  }
+  return undefined;
 }
 
 function setNextStep(step: AssistantNextStep | null) {
@@ -279,11 +326,12 @@ export function loadAssistantState(): Promise<void> {
   const settings = configRevision;
   const history = historyRevision;
   const step = nextStepRevision;
+  const requestedAt = Date.now();
   stateLoad = sipApi.getAssistantState().then((res: AssistantStatePayload) => {
     if (settings === configRevision && configWrites === 0) assistantConfig.set(res.config);
     if (Array.isArray(res.presets) && res.presets.length > 0) assistantPresets.set(res.presets);
     if (history === historyRevision && !historyEdit && Array.isArray(res.messages)) {
-      mergeMessages(res.messages);
+      reconcileMessages(res.messages, requestedAt);
     }
     void hydrateSipUiStates("assistant", "main");
     if (step === nextStepRevision && !assistantNextStepBusy() && res.nextStep !== undefined) {
@@ -454,6 +502,7 @@ function keepInterruptedTurn(turn: AssistantTurn, reason: InterruptedTurn["reaso
     studyTurnId: user.studyTurnId,
     interruption: { userId: user.id, question: user.content, intent, language, reason, detail },
   };
+  markLiveWrite(assistantLedger, row.id, row.createdAt);
   const sources = studySources(intent);
   if (sources.length) {
     row.picks = sources.map(source => ({
@@ -505,11 +554,13 @@ async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?:
     key: `assistant:${id}`,
     assistantMessageId,
     user: {
-      id: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat",
+      id: `u-tmp-${id}`, sendKey: `u-tmp-${id}`, role: "user", content: q, createdAt: now, kind: "chat",
       studyTurnId,
       studyQuote: studyQuote(studySources(intent).map(source => source.quote)),
     },
   };
+  ++historyRevision;
+  markLiveWrite(assistantLedger, turn.user.id, now);
   activeTurn = turn;
   assistantBusy.set(true);
   assistantStreamText.set("");
@@ -544,7 +595,8 @@ async function sendAssistantTurn(q: string, intent?: AssistantIntent, previous?:
       personaId: persona.id,
     });
     if (activeTurn !== turn) return;
-    mergeMessages(res.messages, turn.user.id);
+    ++historyRevision;
+    mergeMessages(res.messages, turn.user.id, Date.now());
     const text = res.prediction?.trim();
     if (turn.predict && predictionEnabled() && text && res.message?.id === assistantMessages().at(-1)?.id
       && !res.message.toolCalls?.some(call => !call.ok) && res.message.content.trim()
@@ -591,6 +643,19 @@ function changeHistory(write: () => Promise<{ ok: boolean; messages: AssistantMe
       if (!res.ok) throw new Error("历史记录未写入");
       // 新问题等待这次操作后发送。旧对话清除时，保留新问题的气泡。
       const pending = activeTurn?.user;
+      const keptIds = new Set(res.messages.map((m) => m.id));
+      const removedKeys: string[] = [];
+      for (const old of assistantMessages()) {
+        if (!keptIds.has(old.id) && old.id !== pending?.id) {
+          removedKeys.push(old.id, sendKeyOf(old));
+        }
+      }
+      const fenceAt = Date.now();
+      markResetFence(assistantLedger, removedKeys, fenceAt);
+      for (const m of res.messages) {
+        markLiveWrite(assistantLedger, m.id, fenceAt);
+      }
+      if (pending) markLiveWrite(assistantLedger, pending.id, fenceAt);
       setMessages(pending ? [...res.messages, pending] : res.messages);
       if (!pending && !res.messages.length) hideStarter.set(false);
       return true;
@@ -662,7 +727,11 @@ export async function triggerAssistantHeartbeat(opts?: {
   try {
     const res = await sipApi.runAssistantHeartbeat({ ...opts, language: resolvedUiLocale() });
     if (heartbeat !== request) return false;
-    if (res.spoke && res.message) mergeMessages([res.message]);
+    if (res.spoke && res.message) {
+      ++historyRevision;
+      markLiveWrite(assistantLedger, res.message.id, Date.now());
+      mergeMessages([res.message], undefined, Date.now());
+    }
     if (opts?.force && res.spoke) {
       notify(opts.kind === "summary" ? t("assistant.summaryReady") : t("assistant.picksReady"));
     } else if (opts?.force && res.status === "NO_EVIDENCE") {

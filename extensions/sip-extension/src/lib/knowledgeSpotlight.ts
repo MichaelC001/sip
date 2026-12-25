@@ -65,7 +65,7 @@ export class KnowledgeSpotlight {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
       .panel {
         width: 580px; max-width: calc(100vw - 28px); max-height: 70vh;
         background: #fffdf9; color: #241f1a; border-radius: 16px;

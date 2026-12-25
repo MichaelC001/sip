@@ -190,7 +190,7 @@ export function openCleanPrintPdf(): void {
     body {
       max-width: 760px; margin: 36px auto; padding: 0 28px;
       color: #1f1a16; background: #fff;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       font-size: 14.5px; line-height: 1.75;
     }
     h1 { font-size: 24px; line-height: 1.35; margin-bottom: 6px; }

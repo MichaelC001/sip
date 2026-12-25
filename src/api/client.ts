@@ -45,6 +45,9 @@ import type {
   ChatTurn,
   CustomFontEntry,
   DiagnosticsReport,
+  RearviewEntry,
+  RearviewSnapshot,
+  RearviewStats,
   DiscoveryItem,
   DiscoveredVault,
   EpisodeDetail,
@@ -55,7 +58,19 @@ import type {
   HnTopicId,
   JikeFollowingResult,
   KindleConfig,
+  KindleSmtpConfig,
+  KindleSmtpSendResult,
+  KindleSmtpStatus,
   KindleSyncResult,
+  BookPluginPreview,
+  BookPluginStatus,
+  ExternalBookCandidate,
+  InstalledBookPlugin,
+  OpdsCatalog,
+  WeReadUploadAccount,
+  WeReadUploadQrPoll,
+  WeReadUploadQrStart,
+  WeReadUploadTask,
   LegadoExploreSource,
   LegadoPurifyRule,
   LegadoSearchCandidate,
@@ -76,6 +91,8 @@ import type {
   ObsidianExportResult,
   ObsidianSource,
   PersonalFeed,
+  PinterestImportList,
+  PinterestSearchResult,
   PosterResult,
   QiaomuEbookCandidate,
   QiaomuSource,
@@ -1791,6 +1808,145 @@ export const sipApi = {
       { bookId }
     ),
 
+  // Native Kindle SMTP Send-to-Kindle Push
+  kindleSmtpConfig: () => rpc<KindleSmtpStatus>("/books/kindle/smtp/config"),
+
+  kindleSmtpSave: (payload: Partial<KindleSmtpConfig> & { password?: string; clearPassword?: boolean }) =>
+    rpc<KindleSmtpStatus>("/books/kindle/smtp/save", payload as Record<string, unknown>),
+
+  kindleSmtpTest: (payload: Partial<KindleSmtpConfig> & { password?: string }) =>
+    rpc<{ ok: boolean; latencyMs: number; security: string; message: string }>(
+      "/books/kindle/smtp/test",
+      payload as Record<string, unknown>
+    ),
+
+  kindleSmtpCheckEpub: (bookId: string) =>
+    rpc<{ ok: boolean; skipped?: boolean; warnings: string[] }>("/books/kindle/smtp/check-epub", {
+      bookId,
+    }),
+
+  kindleSmtpSend: (bookId: string, skipCheck = false) =>
+    rpc<KindleSmtpSendResult>("/books/kindle/smtp/send", { bookId, skipCheck }),
+
+  // Native WeRead Web QR Login & Personal Book Upload
+  wereadUploadStatus: (refreshName = false) =>
+    rpc<WeReadUploadAccount>("/books/weread/upload/status", { refreshName }),
+
+  wereadUploadQrStart: () => rpc<WeReadUploadQrStart>("/books/weread/upload/qr/start"),
+
+  wereadUploadQrPoll: (sessionId: string, otp = "") =>
+    rpc<WeReadUploadQrPoll>("/books/weread/upload/qr/poll", { sessionId, otp }),
+
+  wereadUploadLogout: () => rpc<{ ok: boolean }>("/books/weread/upload/logout"),
+
+  wereadUploadSend: (bookId: string) =>
+    rpc<{ taskId: string; fileName: string; totalBytes: number }>("/books/weread/upload/send", {
+      bookId,
+    }),
+
+  wereadUploadProgress: (taskId: string) =>
+    rpc<{ found: boolean; task: WeReadUploadTask | null }>("/books/weread/upload/progress", {
+      taskId,
+    }),
+
+  wereadUploadCancel: (taskId: string) =>
+    rpc<{ ok: boolean }>("/books/weread/upload/cancel", { taskId }),
+
+  // Neutral External Book Plugins (sip-book-plugin/v1) & OPDS 1.2
+  listBookPlugins: () =>
+    rpc<{ plugins: InstalledBookPlugin[]; opdsCatalogs: OpdsCatalog[] }>("/books/plugins/list"),
+
+  previewBookPlugin: (payload: { url?: string; path?: string; json?: string }) =>
+    rpc<BookPluginPreview>("/books/plugins/preview", payload),
+
+  installBookPlugin: (payload: {
+    url?: string;
+    path?: string;
+    json?: string;
+    acceptedDisclaimer: boolean;
+    useSystemBinary?: boolean;
+  }) => rpc<{ plugin: InstalledBookPlugin; plugins: InstalledBookPlugin[] }>("/books/plugins/install", payload),
+
+  toggleBookPlugin: (id: string, enabled: boolean) =>
+    rpc<{ plugins: InstalledBookPlugin[] }>("/books/plugins/toggle", { id, enabled }),
+
+  setBookPluginBinary: (id: string, path: string) =>
+    rpc<{ plugins: InstalledBookPlugin[] }>("/books/plugins/set-binary", { id, path }),
+
+  uninstallBookPlugin: (id: string, deleteBinary = true) =>
+    rpc<{ plugins: InstalledBookPlugin[] }>("/books/plugins/uninstall", { id, deleteBinary }),
+
+  checkBookPluginStatus: (id: string) => rpc<BookPluginStatus>("/books/plugins/status", { id }),
+
+  openBookPluginLoginTerminal: (id: string) =>
+    rpc<{ opened: boolean; command: string }>("/books/plugins/open-login", { id }),
+
+  searchBookPlugin: (payload: {
+    id: string;
+    query: string;
+    page?: number;
+    limit?: number;
+    format?: string;
+  }) =>
+    rpc<{
+      results: ExternalBookCandidate[];
+      page: number;
+      totalPages: number;
+      authRequired?: boolean;
+      error?: string;
+    }>("/books/plugins/search", payload),
+
+  downloadBookPlugin: (id: string, candidateId: string) =>
+    rpc<{ book: BookItem }>("/books/plugins/download", { id, candidateId }),
+
+  saveOpdsCatalog: (payload: {
+    id?: string;
+    name: string;
+    url: string;
+    username?: string;
+    password?: string;
+    clearPassword?: boolean;
+    enabled?: boolean;
+  }) =>
+    rpc<{ plugins: InstalledBookPlugin[]; opdsCatalogs: OpdsCatalog[] }>("/books/opds/save", payload),
+
+  toggleOpdsCatalog: (id: string, enabled: boolean) =>
+    rpc<{ plugins: InstalledBookPlugin[]; opdsCatalogs: OpdsCatalog[] }>("/books/opds/toggle", {
+      id,
+      enabled,
+    }),
+
+  deleteOpdsCatalog: (id: string) =>
+    rpc<{ plugins: InstalledBookPlugin[]; opdsCatalogs: OpdsCatalog[] }>("/books/opds/delete", { id }),
+
+  testOpdsCatalog: (payload: { id?: string; url: string; username?: string; password?: string }) =>
+    rpc<{ ok: boolean; entryCount: number; navCount?: number; hasSearch: boolean; feedTitle?: string }>(
+      "/books/opds/test",
+      payload
+    ),
+
+  discoverLocalOpds: () =>
+    rpc<{
+      found: {
+        name: string;
+        url: string;
+        requiresAuth: boolean;
+        entryCount: number;
+        navCount: number;
+        hasSearch: boolean;
+      }[];
+    }>("/books/opds/discover-local"),
+
+  searchOpdsCatalog: (id: string, query: string) =>
+    rpc<{ results: ExternalBookCandidate[] }>("/books/opds/search", { id, query }),
+
+  downloadOpdsBook: (payload: {
+    id: string;
+    downloadUrl: string;
+    title: string;
+    format: string;
+  }) => rpc<{ book: BookItem }>("/books/opds/download", payload),
+
   searchBookMetadata: (query: string, source: "all" | "douban" | "google" | "openlibrary" = "all") =>
     rpc<{ query: string; candidates: BookMetadataCandidate[] }>("/books/meta/search", {
       query,
@@ -2169,6 +2325,10 @@ export const sipApi = {
     rpc<{ ok: boolean; toolsCount: number; status: McpStatusPayload }>("/mcp/self-test"),
 
   runDiagnostics: () => rpc<DiagnosticsReport>("/diagnostics/run"),
+  getRearview: (limit = 20) =>
+    rpc<{ stats: RearviewStats; recent: RearviewEntry[] }>("/diagnostics/rearview", { limit }),
+  freezeRearview: (limit = 100) =>
+    rpc<RearviewSnapshot>("/diagnostics/rearview/freeze", { limit }),
 
   listCapabilities: () =>
     rpc<{
@@ -2311,9 +2471,20 @@ export const sipApi = {
     ),
 
   pinterestBoards: () =>
-    rpc<{ account: string; boards: { title: string; url: string }[]; partial: boolean; hidden: boolean }>(
-      "/social/pinterest-boards"
-    ),
+    rpc<PinterestImportList>("/social/pinterest-boards"),
+
+  pinterestSearch: (
+    query: string,
+    kind: "pins" | "users" | "boards" = "pins",
+    bookmark?: string,
+    pageSize = 24
+  ) =>
+    rpc<PinterestSearchResult>("/social/pinterest-search", {
+      query,
+      kind,
+      bookmark,
+      pageSize,
+    }),
 
   pinterestSession: (nativeSession?: number) =>
     rpc<{ supported: boolean; hasSession: boolean; windowOpen: boolean; loadFailed: boolean }>(

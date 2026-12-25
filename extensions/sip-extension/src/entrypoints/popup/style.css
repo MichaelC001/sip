@@ -1,17 +1,17 @@
 /**
  * [INPUT]: 弹窗主视图的操作区、提示和深浅主题。
- * [OUTPUT]: 为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
+ * [OUTPUT]: 定位剪藏菜单和暂存计数。为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 :root {
   color-scheme: light dark;
-  --bg: #fffdf9;
-  --card: #f8f4ee;
-  --ink: #241f1a;
-  --muted: #6d655c;
+  --bg: #ffffff;
+  --card: #f6f6f5;
+  --ink: #212122;
+  --muted: #646467;
   --border: rgba(36, 31, 26, 0.1);
-  --accent: #e96f1a;
+  --accent: #bf4d09;
   --accent-soft: rgba(233, 111, 26, 0.12);
   --ok: #15803d;
   --ok-bg: rgba(21, 128, 61, 0.12);
@@ -21,8 +21,9 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1a17;
-    --card: #26231f;
+    --accent: #ff995c;
+    --bg: #1c1c1e;
+    --card: #29292c;
     --ink: #f5f2ed;
     --muted: #aba39a;
     --border: rgba(255, 255, 255, 0.1);
@@ -43,11 +44,16 @@ body {
   width: 348px;
   background: var(--bg);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "LXGW WenKai", "PingFang SC", "Noto Sans SC", sans-serif;
+  font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   font-size: 13px;
   line-height: 1.45;
 }
 
+button, input, select, textarea { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.trigger-hint { margin-top: -8px; }
+.wrap:has(#web-tools[open]) .foot { display: none; }
+.seg button:hover:not(.active) { color: var(--ink); }
 .wrap {
   padding: 14px;
   display: flex;
@@ -127,15 +133,15 @@ body {
   border-radius: 9px;
   border: 1px solid transparent;
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: opacity 0.12s ease, background-color 0.12s ease;
 }
 
 .btn-pri {
-  background: var(--accent);
-  color: #fff;
+  background: var(--ink);
+  color: var(--bg);
 }
 
 .btn-pri:hover {
@@ -176,7 +182,7 @@ body {
 }
 
 .row-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -199,7 +205,7 @@ body {
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
-  padding: 3px 7px;
+  padding: 5px 8px;
   border-radius: 6px;
   cursor: pointer;
 }
@@ -254,7 +260,7 @@ body {
 }
 
 .foot {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
   text-align: center;
 }
@@ -299,7 +305,7 @@ body {
   background: var(--bg);
   color: var(--muted);
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
   cursor: pointer;
@@ -323,7 +329,7 @@ body {
   background: var(--bg);
   color: var(--muted);
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   padding: 2px 7px;
   cursor: pointer;
@@ -425,3 +431,21 @@ body {
 .voice-actions {display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px}
 .voice-actions button:first-child {background:var(--ink);color:var(--bg)}
 #voice-note {white-space:normal;line-height:1.5;overflow-wrap:anywhere}
+
+/* -- 剪藏分离按钮 -- */
+.clip-tools { display: flex; position: relative; }
+#btn-clip { flex: 1; border-radius: 9px 0 0 9px; }
+#clip-more { border-radius: 0 9px 9px 0; border-left: 0; width: 26px; }
+#clip-options {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 2;
+  width: 186px; padding: 5px; border-radius: 12px; background: var(--bg);
+  border: 1px solid var(--border); box-shadow: 0 10px 30px #15131922;
+}
+#clip-options button, .pending-clips {
+  width: 100%; font-size: 13px; padding: 9px 10px; border: 0; background: transparent;
+  color: var(--ink); border-radius: 7px; justify-content: space-between; cursor: pointer;
+}
+#clip-options button:disabled { color: var(--muted); opacity: .6; cursor: default; }
+#clip-options button:enabled:hover { background: var(--card); }
+#clip-options span { color: var(--muted); }
+.pending-clips { display: flex; font-weight: 500; color: var(--accent); background: var(--accent-soft); }

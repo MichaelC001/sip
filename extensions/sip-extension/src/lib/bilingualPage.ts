@@ -343,7 +343,7 @@ function ensureBilingualStyles(): void {
       font-size: 0.94em;
       line-height: 1.65;
       letter-spacing: 0.01em;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       color: inherit;
       opacity: 0.88;
       transition: opacity 0.16s ease, filter 0.16s ease, background-color 0.16s ease;

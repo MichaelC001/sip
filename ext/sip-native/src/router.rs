@@ -5,12 +5,12 @@
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 use crate::{
-    ambient_brain, book_ai, book_db, book_discovery, book_meta, book_read_along, book_tools,
-    book_webdav, briefing_audio_export, briefing_video, cards, daily_briefing, discovery, hn, hn_discussion, kindle_sync, knowledge,
-    mcp_server, media,
+    ambient_brain, book_ai, book_db, book_discovery, book_kindle_smtp, book_meta, book_plugins,
+    book_read_along, book_tools, book_webdav, briefing_audio_export, briefing_video, cards,
+    daily_briefing, discovery, hn, hn_discussion, kindle_sync, knowledge, mcp_server, media,
     obsidian_source, recommender, rss_api, rss_db::RssDb, social, state::SipState, stats,
-    stream_ranker,
-    system_fonts, web_archive, weread_sync, x_bookmarks, x_sync_sources,
+    stream_ranker, system_fonts, web_archive, weread_sync, weread_upload, x_bookmarks,
+    x_sync_sources,
 };
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -831,6 +831,25 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/mcp/status" => mcp_server::get_mcp_status_payload(&state),
         "/mcp/self-test" => mcp_server::self_test(&state)?,
         "/diagnostics/run" => serde_json::to_value(crate::diagnostics::run_diagnostics(&state))?,
+        "/diagnostics/rearview" => {
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(20)
+                .clamp(1, 200) as usize;
+            json!({
+                "stats": state.rearview.stats(),
+                "recent": state.rearview.recent(limit),
+            })
+        }
+        "/diagnostics/rearview/freeze" => {
+            let limit = payload
+                .get("limit")
+                .and_then(Value::as_u64)
+                .unwrap_or(100)
+                .clamp(1, 2000) as usize;
+            serde_json::to_value(state.rearview.freeze_snapshot(limit)?)?
+        }
         "/capabilities/list" => crate::capabilities::capabilities_catalog_json(),
         "/rss/mark-all-read" => {
             let origin = payload.get("origin").and_then(Value::as_str);
@@ -902,7 +921,7 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         }
         "/rss/personal/refresh" => {
             let feed_id = payload.get("feedId").and_then(Value::as_str);
-            state.rt.block_on(async {
+            let res = state.rt.block_on(async {
                 if let Some(fid) = feed_id.filter(|s| !s.is_empty()) {
                     let existing = state.rss_db.lock().get_personal_feed(fid)?;
                     let (count, added) = if let Some(ref f) = existing {
@@ -921,7 +940,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                     let feeds = state.rss_read().list_personal_feeds()?;
                     Ok::<Value, anyhow::Error>(json!({ "feeds": ok, "items": items, "added": added, "personalFeeds": feeds }))
                 }
-            })?
+            });
+            state.rearview.record(
+                &[crate::rearview::Waypoint::RssRefresh, crate::rearview::Waypoint::Network],
+                if res.is_ok() { crate::rearview::Receipt::Ok } else { crate::rearview::Receipt::Fail },
+            );
+            res?
         }
         "/rss/personal/update" => {
             let id = payload
@@ -2460,7 +2484,12 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .get("forceScan")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            state.rt.block_on(book_webdav::webdav_sync_now(&state, force_scan))?
+            let res = state.rt.block_on(book_webdav::webdav_sync_now(&state, force_scan));
+            state.rearview.record(
+                &[crate::rearview::Waypoint::Sync, crate::rearview::Waypoint::Webdav],
+                if res.is_ok() { crate::rearview::Receipt::Ok } else { crate::rearview::Receipt::Fail },
+            );
+            res?
         }
         "/books/webdav/download" => {
             let id = payload
@@ -2769,6 +2798,107 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
         "/kindle/sync-push" => {
             let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
             kindle_sync::kindle_sync_push_progress(&state, book_id)?
+        }
+        // ── Native Kindle SMTP Send-to-Kindle Push ──────────────────────────
+        "/books/kindle/smtp/config" => book_kindle_smtp::kindle_smtp_get_config(&state),
+        "/books/kindle/smtp/save" => book_kindle_smtp::kindle_smtp_save_config(&state, &payload)?,
+        "/books/kindle/smtp/test" => state.rt.block_on(book_kindle_smtp::kindle_smtp_test(&state, &payload))?,
+        "/books/kindle/smtp/check-epub" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            book_kindle_smtp::kindle_smtp_check_epub(&state, book_id)?
+        }
+        "/books/kindle/smtp/send" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let skip_check = payload.get("skipCheck").and_then(Value::as_bool).unwrap_or(false);
+            state.rt.block_on(book_kindle_smtp::kindle_smtp_send_book(&state, book_id, skip_check))?
+        }
+        // ── Native WeRead Web QR Login & Personal Book Upload ───────────────
+        "/books/weread/upload/status" => {
+            let refresh_name = payload.get("refreshName").and_then(Value::as_bool).unwrap_or(false);
+            state.rt.block_on(weread_upload::weread_upload_status(&state, refresh_name))
+        }
+        "/books/weread/upload/qr/start" => state.rt.block_on(weread_upload::weread_upload_qr_start(&state))?,
+        "/books/weread/upload/qr/poll" => {
+            let session_id = payload.get("sessionId").and_then(Value::as_str).unwrap_or("");
+            let otp = payload.get("otp").and_then(Value::as_str).unwrap_or("");
+            state.rt.block_on(weread_upload::weread_upload_qr_poll(&state, session_id, otp))?
+        }
+        "/books/weread/upload/logout" => weread_upload::weread_upload_logout(&state)?,
+        "/books/weread/upload/send" => {
+            let book_id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            weread_upload::weread_upload_send_book(&state, book_id)?
+        }
+        "/books/weread/upload/progress" => {
+            let task_id = payload.get("taskId").and_then(Value::as_str).unwrap_or("");
+            weread_upload::weread_upload_progress(task_id)
+        }
+        "/books/weread/upload/cancel" => {
+            let task_id = payload.get("taskId").and_then(Value::as_str).unwrap_or("");
+            weread_upload::weread_upload_cancel(task_id)
+        }
+        // ── Neutral External Book Plugins (sip-book-plugin/v1) & OPDS 1.2 ───
+        "/books/plugins/list" => book_plugins::plugins_list(&state),
+        "/books/plugins/preview" => state.rt.block_on(book_plugins::plugin_preview(&state, &payload))?,
+        "/books/plugins/install" => state.rt.block_on(book_plugins::plugin_install(&state, &payload))?,
+        "/books/plugins/toggle" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let enabled = payload.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::plugin_toggle(&state, id, enabled)?
+        }
+        "/books/plugins/set-binary" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let path = payload.get("path").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少程序路径"))?;
+            book_plugins::plugin_set_binary(&state, id, path)?
+        }
+        "/books/plugins/uninstall" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let delete_binary = payload.get("deleteBinary").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::plugin_uninstall(&state, id, delete_binary)?
+        }
+        "/books/plugins/status" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            state.rt.block_on(book_plugins::plugin_check_status(&state, id))?
+        }
+        "/books/plugins/open-login" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            book_plugins::plugin_open_login_terminal(&state, id)?
+        }
+        "/books/plugins/search" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            let page = payload.get("page").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let limit = payload.get("limit").and_then(Value::as_u64).unwrap_or(20) as u32;
+            let format = payload.get("format").and_then(Value::as_str);
+            state.rt.block_on(book_plugins::plugin_search(&state, id, query, page, limit, format))?
+        }
+        "/books/plugins/download" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少插件 id"))?;
+            let candidate_id = payload.get("candidateId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 candidateId"))?;
+            state.rt.block_on(book_plugins::plugin_download(&state, id, candidate_id))?
+        }
+        "/books/opds/save" => book_plugins::opds_save(&state, &payload)?,
+        "/books/opds/toggle" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let enabled = payload.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+            book_plugins::opds_toggle(&state, id, enabled)?
+        }
+        "/books/opds/delete" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            book_plugins::opds_delete(&state, id)?
+        }
+        "/books/opds/test" => state.rt.block_on(book_plugins::opds_test(&state, &payload))?,
+        "/books/opds/discover-local" => state.rt.block_on(book_plugins::opds_discover_local()),
+        "/books/opds/search" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            state.rt.block_on(book_plugins::opds_search(&state, id, query))?
+        }
+        "/books/opds/download" => {
+            let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 catalog id"))?;
+            let download_url = payload.get("downloadUrl").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 downloadUrl"))?;
+            let title = payload.get("title").and_then(Value::as_str).unwrap_or("book");
+            let format = payload.get("format").and_then(Value::as_str).unwrap_or("epub");
+            state.rt.block_on(book_plugins::opds_download(&state, id, download_url, title, format))?
         }
         "/tts/system-voices" | "/tts/macos-voices" => book_tools::list_system_voices(),
         "/tts/now-playing" => book_tools::update_tts_now_playing(&payload),
@@ -3089,6 +3219,18 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
                 .and_then(Value::as_str)
                 .unwrap_or("x");
             social::logout_platform_cookie(&state, platform)?
+        }
+        "/social/pinterest-search" => {
+            let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
+            let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("pins");
+            let bookmark = payload.get("bookmark").and_then(Value::as_str);
+            let page_size = payload
+                .get("pageSize")
+                .and_then(Value::as_u64)
+                .unwrap_or(24) as usize;
+            state.rt.block_on(crate::pinterest::search_pinterest(
+                &state, query, kind, bookmark, page_size,
+            ))?
         }
         "/social/pinterest-session" => {
             use crate::wk_cookies as wk;

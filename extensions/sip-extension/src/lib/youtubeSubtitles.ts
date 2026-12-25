@@ -1,9 +1,11 @@
 /**
  * [INPUT]: 视频网站播放器、字幕响应和扩展阅读设置。
- * [OUTPUT]: 接收本机字幕，阻止后到的站点字幕覆盖。跟随播放器同步双语字幕、时间轴和学习控件。
+ * [OUTPUT]: 切换字幕模式与显示顺序。按视频和分集核对笔记字幕。接收本机字幕，阻止后到的站点字幕覆盖。跟随播放器同步双语字幕、时间轴和学习控件。
  * [POS]: 统一 YouTube、B 站和 Netflix 的字幕交互。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { captionHover } from "./captionInteraction.ts";
+import type { ExtSettings } from "./types.ts";
 import { transcribePage } from "./voicePanel.ts";
 import { mergeFragmentedCues, pickClozeWords } from "./captionMerger.ts";
 import { sendBgMessage } from "./storage.ts";
@@ -43,6 +45,13 @@ export function captureVideoFrame(video: HTMLVideoElement | null): string | unde
 
 export class YouTubeSubtitlesController {
   private enabled = false;
+  private mode: ExtSettings["captionMode"] = "bilingual";
+  private first = false;
+  private hoverPause = false;
+  private hidden = false;
+  private more = false;
+  private hover?: ReturnType<typeof captionHover>;
+  private live?: CaptionCue;
   private blurZh = false;
   private loopCue = false;
   private clozeMode = false;
@@ -87,6 +96,7 @@ export class YouTubeSubtitlesController {
     this.onClipPage = onClipPage;
 
     this.transcriptPanel = new VideoTranscriptPanel({
+      current: () => this.noteCues(),
       onSeek: (sec) => {
         if (this.video) {
           this.video.currentTime = Math.max(0, sec + 0.02);
@@ -94,6 +104,7 @@ export class YouTubeSubtitlesController {
         }
       },
       onWordClick: (word, cue, rect) => {
+        this.hover?.cancel();
         this.video?.pause();
         const platform = this.getPlatform() ?? "youtube";
         this.onWordClick({
@@ -164,8 +175,9 @@ export class YouTubeSubtitlesController {
   }
 
   transcribe(): void {
+    const key = this.videoKey();
     transcribePage(rows=>{
-      if (!this.isSupportedVideoPage()) return;
+      if (!this.isSupportedVideoPage() || key !== this.videoKey()) return;
       this.enabled=true;
       void this.attachForCurrentPage();
       if(!this.video) return;
@@ -200,6 +212,15 @@ export class YouTubeSubtitlesController {
     return open;
   }
 
+  noteCues(): CaptionCue[] {
+    return this.currentVideoKey === this.videoKey() ? this.cues : [];
+  }
+
+  private videoKey(): string {
+    const part = this.getPlatform() === "bilibili" ? new URLSearchParams(location.search).get("p") || "1" : "";
+    return [this.getPlatform(), this.getVideoId(), part].join(":");
+  }
+
   getTranscriptText(): string {
     return this.cues.map((c) => c.text).join("\n").slice(0, 12000);
   }
@@ -212,13 +233,38 @@ export class YouTubeSubtitlesController {
     }
   }
 
+  toggleVisibility(): boolean {
+    if (!this.enabled || !this.overlay || !this.isSupportedVideoPage()) return false;
+    this.hidden = !this.hidden;
+    this.overlay.hidden = this.hidden;
+    if (this.hidden) {
+      this.hover?.leave();
+      this.player?.classList.remove(HIDE_NATIVE_CLASS);
+    } else {
+      if (this.activeCueIdx >= 0) this.ensureTranslatedWindow(this.activeCueIdx);
+      this.tick();
+      if (this.live) { this.stopDomFallback(); this.lastDomText = ""; this.startDomFallback(); }
+    }
+    return true;
+  }
+
   setOptions(opts: {
+    mode?: ExtSettings["captionMode"];
+    first?: boolean;
+    hoverPause?: boolean;
     enabled?: boolean;
     blurZh?: boolean;
     fontScale?: number;
     engine?: TranslateEngine;
     smartMergeCaptions?: boolean;
   }): void {
+    const prior = this.mode;
+    const changed = (opts.mode !== undefined && prior !== opts.mode) ||
+      (opts.first !== undefined && opts.first !== this.first) || (opts.blurZh !== undefined && opts.blurZh !== this.blurZh);
+    this.mode = opts.mode ?? prior;
+    this.first = opts.first ?? this.first;
+    this.hoverPause = opts.hoverPause ?? this.hoverPause;
+    if (!this.hoverPause) this.hover?.leave();
     if (opts.blurZh !== undefined) this.blurZh = opts.blurZh;
     if (opts.smartMergeCaptions !== undefined) this.smartMerge = opts.smartMergeCaptions;
     if (opts.fontScale !== undefined) {
@@ -233,6 +279,13 @@ export class YouTubeSubtitlesController {
       } else {
         this.detach();
       }
+    }
+    if (changed && this.enabled) {
+      if (prior === "original" && this.mode !== prior) {
+        if (this.usingDomFallback) { this.stopDomFallback(); this.lastDomText = ""; this.startDomFallback(); }
+        else this.ensureTranslatedWindow(Math.max(this.activeCueIdx, 0));
+      }
+      this.renderCue(this.cues[this.activeCueIdx] ?? this.live);
     }
   }
 
@@ -310,6 +363,8 @@ export class YouTubeSubtitlesController {
       overlay.style.setProperty("--sip-yt-scale", String(this.fontScale));
       player.appendChild(overlay);
       this.overlay = overlay;
+      this.hover?.dispose();
+      this.hover = captionHover(overlay, video, () => this.hoverPause && !this.hidden);
     }
     return true;
   }
@@ -320,7 +375,7 @@ export class YouTubeSubtitlesController {
       this.detach();
       return;
     }
-    const key = `${platform}:${this.getVideoId()}`;
+    const key = this.videoKey();
     if (!this.getVideoId() || (key === this.currentVideoKey && this.overlay?.isConnected)) return;
     this.detach();
     this.currentVideoKey = key;
@@ -357,6 +412,10 @@ export class YouTubeSubtitlesController {
   }
 
   detach(): void {
+    if (!this.enabled) this.hover?.leave();
+    this.hover?.dispose();
+    this.hover = this.live = undefined;
+    this.hidden = this.more = this.loopCue = false;
     if (this.timer !== null) {
       window.clearInterval(this.timer);
       this.timer = null;
@@ -382,10 +441,11 @@ export class YouTubeSubtitlesController {
 
   private async fetchTrackUrl(baseUrl: string): Promise<void> {
     try {
+      const key = this.currentVideoKey;
       const url = baseUrl.includes("fmt=") ? baseUrl : `${baseUrl}&fmt=json3`;
       const body = await fetch(url, { credentials: "include" }).then((r) => r.text());
       const cues = parseTimedTextPayload(body);
-      if (cues.length > 0 && this.cues.length === 0) {
+      if (key === this.currentVideoKey && cues.length > 0 && this.cues.length === 0) {
         this.applyParsedCues(cues);
       }
     } catch {
@@ -433,6 +493,12 @@ export class YouTubeSubtitlesController {
       if (!this.usingDomFallback || !this.player || !this.video) return;
       const segs = Array.from(this.player.querySelectorAll<HTMLElement>(selector));
       const text = segs.map((s) => s.textContent ?? "").join(" ").replace(/\s+/g, " ").trim();
+      if (!text && this.live) {
+        this.live = undefined;
+        this.lastDomText = "";
+        this.overlay?.replaceChildren();
+        this.player.classList.remove(HIDE_NATIVE_CLASS);
+      }
       if (!text || text === this.lastDomText) return;
       this.lastDomText = text;
       const cue: CaptionCue = {
@@ -441,9 +507,10 @@ export class YouTubeSubtitlesController {
         text,
         zh: this.domZhCache.get(text),
       };
-      this.player.classList.add(HIDE_NATIVE_CLASS);
+      this.live = cue;
+      this.player.classList.toggle(HIDE_NATIVE_CLASS, !this.hidden);
       this.renderCue(cue);
-      if (!cue.zh) {
+      if (!cue.zh && this.mode !== "original" && !this.hidden) {
         void sendBgMessage<{ ok?: boolean; translations?: string[] }>({
           type: "SIP_TRANSLATE_BATCH",
           texts: [text],
@@ -455,8 +522,9 @@ export class YouTubeSubtitlesController {
             const tr = res?.translations?.[0] ?? "";
             if (res?.ok && tr) {
               this.domZhCache.set(text, tr);
-              if (this.lastDomText === text) {
-                this.renderCue({ ...cue, zh: tr });
+              if (this.live === cue) {
+                this.live.zh = tr;
+                this.renderCue(cue);
               }
             }
           })
@@ -473,6 +541,7 @@ export class YouTubeSubtitlesController {
   }
 
   private stopDomFallback(): void {
+    this.live = undefined;
     this.usingDomFallback = false;
     this.domFallbackObserver?.disconnect();
     this.domFallbackObserver = null;
@@ -496,7 +565,7 @@ export class YouTubeSubtitlesController {
     if (!this.video || !this.overlay || this.cues.length === 0) return;
     const t = this.video.currentTime;
 
-    if (this.loopCue && this.activeCueIdx >= 0) {
+    if (!this.hidden && this.loopCue && this.activeCueIdx >= 0) {
       const cur = this.cues[this.activeCueIdx];
       if (cur && t > cur.end) {
         this.video.currentTime = cur.start;
@@ -515,7 +584,7 @@ export class YouTubeSubtitlesController {
       return;
     }
 
-    this.player?.classList.add(HIDE_NATIVE_CLASS);
+    this.player?.classList.toggle(HIDE_NATIVE_CLASS, !this.hidden);
     if (idx !== this.activeCueIdx) {
       this.activeCueIdx = idx;
       this.transcriptPanel.setActiveIndex(idx);
@@ -525,7 +594,8 @@ export class YouTubeSubtitlesController {
   }
 
   private ensureTranslatedWindow(startIdx: number): void {
-    if(this.localCues) return;
+    if (this.localCues || this.hidden || this.mode === "original") return;
+    const track = this.cues;
     const chunkStart = Math.floor(startIdx / 20) * 20;
     if (this.translatingRanges.has(chunkStart)) return;
     const slice = this.cues.slice(chunkStart, chunkStart + 20);
@@ -540,7 +610,7 @@ export class YouTubeSubtitlesController {
       title: this.cleanTitle(),
     })
       .then((res) => {
-        if (!res?.ok || !Array.isArray(res.translations)) return;
+        if (this.cues !== track || !res?.ok || !Array.isArray(res.translations)) return;
         slice.forEach((cue, i) => {
           cue.zh = res.translations?.[i] ?? "";
         });
@@ -549,9 +619,7 @@ export class YouTubeSubtitlesController {
           this.renderCue(this.cues[this.activeCueIdx]);
         }
       })
-      .catch(() => {
-        this.translatingRanges.delete(chunkStart);
-      });
+      .catch(() => {}).finally(() => { if (this.cues === track) this.translatingRanges.delete(chunkStart); });
   }
 
   private renderCue(cue: CaptionCue | undefined): void {
@@ -628,13 +696,13 @@ export class YouTubeSubtitlesController {
       });
       en.appendChild(span);
     }
-    box.appendChild(en);
+    if (this.mode !== "translated" || !cue.zh || this.clozeMode) box.appendChild(en);
 
-    if (cue.zh) {
+    if (cue.zh && this.mode !== "original") {
       const zh = document.createElement("div");
       zh.className = this.blurZh ? "sip-yt-zh blurred" : "sip-yt-zh";
       zh.textContent = cue.zh;
-      box.appendChild(zh);
+      if (this.first) box.prepend(zh); else box.appendChild(zh);
     }
 
     const bar = document.createElement("div");
@@ -667,38 +735,47 @@ export class YouTubeSubtitlesController {
         }),
       );
     }
-    bar.appendChild(
+    const expand = mkBtn(this.more ? "收起" : "更多", this.more, () => {
+      this.more = !this.more;
+      this.renderCue(cue);
+    });
+    expand.setAttribute("aria-expanded", String(this.more));
+    bar.appendChild(expand);
+    const tools = document.createElement("div");
+    tools.className = "sip-yt-tools";
+    if (this.more) bar.appendChild(tools);
+    tools.appendChild(
       mkBtn(this.clozeMode ? "退出听写" : "听写", this.clozeMode, () => {
         this.clozeMode = !this.clozeMode;
         this.renderCue(cue);
       }),
     );
-    bar.appendChild(
+    tools.appendChild(
       mkBtn(this.slowMode ? "0.75x" : "1.0x", this.slowMode, () => {
         this.slowMode = !this.slowMode;
         if (this.video) this.video.playbackRate = this.slowMode ? 0.75 : 1.0;
         this.renderCue(cue);
       }),
     );
-    bar.appendChild(
+    if (this.mode !== "original") tools.appendChild(
       mkBtn(this.blurZh ? "显示中文" : "模糊中文", this.blurZh, () => {
         this.blurZh = !this.blurZh;
         this.renderCue(cue);
       }),
     );
-    bar.appendChild(mkBtn("本机转写", this.localCues, () => this.transcribe()));
-    bar.appendChild(
+    tools.appendChild(mkBtn("本机转写", this.localCues, () => this.transcribe()));
+    tools.appendChild(
       mkBtn("A-", false, () => {
         this.setOptions({ fontScale: this.fontScale - 0.1 });
       }),
     );
-    bar.appendChild(
+    tools.appendChild(
       mkBtn("A+", false, () => {
         this.setOptions({ fontScale: this.fontScale + 0.1 });
       }),
     );
     if (this.onClipPage) {
-      bar.appendChild(mkBtn("剪藏", false, () => this.onClipPage?.()));
+      tools.appendChild(mkBtn("剪藏", false, () => this.onClipPage?.()));
     }
 
     this.overlay.innerHTML = "";

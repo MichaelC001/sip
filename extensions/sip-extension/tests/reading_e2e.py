@@ -1,6 +1,6 @@
 """
 [INPUT]: 已构建的 Chrome MV3 扩展和 Playwright 自带的 Chromium。
-[OUTPUT]: 显式打开悬浮球，核对划线的批注框、译文摘录、逐段翻译、连接重试和剪藏回执。
+[OUTPUT]: 显式打开自动划词和悬浮球，核对划线的批注框、译文摘录、逐段翻译、连接重试和剪藏回执。
 [POS]: 使用临时浏览器配置和不转发请求的测试代理，完全隔离真实 Sip 与用户浏览器。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -422,7 +422,7 @@ def test_popup_reconnect(context, worker, manifest, fixture, evidence):
         extension_id = urlsplit(worker.url).netloc
         popup.goto(f"chrome-extension://{extension_id}/{manifest['action']['default_popup']}")
         expect(popup.locator(".status-pill")).to_have_text("未连接")
-        expect(popup.get_by_text("请打开 Sip 桌面端并连接，再使用翻译、查词和剪藏。")).to_be_visible()
+        expect(popup.get_by_text("未连接 Sip。可预览正文或暂存到本机 7 天。")).to_be_visible()
         expect(popup.get_by_text("独立模式")).to_have_count(0)
         popup.screenshot(path=evidence / "02e-popup-disconnected.png")
         fixture.bridge_disconnected.clear()
@@ -538,8 +538,9 @@ def test_translated_excerpt(page, fixture, evidence):
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      document.activeElement?.blur();
     }""")
+    page.keyboard.press("Alt+Enter")
     expect(card.get_by_text("这段过长，无法保存整段。可复制选中文字，或对照原文后选一小段保存。")).to_be_visible()
     expect(card.get_by_role("button", name="复制所选文字")).to_be_visible()
     expect(card.get_by_role("button", name="保存整段双语")).to_have_count(0)
@@ -649,7 +650,7 @@ def run(extension, evidence):
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             assert worker.url.startswith("chrome-extension://")
             # 只向这次新建的扩展配置写入随机端口和合成令牌。跳过真实端口的自动发现。
-            set_settings(worker, fixture.origin)
+            set_settings(worker, fixture.origin, selectionTrigger="auto")
             cdp = context.new_cdp_session(page)
             for stage, test in (
                 ("second occurrence, input shortcut guard, and persisted highlight", lambda: test_highlight(page, fixture, evidence)),

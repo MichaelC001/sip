@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。从网页打开翻译和选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 分派阅读快捷键与一次性选文。向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,7 @@ import {
 } from "../lib/bilingualPage";
 import { installClipReceipt } from "../lib/clipReceipt";
 import { companionSourceKey } from "../lib/companionSessions";
+import { bindReadingShortcuts, openTranslation, takeTranslation } from "../lib/readingShortcuts";
 import { CompanionDrawer } from "../lib/companionDrawer";
 import { DifficultAnnotator } from "../lib/difficultAnnotator";
 import { matchesDomain, normalizeHost, toggleDomainInList } from "../lib/domainRules";
@@ -36,7 +37,7 @@ import type {
 import { readSelectionAnchor, readTranslatedSelection } from "../lib/selectionAnchor";
 import { VocabHighlighter, wordAtPoint } from "../lib/vocabHighlighter";
 import { WebHighlighter } from "../lib/webHighlighter";
-import {readLocal} from "../lib/voicePanel";
+import { toggleSelectionReader, readLocal } from "../lib/voicePanel";
 import { YouTubeSubtitlesController } from "../lib/youtubeSubtitles";
 
 function extractPageHtmlForClip() {
@@ -160,9 +161,13 @@ export default defineContentScript({
       },
     );
 
+    let selTimer: number | undefined;
+    let resumeTimer: number | undefined;
+    const pauseDuration = 60 * 60 * 1000;
     let pillHiddenUntilReload = false;
     const floatingPill = new FloatingPill({
       getState: () => ({
+        display: settings.pillDisplay,
         active: bilingual.isActive(),
         displayMode: bilingual.getDisplayMode(),
         highlights: webHighlights.getItems(),
@@ -192,15 +197,23 @@ export default defineContentScript({
       onExportEpub: () => exportToSipEpub(),
       onExportPdf: () => openCleanPrintPdf(),
       onClipPage: requestClip,
+      onDisplay: async display => {
+        const result = await sendBgMessage<{ ok: boolean }>({
+          type: "SIP_SAVE_SETTINGS", patch: { pillDisplay: display },
+        });
+        if (!result?.ok) throw new Error("未保存显示方式");
+      },
       onHide: async (scope) => {
         if (scope === "page") {
           pillHiddenUntilReload = true;
           syncFloatingPill();
           return;
         }
-        const patch = scope === "all"
-          ? { showFloatingPill: false }
-          : { hiddenPillDomains: toggleDomainInList(host, settings.hiddenPillDomains) };
+        const patch = scope === "hour"
+          ? { pillPausedUntil: Date.now() + pauseDuration }
+          : scope === "all"
+            ? { showFloatingPill: false }
+            : { hiddenPillDomains: toggleDomainInList(host, settings.hiddenPillDomains) };
         const result = await sendBgMessage<{ ok: boolean }>({ type: "SIP_SAVE_SETTINGS", patch });
         if (!result?.ok) throw new Error("未保存悬浮球设置");
       },
@@ -214,7 +227,13 @@ export default defineContentScript({
     });
 
     function syncFloatingPill(): void {
+      window.clearTimeout(resumeTimer);
+      const remaining = settings.pillPausedUntil - Date.now();
+      if (remaining > 0 && settings.showFloatingPill) {
+        resumeTimer = window.setTimeout(syncFloatingPill, Math.min(remaining, pauseDuration));
+      }
       const showPill =
+        remaining <= 0 &&
         !isDisabledOnHost() &&
         settings.showFloatingPill &&
         !pillHiddenUntilReload &&
@@ -229,8 +248,13 @@ export default defineContentScript({
 
     function applySettings(next: ExtSettings): void {
       if (!next.showFloatingPill) pillHiddenUntilReload = false;
+      if (settings.selectionTrigger !== next.selectionTrigger) {
+        window.clearTimeout(selTimer);
+        popover.hideTrigger();
+      }
       settings = next;
       const active = !isDisabledOnHost();
+      if (!active) popover.hide();
       bilingual.setOptions({
         style: next.bilingualStyle,
         displayMode: next.bilingualDisplayMode,
@@ -252,6 +276,7 @@ export default defineContentScript({
       });
       ytSubs.setOptions({
         enabled: active && next.youtubeDualSubEnabled,
+        mode: next.captionMode, first: next.captionFirst, hoverPause: next.captionHoverPause,
         blurZh: next.youtubeBlurZh,
         fontScale: next.youtubeFontScale,
         engine: next.translateEngine,
@@ -297,6 +322,7 @@ export default defineContentScript({
       if (location.href === lastHref) return;
       lastHref = location.href;
       requestClip.reset();
+      window.clearTimeout(selTimer);
       popover.hide();
       bilingual.resetForNavigation(isAutoOnHost());
       webHighlights.clear();
@@ -310,11 +336,8 @@ export default defineContentScript({
     window.addEventListener("hashchange", handleRouteChange);
     window.setInterval(handleRouteChange, 650);
 
-    // Seamless read-to-learn selection handling:
-    // - Double-click OR selecting a phrase/sentence immediately opens the contextual card
-    //   while preserving native window.getSelection(), scroll position, and native links.
-    let selTimer: number | null = null;
-    function openFromSelection(): boolean {
+    // 右键和快捷键始终直达卡片。按钮只展示入口，点击前不请求翻译。
+    function openFromSelection(buttonOnly = false): boolean {
       if (isDisabledOnHost()) return false;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
@@ -324,7 +347,7 @@ export default defineContentScript({
           ? range.commonAncestorContainer
           : range.commonAncestorContainer.parentElement;
       if (ancestorEl && isCodeOrFormElement(ancestorEl)) return false;
-      if (ancestorEl?.closest?.(".sip-ext-root")) return false;
+      if (ancestorEl?.closest?.(".sip-ext-root, pre, code, [contenteditable], [role='textbox']")) return false;
 
       const translatedSelection = readTranslatedSelection(range);
       const anchor = translatedSelection ? null : readSelectionAnchor(range);
@@ -358,58 +381,45 @@ export default defineContentScript({
           webHighlights.jumpToHighlight(id);
         },
       };
-      void popover.open(opts);
+      if (buttonOnly) popover.showTriggerPill(opts);
+      else void popover.open(opts);
       return true;
     }
 
     // 显式打开已有选区。方向键仍可连续延展选区。
     window.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter" || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey ||
-          ev.isComposing || ev.repeat || ev.defaultPrevented) return;
+      if (ev.key === "Escape") {
+        window.clearTimeout(selTimer);
+        popover.hideTrigger();
+        return;
+      }
+      if (!ev.isTrusted || ev.key !== "Enter" || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey ||
+          ev.isComposing || ev.keyCode === 229 || ev.repeat || ev.defaultPrevented) return;
       const target = ev.composedPath()[0];
       if (target instanceof HTMLElement &&
           (target.isContentEditable || target.closest(".sip-ext-root, a[href], button, input, textarea, select, [role='textbox']"))) return;
       if (!openFromSelection()) return;
-      if (selTimer !== null) {
-        window.clearTimeout(selTimer);
-        selTimer = null;
-      }
+      window.clearTimeout(selTimer);
       ev.preventDefault();
       ev.stopPropagation();
     }, true);
 
-    document.addEventListener("dblclick", (ev) => {
-      if (isDisabledOnHost()) return;
-      const target = ev.target as HTMLElement | null;
-      if (
-        target?.closest?.(".sip-ext-root, .sip-ext-gloss, input, textarea, select, pre, code, [contenteditable='true']")
-      ) {
-        return;
-      }
-      if (selTimer !== null) {
-        window.clearTimeout(selTimer);
-        selTimer = null;
-      }
-      window.setTimeout(() => openFromSelection(), 20);
-    });
-
+    // 双击也会触发 mouseup，只保留一个计时器。
+    document.addEventListener("mousedown", () => {
+      window.clearTimeout(selTimer);
+      if (hoverWordTimer !== null) window.clearTimeout(hoverWordTimer);
+    }, true);
+    document.addEventListener("selectionchange", () => popover.hideTrigger());
+    document.addEventListener("scroll", () => popover.hideTrigger(), true);
     document.addEventListener("mouseup", (ev) => {
-      if (isDisabledOnHost() || ev.button !== 0) return;
+      if (!ev.isTrusted || isDisabledOnHost() || ev.button !== 0 || settings.selectionTrigger === "shortcut") return;
       const target = ev.target as HTMLElement | null;
-      if (
-        target?.closest?.(".sip-ext-root, .sip-ext-gloss, input, textarea, select, pre, code, [contenteditable='true']")
-      ) {
-        return;
-      }
-      if (selTimer !== null) window.clearTimeout(selTimer);
-      // Pure link click without dragging text should never trigger popover
-      const isInteractive = Boolean(target?.closest?.("a, button, [role='link'], [role='button']"));
+      if (target?.closest?.(".sip-ext-root, .sip-ext-gloss, input, textarea, select, pre, code, [contenteditable='true']")) return;
+      window.clearTimeout(selTimer);
+      const source = location.href;
       selTimer = window.setTimeout(() => {
-        selTimer = null;
-        const sel = window.getSelection();
-        if (!sel || sel.isCollapsed) return;
-        if (isInteractive && sel.toString().trim().length < 2) return;
-        openFromSelection();
+        if (source !== location.href || settings.selectionTrigger === "shortcut") return;
+        openFromSelection(settings.selectionTrigger === "button");
       }, 90);
     });
 
@@ -459,11 +469,12 @@ export default defineContentScript({
         return;
       }
 
-      if (settings.hoverModifier === "off") return;
-      if (settings.hoverModifier === "alt" && !ev.altKey) return;
+      if (settings.hoverModifier === "off" || (settings.hoverModifier === "alt" && !ev.altKey)) return;
+      if (ev.buttons || window.getSelection()?.isCollapsed === false) return;
       if (hoverWordTimer !== null) window.clearTimeout(hoverWordTimer);
       hoverWordTimer = window.setTimeout(() => {
         hoverWordTimer = null;
+        if (isDisabledOnHost() || window.getSelection()?.isCollapsed === false) return;
         const hit = wordAtPoint(ev.clientX, ev.clientY);
         if (!hit) { lastHoverWord = ""; return; }
         const hoverKey = JSON.stringify([hit.word, hit.prefix, hit.suffix, hit.rect.left, hit.rect.top]);
@@ -518,6 +529,26 @@ export default defineContentScript({
     };
     document.documentElement.addEventListener("mouseleave", resetReadingPointer);
     window.addEventListener("blur", resetReadingPointer);
+
+    bindReadingShortcuts(() => !isDisabledOnHost(), {
+      page() {
+        if (!bilingual.isActive()) return false;
+        const mode = bilingual.getDisplayMode() === "bilingual" ? "translation-only" : "bilingual";
+        settings = { ...settings, bilingualDisplayMode: mode };
+        bilingual.setOptions({ displayMode: mode });
+        floatingPill.refresh();
+        void sendBgMessage({ type: "SIP_SAVE_SETTINGS", patch: { bilingualDisplayMode: mode } });
+        return true;
+      },
+      captions: () => ytSubs.toggleVisibility(),
+      speak: () => {
+        const handled = toggleSelectionReader(studySelection(location.href));
+        if (handled) popover.hideTrigger();
+        return handled;
+      },
+      panel: () => void openTranslation({ text: studySelection(location.href), result: "",
+        engine: settings.selectionTranslateEngine ?? settings.translateEngine, target: settings.targetLang }),
+    });
 
     // Cmd+Shift+K global Sip Knowledge Spotlight
     document.addEventListener("keydown", (ev) => {
@@ -608,6 +639,7 @@ export default defineContentScript({
             difficultHitCount: difficult.getLastHitCount(),
             isYouTube: ytSubs.isYouTubeWatch(),
             videoPlatform: ytSubs.getPlatform(),
+            hasCues: ytSubs.noteCues().length > 0,
             pdfInfo: detectPdfOrArxivUrl(location.href, document.contentType),
             isAutoDomain: matchesDomain(host, settings.autoBilingualDomains),
             isDisabledDomain: matchesDomain(host, settings.disabledDomains),
@@ -661,10 +693,11 @@ export default defineContentScript({
           return true;
         }
         case "OPEN_SELECTION_LOOKUP": {
+          if (isDisabledOnHost()) return reply(sendResponse, { ok: false });
           const sel = window.getSelection();
           const text = String(msg.text ?? sel?.toString() ?? "").trim();
           if (sel && !sel.isCollapsed && sel.rangeCount && sel.toString().trim() === text) {
-            if (selTimer !== null) window.clearTimeout(selTimer);
+            window.clearTimeout(selTimer);
             openFromSelection();
           } else if (text) {
             const rect =
@@ -684,6 +717,16 @@ export default defineContentScript({
           }
           return reply(sendResponse, { ok: true });
         }
+        case "TAKE_TRANSLATION": {
+          const sender = _sender as { url?: string };
+          const origin = (globalThis as { chrome?: { runtime?: { getURL?: (path: string) => string } } }).chrome?.runtime;
+          if (isDisabledOnHost() || !sender?.url || sender.url !== origin?.getURL?.("sidepanel.html")) return reply(sendResponse, {});
+          return reply(sendResponse, { draft: takeTranslation(String(msg.url)) });
+        }
+        case "OPEN_TRANSLATION_DRAWER":
+          if (isDisabledOnHost()) return reply(sendResponse, { ok: false });
+          drawer.translate();
+          return reply(sendResponse, { ok: true });
         case "TOGGLE_COMPANION_DRAWER": {
           const open = drawer.toggle();
           return reply(sendResponse, { ok: true, open });
@@ -720,6 +763,11 @@ export default defineContentScript({
           void promise.then((res) => sendResponse(res));
           return true;
         }
+        case "GET_CLIP_DRAFT":
+          if (msg.url !== location.href) return reply(sendResponse, null);
+          return reply(sendResponse, msg.notes ? {
+            page: { url: location.href, title: document.title }, rows: ytSubs.noteCues(),
+          } : { page: extractPageHtmlForClip() });
         case "EXTRACT_PAGE_FOR_CLIP":
           return reply(sendResponse, extractPageHtmlForClip());
         case "SIP_VOCAB_UPDATED":

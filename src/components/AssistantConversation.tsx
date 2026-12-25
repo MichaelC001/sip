@@ -682,7 +682,7 @@ export function AssistantConversation(props: {
           }}
           onLayout={(e) => {
             chatScroll.onTurnLayout(idx(), e);
-            props.onMessageLayout(msg().id, e.bounds.origin.y);
+            props.onMessageLayout(msg().sendKey || msg().id, e.bounds.origin.y);
             if (idx() === latestUserIdx()) chatScroll.onAnchorLayout(e);
           }}
         >

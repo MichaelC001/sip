@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 字幕控制器创建的播放器容器、字幕浮层和学习控件。
- * [OUTPUT]: 提供浮层标识、字幕显隐类和各平台共用样式。
+ * [OUTPUT]: 控制双语间距与两级工具栏。提供浮层标识、字幕显隐类和各平台共用样式。
  * [POS]: 集中维护字幕外观和控件显隐。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -25,7 +25,7 @@ export function ensureYtStyles(): void {
       bottom: 68px;
       transform: translateX(-50%);
       z-index: 60;
-      max-width: 96%;
+      width: max-content; max-width: 96%;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -34,14 +34,16 @@ export function ensureYtStyles(): void {
       text-align: center;
       --sip-yt-scale: 1;
     }
+    #${YT_OVERLAY_ID}[hidden] {display:none!important}
     .sip-yt-box {
+      display:flex;flex-direction:column;gap:3px;max-width:100%;overflow-wrap:anywhere;
       background: rgba(18, 16, 14, 0.82);
       backdrop-filter: blur(10px);
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 12px;
       padding: 8px 16px;
       color: #fff;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
     }
     .sip-yt-en {
@@ -66,7 +68,7 @@ export function ensureYtStyles(): void {
       font-size: calc(15.5px * var(--sip-yt-scale, 1));
       line-height: 1.44;
       color: #f4efe8;
-      margin-top: 3px;
+
       transition: filter 0.16s ease;
     }
     .sip-yt-zh.blurred { filter: blur(6px); cursor: pointer; }
@@ -75,21 +77,23 @@ export function ensureYtStyles(): void {
       display: flex;
       align-items: center;
       gap: 5px;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
+      max-width:100%;width:max-content;font-family:system-ui,-apple-system,"PingFang SC",sans-serif;
       white-space: nowrap;
       justify-content: center;
       opacity: 0;
       transition: opacity 0.16s ease;
     }
     #${YT_OVERLAY_ID}:hover .sip-yt-bar,
-    .sip-yt-bar.pinned { opacity: 1; }
+    .sip-yt-bar:focus-within, .sip-yt-bar.pinned { opacity: 1; }
+    .sip-yt-tools {display:flex;flex-wrap:wrap;justify-content:center;gap:4px;flex-basis:100%}
     .sip-yt-btn {
       border: 1px solid rgba(255, 255, 255, 0.2);
       background: rgba(20, 18, 16, 0.86);
       color: #f5f2ed;
       border-radius: 999px;
-      font-size: 11px;
-      padding: 2px 9px;
+      font:500 12px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif;
+      padding: 4px 10px;
       cursor: pointer;
       transition: background-color 0.12s ease, border-color 0.12s ease;
     }

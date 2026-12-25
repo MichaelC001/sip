@@ -3,10 +3,16 @@
 
 Member list
 src/ai_card_state.rs: 保存学习卡片状态和与原文的绑定。按内容版本批量读取。
+src/origin_guard.rs: 本机回环 HTTP 统一 Host / Origin / Sec-Fetch-Site 守卫（配套 `origin_guard_cases.json` 共享用例），防 DNS 重绑定、跨端口 CORS 与扩展越权访问 `/mcp`。
+src/rearview.rs: 封闭词表、分钟级 UTC、单调降级回执（`✓`/`!`/`?`）与零上传通道的本地匿名足迹账本（接入 Sip Doctor 与 `/diagnostics/rearview*`）。
+src/perf_baseline.rs: 仅测试构建加载的 SQLite `EXPLAIN QUERY PLAN` 索引护栏与 p50/p95 合成延迟基线。
+src/book_kindle_smtp.rs: 原生 TLS/STARTTLS Kindle 邮箱推送与 EPUB 章节/UTF-8 发前体检（防 Amazon E999 退信）。
+src/weread_upload.rs: 原生微信读书网页扫码登录（支持 OTP）与腾讯云 COS 直传个人电子书（与官方划线同步解耦）。
+src/book_plugins.rs: 中立通用 OPDS 1.2 目录客户端与 sip-book-plugin/v1 外部命令行书库插件框架（SHA-256 校验、零 shell 拼接、隔离下载目录）。
 src/book_ocr.rs: 按书籍编号读取 PDF。macOS 识别指定页并预取下一页。
 src/macos_vision_ocr.m: 从 PDF 首页生成 JPEG。PDFKit 绘制书页。Vision 返回文字和行框。
 src/macos_media_session.m: 把朗读状态送到系统媒体控制器。
-src/everyinfra.rs: 使用读者配置的密钥查询内容和订阅。缓存结果十分钟。
+src/everyinfra.rs: 使用独立 45 秒客户端、断连重试与直连兜底查询内容和订阅，并返回中文错误原因。缓存结果十分钟。
 Cargo.toml: 三端通过 unicode-normalization 归一化助理检索文本。助理和阅读器共用 markdown-rs 1.0。三平台共用 unicode-segmentation 1.14 切分原句。macOS 用 objc2-app-kit 读取 NSEvent。macOS 用 read-fonts 解析打印字体。lopdf 与 unicode-normalization 修正系统字体检索。Hyper 提供本机 HTTP/1 服务。html-escape 解码已知 HTML 排版实体。Windows Shell 提供文件定位和回收站。libloading 加载本机引擎。tempfile 隔离临时目录。链接仓库内嵌的 `ext/subcast-core` 核心库，彻底摆脱外部兄弟目录依赖。 Native nshm crate manifest linking nsh-core 0.9.0, bundled subcast-core, SQLite, HTTP, XML, notify FSEvents watcher, and Tokio runtime.
 build.rs: macOS 链接 Vision、PDFKit 和 MediaPlayer。优先读取发布目标版本。仅在未指定时跟踪 nsh.json 中的版本。仅在 macOS 编译麦克风授权、Cookie、PDF、WebKit 视频和原生分镜桥。跟踪画布与角色头文件变化。链接 WebKit、AVFoundation、CoreText 等系统框架。
 assets/hackerbooks.bin: 由打包脚本生成，不提交。默认保留全量 15,362 本书目、榜单与话题索引；单本详情与封面首次浏览按需缓存。
@@ -196,7 +202,7 @@ assets/transcribe-macos-arm64/: 保存 Apple 芯片引擎声明（NOTICES.txt）
 
 src/study.rs: 复用 SubCast 的字幕轨、章节、自动校准、离线下载和片段识别。按版本写入单句校订，按播放时间提取原声。
 src/pinterest_boards.js: 在临时网页中识别本人主页与已保存画板。滚动收集卡片，跳过带锁项。
-src/pinterest.rs: 读取登录画板，按当前作者过滤。规范化公开主页、画板和 RSS 地址。为灯箱提供大图。
+src/pinterest.rs: 原生 Pinterest 资源接口引擎（BaseSearchResource 图片/作者/画板搜索、UserFollowingResource/BoardsResource 关注与画板导入，含 WKWebView 回退），规范化公开主页、画板和 RSS 地址。为灯箱提供大图。
 src/social.rs: Substack 等社交源先解码正文再截取摘要。Pinterest 预览、订阅和刷新共用社交 RSS。已配置 EveryInfra 时允许用它检索小红书。退出和更换账号废弃旧凭据回执。Reddit 状态查询不回写来源未知的 Cookie。Reddit 自动读取等登录页面结束。手动读取仍检查有效会话。社交登录和通用重置不改变公众号直连冷却。预览和订阅共用文章编号，仅隔离来源。社交预览和单篇直读回填本机收藏。全平台连接器注册表（X / 微博 / Bluesky / 即刻 / 知乎 / Reddit / GitHub / Hacker News / Mastodon / Substack / V2EX / 小红书 / Threads / B 站 / RSSHub），含微博/知乎/小红书原生引擎委托、Reddit 原生 WebKit Cookie 登录态 JSON API + 离屏 WKWebView 同源兜底 + 自建 RSSHub 四轨解析、小红书 30 分钟全量刷新冷却、即刻 `api.ruguoapp.com` Token 直连与自动刷新、即刻全站搜即友与圈子、`/topic/:id` 圈子订阅、关注列表导入（`/social/jike-following`）及 `/1.0/mediaMeta/interactive` 视频地址解析（`/social/jike-video`）与转发媒体提取、`zhihu:column:` 专栏解析、GitHub/V2EX/Substack 免登录原生解析、`SocialPostMeta.hn` 扩展字段、HN 委托 `hn`/`hn_discussion` 双轨引擎与单篇剪藏、`/social/clip-url` 单篇正文抓取、统一社交/文章 AI 上下文格式化（`format_article_content_with_social` / `build_article_ai_material`）、委托 `social_discover` 提供全平台精选与 GitHub/Reddit/B 站实时账号搜、及 `social_filter` 安全过滤、搬运/粉丝标注、跨平台本尊混排与可扩展 `limit` 深搜支持。
 src/social_discover.rs: 全平台探索发现与统一内容检索模块，维护 14 个平台 100+ 高质量热门精选账号（`curated_social_picks`）、5 套跨平台「主题一键订阅包」（`/social/starter-packs`）、GitHub/Reddit/B 站免登录或登录态实时账号检索，以及统一平台帖子/视频/仓库内容检索端点（`/social/search-content`：HN Algolia、Reddit、Bluesky、GitHub、B 站、YouTube、公众号）。
 src/weibo.rs: 微博原生引擎，支持 Cookie 登录态真实校验（`fetch_weibo_current_user`）、桌面/移动与 `$render_data` 四级兜底长文水合及单篇按需展开（`weibo_obj_needs_longtext` / `hydrate_weibo_article`）、微博超话时间线（`fetch_weibo_supertopic`）、桌面全站搜博主与超话（`/ajax/side/search`，识别认证状态并支持可配置抓取条数）、关注与超话分页批量导入（`list_weibo_following`）、单条微博结构化剪藏（`clip_weibo_single_post`）及过期视频地址按需刷新（`resolve_weibo_video_for_post`）。

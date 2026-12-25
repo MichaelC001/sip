@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 内容脚本提供当前网页正文。后台返回保存编号和打开结果。
  * [OUTPUT]: ClipDocument 传递首发时间和正文范围。installClipReceipt 返回各剪藏入口共用的请求函数和换页重置方法。
- * [POS]: 在来源页合并并发请求。只有点击回执才按编号打开 Sip。
+ * [POS]: 在来源页合并并发请求。只在用户选择暂存时写本机。只有点击回执才按编号打开 Sip。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { getBrowserRuntime, sendBgMessage } from "./storage.ts";
@@ -22,12 +22,15 @@ export interface ClipDocument {
 export interface ClipResult {
   ok: boolean;
   articleId?: string;
+  offline?: boolean;
+  queuedOffline?: boolean;
   error?: string;
 }
 
 type ExtractPage = () => ClipDocument | Promise<ClipDocument>;
 type ClipCommand =
   | { type: "SIP_CLIP_INGEST"; page: ClipDocument }
+  | { type: "SIP_DESK_PUT"; page: ClipDocument }
   | { type: "SIP_CLIP_OPEN"; articleId: string };
 type Receipt = {
   label: string;
@@ -60,7 +63,7 @@ export function createClipSession(
     show(null);
   };
 
-  function requestClip(sourceUrl?: string): Promise<ClipResult> {
+  function requestClip(sourceUrl?: string, offline = false): Promise<ClipResult> {
     const url = href();
     if (sourceUrl && sourceUrl !== url) return Promise.resolve(moved);
     if (!current || current.url !== url) {
@@ -104,13 +107,13 @@ export function createClipSession(
         run: id ? () => open(id) : undefined,
       });
     };
-    if (page.saved && page.savedAt !== undefined && now() - page.savedAt < RECEIPT_MS) {
+    if (!offline && page.saved && page.savedAt !== undefined && now() - page.savedAt < RECEIPT_MS) {
       saved(page.saved);
       return Promise.resolve(page.saved);
     }
 
     page.saved = undefined;
-    show({ label: "正在剪藏…", pending: true });
+    show({ label: offline ? "正在暂存…" : "正在剪藏…", pending: true });
     page.saving = (async (): Promise<ClipResult> => {
       try {
         const doc = await extract();
@@ -118,7 +121,24 @@ export function createClipSession(
         if (!doc || !doc.url) throw new Error("未能读取当前页面");
         if (doc.url !== url) { reset(); return moved; }
         if (!doc.html?.trim() && !doc.markdown?.trim()) throw new Error("当前页面没有可读取的正文");
+        const keep = async (): Promise<ClipResult> => {
+          if (!active()) return moved;
+          const queued = await send({ type: "SIP_DESK_PUT", page: doc }).catch(() => null);
+          if (!active()) return moved;
+          if (queued?.ok) {
+            show({ label: "已暂存 7 天，请在插件的离线剪藏中发送" });
+            return queued;
+          }
+          const error = queued?.error || "暂存失败，请重试";
+          show({ label: error, action: "重试", run: keep, error });
+          return { ok: false, error };
+        };
+        if (offline) return keep();
         const result = await send({ type: "SIP_CLIP_INGEST", page: doc });
+        if (active() && result?.offline) {
+          show({ label: "未连接 Sip", error: result.error, action: "暂存到本机 7 天", run: keep });
+          return result;
+        }
         if (!active()) return moved;
         if (!result?.ok) throw new Error(result?.error || "未收到保存确认");
         page.saved = result;
@@ -132,7 +152,7 @@ export function createClipSession(
           label: "剪藏失败",
           error,
           action: "重试",
-          run: () => active() ? requestClip(url) : Promise.resolve(moved),
+          run: () => active() ? requestClip(url, offline) : Promise.resolve(moved),
         });
         return { ok: false, error };
       }
@@ -212,9 +232,9 @@ export function installClipReceipt(extract: ExtractPage) {
   const request = createClipSession(extract, sendBgMessage<ClipResult>, createReceiptView());
   window.addEventListener("pagehide", request.reset);
   getBrowserRuntime()?.runtime?.onMessage.addListener((raw, _sender, reply) => {
-    const msg = raw as { type?: string; sourceUrl?: string } | null;
+    const msg = raw as { type?: string; sourceUrl?: string; offline?: boolean } | null;
     if (msg?.type !== "CLIP_PAGE_WITH_RECEIPT") return undefined;
-    const result = request(msg.sourceUrl);
+    const result = request(msg.sourceUrl, msg.offline);
     if (typeof (globalThis as { browser?: unknown }).browser !== "undefined") return result;
     void result.then(reply);
     return true;
