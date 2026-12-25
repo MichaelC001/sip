@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 当前网页、选文或用户选取的文件。voiceClient 提供语音请求。
- * [OUTPUT]: 展示进度，控制播放与取消，导出字幕。页面切换后拒收旧结果。
+ * [OUTPUT]: 展示进度，控制播放与取消，导出字幕或发起学习笔记。页面切换后拒收旧结果。
  * [POS]: 用封闭影子树隔离网页控件。本地文件只在扩展页读取。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -15,6 +15,7 @@ import {
   type JobReply,
 } from "./voiceClient.ts";
 import { extractReadingContext } from "./bilingualExporter.ts";
+import { openStudyNotes } from "./studyNotes.ts";
 import type { CaptionCue } from "./types.ts";
 
 function panel(title: string, full = false) {
@@ -103,6 +104,13 @@ function panel(title: string, full = false) {
         };
       body.append(line);
     }
+    const study = button("生成学习笔记", async () => {
+      if (!active() || study.disabled) return;
+      study.disabled = true;
+      const answer = await openStudyNotes(rows, name, full);
+      if (!answer.ok) note.textContent = answer.error || "无法打开学习笔记，请重试";
+      study.disabled = false;
+    });
     button(
       "保存 SRT",
       () => {

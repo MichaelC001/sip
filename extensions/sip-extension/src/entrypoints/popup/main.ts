@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
- * [OUTPUT]: 首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
+ * [OUTPUT]: 剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -24,6 +24,7 @@ import {
 } from "../../lib/types";
 
 interface TabState {
+  hasCues?: boolean;
   host: string;
   url: string;
   title: string;
@@ -64,6 +65,7 @@ const displayOptions = [["always", "常驻"], ["edge", "靠近时显示"]] as co
 let pairingOpen = false;
 let feedbackMsg = "";
 let feedbackErr = false;
+let pendingCount = 0;
 let busyClip = false;
 let clipFailed = false;
 let sourceTabId: number | undefined;
@@ -162,7 +164,7 @@ function render(): void {
         status.connected
           ? ""
           : `<div class="card">
-              <div class="row-desc">请打开 Sip 桌面端并连接，再使用翻译、查词和剪藏。</div>
+              <div class="row-desc">未连接 Sip。可预览正文或暂存到本机 7 天。</div>
               <div style="display:flex;gap:6px;">
                 <button id="btn-autopair" class="btn-pri" style="flex:1;" ${busyPair ? "disabled" : ""}>
                   ${busyPair ? "连接中…" : "连接本机 Sip"}
@@ -201,10 +203,21 @@ function render(): void {
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <span>检索</span>
         </button>
-        <button id="btn-clip" class="btn-sec" title="剪藏当前网页到 Sip（Alt+S）" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
+        <div class="clip-tools">
+        <button id="btn-clip" class="btn-sec" title="${status.connected ? "剪藏当前网页到 Sip（Alt+S）" : "将正文暂存到本机 7 天"}" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5-7 5z"/></svg>
-          ${busyClip ? "正在剪藏…" : clipFailed ? "重试剪藏" : "剪藏"}
+          ${busyClip ? "正在剪藏…" : clipFailed ? "重试" : status.connected ? "剪藏" : "暂存"}
         </button>
+          <button class="btn-sec" id="clip-more" aria-label="更多剪藏操作" aria-expanded="false" aria-controls="clip-options">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+          <div id="clip-options" hidden>
+            <button id="preview" ${tabState.host ? "" : "disabled"}>预览并编辑正文</button>
+            ${tabState.videoPlatform || tabState.hasCues ? '<button id="study-note">字幕生成学习笔记</button>' : ""}
+            <button id="offline-save" ${tabState.host ? "" : "disabled"}>暂存本机 7 天</button>
+            <button id="open-outbox">离线剪藏 <span>${pendingCount}</span></button>
+          </div>
+        </div>
       </div>
 
       ${
@@ -219,6 +232,7 @@ function render(): void {
           : ""
       }
 
+      ${pendingCount ? `<button class="pending-clips">离线剪藏 · ${pendingCount} 条待发送 <span>查看 ›</span></button>` : ""}
       ${feedbackMsg ? `<div class="msg ${feedbackErr ? "err" : ""}" role="status"></div>` : ""}
 
       <div class="preferences">
@@ -641,13 +655,41 @@ function render(): void {
     render();
   });
 
-  document.getElementById("btn-clip")?.addEventListener("click", async () => {
+  const more = document.querySelector<HTMLButtonElement>("#clip-more")!;
+  const options = document.getElementById("clip-options")!;
+  const closeMenu = () => { options.hidden = true; more.ariaExpanded = "false"; };
+  more.onclick = () => {
+    if (!options.hidden) return closeMenu();
+    options.hidden = false;
+    more.ariaExpanded = "true";
+    options.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+  };
+  app.onkeydown = ev => {
+    if (ev.key === "Escape" && !options.hidden) { ev.preventDefault(); closeMenu(); more.focus(); }
+  };
+  document.onpointerdown = ev => { if (!(ev.target as Element).closest(".clip-tools")) closeMenu(); };
+  app.querySelectorAll<HTMLButtonElement>("#open-outbox, .pending-clips").forEach(button => {
+    button.onclick = () => { window.open("notebook.html", "_blank", "noopener"); window.close(); };
+  });
+  for (const id of ["preview", "study-note"]) {
+    document.getElementById(id)?.addEventListener("click", async () => {
+      closeMenu();
+      const res = await sendBgMessage<ClipResult>({
+        type: "SIP_DESK_BEGIN", tabId: sourceTabId, url: tabState.url, notes: id === "study-note",
+      }).catch(() => null);
+      if (res?.ok) window.close();
+      else showMsg(res?.error || "请刷新原网页后再试", true);
+    });
+  }
+  document.getElementById("btn-clip")!.onclick = () => void saveClip(!status.connected);
+  document.getElementById("offline-save")!.onclick = () => void saveClip(true);
+  async function saveClip(offline: boolean) {
     if (busyClip || sourceTabId === undefined) return;
     busyClip = true;
     feedbackMsg = "";
     render();
     const result = await sendBgMessage<ClipResult>({
-      type: "SIP_CLIP_PAGE",
+      type: "SIP_CLIP_PAGE", offline,
       tabId: sourceTabId,
       sourceUrl: tabState.url,
     }).catch(() => ({ ok: false, error: "无法连接扩展后台，请重试" }));
@@ -658,21 +700,23 @@ function render(): void {
     } else {
       window.close();
     }
-  });
+  }
 }
 
 async function init(): Promise<void> {
   const api = getBrowserRuntime();
-  const [st, cfg, tabs] = await Promise.all([
+  const [st, cfg, count, tabs] = await Promise.all([
     sendBgMessage<BridgeStatus>({ type: "SIP_STATUS" }).catch(() => ({
       connected: false,
       bridgeUrl: "http://127.0.0.1:41937",
       error: "后台服务暂未就绪",
     })),
     sendBgMessage<ExtSettings>({ type: "SIP_GET_SETTINGS" }).catch(() => settings),
+    sendBgMessage<{ count?: number }>({ type: "SIP_DESK_COUNT" }).catch(() => ({ count: 0 })),
     api?.tabs?.query ? api.tabs.query({ active: true, currentWindow: true }) : Promise.resolve([]),
   ]);
   status = st;
+  pendingCount = count?.count ?? 0;
   settings = { ...DEFAULT_EXT_SETTINGS, ...cfg };
   const activeTab = (tabs as Array<{ id?: number; url?: string; title?: string; windowId?: number }>)[0];
   sourceTabId = activeTab?.id;
@@ -696,6 +740,7 @@ async function init(): Promise<void> {
     vocabHighlightEnabled: Boolean(ts?.vocabHighlightEnabled ?? settings.vocabHighlightEnabled),
     vocabHitCount: Number(ts?.vocabHitCount ?? 0),
     difficultHitCount: Number(ts?.difficultHitCount ?? 0),
+    hasCues: Boolean(ts?.hasCues),
     isYouTube: Boolean(ts?.isYouTube),
     videoPlatform: (ts?.videoPlatform as string | null) ?? null,
     pdfInfo: (ts?.pdfInfo as PdfDetectResult | null) ?? urlPdf,

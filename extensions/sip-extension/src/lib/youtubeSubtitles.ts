@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 视频网站播放器、字幕响应和扩展阅读设置。
- * [OUTPUT]: 接收本机字幕，阻止后到的站点字幕覆盖。跟随播放器同步双语字幕、时间轴和学习控件。
+ * [OUTPUT]: 按视频和分集核对笔记字幕。接收本机字幕，阻止后到的站点字幕覆盖。跟随播放器同步双语字幕、时间轴和学习控件。
  * [POS]: 统一 YouTube、B 站和 Netflix 的字幕交互。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -87,6 +87,7 @@ export class YouTubeSubtitlesController {
     this.onClipPage = onClipPage;
 
     this.transcriptPanel = new VideoTranscriptPanel({
+      current: () => this.noteCues(),
       onSeek: (sec) => {
         if (this.video) {
           this.video.currentTime = Math.max(0, sec + 0.02);
@@ -164,8 +165,9 @@ export class YouTubeSubtitlesController {
   }
 
   transcribe(): void {
+    const key = this.videoKey();
     transcribePage(rows=>{
-      if (!this.isSupportedVideoPage()) return;
+      if (!this.isSupportedVideoPage() || key !== this.videoKey()) return;
       this.enabled=true;
       void this.attachForCurrentPage();
       if(!this.video) return;
@@ -198,6 +200,15 @@ export class YouTubeSubtitlesController {
       this.renderCue(this.cues[this.activeCueIdx]);
     }
     return open;
+  }
+
+  noteCues(): CaptionCue[] {
+    return this.currentVideoKey === this.videoKey() ? this.cues : [];
+  }
+
+  private videoKey(): string {
+    const part = this.getPlatform() === "bilibili" ? new URLSearchParams(location.search).get("p") || "1" : "";
+    return [this.getPlatform(), this.getVideoId(), part].join(":");
   }
 
   getTranscriptText(): string {
@@ -320,7 +331,7 @@ export class YouTubeSubtitlesController {
       this.detach();
       return;
     }
-    const key = `${platform}:${this.getVideoId()}`;
+    const key = this.videoKey();
     if (!this.getVideoId() || (key === this.currentVideoKey && this.overlay?.isConnected)) return;
     this.detach();
     this.currentVideoKey = key;
@@ -382,10 +393,11 @@ export class YouTubeSubtitlesController {
 
   private async fetchTrackUrl(baseUrl: string): Promise<void> {
     try {
+      const key = this.currentVideoKey;
       const url = baseUrl.includes("fmt=") ? baseUrl : `${baseUrl}&fmt=json3`;
       const body = await fetch(url, { credentials: "include" }).then((r) => r.text());
       const cues = parseTimedTextPayload(body);
-      if (cues.length > 0 && this.cues.length === 0) {
+      if (key === this.currentVideoKey && cues.length > 0 && this.cues.length === 0) {
         this.applyParsedCues(cues);
       }
     } catch {

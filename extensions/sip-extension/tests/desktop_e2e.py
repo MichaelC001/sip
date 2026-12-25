@@ -1,6 +1,6 @@
 """
 [INPUT]: Rust 隔离剪藏用例通过标准输入发来临时回环端口和令牌。复用 reading_e2e 的合成文章和鼠标操作。
-[OUTPUT]: 可选回放公开快照。验证正文范围握手和公式去重。轻按 Shift、按键划词、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
+[OUTPUT]: 可选回放预览、暂存、字幕笔记或公开快照。验证正文范围握手和公式去重。轻按 Shift、按键划词、对比、改译、剪藏后练同一句。Rust 对照 SQLite、Markdown 和待打开队列。
 [POS]: 仅显式验收时加载已构建的 MV3 包。只模拟段落和选文译文，禁用自动配对和外部网络。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 
@@ -347,11 +347,44 @@ def run(port, token, expected_practices=None, directory=None):
             "quoteOrig": QUOTE, "sourceUrl": origin + "/article", "anchorJson": payload["anchorJson"]}
 
 
+def desk_roundtrip(port, token):
+    """只向 Rust 测试子进程的临时书库回放浏览器本轮生成的请求。"""
+    from contextlib import redirect_stdout
+    from clip_desk_e2e import exercise
+    assert os.getenv("SIP_TEST_ISOLATED_CLIP") == "1"
+    root = (Path(os.environ["SIP_DATA_DIR"]) / "Web Clips").resolve()
+    with redirect_stdout(sys.stderr):
+        docs = exercise()
+    assert len(docs) == 4
+    records = []
+    for doc, marker in zip(docs, ["我想再读一遍。", "Keep the source", "t=42", "第二份学习笔记"]):
+        assert not doc["openInSip"]
+        for attempt in range(2):
+            client = HTTPConnection("127.0.0.1", port, timeout=15)
+            client.request("POST", CLIP, json.dumps(doc).encode(), {
+                "Content-Type": "application/json", "X-Sip-Extension": "1", "Authorization": "Bearer " + token})
+            reply = json.load(client.getresponse())
+            client.close()
+            assert reply["ok"] and reply["articleId"]
+            path = Path(reply["filePath"]).resolve()
+            assert path.parent == root and marker in path.read_text()
+            if attempt == 0:
+                records.append(dict(articleId=reply["articleId"], url=doc["url"]))
+            else:
+                assert reply["articleId"] == records[-1]["articleId"]
+    assert len({item["articleId"] for item in records}) == len(docs)
+    print("PASS four distinct desktop articles, Markdown on disk, stable retry IDs", file=sys.stderr)
+    return records
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("请使用启用断言的 Python 运行验收")
     server = json.load(sys.stdin)
     folder = os.getenv("SIP_CLIP_REPLAY")
-    batch = run(**server, directory=Path(folder)) if folder else []
+    if folder == "@desk":
+        batch = desk_roundtrip(**server)
+    else:
+        batch = run(**server, directory=Path(folder)) if folder else []
     result = run(**server, expected_practices=3)
     json.dump(dict(result, batch=batch), sys.stdout)

@@ -1,6 +1,6 @@
 {
   "name": "sip-extension",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "Sip · 细品 browser extension for Safari and Chrome (bilingual web translation, contextual lookup, CSS.highlights vocab recall, YouTube dual subtitles, and clipping).",
@@ -18,8 +18,11 @@
     "postinstall": "wxt prepare"
   },
   "devDependencies": {
+    "defuddle": "0.19.2",
+    "dompurify": "3.4.12",
     "jszip": "3.10.2",
     "linkedom": "0.18.15",
+    "marked": "17.0.6",
     "typescript": "^5.8.0",
     "wxt": "^0.20.0"
   }

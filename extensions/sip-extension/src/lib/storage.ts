@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 浏览器扩展运行时、local 存储和默认设置。
  * [OUTPUT]: 旧设置默认按键翻译。串行合并设置补丁，只按明确选项显示悬浮球。
- * [POS]: 统一处理 Chrome 与 Safari 的存储和消息接口。
+ * [POS]: 为离线列表提供本地存储。统一处理 Chrome 与 Safari 的存储和消息接口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { DEFAULT_EXT_SETTINGS, normalizeSelectionTranslateEngine, type ExtSettings } from "./types.ts";
@@ -13,7 +13,7 @@ type BrowserStorageArea = {
   set: (items: Record<string, unknown>) => Promise<void>;
 };
 
-function getStorageArea(): BrowserStorageArea | null {
+export function getStorageArea(): BrowserStorageArea | null {
   const g = globalThis as {
     browser?: { storage?: { local?: BrowserStorageArea } };
     chrome?: { storage?: { local?: BrowserStorageArea } };
@@ -86,6 +86,7 @@ export function getBrowserRuntime() {
         onMessage: { addListener: (cb: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => unknown) => void };
       };
       tabs?: {
+        create?: (options: { url: string }) => Promise<unknown>;
         query: (q: unknown) => Promise<Array<{ id?: number; url?: string; title?: string }>>;
         sendMessage: (tabId: number, msg: unknown) => Promise<unknown>;
       };
@@ -107,6 +108,7 @@ export function getBrowserRuntime() {
         onMessage: { addListener: (cb: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => unknown) => void };
       };
       tabs?: {
+        create?: (options: { url: string }) => Promise<unknown>;
         query: (q: unknown) => Promise<Array<{ id?: number; url?: string; title?: string }>>;
         sendMessage: (tabId: number, msg: unknown) => Promise<unknown>;
       };

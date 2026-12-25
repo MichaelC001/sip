@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 视频字幕时间轴、生词索引和播放器回调。
- * [OUTPUT]: 筛选和复制字幕，定位视频时间，发起点击查词。
+ * [OUTPUT]: 将筛选后的字幕交给学习笔记。筛选和复制字幕，定位视频时间，发起点击查词。
  * [POS]: 由字幕控制器挂载。播放和查词交还调用方。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { openStudyNotes } from "./studyNotes.ts";
 import type { CaptionCue, VocabIndexItem } from "./types.ts";
 
 const PANEL_HOST_ID = "sip-ext-transcript-panel-host";
@@ -24,6 +25,7 @@ function escapeHtml(raw: string): string {
 }
 
 export interface TranscriptPanelCallbacks {
+  current: () => CaptionCue[];
   onSeek: (sec: number) => void;
   onWordClick: (word: string, cue: CaptionCue, rect: DOMRect) => void;
   onClose: () => void;
@@ -224,8 +226,18 @@ export class VideoTranscriptPanel {
         </div>
       </div>
       <div class="list"></div>
+      <button type="button" class="chip active" style="margin:10px 14px;padding:9px" data-act="notes" ${visible.length ? "" : "disabled"}>生成学习笔记 · ${visible.length} 句</button>
     `;
 
+    const notes = panel.querySelector<HTMLButtonElement>("[data-act=notes]")!;
+    notes.onclick = async ev => {
+      if (!ev.isTrusted || notes.disabled) return;
+      if (this.callbacks.current() !== this.cues) { notes.textContent = "视频已切换，请重新打开字幕栏"; return; }
+      notes.disabled = true;
+      const result = await openStudyNotes(visible.map(item => item.cue), document.title);
+      notes.disabled = false;
+      if (!result.ok) notes.textContent = "打开失败，请重试";
+    };
     const listEl = panel.querySelector<HTMLDivElement>(".list")!;
     listEl.addEventListener("scroll", () => {
       this.userScrolledAt = Date.now();

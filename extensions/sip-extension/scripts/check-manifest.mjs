@@ -1,6 +1,6 @@
 /**
  * [INPUT]: package.json 版本与 WXT 生成的 manifest.json。
- * [OUTPUT]: 校验浏览器版本、命令、图标像素和入口文件。发现缺件时终止构建。
+ * [OUTPUT]: 校验浏览器版本、命令、图标像素、预览页、许可和入口文件。发现缺件时终止构建。
  * [POS]: 网页扩展和 Safari 原生封装共用的产物检查。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -34,6 +34,7 @@ for (const size of [16, 20, 24, 28, 32, 40, 48, 64, 128]) {
 }
 
 const files = [
+  "notebook.html", "clip-licenses.txt",
   ...Object.values(manifest.icons),
   ...manifest.content_scripts.flatMap((entry) => entry.js),
 ];

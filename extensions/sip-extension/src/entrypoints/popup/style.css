@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 弹窗主视图的操作区、提示和深浅主题。
- * [OUTPUT]: 为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
+ * [OUTPUT]: 定位剪藏菜单和暂存计数。为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -431,3 +431,21 @@ button, input, select, textarea { font-family: inherit; }
 .voice-actions {display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px}
 .voice-actions button:first-child {background:var(--ink);color:var(--bg)}
 #voice-note {white-space:normal;line-height:1.5;overflow-wrap:anywhere}
+
+/* -- 剪藏分离按钮 -- */
+.clip-tools { display: flex; position: relative; }
+#btn-clip { flex: 1; border-radius: 9px 0 0 9px; }
+#clip-more { border-radius: 0 9px 9px 0; border-left: 0; width: 26px; }
+#clip-options {
+  position: absolute; top: calc(100% + 5px); right: 0; z-index: 2;
+  width: 186px; padding: 5px; border-radius: 12px; background: var(--bg);
+  border: 1px solid var(--border); box-shadow: 0 10px 30px #15131922;
+}
+#clip-options button, .pending-clips {
+  width: 100%; font-size: 13px; padding: 9px 10px; border: 0; background: transparent;
+  color: var(--ink); border-radius: 7px; justify-content: space-between; cursor: pointer;
+}
+#clip-options button:disabled { color: var(--muted); opacity: .6; cursor: default; }
+#clip-options button:enabled:hover { background: var(--card); }
+#clip-options span { color: var(--muted); }
+.pending-clips { display: flex; font-weight: 500; color: var(--accent); background: var(--accent-soft); }

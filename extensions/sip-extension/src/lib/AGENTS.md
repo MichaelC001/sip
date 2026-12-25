@@ -3,11 +3,11 @@
 
 voiceClient.ts: 读取模型偏好，按静音切分采样，维护字幕绝对时间并导出 SRT。
 voiceSettings.ts: 展开时读取本机模型与进度。用户确认后下载。
-voicePanel.ts: 在来源页控制播放和转写。独立扩展页读取用户选取的文件。
+voicePanel.ts: 转写结果可以生成学习笔记。在来源页控制播放和转写。独立扩展页读取用户选取的文件。
 localMic.ts: 录音结束后交给本机识别。取消或切页时释放设备。
 types.ts: 定义三种划词触发、两种悬浮球显示方式和暂停期限。 保存语音偏好。声明默认关闭的网页悬浮球、正文上下文和桥接响应。外部编号标识网页划线。
-storage.ts: 缺少划词偏好时只按键触发。 串行合并浏览器本地设置。忽略旧版自动保存的悬浮球默认值。统一运行时消息发送。
-sipBridge.ts: 握手支持 scopedClipV1 才传已选范围。语音请求限回环地址，不跟随重定向。跨标签合并同题请求，取消未提交的旧请求。核对练习能力和回执编号。按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
+storage.ts: 暴露本机存储与打开标签页的接口。缺少划词偏好时只按键触发。 串行合并浏览器本地设置。忽略旧版自动保存的悬浮球默认值。统一运行时消息发送。
+sipBridge.ts: 限定剪藏写入本机，标记断连结果。握手支持 scopedClipV1 才传已选范围。语音请求限回环地址，不跟随重定向。跨标签合并同题请求，取消未提交的旧请求。核对练习能力和回执编号。按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
 domainRules.ts: 规范域名并匹配站点开关。
 bilingualPage.ts: 找出可译原文，优先翻译视口内段落。校验导航和原文变化后再写回译文。
 clipMetadata.ts: 校验文章网址和首发标记。多篇同页时排除其他署名。
@@ -33,16 +33,21 @@ companionPresentation.ts: 提供原句对读、伴读与听写样式、文字渲
 companionVoice.ts: 默认本机听写。显式选择浏览器模式后另行确认。临时句仅预览。最终句只回填原草稿。
 companionBrainUI.ts: 侧栏和抽屉共用学习助理和问答框。换来源或关闭时取消听写。
 companionDrawer.ts: 封闭影子树隔离听写和草稿。传递选文和定位回调。会话跨抽屉开关恢复并跟随当前地址。
-clipReceipt.ts: ClipDocument 携带可选的正文范围和首发时间。合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
+clipDesk.ts: 后台按标签交接一次性预览。只向扩展页返回暂存内容。
+offlineClips.ts: 锁定本机暂存读写，去重并清理过期项。重发收到文章编号后移除。
+clipMarkdown.ts: 预览页用 Defuddle 将正文转为 Markdown。
+clipCode.ts: 转换前保留代码语言和缩进。转换后恢复围栏。
+studyNotes.ts: 按来源和字幕模式生成时间点、个人心得与摘录。
+clipReceipt.ts: 明确选择暂存后写入队列。ClipDocument 携带可选的正文范围和首发时间。合并来源页的剪藏请求。回执按保存编号打开，失败在原页重试。
 knowledgeSpotlight.ts: 在网页内检索 Sip 知识库并展示按类型筛选的结果。
 sipMark.ts: 按显示尺寸生成同一折带 S。工具栏导出与网页入口共用。
 floatingPill.ts: 常驻或靠近右侧时展开。右键调整显示、暂停或隐藏。 显示阅读入口和快捷菜单。展开隐藏选项后，按本页、此站或所有网站请求隐藏。卸载时移除监听。剪藏交给来源页回执。
 readability.ts: 估算阅读量，识别 PDF 与 arXiv 入口。
 pdfBanner.ts: 在网页显示 PDF 导入入口，交给后台打开。
-youtubeSubtitles.ts: 本机结果优先于迟到的站点字幕。把 YouTube、B 站和 Netflix 的播放器事件接入双语字幕、时间轴与学习操作。
+youtubeSubtitles.ts: 校验视频与分集后提供当前字幕。本机结果优先于迟到的站点字幕。把 YouTube、B 站和 Netflix 的播放器事件接入双语字幕、时间轴与学习操作。
 videoCaptionFormats.ts: 解析 JSON3、XML、VTT、TTML 和 B 站字幕。提供轨道选择规则。
 videoSubtitleStyles.ts: 定义视频字幕浮层、平台原始字幕显隐和学习控件样式。
 captionMerger.ts: 合并相邻字幕碎片，从字幕词汇里挑选练习词。
-videoTranscriptPanel.ts: 展示和筛选字幕，调用播放器定位并交给原位查词。
+videoTranscriptPanel.ts: 只导出筛选后的字幕到学习笔记。展示和筛选字幕，调用播放器定位并交给原位查词。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

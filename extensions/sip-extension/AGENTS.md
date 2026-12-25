@@ -11,8 +11,9 @@ src/entrypoints/: [浏览器入口](src/entrypoints/AGENTS.md)。连接网页、
 src/lib/: [扩展业务模块](src/lib/AGENTS.md)。负责正文、学习交互和本机桥接。
 public/icon/: 为浏览器提供 16 到 128 像素的折带 S。
 scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标。只在更新图标时需要 librsvg。
+public/clip-licenses.txt: 随包分发乔木剪藏与预览依赖的许可。
 public/yt-hook.js: 从网页播放器向隔离内容脚本转发字幕数据。
-scripts/check-manifest.mjs: 核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
+scripts/check-manifest.mjs: 确认预览页和许可随包分发。核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
 scripts/package-chrome.mjs: 按固定顺序和时间戳打包 Chrome ZIP。
 scripts/package-safari.sh: 构建 Safari 宿主，比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
 scripts/sip-ext-app.entitlements: Safari 宿主签名权限。
@@ -20,13 +21,15 @@ scripts/sip-ext-appex.entitlements: Safari 扩展签名权限。
 safari-app/: [原生宿主](safari-app/AGENTS.md)。 Safari 宿主和扩展的 Xcode 工程。扩展按相对路径读取 WXT 产物。
 tests/study_e2e.py: 使用隔离的桌面进程与回环模型夹具，实测原句讲解、对读、临时选文、后台唤醒及指定练习回执。
 tests/voice.node.ts: 核对采样端序、分段、回环地址与下载权限。
-tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填。
+tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填和生成学习笔记。
 tests/core.node.ts: 覆盖新装和升级的悬浮球偏好、连接码、翻译、字幕、划词和域名规则。
 tests/clip-benchmark/: [网页快照与剪藏回放](tests/clip-benchmark/AGENTS.md)。独立安装评测依赖。
 tests/passage.node.ts: 核对署名、正文、公式去重和整页裸代码。验证重复引文定位、路径大小写、保留原文链接和正文清理。
 tests/companion_voice_e2e.py: 使用临时 Chromium 和模拟识别服务。核对选区替换、取消、切页、权限与手动提问。
 tests/companion.node.ts: 驱动侧栏和伴读按钮。验证对读与单句上下文隔离。核对抽屉的封闭影子树。验证跨页草稿、迟到应答、重试和笔记回链。
 tests/highlightPractice.node.ts: 校验来源标签、练习回执编号、旧版响应与多标签先后点击。
+tests/clipDesk.node.ts: 验证队列写入冲突、容量、过期和字幕格式。
+tests/clip_desk_e2e.py: 验证改稿与请求一致、重启重发、字幕筛选、时间点和新副本。
 tests/clipReceipt.node.ts: 验证新旧握手与连接失败。验证并发剪藏、原页重试和按已有编号打开。
 tests/companionShortcut.node.ts: 验证侧栏在命令回调内接收标签。覆盖 Safari 抽屉和失效标签。
 tests/icons_e2e.py: 从 Chromium 的扩展详情和弹窗检查图源。验证首屏操作、偏好折叠、默认隐藏、三种隐藏范围、站点恢复和写入失败重试。覆盖五档缩放、图标拖动、焦点和小窗边界。
@@ -36,7 +39,7 @@ tests/selection_practice_e2e.py: 在隔离 Chromium 核对原句与译文划线�
 tests/selection_recovery_e2e.py: 提供指定练习与翻译夹具。验证翻译断网和重连、补译、过期写入和窄窗草稿。
 tests/selectionEngine.node.ts: 验证对比来源、选用译文、异步偏好写入与恢复。
 tests/selection_engine_e2e.py: 展开翻译设置。验证换译不重查、不改默认，并覆盖设置恢复和写入失败。
-tests/desktop_e2e.py: 回放 22 页并记录点击到回执的时间。验证扩展向桌面交付已选正文。MV3 轻按 Shift 后对比、采用和手改译文。保存、改译和剪藏后练习同一句。Rust 复核同一划线、练习提示和阅读位置。
+tests/desktop_e2e.py: @desk 回放四份浏览器请求，确认文件落盘和重试编号。回放 22 页并记录点击到回执的时间。验证扩展向桌面交付已选正文。MV3 轻按 Shift 后对比、采用和手改译文。保存、改译和剪藏后练习同一句。Rust 复核同一划线、练习提示和阅读位置。
 tests/reading_controls_e2e.py: 检查默认无请求、三种划词触发、系统字体、右键菜单、贴边与暂停到期。
 tests/reading_e2e.py: 隔离 Chromium 运行真实 MV3。样文显式开启悬浮球。复核划线批注和译文摘录。
 

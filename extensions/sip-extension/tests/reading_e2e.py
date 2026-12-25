@@ -422,7 +422,7 @@ def test_popup_reconnect(context, worker, manifest, fixture, evidence):
         extension_id = urlsplit(worker.url).netloc
         popup.goto(f"chrome-extension://{extension_id}/{manifest['action']['default_popup']}")
         expect(popup.locator(".status-pill")).to_have_text("未连接")
-        expect(popup.get_by_text("请打开 Sip 桌面端并连接，再使用翻译、查词和剪藏。")).to_be_visible()
+        expect(popup.get_by_text("未连接 Sip。可预览正文或暂存到本机 7 天。")).to_be_visible()
         expect(popup.get_by_text("独立模式")).to_have_count(0)
         popup.screenshot(path=evidence / "02e-popup-disconnected.png")
         fixture.bridge_disconnected.clear()

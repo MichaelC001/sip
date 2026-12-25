@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -617,6 +617,7 @@ export default defineContentScript({
             difficultHitCount: difficult.getLastHitCount(),
             isYouTube: ytSubs.isYouTubeWatch(),
             videoPlatform: ytSubs.getPlatform(),
+            hasCues: ytSubs.noteCues().length > 0,
             pdfInfo: detectPdfOrArxivUrl(location.href, document.contentType),
             isAutoDomain: matchesDomain(host, settings.autoBilingualDomains),
             isDisabledDomain: matchesDomain(host, settings.disabledDomains),
@@ -730,6 +731,11 @@ export default defineContentScript({
           void promise.then((res) => sendResponse(res));
           return true;
         }
+        case "GET_CLIP_DRAFT":
+          if (msg.url !== location.href) return reply(sendResponse, null);
+          return reply(sendResponse, msg.notes ? {
+            page: { url: location.href, title: document.title }, rows: ytSubs.noteCues(),
+          } : { page: extractPageHtmlForClip() });
         case "EXTRACT_PAGE_FOR_CLIP":
           return reply(sendResponse, extractPageHtmlForClip());
         case "SIP_VOCAB_UPDATED":
