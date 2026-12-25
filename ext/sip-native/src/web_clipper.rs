@@ -1,6 +1,6 @@
 /**
  * [INPUT]: images 将正文原图写入附件。article_media 核实扩展传入的直链和封面。复用 browser_reading 匹配网页来源与划线。depends on readability::{fetch_and_extract_article, build_obsidian_clipper_markdown, build_obsidian_clipper_markdown_with_media, html_to_markdown, ExtractedArticle}, x_client::{extract_x_status_target, clip_x_single_post}, obsidian_source, obsidian_db::ObsidianSource, rss_db::RssArticle, social::SocialPostMeta, state::SipState, reqwest, regex, sha2, dirs, serde_json
- * [OUTPUT]: prepare_clip_html 区分已选正文、旧网页与 Markdown。普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。整页扩展剪藏同时按标准化链接回填已有订阅文章的缺失正文。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
+ * [OUTPUT]: 回归测试串行核对到达队列与同文合并。prepare_clip_html 区分已选正文、旧网页与 Markdown。普通网页视频保留远程直链。预览与剪藏共用视频和封面。按来源复用剪藏，保留手改原文和笔记。整页扩展剪藏同时按标准化链接回填已有订阅文章的缺失正文。按文章合并到达回执。「考考我」和继续阅读共用最后一次点击。exports resolve_clip_folder, set_clip_folder, clip_url_to_local_folder, clip_url_for_mcp, ingest_clipped_document, and take_pending_clip_arrival (supports X structured video/cover localization, GitHub blob image normalization, Obsidian Web Clipper-style Markdown, highlight import, and auto-mounted local source)
  * [POS]: Local-first web clipper engine in ext/sip-native powering right-click "抓取" on external links, Qiaomu Clipper Chrome extension direct ingestion, and configurable clip folder storage in Settings
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -1283,6 +1283,9 @@ pub async fn ingest_clipped_document(state: &Arc<SipState>, payload: &Value) -> 
 mod tests {
     use super::*;
 
+    // 两个用例共享进程级回执队列。只锁测试，保留真实入队与取件路径。
+    static ARRIVAL_TEST: Mutex<()> = Mutex::new(());
+
     #[test]
     fn strips_leading_yaml_frontmatter_cleanly() {
         let raw = "---\ntitle: \"Hello\"\ntags:\n  - a\n---\n\n# Body\n\nParagraph.";
@@ -1339,6 +1342,7 @@ mod tests {
 
     #[test]
     fn pending_clip_arrival_drains_once() {
+        let _guard = ARRIVAL_TEST.lock();
         announce_clip(json!({ "articleId": "first" }));
         announce_clip(json!({ "articleId": "second" }));
         announce_clip(json!({ "articleId": "second", "openInSip": true, "title": "Test Arrival" }));
@@ -1390,6 +1394,7 @@ mod tests {
 
     #[test]
     fn browser_clip_backfills_wechat_subscription_article_without_overwriting_longer_body() -> Result<()> {
+        let _guard = ARRIVAL_TEST.lock();
         let dir = tempfile::tempdir()?;
         let state = Arc::new(crate::test_state::make_test_state(dir.path()));
         let clip_dir = dir.path().join("clips");
@@ -1468,7 +1473,7 @@ mod tests {
 
         // 3. Shorter subsequent clip must NOT overwrite the already-backfilled longer body
         let shorter_body = "<div><p>这是一段比已有全文更短的摘要内容，虽然也明确超过八十个字符阈值以便真正进入回填逻辑，但因为总长度小于数据库里已保存的完整正文所以绝对不能覆盖掉原来的完整内容。</p></div>";
-        state.rt.block_on(ingest_clipped_document(
+        let saved = state.rt.block_on(ingest_clipped_document(
             &state,
             &json!({
                 "url": volatile_url,
@@ -1482,6 +1487,11 @@ mod tests {
             .get_article("art:wechat-digest")?
             .expect("article exists");
         assert_eq!(after_shorter.content_html.as_deref(), Some(filled));
+
+        // 同一网页保存三次，只留下最后一次回执。
+        let arrival = take_pending_clip_arrival().expect("收到剪藏回执");
+        assert_eq!(arrival["articleId"], saved["articleId"]);
+        assert!(take_pending_clip_arrival().is_none());
         Ok(())
     }
 }

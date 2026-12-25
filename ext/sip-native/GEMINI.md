@@ -122,7 +122,7 @@ src/article_media_tests.rs: 用合成订阅和正文核验直链视频、封面�
 src/readability.rs: scoped_markdown 只清理已选正文。裸 pre 也保留代码格式。纯视频页保留标题与播放入口。正文精简前提取清晰图和视频。预览与剪藏保留封面和视频。动态正文支持 WKWebView 和 WebView2。剪藏 Markdown 头部可写入封面和视频路径。统一三层网页正文提取引擎（Layer 0 微信/GitHub/Substack/arXiv 站点特化提取器 → Layer 1 纯 Rust HTML5 DOM `dom_smoothie` 评分与懒图/相对链接归一化 → Layer 2 macOS 离屏 `WKWebView` 注入离线打包 `Defuddle` 兜底），供 RSS/HN 原文正文、社交链接剪藏与 X 书签外链归档共用。
 src/web_clipper_images.rs: 仅测试回放时关闭附件下载。单图链接优先存原图，失败改存缩图。按地址复用结果。断网重建索引验证本地路径。
 src/clip_replay.rs: 用独立书库逐篇回读剪藏结果。禁止空正文发起请求。
-src/web_clipper.rs: prepare_clip_html 区分既有 Markdown、已选 HTML 与整页 HTML。普通网页视频保留直链与封面。扩展既可传原始 HTML，也可传 videoUrl 与 cover。普通剪藏与主动打开分流。继续阅读和指定练习只保留最后一次点击。练习仅传划线编号，不要求先剪藏。重复保存不追加同一批注。提取 X 帖子和封面。视频写入剪藏附件，单个上限 80 MiB。本地优先网页剪藏器（`/clip/url-to-folder`、`/clip/folder/{get,set}`），抓取外部链接为 Obsidian Web Clipper 格式图文 Markdown（含 YAML frontmatter 与本地化下载图片至 `assets/<slug>/`），自动挂载为本地文件夹源并即时索引。
+src/web_clipper.rs: 整页剪藏可补全订阅正文。测试串行验证同文合并与回执出队。prepare_clip_html 区分既有 Markdown、已选 HTML 与整页 HTML。普通网页视频保留直链与封面。扩展既可传原始 HTML，也可传 videoUrl 与 cover。普通剪藏与主动打开分流。继续阅读和指定练习只保留最后一次点击。练习仅传划线编号，不要求先剪藏。重复保存不追加同一批注。提取 X 帖子和封面。视频写入剪藏附件，单个上限 80 MiB。本地优先网页剪藏器（`/clip/url-to-folder`、`/clip/folder/{get,set}`），抓取外部链接为 Obsidian Web Clipper 格式图文 Markdown（含 YAML frontmatter 与本地化下载图片至 `assets/<slug>/`），自动挂载为本地文件夹源并即时索引。
 assets/sip-defuddle.js.gz: Gzip 预压缩的离线 Obsidian Web Clipper `Defuddle` 浏览器引擎（由 `book-engine/build-defuddle.mjs` 生成）。
 src/weread_sync.rs: 查找本机 Python 和平台可执行文件。同步书架、进度和笔记。唯一书名匹配到本地书。按章节获取热门划线。
 src/web_archive.rs: Pure-Rust Monolith-inspired single-file offline HTML archiver with bounded Base64 image inlining served via `/archive/{id}`.
