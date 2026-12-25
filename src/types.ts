@@ -1682,6 +1682,53 @@ export interface BookQuickPrompt {
   prompt: string;
 }
 
+export interface BookGlossaryEntry {
+  id: string;
+  en: string;
+  zh: string;
+  updatedAt?: number;
+}
+
+export type BookAnswerStyle = "concise" | "standard" | "deep" | "audit";
+
+export interface SmartAnnotationCandidate {
+  id: string;
+  type: "highlight" | "underline";
+  color: "yellow" | "green" | "blue" | "red";
+  category: string;
+  quote: string;
+  prefix?: string;
+  suffix?: string;
+  reason: string;
+  page?: number;
+  cfi?: string;
+}
+
+export type PdfToolMode = "select" | "region" | "ink" | "text" | "erase";
+
+export interface PdfInkStroke {
+  id: string;
+  page: number;
+  color: string;
+  width: number;
+  points: [number, number][];
+}
+
+export interface PdfTextBox {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  color: string;
+  fontSize: number;
+  text: string;
+}
+
+export interface PdfMarkupState {
+  strokes: PdfInkStroke[];
+  textBoxes: PdfTextBox[];
+}
+
 export interface CustomFontEntry {
   id: string;
   name: string;

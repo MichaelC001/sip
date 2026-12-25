@@ -2688,6 +2688,32 @@ pub fn dispatch(route: &str, body: &str) -> Result<String> {
             let id = payload.get("id").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 book id"))?;
             book_ai::export_book_reading_note(&state, id)?
         }
+        "/books/export-note-file" => book_ai::export_book_reading_note_to_file(&state, &payload)?,
+        "/books/export-csv" => crate::pdf_export::save_csv_to_downloads(&payload)?,
+        "/books/glossary/get" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let entries = state.book_db.lock().get_book_glossary(id);
+            json!({ "entries": entries })
+        }
+        "/books/glossary/save" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            let entries: Vec<Value> = payload
+                .get("entries")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let saved = state.book_db.lock().save_book_glossary(id, &entries)?;
+            json!({ "entries": saved })
+        }
+        "/books/pdf-markup/get" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            state.book_db.lock().get_pdf_markup(id)
+        }
+        "/books/pdf-markup/save" => {
+            let id = payload.get("bookId").and_then(Value::as_str).ok_or_else(|| anyhow!("缺少 bookId"))?;
+            state.book_db.lock().save_pdf_markup(id, &payload)?
+        }
+        "/books/smart-annotations" => state.rt.block_on(book_ai::generate_smart_annotations(&state, &payload))?,
         "/books/xhs-generate" => state.rt.block_on(cards::generate_book_xhs_slides(&state, &payload))?,
         "/anki/sync" => state.rt.block_on(book_ai::anki_sync(&state, &payload))?,
 
