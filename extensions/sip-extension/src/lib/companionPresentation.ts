@@ -57,7 +57,7 @@ export function findSentenceForWord(text: string, word: string): string {
 }
 
 export const COMPANION_STYLES = `
-  * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
   .cb-shell {
     display: flex; flex-direction: column; height: 100%; width: 100%;
     background: #fffdf9; color: #241f1a; font-size: 13px; line-height: 1.5;

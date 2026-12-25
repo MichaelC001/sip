@@ -191,7 +191,8 @@ def run(extension, evidence):
             open_article(page, origin)
             card = select(page, "#quote-second")
             expect(card.get_by_text("结果来源 · 微软翻译")).to_be_visible()
-            expect(card.get_by_role("button", name="智能")).to_have_attribute("aria-pressed", "true")
+            card.locator("[data-act=engine-settings]").click()
+            expect(card.get_by_role("button", name="智能", exact=True)).to_have_attribute("aria-pressed", "true")
             page.keyboard.press("h")
             expect(card.get_by_text("已高亮保存")).to_be_visible()
             first_save, = bridge["writes"]
@@ -270,7 +271,8 @@ def run(extension, evidence):
             card.get_by_role("button", name="对比", exact=True).click()
             expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
             expect(card.get_by_text("对比 · 微软翻译", exact=True)).to_be_visible()
-            expect(card.get_by_role("button", name="智能")).to_have_attribute("aria-pressed", "true")
+            card.locator("[data-act=engine-settings]").click()
+            expect(card.get_by_role("button", name="智能", exact=True)).to_have_attribute("aria-pressed", "true")
             assert bridge["lookups"][-1]["engine"] == "google"
             page.screenshot(path=evidence / "12-comparison-visible-after-main-failure.png")
             bridge["mode"] = "success"

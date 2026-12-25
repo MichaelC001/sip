@@ -1,14 +1,15 @@
 /**
  * [INPUT]: sipMark 图标、页面翻译状态、标注和内容脚本回调。
- * [OUTPUT]: FloatingPill 显示贴边图标、翻译状态和摘录数。支持拖动与键盘。展开菜单后选择隐藏范围。
+ * [OUTPUT]: FloatingPill 显示贴边图标、翻译状态和摘录数。支持拖动与键盘。右键调整显示、暂停或隐藏。
  * [POS]: 剪藏交给本页共享回执，避免菜单再计时或重复提示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { sipMark } from "./sipMark.ts";
-import type { BilingualDisplayMode, WebHighlightItem } from "./types.ts";
+import type { BilingualDisplayMode, PillDisplay, WebHighlightItem } from "./types.ts";
 
 export interface FloatingPillCallbacks {
   getState: () => {
+    display: PillDisplay;
     active: boolean;
     displayMode: BilingualDisplayMode;
     highlights: WebHighlightItem[];
@@ -20,7 +21,8 @@ export interface FloatingPillCallbacks {
   onExportEpub?: () => Promise<{ ok?: boolean; error?: string }>;
   onExportPdf?: () => void;
   onClipPage: () => Promise<{ ok?: boolean; error?: string }>;
-  onHide: (scope: "page" | "site" | "all") => Promise<void>;
+  onDisplay: (display: PillDisplay) => Promise<void>;
+  onHide: (scope: "hour" | "page" | "site" | "all") => Promise<void>;
   onTopChange: (pct: number) => void;
 }
 
@@ -38,7 +40,7 @@ export class FloatingPill {
   private host: HTMLDivElement | null = null;
   private shadow: ShadowRoot | null = null;
   private listeners?: AbortController;
-  private menuOpen = false;
+  private menuOpen: false | "actions" | "settings" = false;
   private topPct = 42;
   private callbacks: FloatingPillCallbacks;
 
@@ -82,7 +84,7 @@ export class FloatingPill {
       const style = document.createElement("style");
       style.textContent = `
         :host { all: initial; }
-        * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+        * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
         button:focus-visible { outline: 2px solid #e96f1a; outline-offset: 2px; }
         .wrap { pointer-events: auto; position: relative; display: flex; align-items: center; }
         .handle {
@@ -102,6 +104,19 @@ export class FloatingPill {
           user-select: none;
           transition: opacity 0.15s ease, background-color 0.14s ease, border-color 0.14s ease;
         }
+        .wrap.edge { pointer-events: none; }
+        .edge .handle, .edge .menu { pointer-events: auto; }
+        .edge .handle:not(:hover, :focus-visible, .open, :active) {
+          transform: translateX(calc(100% - 12px)); opacity: .62;
+        }
+        .edge .handle { transition: transform .16s ease, opacity .16s ease; }
+        .edge .handle:not(:hover, :focus-visible, .open, :active) .mark { opacity: 0; }
+        .edge .handle::before {
+          content: ""; position: absolute; left: 5px; width: 3px; height: 13px;
+          border-radius: 2px; background: #dc6a26;
+        }
+        .edge .handle:is(:hover, :focus-visible, .open, :active)::before { opacity: 0; }
+        @media (prefers-reduced-motion: reduce) { .edge .handle { transition: none; } }
         .handle:focus-visible { outline-offset: -3px; }
         .handle:hover, .handle:focus-visible, .handle.open {
           opacity: 1;
@@ -166,6 +181,12 @@ export class FloatingPill {
         .hide-options { display: flex; justify-content: space-between; gap: 2px; }
         .hide-options .item { padding: 6px; font-size: 11.5px; }
         .hide-note { opacity: 0.75; font-size: 11px; padding: 0 6px; }
+        .menu.settings { padding: 6px; gap: 1px; }
+        .settings .item { font-size: 13px; padding: 7px 10px; justify-content: space-between; }
+        .settings .item[aria-checked=true]::after { content: "✓"; color: #da6420; }
+        .settings .hide-note { padding: 6px 10px; line-height: 1.5; opacity: .68; }
+        .settings .divider { margin: 4px; }
+        .settings .heading { font: 600 12px/1.5 system-ui; padding: 6px 10px; opacity: .7; }
         .item:disabled { opacity: 0.55; cursor: default; }
         .divider { height: 1px; background: rgba(36, 31, 26, 0.08); margin: 2px 0; }
         .hl-sec-title { font-size: 10.5px; font-weight: 600; opacity: 0.65; padding: 2px 8px 0; }
@@ -217,12 +238,24 @@ export class FloatingPill {
       c === "green" ? "#4ade80" : c === "blue" ? "#60a5fa" : c === "pink" ? "#f472b6" : "#fbbf24";
 
     const wrap = document.createElement("div");
-    wrap.className = "wrap";
+    wrap.className = st.display === "edge" ? "wrap edge" : "wrap";
     wrap.style.setProperty("--anchor", `calc(${this.topPct}vh + 18px)`);
     const modeLabel = currentMode === "off" ? "原文" : currentMode === "bilingual" ? "双语" : "仅译";
     wrap.innerHTML = `
       ${
-        this.menuOpen
+        this.menuOpen === "settings"
+          ? `<div class="menu settings" role="menu" aria-label="悬浮球显示设置">
+              <div class="heading">悬浮球</div>
+              <button type="button" class="item" role="menuitemradio" data-display="always" aria-checked="${st.display === "always"}">始终显示</button>
+              <button type="button" class="item" role="menuitemradio" data-display="edge" aria-checked="${st.display === "edge"}">靠近右边缘时显示</button>
+              <div class="divider"></div>
+              <button type="button" class="item" role="menuitem" data-hide="hour">暂停 1 小时</button>
+              <button type="button" class="item" role="menuitem" data-hide="page">本页隐藏至刷新</button>
+              <button type="button" class="item" role="menuitem" data-hide="site">在此网站隐藏</button>
+              <button type="button" class="item" role="menuitem" data-hide="all">在所有网站关闭</button>
+              <div class="hide-note" role="status">可在插件的「网页工具」中恢复</div>
+            </div>`
+          : this.menuOpen === "actions"
           ? `<div class="menu" role="menu" aria-label="Sip 快捷控制">
               <div class="seg" role="group" aria-label="显示模式">
                 <button type="button" data-mode="off" class="${currentMode === "off" ? "active" : ""}">原文</button>
@@ -279,7 +312,7 @@ export class FloatingPill {
             </div>`
           : ""
       }
-      <button type="button" class="handle ${this.menuOpen ? "open" : ""}" data-act="toggle" aria-expanded="${this.menuOpen}" aria-haspopup="menu" aria-label="Sip 快捷菜单" aria-description="${modeLabel}，${highlights.length} 条摘录">
+      <button type="button" class="handle ${this.menuOpen ? "open" : ""}" data-act="toggle" data-display="${st.display}" title="单击打开菜单，右键设置显示方式" aria-expanded="${!!this.menuOpen}" aria-haspopup="menu" aria-label="Sip 快捷菜单" aria-description="${modeLabel}，${highlights.length} 条摘录">
         <span class="mark${st.active ? " on" : ""}">${sipMark(20)}</span>
         ${highlights.length ? Math.min(99, highlights.length) + (highlights.length > 99 ? "+" : "") : ""}
       </button>
@@ -287,13 +320,25 @@ export class FloatingPill {
 
     const handle = wrap.querySelector<HTMLButtonElement>("[data-act='toggle']");
     if (handle) {
+      const openSettings = (ev: Event) => {
+        if (!ev.isTrusted) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.menuOpen = "settings";
+        this.render();
+        this.shadow?.querySelector<HTMLButtonElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+      };
+      handle.addEventListener("contextmenu", openSettings);
+      handle.addEventListener("keydown", (ev) => {
+        if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) openSettings(ev);
+      });
       let dragging = false;
       let startY = 0;
       let startPct = this.topPct;
       let moved = false;
 
       handle.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0 || !ev.isPrimary) return;
+        if (ev.button !== 0 || ev.ctrlKey || !ev.isPrimary) return;
         dragging = true;
         moved = false;
         startY = ev.clientY;
@@ -320,7 +365,7 @@ export class FloatingPill {
         if (moved) {
           this.callbacks.onTopChange(Math.round(this.topPct));
         } else {
-          this.menuOpen = !this.menuOpen;
+          this.menuOpen = this.menuOpen ? false : "actions";
           this.render();
         }
       });
@@ -333,7 +378,7 @@ export class FloatingPill {
       handle.addEventListener("click", (ev) => {
         // 指针在抬起时处理。键盘和辅助技术单独触发 click。
         if (ev.detail !== 0) return;
-        this.menuOpen = !this.menuOpen;
+        this.menuOpen = this.menuOpen ? false : "actions";
         this.render();
         if (this.menuOpen) {
           this.shadow?.querySelector<HTMLButtonElement>("[data-mode]")?.focus({ preventScroll: true });
@@ -405,17 +450,36 @@ export class FloatingPill {
     hideMenu?.addEventListener("toggle", () => {
       if (hideMenu.open) hideMenu.scrollIntoView({ block: "nearest" });
     });
-    for (const scope of ["page", "site", "all"] as const) {
-      wrap.querySelector(`[data-hide="${scope}"]`)?.addEventListener("click", async (ev) => {
+    const choices = wrap.querySelectorAll<HTMLButtonElement>("[data-hide], button.item[data-display]");
+    wrap.querySelector(".settings")?.addEventListener("keydown", event => {
+      const ev = event as KeyboardEvent;
+      const i = Array.from(choices).indexOf(ev.target as HTMLButtonElement);
+      if (i < 0 || !["ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const next = ev.key === "Home" ? 0 : ev.key === "End" ? choices.length - 1
+        : (i + (ev.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+      choices[next].focus();
+    });
+    for (const button of choices) {
+      button.addEventListener("click", async (ev) => {
         if (!ev.isTrusted) return;
-        const buttons = wrap.querySelectorAll<HTMLButtonElement>("[data-hide]");
-        buttons.forEach((button) => { button.disabled = true; });
+        choices.forEach(choice => { choice.disabled = true; });
+        const { display, hide } = button.dataset;
         try {
-          await this.callbacks.onHide(scope);
+          if (display === "edge" || display === "always") {
+            await this.callbacks.onDisplay(display);
+            this.menuOpen = false;
+            this.render();
+            if (ev.detail === 0) this.focusHandle();
+          } else if (hide === "page" || hide === "hour" || hide === "site" || hide === "all") {
+            await this.callbacks.onHide(hide);
+          }
         } catch {
-          buttons.forEach((button) => { button.disabled = false; });
+          choices.forEach(choice => { choice.disabled = false; });
           const note = wrap.querySelector(".hide-note");
           if (note) note.textContent = "设置未保存，请重试";
+          button.focus();
         }
       });
     }

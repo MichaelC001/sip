@@ -107,7 +107,7 @@ export class VideoTranscriptPanel {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
       .panel {
         height: 100vh; width: 100%; display: flex; flex-direction: column;
         background: #fffdf9; color: #241f1a;

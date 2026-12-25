@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
- * [OUTPUT]: 首屏展示页面操作。按需展开本机语音、翻译、网页工具与字幕偏好。
+ * [OUTPUT]: 首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -58,7 +58,9 @@ let tabState: TabState = {
   isAutoDomain: false,
   isDisabledDomain: false,
 };
-let pillSaveError = false;
+let readingError = "";
+const triggerOptions = [["shortcut", "快捷键"], ["button", "按钮"], ["auto", "自动"]] as const;
+const displayOptions = [["always", "常驻"], ["edge", "靠近时显示"]] as const;
 let pairingOpen = false;
 let feedbackMsg = "";
 let feedbackErr = false;
@@ -119,11 +121,16 @@ function render(): void {
   const hiddenRules = settings.hiddenPillDomains.filter((rule) => matchesDomain(tabState.host, [rule]));
   const canRestore = settings.showFloatingPill && hiddenRules.length > 0 && !isDisabled && !tabState.videoPlatform;
   const inherited = hiddenRules.some((rule) => normalizeHost(rule) !== normalizeHost(tabState.host));
+  const paused = settings.showFloatingPill && settings.pillPausedUntil > Date.now();
+  const modifier = /Mac/.test(navigator.platform) ? "Option" : "Alt";
+  const triggerHint = settings.selectionTrigger === "shortcut" ? "选中文字后按 " + modifier + " + Enter"
+    : settings.selectionTrigger === "button" ? "选中后显示按钮，点击才翻译" : "选中后立即翻译";
   const pillHint = !settings.showFloatingPill ? "在网页右侧显示 Sip 快捷菜单"
     : isDisabled ? "此站已暂停 Sip"
     : tabState.videoPlatform ? "播放页自动隐藏，避免遮挡视频"
     : canRestore ? "此站已隐藏悬浮球"
-    : "点击网页右侧的 S 可选择隐藏范围";
+    : paused ? "暂停至 " + new Date(settings.pillPausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "右键点 S 可暂停或隐藏";
   const pdfInfo = tabState.pdfInfo;
   const videoLabel =
     tabState.videoPlatform === "bilibili"
@@ -216,21 +223,38 @@ function render(): void {
 
       <div class="preferences">
         <details name="preferences" id="web-tools">
-          <summary>网页工具<span>${canRestore ? "此站已隐藏悬浮球" : "悬浮球 · 划词 · 标注"}</span></summary>
+          <summary>网页工具<span>${canRestore ? "此站已隐藏悬浮球" : "划词 · 悬浮球 · 标注"}</span></summary>
           <div class="options">
+            <div class="row">
+              <span class="row-title">划词翻译</span>
+              <div class="seg" role="group" aria-label="划词翻译方式">
+                ${triggerOptions.map(([key, label]) =>
+                  `<button id="trigger-${key}" data-trigger="${key}" aria-pressed="${settings.selectionTrigger === key}" class="${settings.selectionTrigger === key ? "active" : ""}">${label}</button>`).join("")}
+              </div>
+            </div>
+            <div class="row-desc trigger-hint">${triggerHint}</div>
             <div class="row">
               <label class="row-label" for="tog-pill">
                 <span class="row-title">显示网页悬浮球</span>
                 <span class="row-desc" id="pill-description">${pillHint}</span>
               </label>
+              ${paused && !canRestore ? '<button class="mini-pill" id="resume-pill">立即恢复</button>' : ""}
               ${canRestore ? `<button type="button" class="mini-pill" id="restore-pill">${inherited ? "恢复整站" : "在此站恢复"}</button>` : ""}
               <input id="tog-pill" aria-label="显示网页悬浮球" aria-describedby="pill-description" type="checkbox" class="toggle" ${settings.showFloatingPill ? "checked" : ""} />
             </div>
-            ${pillSaveError ? '<span class="msg err" role="alert">悬浮球设置未保存，请重试</span>' : ""}
+            ${settings.showFloatingPill && !canRestore && !paused && !isDisabled && !tabState.videoPlatform ? `
+              <div class="row">
+                <span class="row-title">显示方式</span>
+                <div class="seg" role="group" aria-label="悬浮球显示方式">
+                  ${displayOptions.map(([key, label]) =>
+                    `<button id="display-${key}" data-display="${key}" aria-pressed="${settings.pillDisplay === key}" class="${settings.pillDisplay === key ? "active" : ""}">${label}</button>`).join("")}
+                </div>
+              </div>` : ""}
+            ${readingError ? `<span class="msg err" role="alert">${readingError}</span>` : ""}
             <div class="row">
               <div class="row-label">
-                <span class="row-title">Option 悬停查词</span>
-                <span class="row-desc">按住 Option 移到单词即刻出卡</span>
+                <span class="row-title">${modifier} 悬停查词</span>
+                <span class="row-desc">按住 ${modifier}，指向单词查看释义</span>
               </div>
               <input id="tog-hover" type="checkbox" class="toggle" ${settings.hoverModifier !== "off" ? "checked" : ""} />
             </div>
@@ -360,7 +384,7 @@ function render(): void {
           </div>
         </details>
       </div>
-      <div class="foot">双击查词 · ⌥T 双语 · ⌥B 伴读 · ⌥H 生词 · ⌥S 剪藏</div>
+      <div class="foot">${triggerHint}</div>
     </div>
   `;
 
@@ -550,19 +574,27 @@ function render(): void {
 
   const togglePill = document.querySelector<HTMLInputElement>("#tog-pill")!;
   const restorePill = document.querySelector<HTMLButtonElement>("#restore-pill");
-  async function savePill(patch: Partial<Pick<ExtSettings, "showFloatingPill" | "hiddenPillDomains">>) {
-    togglePill.disabled = true;
-    if (restorePill) restorePill.disabled = true;
+  async function saveReading(patch: Partial<ExtSettings>) {
+    const focus = document.activeElement?.id;
+    app.querySelectorAll<HTMLButtonElement | HTMLInputElement>("[data-trigger], [data-display], #tog-pill, #restore-pill, #resume-pill")
+      .forEach(control => { control.disabled = true; });
     const result = await sendBgMessage<{ ok: boolean; settings: ExtSettings }>({
       type: "SIP_SAVE_SETTINGS", patch,
     }).catch(() => null);
-    pillSaveError = !result?.ok;
+    readingError = result?.ok ? "" : patch.selectionTrigger ? "划词设置未保存，请重试" : "悬浮球设置未保存，请重试";
     if (result?.ok) settings = result.settings;
     render();
-    document.getElementById("tog-pill")?.focus({ preventScroll: true });
+    (document.getElementById(focus || "") ?? document.getElementById("tog-pill"))?.focus({ preventScroll: true });
   }
-  togglePill.addEventListener("change", () => void savePill({ showFloatingPill: togglePill.checked }));
-  restorePill?.addEventListener("click", () => void savePill({
+  for (const [selectionTrigger] of triggerOptions) {
+    document.getElementById("trigger-" + selectionTrigger)?.addEventListener("click", () => void saveReading({ selectionTrigger }));
+  }
+  for (const [pillDisplay] of displayOptions) {
+    document.getElementById("display-" + pillDisplay)?.addEventListener("click", () => void saveReading({ pillDisplay }));
+  }
+  document.getElementById("resume-pill")?.addEventListener("click", () => void saveReading({ pillPausedUntil: 0 }));
+  togglePill.addEventListener("change", () => void saveReading({ showFloatingPill: togglePill.checked, pillPausedUntil: 0 }));
+  restorePill?.addEventListener("click", () => void saveReading({
     hiddenPillDomains: settings.hiddenPillDomains.filter((rule) => !hiddenRules.includes(rule)),
   }));
 

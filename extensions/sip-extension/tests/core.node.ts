@@ -166,6 +166,14 @@ test("悬浮球仅在用户明确开启后显示，升级保留原位置和站�
   stored = { sip_ext_settings_v1: old };
   const upgraded = await loadSettings();
   assert.equal(upgraded.showFloatingPill, false);
+  assert.equal(upgraded.selectionTrigger, "shortcut");
+  assert.equal(upgraded.pillDisplay, "always");
+  assert.equal(upgraded.pillPausedUntil, 0);
+  stored = { sip_ext_settings_v1: { selectionTrigger: true, pillDisplay: "unknown", pillPausedUntil: -1 } };
+  const invalid = await loadSettings();
+  assert.equal(invalid.selectionTrigger, "shortcut");
+  assert.equal(invalid.pillDisplay, "always");
+  assert.equal(invalid.pillPausedUntil, 0);
   assert.equal(upgraded.floatingPillTop, 64);
   assert.deepEqual(upgraded.hiddenPillDomains, ["example.org"]);
   for (const value of [false, "true", null, 1, true]) {

@@ -93,7 +93,7 @@ export class ImageOverlay {
     style.textContent = `
       :host { all: initial; }
       button {
-        font-family: "LXGW WenKai", "Noto Sans SC", -apple-system, sans-serif;
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
         border: 1px solid rgba(255,255,255,0.28);
         background: rgba(24, 21, 18, 0.86);
         backdrop-filter: blur(8px);
@@ -134,7 +134,7 @@ export class ImageOverlay {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+      * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
       .card {
         width: 380px; max-width: calc(100vw - 24px); max-height: 70vh; overflow-y: auto;
         background: #fffdf9; color: #241f1a; border-radius: 15px;

@@ -41,7 +41,7 @@ export function ensureYtStyles(): void {
       border-radius: 12px;
       padding: 8px 16px;
       color: #fff;
-      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
       box-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
     }
     .sip-yt-en {

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 原文和译文选区、卡片模板与 Sip 学习服务。
- * [OUTPUT]: 按选区朗读。在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
+ * [OUTPUT]: 按需显示翻译按钮。按选区朗读。在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
  * [POS]: 网页与字幕共用的选区卡控制器，负责焦点、操作和异步回包。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -17,7 +17,7 @@ import {
   type CardUiState,
   type PopoverOpenOptions,
 } from "./selectionPopoverModel.ts";
-import { lookupCardView, replacePopoverCardHtml, SELECTION_POPOVER_CSS, translatedCardHtml } from "./selectionPopoverView.ts";
+import { lookupCardView, replacePopoverCardHtml, setEnginePanel, SELECTION_POPOVER_CSS, translatedCardHtml } from "./selectionPopoverView.ts";
 import { sendBgMessage } from "./storage.ts";
 import type {
   BridgeStatus,
@@ -177,6 +177,10 @@ export class SelectionPopover {
     }
   }
 
+  hideTrigger(): void {
+    if (this.host && !this.cardEl) this.hide();
+  }
+
   showTriggerPill(opts: PopoverOpenOptions): void {
     const shadow = this.ensureHost();
     this.clearContent();
@@ -184,7 +188,8 @@ export class SelectionPopover {
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = "pill";
-    const label = isShortEnglishTerm(opts.text) ? "查词" : "语境释义";
+    const label = opts.translatedSelection ? "摘录" : isShortEnglishTerm(opts.text) ? "查词" : "翻译";
+    pill.title = "打开选区卡 (Alt + Enter)";
     pill.innerHTML = `<span class="dot"></span><span>${label}</span>`;
     const pos = computePopoverPosition(
       opts.rect,
@@ -199,7 +204,7 @@ export class SelectionPopover {
     pill.addEventListener("mousedown", (ev) => ev.preventDefault());
     pill.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      void this.open(opts);
+      if (ev.isTrusted && opts.sourceUrl === location.href) void this.open(opts);
     });
     shadow.appendChild(pill);
   }
@@ -526,7 +531,10 @@ export class SelectionPopover {
       lookupCardView(opts, data, this.cardState, this.engineChoice);
     replacePopoverCardHtml(card, html);
 
-    // Reposition immediately after render so edges never clip
+    card.querySelector("[data-act=engine-settings]")?.addEventListener("click", ev => {
+      setEnginePanel(card, (ev.currentTarget as HTMLElement).getAttribute("aria-expanded") !== "true");
+      this.reposition(card, opts.rect);
+    });
     this.reposition(card, opts.rect);
     card.querySelector<HTMLImageElement>("img.atlas-img")?.addEventListener("load", () => {
       this.reposition(card, opts.rect);
