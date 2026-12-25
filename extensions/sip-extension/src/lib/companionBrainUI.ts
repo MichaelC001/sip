@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 读取侧栏或网页抽屉提供的当前网页，接收 Sip 后台回包。
- * [OUTPUT]: 按来源挂载翻译与学习面板。渲染导读、问答、听写与笔记回执。换来源时撤销听写。
+ * [OUTPUT]: 挂载按本页划线学习的面板。渲染导读、问答、听写与笔记回执。换来源时撤销听写。
  * [POS]: 两种伴读界面共用。会话状态按网页保存，DOM 只显示当前来源。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -11,7 +11,6 @@ import {
   type CompanionSession,
   type CompanionSessions,
 } from "./companionSessions.ts";
-import { mountTranslation, receiveTranslation, type TranslationDraft } from "./companionTranslate.ts";
 import { mountStudy, type StudyPage } from "./companionStudy.ts";
 import { createCompanionVoice, voiceControls, voiceNotice } from "./companionVoice.ts";
 import { escapeHtml, findSentenceForWord, kindBadge, speakWord } from "./companionPresentation.ts";
@@ -28,25 +27,26 @@ import type {
   ScannedWordItem,
   VocabIndexResponse,
 } from "./types.ts";
+
 export interface CompanionBrainOptions {
   root: HTMLElement;
   getPageContext: () => Promise<PageContext | null>;
   sessions?: CompanionSessions;
-  takeTranslation?: (url: string) => Promise<TranslationDraft | undefined>;
   studyPage?: StudyPage;
   onClose?: () => void;
   onVocabChanged?: () => void;
 }
-type CompanionTab = "translate" | "study" | "guide" | "ambient" | "vocab";
+
+type CompanionTab = "study" | "guide" | "ambient" | "vocab";
+
 export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
-  receive: () => Promise<void>;
   refreshContext: () => Promise<void>;
   dispose: () => void;
 } {
   const sessions = opts.sessions ?? createCompanionSessions();
   const context = createCompanionContext();
   const voice = createCompanionVoice(opts.root);
-  let unmountTab: (() => void) | undefined;
+  let unmountStudy: (() => void) | undefined;
   let activeTab: CompanionTab = "guide";
   let activePage: PageContext | null = null;
   let activeSession: CompanionSession | null = null;
@@ -72,25 +72,17 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
   let flashcardOpen = false;
   let flashIdx = 0;
   let flashFlipped = false;
+
   const setStatus = (msg: string, err = false) => {
     statusMsg = msg;
     statusErr = err;
     render();
   };
+
   function sessionChanged(session: CompanionSession): void {
     if (!disposed && !pageLoading && activeSession === session) render();
   }
-  let config: ExtSettings | null = null;
-  async function receive() {
-    const session = activeSession, page = activePage;
-    if (!page || !session || pageLoading || disposed || !opts.takeTranslation) return;
-    const draft = await opts.takeTranslation(page.url).catch(() => undefined);
-    if (!draft || disposed || pageLoading || activePage !== page || session !== activeSession) return;
-    receiveTranslation(session, draft);
-    activeTab = "translate";
-    render();
-    opts.root.querySelector<HTMLTextAreaElement>(draft.result ? "[data-t=question]" : ".ct-source")?.focus({ preventScroll: true });
-  }
+
   async function loadPageContext(): Promise<void> {
     if (disposed) return;
     pageLoading = true;
@@ -115,7 +107,6 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         vocabLevel = settings.englishLevel;
       }
       if (Array.isArray(settings?.glossary)) glossary = settings.glossary;
-      config = settings;
       activePage = page;
       activeSession = session;
       pageLoading = false;
@@ -123,11 +114,11 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       scanLoading = false;
       batchBusy = false;
       render();
-      void receive();
       if (activeTab === "ambient" && page) void runAmbient();
       if (activeTab === "vocab" && page) void runVocabScan();
     });
   }
+
   async function runAmbient(): Promise<void> {
     const page = activePage;
     if (!page || pageLoading || ambientLoading) return;
@@ -161,6 +152,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       }
     }
   }
+
   async function runVocabScan(): Promise<void> {
     const page = activePage;
     if (!page || pageLoading) return;
@@ -202,6 +194,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       }
     }
   }
+
   function render(): void {
     if (disposed) return;
     const pageCtx = pageLoading ? null : activePage;
@@ -233,7 +226,8 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
     ];
     const difficultList = scannedWords.filter((w) => w.kind === "difficult");
     const flashPool = scannedWords.slice(0, 25);
-    unmountTab?.();
+
+    unmountStudy?.();
     opts.root.innerHTML = `
       <div class="cb-shell">
         <div class="cb-head">
@@ -255,17 +249,15 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
           </div>
         </div>
         <div class="cb-tabs">
-          <button type="button" class="cb-tab ${activeTab === "guide" ? "active" : ""}" data-tab="guide" aria-label="导读问答">导读</button>
-          <button type="button" class="cb-tab ${activeTab === "translate" ? "active" : ""}" data-tab="translate">翻译</button>
-          <button type="button" class="cb-tab ${activeTab === "study" ? "active" : ""}" data-tab="study" aria-label="学习助理">学习</button>
-          <button type="button" class="cb-tab ${activeTab === "ambient" ? "active" : ""}" data-tab="ambient" aria-label="知识联想">联想</button>
-          <button type="button" class="cb-tab ${activeTab === "vocab" ? "active" : ""}" data-tab="vocab" aria-label="生词体检">生词</button>
+          <button type="button" class="cb-tab ${activeTab === "guide" ? "active" : ""}" data-tab="guide">导读问答</button>
+          <button type="button" class="cb-tab ${activeTab === "study" ? "active" : ""}" data-tab="study">学习助理</button>
+          <button type="button" class="cb-tab ${activeTab === "ambient" ? "active" : ""}" data-tab="ambient">知识联想</button>
+          <button type="button" class="cb-tab ${activeTab === "vocab" ? "active" : ""}" data-tab="vocab">生词体检</button>
         </div>
         <div class="cb-body">
           ${
             !pageCtx
               ? `<div class="cb-card"><span class="cb-muted">${pageLoading ? "正在读取当前页面…" : "暂未读取到当前网页正文，请刷新网页或点击右上角重试。"}</span></div>`
-              : activeTab === "translate" ? '<div class="ct-panel"></div>'
               : activeTab === "study" ? '<div class="cb-study"></div>'
               : activeTab === "guide"
                 ? `
@@ -513,10 +505,10 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         </div>
       </div>
     `;
+
     opts.root.querySelector("[data-act='close']")?.addEventListener("click", () => opts.onClose?.());
     opts.root.querySelector("[data-act='refresh']")?.addEventListener("click", () => void loadPageContext());
     opts.root.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
-      btn.ariaPressed = String(btn.dataset.tab === activeTab);
       btn.addEventListener("click", () => {
         activeTab = btn.dataset.tab as CompanionTab;
         statusMsg = "";
@@ -525,10 +517,9 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         if (activeTab === "vocab" && !readability && pageCtx) void runVocabScan();
       });
     });
-    const panel = opts.root.querySelector<HTMLElement>(".ct-panel");
-    if (panel && pageCtx && session) unmountTab = mountTranslation(panel, session, pageCtx, config, opts.studyPage);
+
     const study = opts.root.querySelector<HTMLElement>(".cb-study");
-    if (study && pageCtx && session) unmountTab = mountStudy(study, session, pageCtx, opts.studyPage);
+    if (study && pageCtx && session) unmountStudy = mountStudy(study, session, pageCtx, opts.studyPage);
     const nextBody = opts.root.querySelector<HTMLElement>(".cb-body");
     if (nextBody) nextBody.scrollTop = scrollTop;
     const askInput = opts.root.querySelector<HTMLInputElement>("input[name='q']");
@@ -630,6 +621,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         if (item) void sessions.saveAnswer(item, sessionChanged);
       });
     });
+
     opts.root.querySelector("[data-act='reload-ambient']")?.addEventListener("click", () => void runAmbient());
     opts.root.querySelector("[data-act='rescan']")?.addEventListener("click", () => void runVocabScan());
     opts.root.querySelectorAll<HTMLButtonElement>("[data-lv]").forEach((btn) => {
@@ -638,6 +630,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         void runVocabScan();
       });
     });
+
     opts.root.querySelectorAll<HTMLButtonElement>("[data-save-idx]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idx = Number(btn.dataset.saveIdx);
@@ -668,6 +661,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         }
       });
     });
+
     opts.root.querySelectorAll<HTMLButtonElement>("[data-known-idx]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const idx = Number(btn.dataset.knownIdx);
@@ -684,6 +678,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
         }
       });
     });
+
     opts.root.querySelector("[data-act='batch-save']")?.addEventListener("click", async () => {
       if (!pageCtx || difficultList.length === 0) return;
       batchBusy = true;
@@ -713,6 +708,7 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       renderedStatus(`已批量收藏 ${added} 个生词到 Sip`);
       void runVocabScan();
     });
+
     opts.root.querySelector("[data-act='fc-start']")?.addEventListener("click", () => {
       flashcardOpen = true;
       flashIdx = 0;
@@ -783,11 +779,12 @@ export function mountCompanionBrainUI(opts: CompanionBrainOptions): {
       renderedStatus(`已收入生词本 ${card.lemma || card.surface}`);
     });
   }
+
   void loadPageContext();
   return {
-    receive, refreshContext: loadPageContext,
+    refreshContext: loadPageContext,
     dispose() {
-      unmountTab?.();
+      unmountStudy?.();
       voice.reset();
       disposed = true;
       pageRevision += 1;

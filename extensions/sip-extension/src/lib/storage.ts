@@ -1,13 +1,11 @@
 /**
  * [INPUT]: 浏览器扩展运行时、local 存储和默认设置。
- * [OUTPUT]: 校验语言与按键，限制字幕位置。旧设置默认双语字幕、关闭悬停暂停、按键翻译。串行合并设置补丁，只按明确选项显示悬浮球。
- * [POS]: 为离线列表提供本地存储。统一处理 Chrome 与 Safari 的存储和消息接口。
+ * [OUTPUT]: 串行合并设置补丁，只按明确选项显示悬浮球。
+ * [POS]: 统一处理 Chrome 与 Safari 的存储和消息接口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { DEFAULT_EXT_SETTINGS, normalizeSelectionTranslateEngine, type ExtSettings } from "./types.ts";
 
-import { isLanguage } from "./languages.ts";
-import { normalizeShortcuts } from "./shortcutMap.ts";
 const STORAGE_KEY = "sip_ext_settings_v1";
 
 type BrowserStorageArea = {
@@ -15,33 +13,12 @@ type BrowserStorageArea = {
   set: (items: Record<string, unknown>) => Promise<void>;
 };
 
-export function getStorageArea(): BrowserStorageArea | null {
+function getStorageArea(): BrowserStorageArea | null {
   const g = globalThis as {
     browser?: { storage?: { local?: BrowserStorageArea } };
     chrome?: { storage?: { local?: BrowserStorageArea } };
   };
   return g.browser?.storage?.local ?? g.chrome?.storage?.local ?? null;
-}
-
-function readingOptions(value: Partial<ExtSettings>) {
-  const pos = value.captionPosition;
-  const { selectionTrigger, pillDisplay, pillPausedUntil } = value;
-  return {
-    captionMode: value.captionMode === "original" || value.captionMode === "translated" ? value.captionMode : DEFAULT_EXT_SETTINGS.captionMode,
-    captionFirst: value.captionFirst === true,
-    captionHoverPause: value.captionHoverPause === true,
-    targetLang: isLanguage(value.targetLang) ? value.targetLang : DEFAULT_EXT_SETTINGS.targetLang,
-    autoLanguages: Array.isArray(value.autoLanguages) ? [...new Set(value.autoLanguages.filter(isLanguage))] : [],
-    neverAutoDomains: Array.isArray(value.neverAutoDomains) ? value.neverAutoDomains.filter(v => typeof v === "string") : [],
-    shortcuts: normalizeShortcuts(value.shortcuts),
-    captionPosition: pos && [pos.x, pos.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
-      ? { x: pos.x, y: pos.y } : null,
-    selectionTrigger: selectionTrigger === "auto" || selectionTrigger === "button"
-      ? selectionTrigger : DEFAULT_EXT_SETTINGS.selectionTrigger,
-    pillDisplay: pillDisplay === "edge" ? pillDisplay : DEFAULT_EXT_SETTINGS.pillDisplay,
-    pillPausedUntil: typeof pillPausedUntil === "number" && Number.isSafeInteger(pillPausedUntil)
-      && pillPausedUntil > Date.now() ? pillPausedUntil : 0,
-  };
 }
 
 export async function loadSettings(): Promise<ExtSettings> {
@@ -54,7 +31,6 @@ export async function loadSettings(): Promise<ExtSettings> {
     return {
       ...DEFAULT_EXT_SETTINGS,
       ...saved,
-      ...readingOptions(saved),
       // 旧版保存任意偏好都会写入 floatingPillEnabled，无法据此判断用户是否主动开启。
       showFloatingPill: saved.showFloatingPill === true,
       hiddenPillDomains: Array.isArray(saved.hiddenPillDomains)
@@ -79,7 +55,6 @@ export function saveSettings(patch: Partial<ExtSettings>): Promise<ExtSettings> 
   const write = settingsWrite.then(async () => {
     const current = await loadSettings();
     const next: ExtSettings = { ...current, ...patch };
-    Object.assign(next, readingOptions(next));
     next.selectionTranslateEngine = normalizeSelectionTranslateEngine(next.selectionTranslateEngine);
     const area = getStorageArea();
     if (!area) throw new Error("浏览器设置存储不可用");
@@ -98,7 +73,6 @@ export function getBrowserRuntime() {
         onMessage: { addListener: (cb: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => unknown) => void };
       };
       tabs?: {
-        create?: (options: { url: string }) => Promise<unknown>;
         query: (q: unknown) => Promise<Array<{ id?: number; url?: string; title?: string }>>;
         sendMessage: (tabId: number, msg: unknown) => Promise<unknown>;
       };
@@ -120,7 +94,6 @@ export function getBrowserRuntime() {
         onMessage: { addListener: (cb: (msg: unknown, sender: unknown, sendResponse: (r: unknown) => void) => unknown) => void };
       };
       tabs?: {
-        create?: (options: { url: string }) => Promise<unknown>;
         query: (q: unknown) => Promise<Array<{ id?: number; url?: string; title?: string }>>;
         sendMessage: (tabId: number, msg: unknown) => Promise<unknown>;
       };

@@ -1,6 +1,6 @@
 """
 [INPUT]: 已构建的 Chrome 插件、本地网页和隔离的模拟任务回执。
-[OUTPUT]: 验证无字幕启动、停止、重试、字幕回填、学习笔记与模型偏好。
+[OUTPUT]: 验证无字幕启动、停止、重试、字幕回填与模型偏好。
 [POS]: 用临时资料运行真实扩展。浏览器不会访问外部站点或日用 Sip。
 [PROTOCOL]: Update this header on change, then check AGENTS.md
 """
@@ -99,11 +99,6 @@ def check():
               return (await chrome.tabs.sendMessage(t.id,{type:'EXTRACT_PAGE_CONTEXT'})).transcript;}""")=="这是本机转写字幕"
             assert not worker.evaluate("requests.some(r=>r.action==='install')")
             page.screenshot(path=evidence / "video.png")
-            with context.expect_page() as desk:
-                click_action("生成学习笔记")
-            expect(desk.value.locator("#content")).to_contain_text("这是本机转写字幕")
-            expect(desk.value.locator("#kind")).to_have_text("学习笔记")
-            print("PASS local transcript to study note")
             print("PASS empty captions, model selection, rejection, retry, stop, caption return")
         finally:
             context.close()

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收伴读面板显示的标题、原文和词汇。
- * [OUTPUT]: 提供翻译面板、学习助理的引文和追问布局。提供侧栏、抽屉和听写控件样式、文本显示和词汇发音。
+ * [OUTPUT]: 提供学习助理的引文和追问布局。提供侧栏、抽屉和听写控件样式、文本显示和词汇发音。
  * [POS]: 伴读面板的呈现层。会话和来源判断留在伴读控制器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -33,13 +33,13 @@ export function kindBadge(kind: string): string {
   }
 }
 
-export function speakWord(word: string, lang = "en-US"): void {
+export function speakWord(word: string): void {
   try {
     const synth = window.speechSynthesis;
     if (!synth) return;
     synth.cancel();
     const u = new SpeechSynthesisUtterance(word);
-    u.lang = lang;
+    u.lang = "en-US";
     u.rate = 0.94;
     synth.speak(u);
   } catch {
@@ -57,7 +57,7 @@ export function findSentenceForWord(text: string, word: string): string {
 }
 
 export const COMPANION_STYLES = `
-  * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+  * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
   .cb-shell {
     display: flex; flex-direction: column; height: 100%; width: 100%;
     background: #fffdf9; color: #241f1a; font-size: 13px; line-height: 1.5;
@@ -89,7 +89,7 @@ export const COMPANION_STYLES = `
   }
   .cb-icon-btn:hover { opacity: 1; background: rgba(36, 31, 26, 0.07); }
   .cb-tabs {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px;
     padding: 8px 12px; background: #fcfaf6; border-bottom: 1px solid rgba(36, 31, 26, 0.08);
   }
   .cb-tab {
@@ -97,23 +97,6 @@ export const COMPANION_STYLES = `
     border-radius: 8px; padding: 6px 4px; font-size: 12px; font-weight: 600; cursor: pointer;
     transition: background-color 0.12s ease, opacity 0.12s ease, color 0.12s ease;
   }
-  .ct-panel {display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;overflow-wrap:anywhere;font-size:14px}
-  .ct-panel [hidden] {display:none!important}
-  .ct-line,.ct-options {display:flex;align-items:center;gap:7px;justify-content:space-between}
-  .ct-panel > * {min-width:0}
-  .ct-panel b {font-size:13px;font-weight:600}
-  .ct-panel textarea,.ct-panel select {min-width:0;border:1px solid #81776938;border-radius:9px;color:inherit;background:transparent;font:inherit}
-  .ct-panel textarea {display:block;width:100%;padding:10px 12px;resize:vertical;line-height:1.65}
-  .ct-panel select {padding:7px 4px;flex:1;font-size:12px}
-  .ct-panel select option {color:CanvasText;background:Canvas}
-  .ct-options {margin-top:-6px;flex-wrap:wrap}
-  .ct-output {border-top:1px solid #81776930;padding:13px 0 0}
-  .ct-answer {white-space:pre-wrap;line-height:1.8;margin-top:7px;font-size:15px}
-  .ct-panel :focus-visible {outline:2px solid #bc582a;outline-offset:1px}
-  .ct-panel .cb-btn-pri {background:#b94c1e}
-  .ct-ask .ct-line {margin-top:8px}
-  .ct-panel [data-t=turns]:empty {display:none}
-  .ct-panel [data-t=turns] > div {white-space:pre-wrap;margin:8px 0}
   .cb-study { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 10px; overflow-wrap: anywhere; }
   .cs-row { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; }
   .cs-row > :first-child { margin-right:auto; }

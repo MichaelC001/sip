@@ -1,11 +1,10 @@
 /**
  * [INPUT]: 内容脚本提供网页上下文，窗口地址随页内导航变化。
- * [OUTPUT]: 按需接收同页翻译。在封闭的影子树中显示听写和草稿。重开时恢复原来源会话。助理从当前页取选文并定位已存划线。
+ * [OUTPUT]: 在封闭的影子树中显示听写和草稿。重开时恢复原来源会话。助理从当前页取选文并定位已存划线。
  * [POS]: Safari 等无原生侧栏的浏览器使用此抽屉。只在打开期间观察当前地址。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { COMPANION_STYLES, mountCompanionBrainUI } from "./companionBrainUI.ts";
-import { takeTranslation } from "./readingShortcuts.ts";
 import type { StudyPage } from "./companionStudy.ts";
 import { companionSourceKey, createCompanionSessions } from "./companionSessions.ts";
 import type { PageContext } from "./types.ts";
@@ -41,11 +40,6 @@ export class CompanionDrawer {
     return true;
   }
 
-  translate(): void {
-    if (this.isOpen()) void this.controller?.receive();
-    else this.open();
-  }
-
   open(): void {
     if (this.host?.isConnected) return;
     const host = document.createElement("div");
@@ -65,7 +59,6 @@ export class CompanionDrawer {
 
     this.controller = mountCompanionBrainUI({
       root: mount,
-      takeTranslation: async url => takeTranslation(url),
       getPageContext: this.getPageContext,
       sessions: this.sessions,
       studyPage: this.studyPage,

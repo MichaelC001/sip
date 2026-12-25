@@ -1,11 +1,9 @@
 /**
  * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
- * [OUTPUT]: 录制自定义按键。设置语言规则和译入语言、字幕模式与悬停暂停。剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
+ * [OUTPUT]: 首屏展示页面操作。按需展开本机语音、翻译、网页工具与字幕偏好。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { bindPreferences, languageRow } from "../../lib/readingPreferences.ts";
-import { label, type Action } from "../../lib/shortcutMap.ts";
 import { bindVoiceSettings, voiceGroup } from "../../lib/voiceSettings";
 import { filePage } from "../../lib/voicePanel";
 import type { ClipResult } from "../../lib/clipReceipt";
@@ -26,8 +24,6 @@ import {
 } from "../../lib/types";
 
 interface TabState {
-  language?: unknown;
-  hasCues?: boolean;
   host: string;
   url: string;
   title: string;
@@ -62,13 +58,10 @@ let tabState: TabState = {
   isAutoDomain: false,
   isDisabledDomain: false,
 };
-let readingError = "";
-const triggerOptions = [["shortcut", "快捷键"], ["button", "按钮"], ["auto", "自动"]] as const;
-const displayOptions = [["always", "常驻"], ["edge", "靠近时显示"]] as const;
+let pillSaveError = false;
 let pairingOpen = false;
 let feedbackMsg = "";
 let feedbackErr = false;
-let pendingCount = 0;
 let busyClip = false;
 let clipFailed = false;
 let sourceTabId: number | undefined;
@@ -122,23 +115,15 @@ function render(): void {
     ["gre", "GRE"],
   ];
   const isAuto = matchesDomain(tabState.host, settings.autoBilingualDomains);
-  const inheritedAuto = isAuto && !settings.autoBilingualDomains.includes(tabState.host);
   const isDisabled = matchesDomain(tabState.host, settings.disabledDomains);
   const hiddenRules = settings.hiddenPillDomains.filter((rule) => matchesDomain(tabState.host, [rule]));
   const canRestore = settings.showFloatingPill && hiddenRules.length > 0 && !isDisabled && !tabState.videoPlatform;
   const inherited = hiddenRules.some((rule) => normalizeHost(rule) !== normalizeHost(tabState.host));
-  const paused = settings.showFloatingPill && settings.pillPausedUntil > Date.now();
-  const modifier = /Mac/.test(navigator.platform) ? "Option" : "Alt";
-  const key = (a:Action) => label(settings.shortcuts,a);
-  const excluded = matchesDomain(tabState.host,settings.neverAutoDomains);
-  const triggerHint = settings.selectionTrigger === "shortcut" ? settings.shortcuts.selection === "" ? "右键选文可翻译" : "选中文字后按 " + key("selection")
-    : settings.selectionTrigger === "button" ? "选中后可翻译或朗读" : "选中后立即翻译";
   const pillHint = !settings.showFloatingPill ? "在网页右侧显示 Sip 快捷菜单"
     : isDisabled ? "此站已暂停 Sip"
     : tabState.videoPlatform ? "播放页自动隐藏，避免遮挡视频"
     : canRestore ? "此站已隐藏悬浮球"
-    : paused ? "暂停至 " + new Date(settings.pillPausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : "右键点 S 可暂停或隐藏";
+    : "点击网页右侧的 S 可选择隐藏范围";
   const pdfInfo = tabState.pdfInfo;
   const videoLabel =
     tabState.videoPlatform === "bilibili"
@@ -170,7 +155,7 @@ function render(): void {
         status.connected
           ? ""
           : `<div class="card">
-              <div class="row-desc">未连接 Sip。可预览正文或暂存到本机 7 天。</div>
+              <div class="row-desc">请打开 Sip 桌面端并连接，再使用翻译、查词和剪藏。</div>
               <div style="display:flex;gap:6px;">
                 <button id="btn-autopair" class="btn-pri" style="flex:1;" ${busyPair ? "disabled" : ""}>
                   ${busyPair ? "连接中…" : "连接本机 Sip"}
@@ -196,11 +181,11 @@ function render(): void {
           : ""
       }
 
-      <button id="btn-bilingual" class="btn-pri" title="${key("translate")}">
+      <button id="btn-bilingual" class="btn-pri" title="Alt+T">
         ${tabState.bilingualActive ? "还原当前网页原文" : "翻译当前网页"}
       </button>
       <div class="actions">
-        <button id="btn-companion" class="btn-sec" title="伴读 ${key("companion")} · 侧栏翻译 ${key("panel")}">
+        <button id="btn-companion" class="btn-sec" title="打开伴读（Alt+B）">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
           <span>伴读</span>
         </button>
@@ -209,21 +194,10 @@ function render(): void {
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <span>检索</span>
         </button>
-        <div class="clip-tools">
-        <button id="btn-clip" class="btn-sec" title="${status.connected ? "剪藏当前网页到 Sip · " + key("clip") : "将正文暂存到本机 7 天"}" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
+        <button id="btn-clip" class="btn-sec" title="剪藏当前网页到 Sip（Alt+S）" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5-7 5z"/></svg>
-          ${busyClip ? "正在剪藏…" : clipFailed ? "重试" : status.connected ? "剪藏" : "暂存"}
+          ${busyClip ? "正在剪藏…" : clipFailed ? "重试剪藏" : "剪藏"}
         </button>
-          <button class="btn-sec" id="clip-more" aria-label="更多剪藏操作" aria-expanded="false" aria-controls="clip-options">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 6 4 4 4-4"/></svg>
-          </button>
-          <div id="clip-options" hidden>
-            <button id="preview" ${tabState.host ? "" : "disabled"}>预览并编辑正文</button>
-            ${tabState.videoPlatform || tabState.hasCues ? '<button id="study-note">字幕生成学习笔记</button>' : ""}
-            <button id="offline-save" ${tabState.host ? "" : "disabled"}>暂存本机 7 天</button>
-            <button id="open-outbox">离线剪藏 <span>${pendingCount}</span></button>
-          </div>
-        </div>
       </div>
 
       ${
@@ -231,50 +205,32 @@ function render(): void {
           ? `<div class="site-bar">
               <span class="site-host">${tabState.host}</span>
               <div class="site-pills">
-                <button id="btn-auto-domain" ${inheritedAuto ? 'disabled title="由上级域名开启，可在翻译设置中排除此站"' : ""} ${excluded ? 'disabled title="在翻译设置中取消此站排除"' : ""} class="mini-pill ${isAuto && !excluded ? "active" : ""}">${excluded ? "已排除" : "自动双语"}</button>
+                <button id="btn-auto-domain" class="mini-pill ${isAuto ? "active" : ""}">自动双语</button>
                 <button id="btn-pause-domain" class="mini-pill ${isDisabled ? "active" : ""}">${isDisabled ? "已暂停" : "此站暂停"}</button>
               </div>
             </div>`
           : ""
       }
 
-      ${pendingCount ? `<button class="pending-clips">离线剪藏 · ${pendingCount} 条待发送 <span>查看 ›</span></button>` : ""}
       ${feedbackMsg ? `<div class="msg ${feedbackErr ? "err" : ""}" role="status"></div>` : ""}
 
       <div class="preferences">
         <details name="preferences" id="web-tools">
-          <summary>网页工具<span>${canRestore ? "此站已隐藏悬浮球" : "划词 · 悬浮球 · 标注"}</span></summary>
+          <summary>网页工具<span>${canRestore ? "此站已隐藏悬浮球" : "悬浮球 · 划词 · 标注"}</span></summary>
           <div class="options">
-            <div class="row">
-              <span class="row-title">划词翻译</span>
-              <div class="seg" role="group" aria-label="划词翻译方式">
-                ${triggerOptions.map(([key, label]) =>
-                  `<button id="trigger-${key}" data-trigger="${key}" aria-pressed="${settings.selectionTrigger === key}" class="${settings.selectionTrigger === key ? "active" : ""}">${label}</button>`).join("")}
-              </div>
-            </div>
-            <div class="row-desc trigger-hint">${triggerHint}</div>
             <div class="row">
               <label class="row-label" for="tog-pill">
                 <span class="row-title">显示网页悬浮球</span>
                 <span class="row-desc" id="pill-description">${pillHint}</span>
               </label>
-              ${paused && !canRestore ? '<button class="mini-pill" id="resume-pill">立即恢复</button>' : ""}
               ${canRestore ? `<button type="button" class="mini-pill" id="restore-pill">${inherited ? "恢复整站" : "在此站恢复"}</button>` : ""}
               <input id="tog-pill" aria-label="显示网页悬浮球" aria-describedby="pill-description" type="checkbox" class="toggle" ${settings.showFloatingPill ? "checked" : ""} />
             </div>
-            ${settings.showFloatingPill && !canRestore && !paused && !isDisabled && !tabState.videoPlatform ? `
-              <div class="row">
-                <span class="row-title">显示方式</span>
-                <div class="seg" role="group" aria-label="悬浮球显示方式">
-                  ${displayOptions.map(([key, label]) =>
-                    `<button id="display-${key}" data-display="${key}" aria-pressed="${settings.pillDisplay === key}" class="${settings.pillDisplay === key ? "active" : ""}">${label}</button>`).join("")}
-                </div>
-              </div>` : ""}
-            ${readingError ? `<span class="msg err" role="alert">${readingError}</span>` : ""}
+            ${pillSaveError ? '<span class="msg err" role="alert">悬浮球设置未保存，请重试</span>' : ""}
             <div class="row">
               <div class="row-label">
-                <span class="row-title">${modifier} 悬停查词</span>
-                <span class="row-desc">按住 ${modifier}，指向单词查看释义</span>
+                <span class="row-title">Option 悬停查词</span>
+                <span class="row-desc">按住 Option 移到单词即刻出卡</span>
               </div>
               <input id="tog-hover" type="checkbox" class="toggle" ${settings.hoverModifier !== "off" ? "checked" : ""} />
             </div>
@@ -320,9 +276,8 @@ function render(): void {
         <details name="preferences" id="translation">
           <summary>翻译设置<span>${settings.bilingualDisplayMode === "bilingual" ? "双语对照" : "仅看译文"} · ${engines.find(([id]) => id === settings.translateEngine)?.[1] ?? "智能"}</span></summary>
           <div class="options">
-            ${languageRow(settings)}
             <div class="row">
-              <span class="row-desc" title="翻译中按 ${key("page")} 切换">显示模式</span>
+              <span class="row-desc">显示模式</span>
               <div class="seg">
                 <button data-dismode="bilingual" class="${settings.bilingualDisplayMode === "bilingual" ? "active" : ""}">双语对照</button>
                 <button data-dismode="translation-only" class="${settings.bilingualDisplayMode === "translation-only" ? "active" : ""}">仅看译文</button>
@@ -386,28 +341,15 @@ function render(): void {
         </details>
         ${voiceGroup}
         <details name="preferences" id="captions">
-          <summary>视频字幕<span>${settings.youtubeDualSubEnabled ? "字幕已开启" : "已关闭"}</span></summary>
+          <summary>视频字幕<span>${settings.youtubeDualSubEnabled ? "双语字幕已开启" : "已关闭"}</span></summary>
           <div class="options">
             <div class="row">
               <div class="row-label">
                 <span class="row-title">视频双语字幕与时间轴${videoLabel}</span>
-                <span class="row-desc">拖动字幕调整位置 · 更多中可复位</span>
+                <span class="row-desc">YouTube / B站 / Netflix · 截帧入生词本</span>
               </div>
               <input id="tog-yt" type="checkbox" class="toggle" ${settings.youtubeDualSubEnabled ? "checked" : ""} />
             </div>
-            ${settings.youtubeDualSubEnabled ? `
-            <div class="row">
-              <span class="row-title">显示</span>
-              <div class="seg" role="group" aria-label="字幕显示">
-                ${[["bilingual","双语"],["original","仅原文"],["translated","仅译文"]].map(([key,label]) =>
-                  `<button id="caption-${key}" data-pref="captionMode" value="${key}" aria-pressed="${settings.captionMode===key}" class="${settings.captionMode===key ? "active" : ""}">${label}</button>`).join("")}
-              </div>
-            </div>
-            ${settings.captionMode === "bilingual" ? `<label class="row"><span class="row-title">译文在上</span>
-              <input type="checkbox" id="caption-first" class="toggle" data-pref="captionFirst" ${settings.captionFirst ? "checked" : ""}></label>` : ""}
-            <label class="row"><span class="row-label"><span class="row-title">悬停暂停</span><span class="row-desc">停留半秒暂停，移开继续</span></span>
-              <input type="checkbox" id="caption-pause" class="toggle" data-pref="captionHoverPause" ${settings.captionHoverPause ? "checked" : ""}></label>
-            ` : ""}
             <div class="row" ${settings.youtubeDualSubEnabled ? "" : "hidden"}>
               <div class="row-label">
                 <span class="row-title">视频字幕智能断句合并</span>
@@ -418,17 +360,10 @@ function render(): void {
           </div>
         </details>
       </div>
-      <div class="foot"><span>${triggerHint}</span><button class="text-link" id="shortcuts">快捷键 ›</button></div>
+      <div class="foot">双击查词 · ⌥T 双语 · ⌥B 伴读 · ⌥H 生词 · ⌥S 剪藏</div>
     </div>
   `;
 
-  async function refreshPreferences(next: ExtSettings) {
-    settings = next;
-    const state = await queryActiveTab({type:"GET_TAB_STATE"});
-    if (state) tabState.bilingualActive = Boolean(state.bilingualActive);
-    render();
-  }
-  bindPreferences(app, settings, tabState.host, tabState.language, refreshPreferences);
   bindVoiceSettings(app.querySelector<HTMLDetailsElement>("#voice")!, async action=>{
     const tabs=getBrowserRuntime()?.tabs;
     if(!tabs || sourceTabId===undefined)return false;
@@ -499,11 +434,15 @@ function render(): void {
   });
 
   document.getElementById("btn-auto-domain")?.addEventListener("click", async () => {
-    const patch = {autoBilingualDomains: isAuto ? settings.autoBilingualDomains.filter(d=>d!==tabState.host)
-      : [...settings.autoBilingualDomains,tabState.host]};
-    const saved = await sendBgMessage<{ok:boolean;settings:ExtSettings}>({type:"SIP_SAVE_SETTINGS",patch}).catch(()=>null);
-    if (!saved?.ok) return showMsg("设置未保存，请重试", true);
-    await refreshPreferences(saved.settings);
+    const nextList = toggleDomainInList(tabState.host, settings.autoBilingualDomains);
+    settings = { ...settings, autoBilingualDomains: nextList };
+    await sendBgMessage({ type: "SIP_SAVE_SETTINGS", patch: { autoBilingualDomains: nextList } });
+    const nowAuto = matchesDomain(tabState.host, nextList);
+    if (nowAuto && !tabState.bilingualActive) {
+      await queryActiveTab({ type: "TOGGLE_BILINGUAL" });
+      tabState.bilingualActive = true;
+    }
+    showMsg(nowAuto ? `已为 ${tabState.host} 开启自动双语` : `已取消 ${tabState.host} 自动双语`);
   });
 
   document.getElementById("btn-pause-domain")?.addEventListener("click", async () => {
@@ -522,18 +461,6 @@ function render(): void {
     } else {
       showMsg("当前标签页不支持注入，请刷新网页后重试", true);
     }
-  });
-
-  app.querySelectorAll<HTMLButtonElement | HTMLInputElement>("[data-pref]").forEach(control => {
-    const input = control instanceof HTMLInputElement;
-    const value = input ? control.checked : control.classList.contains("active");
-    if (!input) control.ariaPressed = String(value);
-    control.addEventListener(input ? "change" : "click", async () => {
-      const patch = { [control.dataset.pref!]: input ? control.checked : control.value };
-      const result = await sendBgMessage<{ok: boolean; settings: ExtSettings}>({type:"SIP_SAVE_SETTINGS", patch}).catch(() => null);
-      if (result?.ok) { settings = result.settings; render(); }
-      else showMsg("未能保存偏好，请重试", true);
-    });
   });
 
   app.querySelectorAll<HTMLButtonElement>("[data-dismode]").forEach((btn) => {
@@ -623,27 +550,19 @@ function render(): void {
 
   const togglePill = document.querySelector<HTMLInputElement>("#tog-pill")!;
   const restorePill = document.querySelector<HTMLButtonElement>("#restore-pill");
-  async function saveReading(patch: Partial<ExtSettings>) {
-    const focus = document.activeElement?.id;
-    app.querySelectorAll<HTMLButtonElement | HTMLInputElement>("[data-trigger], [data-display], #tog-pill, #restore-pill, #resume-pill")
-      .forEach(control => { control.disabled = true; });
+  async function savePill(patch: Partial<Pick<ExtSettings, "showFloatingPill" | "hiddenPillDomains">>) {
+    togglePill.disabled = true;
+    if (restorePill) restorePill.disabled = true;
     const result = await sendBgMessage<{ ok: boolean; settings: ExtSettings }>({
       type: "SIP_SAVE_SETTINGS", patch,
     }).catch(() => null);
-    readingError = result?.ok ? "" : patch.selectionTrigger ? "划词设置未保存，请重试" : "悬浮球设置未保存，请重试";
+    pillSaveError = !result?.ok;
     if (result?.ok) settings = result.settings;
     render();
-    (document.getElementById(focus || "") ?? document.getElementById("tog-pill"))?.focus({ preventScroll: true });
+    document.getElementById("tog-pill")?.focus({ preventScroll: true });
   }
-  for (const [selectionTrigger] of triggerOptions) {
-    document.getElementById("trigger-" + selectionTrigger)?.addEventListener("click", () => void saveReading({ selectionTrigger }));
-  }
-  for (const [pillDisplay] of displayOptions) {
-    document.getElementById("display-" + pillDisplay)?.addEventListener("click", () => void saveReading({ pillDisplay }));
-  }
-  document.getElementById("resume-pill")?.addEventListener("click", () => void saveReading({ pillPausedUntil: 0 }));
-  togglePill.addEventListener("change", () => void saveReading({ showFloatingPill: togglePill.checked, pillPausedUntil: 0 }));
-  restorePill?.addEventListener("click", () => void saveReading({
+  togglePill.addEventListener("change", () => void savePill({ showFloatingPill: togglePill.checked }));
+  restorePill?.addEventListener("click", () => void savePill({
     hiddenPillDomains: settings.hiddenPillDomains.filter((rule) => !hiddenRules.includes(rule)),
   }));
 
@@ -690,41 +609,13 @@ function render(): void {
     render();
   });
 
-  const more = document.querySelector<HTMLButtonElement>("#clip-more")!;
-  const options = document.getElementById("clip-options")!;
-  const closeMenu = () => { options.hidden = true; more.ariaExpanded = "false"; };
-  more.onclick = () => {
-    if (!options.hidden) return closeMenu();
-    options.hidden = false;
-    more.ariaExpanded = "true";
-    options.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
-  };
-  app.onkeydown = ev => {
-    if (ev.key === "Escape" && !options.hidden) { ev.preventDefault(); closeMenu(); more.focus(); }
-  };
-  document.onpointerdown = ev => { if (!(ev.target as Element).closest(".clip-tools")) closeMenu(); };
-  app.querySelectorAll<HTMLButtonElement>("#open-outbox, .pending-clips").forEach(button => {
-    button.onclick = () => { window.open("notebook.html", "_blank", "noopener"); window.close(); };
-  });
-  for (const id of ["preview", "study-note"]) {
-    document.getElementById(id)?.addEventListener("click", async () => {
-      closeMenu();
-      const res = await sendBgMessage<ClipResult>({
-        type: "SIP_DESK_BEGIN", tabId: sourceTabId, url: tabState.url, notes: id === "study-note",
-      }).catch(() => null);
-      if (res?.ok) window.close();
-      else showMsg(res?.error || "请刷新原网页后再试", true);
-    });
-  }
-  document.getElementById("btn-clip")!.onclick = () => void saveClip(!status.connected);
-  document.getElementById("offline-save")!.onclick = () => void saveClip(true);
-  async function saveClip(offline: boolean) {
+  document.getElementById("btn-clip")?.addEventListener("click", async () => {
     if (busyClip || sourceTabId === undefined) return;
     busyClip = true;
     feedbackMsg = "";
     render();
     const result = await sendBgMessage<ClipResult>({
-      type: "SIP_CLIP_PAGE", offline,
+      type: "SIP_CLIP_PAGE",
       tabId: sourceTabId,
       sourceUrl: tabState.url,
     }).catch(() => ({ ok: false, error: "无法连接扩展后台，请重试" }));
@@ -735,23 +626,21 @@ function render(): void {
     } else {
       window.close();
     }
-  }
+  });
 }
 
 async function init(): Promise<void> {
   const api = getBrowserRuntime();
-  const [st, cfg, count, tabs] = await Promise.all([
+  const [st, cfg, tabs] = await Promise.all([
     sendBgMessage<BridgeStatus>({ type: "SIP_STATUS" }).catch(() => ({
       connected: false,
       bridgeUrl: "http://127.0.0.1:41937",
       error: "后台服务暂未就绪",
     })),
     sendBgMessage<ExtSettings>({ type: "SIP_GET_SETTINGS" }).catch(() => settings),
-    sendBgMessage<{ count?: number }>({ type: "SIP_DESK_COUNT" }).catch(() => ({ count: 0 })),
     api?.tabs?.query ? api.tabs.query({ active: true, currentWindow: true }) : Promise.resolve([]),
   ]);
   status = st;
-  pendingCount = count?.count ?? 0;
   settings = { ...DEFAULT_EXT_SETTINGS, ...cfg };
   const activeTab = (tabs as Array<{ id?: number; url?: string; title?: string; windowId?: number }>)[0];
   sourceTabId = activeTab?.id;
@@ -767,7 +656,6 @@ async function init(): Promise<void> {
       .catch(() => null)) as Record<string, unknown> | null;
   }
   tabState = {
-    language: ts?.language,
     host: String(ts?.host ?? (url && /^https?:\/\//i.test(url) ? new URL(url).hostname : "")),
     url,
     title,
@@ -776,7 +664,6 @@ async function init(): Promise<void> {
     vocabHighlightEnabled: Boolean(ts?.vocabHighlightEnabled ?? settings.vocabHighlightEnabled),
     vocabHitCount: Number(ts?.vocabHitCount ?? 0),
     difficultHitCount: Number(ts?.difficultHitCount ?? 0),
-    hasCues: Boolean(ts?.hasCues),
     isYouTube: Boolean(ts?.isYouTube),
     videoPlatform: (ts?.videoPlatform as string | null) ?? null,
     pdfInfo: (ts?.pdfInfo as PdfDetectResult | null) ?? urlPdf,

@@ -435,7 +435,7 @@ export class WebHighlighter {
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      * { box-sizing: border-box; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      * { box-sizing: border-box; font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
       button:focus-visible, textarea:focus-visible { outline: 2px solid #e96f1a; outline-offset: 2px; }
       .pop {
         position: fixed; width: 312px; max-width: calc(100vw - 20px);

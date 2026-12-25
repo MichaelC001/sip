@@ -1,11 +1,9 @@
 /**
  * [INPUT]: 原文和译文选区、卡片模板与 Sip 学习服务。
- * [OUTPUT]: 按钮模式可直接朗读。把当前译文交给侧栏。按需显示翻译按钮。按选区朗读。在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
+ * [OUTPUT]: 按选区朗读。在本次选区内交换两版译文。复制、划线和重试使用切换后的结果。已存划线由读者决定是否更新译文。
  * [POS]: 网页与字幕共用的选区卡控制器，负责焦点、操作和异步回包。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import { openTranslation } from "./readingShortcuts.ts";
-import { speakWord as speakText } from "./companionPresentation.ts";
 import { readLocal } from "./voicePanel.ts";
 import type { TranslatedSelection } from "./selectionAnchor.ts";
 import { comparisonEngine, type SelectionEngineChoice } from "./selectionEngineChoice.ts";
@@ -19,7 +17,7 @@ import {
   type CardUiState,
   type PopoverOpenOptions,
 } from "./selectionPopoverModel.ts";
-import { selectionTools, lookupCardView, replacePopoverCardHtml, setEnginePanel, SELECTION_POPOVER_CSS, translatedCardHtml } from "./selectionPopoverView.ts";
+import { lookupCardView, replacePopoverCardHtml, SELECTION_POPOVER_CSS, translatedCardHtml } from "./selectionPopoverView.ts";
 import { sendBgMessage } from "./storage.ts";
 import type {
   BridgeStatus,
@@ -36,6 +34,20 @@ export { computePopoverPosition, makeHighlightExternalId } from "./selectionPopo
 export type { PopoverOpenOptions, RectBox } from "./selectionPopoverModel.ts";
 
 const POPOVER_HOST_ID = "sip-ext-popover-host";
+
+function speakText(text: string, lang = "en-US"): void {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = lang;
+    u.rate = 0.94;
+    synth.speak(u);
+  } catch {
+    // Ignore speech synthesis errors on restricted pages
+  }
+}
 
 export class SelectionPopover {
   private host: HTMLDivElement | null = null;
@@ -165,31 +177,30 @@ export class SelectionPopover {
     }
   }
 
-  hideTrigger(): void {
-    if (this.host && !this.cardEl) this.hide();
-  }
-
   showTriggerPill(opts: PopoverOpenOptions): void {
     const shadow = this.ensureHost();
     this.clearContent();
     this.currentOpts = opts;
-    const label = opts.translatedSelection ? "摘录" : isShortEnglishTerm(opts.text) ? "查词" : "翻译";
-    const pill = selectionTools(label, () => {
-      if (opts.sourceUrl === location.href) void this.open(opts);
-    }, () => {
-      if (opts.sourceUrl !== location.href) return;
-      this.hideTrigger();
-      readLocal("selection", opts.text);
-    });
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "pill";
+    const label = isShortEnglishTerm(opts.text) ? "查词" : "语境释义";
+    pill.innerHTML = `<span class="dot"></span><span>${label}</span>`;
     const pos = computePopoverPosition(
       opts.rect,
-      { width: 102, height: 36 },
+      { width: 88, height: 32 },
       { width: window.innerWidth, height: window.innerHeight },
       8,
       8,
     );
     pill.style.left = `${pos.left}px`;
     pill.style.top = `${pos.top}px`;
+    // Preserve native text selection when pressing trigger pill
+    pill.addEventListener("mousedown", (ev) => ev.preventDefault());
+    pill.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void this.open(opts);
+    });
     shadow.appendChild(pill);
   }
 
@@ -514,19 +525,8 @@ export class SelectionPopover {
     const { html, atlas, isTerm, title, mainTranslation, vocab } =
       lookupCardView(opts, data, this.cardState, this.engineChoice);
     replacePopoverCardHtml(card, html);
-    card.querySelector("[data-act=panel]")?.addEventListener("click", async event => {
-      if (!event.isTrusted || this.openedUrl !== location.href) return;
-      const ok = await openTranslation({text: opts.text, result: mainTranslation || "",
-        target: opts.targetLang ?? "zh-CN", engine: this.engineChoice.current});
-      if (this.currentOpts !== opts) return;
-      if (ok) this.hide();
-      else { this.cardState.statusText = "无法打开侧栏，请重试"; this.renderCard(card); }
-    });
 
-    card.querySelector("[data-act=engine-settings]")?.addEventListener("click", ev => {
-      setEnginePanel(card, (ev.currentTarget as HTMLElement).getAttribute("aria-expanded") !== "true");
-      this.reposition(card, opts.rect);
-    });
+    // Reposition immediately after render so edges never clip
     this.reposition(card, opts.rect);
     card.querySelector<HTMLImageElement>("img.atlas-img")?.addEventListener("load", () => {
       this.reposition(card, opts.rect);

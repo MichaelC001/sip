@@ -24,7 +24,7 @@ const BUNDLED_CHANGELOG: readonly ChangelogEntry[] = [
         t("release055.study"),
         t("release055.books"),
         t("release055.pinterest"),
-        t("release055.extension"),
+        t("release055.reading"),
       ];
     },
   },

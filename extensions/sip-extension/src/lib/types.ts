@@ -1,11 +1,9 @@
 /**
  * [INPUT]: 页面、后台和 Sip 桌面桥接的消息约定。
- * [OUTPUT]: 声明翻译规则、快捷键覆盖、字幕位置和字幕显示、悬停暂停和划词触发方式、悬浮球显示与暂停、本机语音偏好、默认隐藏的悬浮球、独立划词引擎和桥接响应。网页划线带回外部编号，区分可改译的原文。
+ * [OUTPUT]: 声明本机语音偏好、默认隐藏的悬浮球、独立划词引擎和桥接响应。网页划线带回外部编号，区分可改译的原文。
  * [POS]: 为扩展入口和业务模块提供共享类型。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { Language } from "./languages.ts";
-import type { Shortcuts } from "./shortcutMap.ts";
 const TRANSLATE_ENGINES = ["auto", "ai", "google", "microsoft", "bilibili"] as const;
 export type TranslateEngine = (typeof TRANSLATE_ENGINES)[number];
 
@@ -15,8 +13,6 @@ export function normalizeSelectionTranslateEngine(value: unknown): TranslateEngi
 export type TranslatePersona = "standard" | "tech" | "academic" | "qiaomu";
 export type BilingualStyle = "subtle" | "tint" | "underline" | "blur";
 export type BilingualDisplayMode = "bilingual" | "translation-only";
-export type SelectionTrigger = "shortcut" | "button" | "auto";
-export type PillDisplay = "always" | "edge";
 export type HoverModifier = "alt" | "none" | "off";
 export type EnglishLevel = "off" | "gaokao" | "cet4" | "cet6" | "kaoyan" | "toefl_ielts" | "gre";
 export type DifficultMode = "inline" | "highlight";
@@ -50,17 +46,10 @@ export interface ExtSettings {
   selectionTranslateEngine: TranslateEngine | null;
   translatePersona: TranslatePersona;
   glossary: GlossaryEntry[];
-  targetLang: Language;
-  autoLanguages: Language[];
-  neverAutoDomains: string[];
-  shortcuts: Shortcuts;
-  captionPosition: {x: number; y: number} | null;
+  targetLang: "zh-CN" | "en";
   bilingualStyle: BilingualStyle;
   bilingualDisplayMode: BilingualDisplayMode;
   shiftHoverParagraph: boolean;
-  selectionTrigger: SelectionTrigger;
-  pillDisplay: PillDisplay;
-  pillPausedUntil: number;
   showFloatingPill: boolean;
   floatingPillTop: number;
   hiddenPillDomains: string[];
@@ -74,9 +63,6 @@ export interface ExtSettings {
   inputTranslateEnabled: boolean;
   hoverModifier: HoverModifier;
   youtubeDualSubEnabled: boolean;
-  captionMode: "bilingual" | "original" | "translated";
-  captionFirst: boolean;
-  captionHoverPause: boolean;
   youtubeBlurZh: boolean;
   youtubeFontScale: number;
   autoBilingualDomains: string[];
@@ -92,13 +78,9 @@ export const DEFAULT_EXT_SETTINGS: ExtSettings = {
   translatePersona: "standard",
   glossary: [],
   targetLang: "zh-CN",
-  autoLanguages: [], neverAutoDomains: [], shortcuts: {}, captionPosition: null,
   bilingualStyle: "subtle",
   bilingualDisplayMode: "bilingual",
   shiftHoverParagraph: true,
-  selectionTrigger: "shortcut",
-  pillDisplay: "always",
-  pillPausedUntil: 0,
   showFloatingPill: false,
   floatingPillTop: 42,
   hiddenPillDomains: [],
@@ -112,9 +94,6 @@ export const DEFAULT_EXT_SETTINGS: ExtSettings = {
   inputTranslateEnabled: true,
   hoverModifier: "alt",
   youtubeDualSubEnabled: true,
-  captionMode: "bilingual",
-  captionFirst: false,
-  captionHoverPause: false,
   youtubeBlurZh: false,
   youtubeFontScale: 1,
   autoBilingualDomains: [],

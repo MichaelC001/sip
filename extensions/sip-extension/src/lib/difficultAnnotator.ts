@@ -78,7 +78,7 @@ function ensureDifficultStyles(): void {
       vertical-align: baseline;
       user-select: none;
       -webkit-user-select: none;
-      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "LXGW WenKai", "PingFang SC", "Noto Sans SC", sans-serif;
       transition: background-color 0.12s ease;
     }
     .${GLOSS_CLASS}:hover {

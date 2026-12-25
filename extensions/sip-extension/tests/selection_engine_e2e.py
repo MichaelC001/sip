@@ -21,15 +21,7 @@ def read_settings(worker):
     return worker.evaluate("(key) => chrome.storage.local.get(key).then(all => all[key])", KEY)
 
 
-def expand_engines(card):
-    trigger = card.locator("[data-act=engine-settings]")
-    if trigger.get_attribute("aria-expanded") == "false":
-        trigger.click()
-    expect(trigger).to_have_attribute("aria-expanded", "true")
-
-
 def choose(page, card, engine):
-    expand_engines(card)
     button = card.locator(f"[data-engine='{engine}']")
     button.focus()
     page.keyboard.press("Enter")
@@ -63,8 +55,6 @@ def run(extension, evidence):
             initial = read_settings(worker)
             open_article(page, origin)
             card = select(page, "#quote-second")
-            expect(card.locator(".engine-panel")).to_be_hidden()
-            expand_engines(card)
             expect(card.get_by_text("划词默认 · 跟随网页")).to_be_visible()
             expect(card.get_by_text(PRIMARY, exact=True)).to_be_visible()
             assert bridge["lookups"][-1]["engine"] == "microsoft"
@@ -97,7 +87,6 @@ def run(extension, evidence):
             expect(page.get_by_role("button", name="Sip 快捷菜单")).to_be_visible()
             card = select(page, "#quote-second")
             expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
-            expand_engines(card)
             expect(card.get_by_text("划词默认 · 谷歌", exact=True)).to_be_visible()
             assert bridge["lookups"][-1]["engine"] == "google"
             # 请求谷歌，实际返回微软。用第三家对比，不重复请求前两家。
@@ -151,7 +140,6 @@ def run(extension, evidence):
             card = select(page, "#para-two")
             expect(card.get_by_text(COMPARISON, exact=True)).to_be_visible()
             assert bridge["lookups"][-1]["engine"] == "google"
-            expand_engines(card)
             follow = card.get_by_role("button", name="跟随网页", exact=True)
             follow.focus()
             page.keyboard.press("Enter")

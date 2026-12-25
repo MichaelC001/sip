@@ -21,9 +21,8 @@ def select_translated_range(translation, start, length):
       range.setEnd(node.firstChild, offset + length);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
-      document.activeElement?.blur();
+      node.dispatchEvent(new MouseEvent("mouseup", {bubbles: true, button: 0}));
     }""", [start, length])
-    translation.page.keyboard.press("Alt+Enter")
 
 
 def test_keyboard_entry(page, fixture, evidence):

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器页面中的播放器字幕响应。
- * [OUTPUT]: 通过 postMessage 提供字幕轨道、格式和正文。跳过音视频分片和 YouTube 机翻轨。
+ * [OUTPUT]: 通过 postMessage 提供字幕地址、格式和正文。
  * [POS]: 由早期内容脚本注入页面上下文。字幕解析留在隔离内容脚本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -8,18 +8,33 @@
   if (window.__SIP_YT_HOOK_INSTALLED__) return;
   window.__SIP_YT_HOOK_INSTALLED__ = true;
 
-  function classify(raw, mime) {
-    const { hostname, pathname, searchParams } = new URL(raw, location.href);
-    if (pathname === "/api/timedtext" && !searchParams.has("tlang") && /(^|\.)youtube\.com$/.test(hostname)) return "TIMEDTEXT";
-    if (/(^|\.)hdslb\.com$/.test(hostname) && /subtitle/.test(hostname + pathname)) return "BILI_SUBTITLE";
-    if (/(^|\.)nflxvideo\.net$/.test(hostname) && /^(text\/|application\/(ttml|xml|vtt))/i.test(mime))
-      return "NETFLIX_SUBTITLE";
+  function emitMessage(type, url, body) {
+    if (!url || !body || typeof body !== "string" || body.length < 16) return;
+    window.postMessage(
+      { source: "sip-yt-hook", type, url: String(url), body },
+      "*",
+    );
   }
 
-  function emitMessage(type, url, body, page) {
-    if (!type || !body || body.length > 4000000 || page !== location.pathname + location.search) return;
-    const videoId = new URL(url,location.href).searchParams.get("v");
-    window.postMessage({source:"sip-yt-hook", type, videoId, body, page}, location.origin);
+  function classifySubtitleUrl(url, body) {
+    if (!url || typeof url !== "string") return null;
+    if (url.includes("/api/timedtext")) return "TIMEDTEXT";
+    if (
+      url.includes("aisubtitle.hdslb.com") ||
+      (url.includes("hdslb.com") && url.includes("subtitle"))
+    ) {
+      return "BILI_SUBTITLE";
+    }
+    if (
+      url.includes("nflxvideo.net") &&
+      typeof body === "string" &&
+      (body.trimStart().startsWith("<tt") ||
+        body.includes("WEBVTT") ||
+        body.includes("<p begin="))
+    ) {
+      return "NETFLIX_SUBTITLE";
+    }
+    return null;
   }
 
   function extractVideoIdFromUrl(u) {
@@ -63,38 +78,82 @@
       } catch {
         // Ignore player access errors
       }
+    } else if (host.includes("bilibili.com")) {
+      try {
+        const state = window.__INITIAL_STATE__ || {};
+        const cid =
+          state.videoData?.cid ||
+          state.epInfo?.cid ||
+          state.videoData?.pages?.[0]?.cid ||
+          "";
+        const bvid = state.bvid || state.videoData?.bvid || "";
+        window.postMessage(
+          { source: "sip-yt-hook", type: "BILI_META", bvid, cid },
+          "*",
+        );
+      } catch {
+        // Ignore Bilibili state errors
+      }
     }
   }
 
+  // Hook fetch
   const origFetch = window.fetch;
-  if (origFetch) window.fetch = function (...args) {
-    const url = String(args[0]?.url ?? args[0]);
-    const page = location.pathname + location.search;
-    const request = origFetch.apply(this,args);
-    if (/timedtext|subtitle|nflxvideo/.test(url)) request.then(async response => {
-      if (!response.ok || Number(response.headers.get("content-length")) > 4000000) return;
-      const type = classify(url,response.headers.get("content-type"));
-      if (type) emitMessage(type,url,await response.clone().text(),page);
-    }).catch(() => {});
-    return request;
-  };
+  if (typeof origFetch === "function") {
+    window.fetch = function (...args) {
+      const reqUrl = typeof args[0] === "string" ? args[0] : args[0]?.url || "";
+      const p = origFetch.apply(this, args);
+      if (
+        reqUrl &&
+        (reqUrl.includes("/api/timedtext") ||
+          reqUrl.includes("hdslb.com") ||
+          reqUrl.includes("nflxvideo.net"))
+      ) {
+        p.then((res) => {
+          try {
+            res
+              .clone()
+              .text()
+              .then((text) => {
+                const kind = classifySubtitleUrl(reqUrl, text);
+                if (kind) emitMessage(kind, reqUrl, text);
+              })
+              .catch(() => {});
+          } catch {
+            // Ignore clone errors
+          }
+        }).catch(() => {});
+      }
+      return p;
+    };
+  }
 
+  // Hook XMLHttpRequest
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
-  const urls = new WeakMap();
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    urls.set(this,String(url));
-    return origOpen.call(this,method,url,...rest);
+    this.__sipUrl = typeof url === "string" ? url : String(url || "");
+    return origOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.send = function (...args) {
-    const url = urls.get(this);
-    const page = location.pathname + location.search;
-    if (/timedtext|subtitle|nflxvideo/.test(url)) this.addEventListener("loadend", () => {
-      if (this.status !== 200 || (this.responseType && this.responseType !== "text")) return;
-      const type = classify(url,this.getResponseHeader("content-type"));
-      if (type) emitMessage(type,url,this.responseText,page);
-    },{once:true});
-    return origSend.apply(this,args);
+    if (
+      this.__sipUrl &&
+      (this.__sipUrl.includes("/api/timedtext") ||
+        this.__sipUrl.includes("hdslb.com") ||
+        this.__sipUrl.includes("nflxvideo.net"))
+    ) {
+      this.addEventListener("load", () => {
+        try {
+          if (typeof this.responseText === "string") {
+            const kind = classifySubtitleUrl(this.__sipUrl, this.responseText);
+            if (kind) emitMessage(kind, this.__sipUrl, this.responseText);
+          }
+        } catch {
+          // Ignore binary responseType
+        }
+      });
+    }
+    return origSend.apply(this, args);
   };
 
   window.addEventListener("message", (ev) => {

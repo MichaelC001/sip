@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 浏览器本地连接设置和 Sip 回环 HTTP 服务。
  * [OUTPUT]: 按旧译文核对划线更新，保留批注。提供配对、翻译、学习和剪藏接口。握手后才标记已圈定的正文。打开剪藏和练习只传目标编号。练习前确认桌面支持。跨标签仅提交最后选中的划线。
- * [POS]: 语音和剪藏只发往本机。连接失败时允许用户暂存。后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
+ * [POS]: 语音只发往本机。后台请求共用认证与重连。剪藏回执不向网页传递本机文件路径。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import type { ClipDocument, ClipResult } from "./clipReceipt.ts";
@@ -165,8 +165,8 @@ async function sipFetch<T>(
   }
   const endpoint = () => {
     const base = normalizeBridgeUrl(settings.bridgeUrl);
-    if (path.startsWith("/api/ext/voice/") || path === "/api/clip/ingest") {
-      if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base)) throw new Error("此操作仅可连接本机 Sip");
+    if (path.startsWith("/api/ext/voice/")) {
+      if (!/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base)) throw new Error("语音仅可连接本机 Sip");
       init.redirect = "error";
     }
     return base + path;
@@ -234,7 +234,7 @@ export async function getBridgeStatus(): Promise<BridgeStatus> {
 
 function isBridgeUnreachableError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /Failed to fetch|Load failed|NetworkError|fetch failed|未检测到本机 Sip|未连接 Sip|无法连接本机 Sip/i.test(
+  return /Failed to fetch|NetworkError|fetch failed|未检测到本机 Sip|未连接 Sip|无法连接本机 Sip/i.test(
     msg,
   );
 }
@@ -389,24 +389,15 @@ export async function addHighlight(payload: {
 export async function clipPage(page: ClipDocument): Promise<ClipResult> {
   const { clipScope, ...payload } = page;
   let scoped = false;
-  if (clipScope === "article" && (page.html || page.markdown)) {
+  if (clipScope === "article" && page.html && !page.markdown) {
     const info = await sipFetch<{ capabilities?: string[] }>("/api/ext/handshake",
       { signal: AbortSignal.timeout(2000) }).catch(() => null);
     scoped = Array.isArray(info?.capabilities) && info.capabilities.includes("scopedClipV1");
   }
-  let result: ClipResult;
-  try {
-    result = await sipFetch<ClipResult>("/api/clip/ingest", {
-      signal: AbortSignal.timeout(25_000),
-      method: "POST",
-      body: JSON.stringify({ ...payload, clipScope: scoped ? clipScope : undefined, title: page.title || page.url, openInSip: false }),
-    });
-  } catch (error) {
-    if (isBridgeUnreachableError(error) || (error instanceof Error && /TimeoutError|AbortError/.test(error.name))) {
-      return { ok: false, offline: true, error: "未收到本机 Sip 的回执" };
-    }
-    throw error;
-  }
+  const result = await sipFetch<ClipResult>("/api/clip/ingest", {
+    method: "POST",
+    body: JSON.stringify({ ...payload, clipScope: scoped ? clipScope : undefined, title: page.title || page.url, openInSip: false }),
+  });
   const articleId = typeof result.articleId === "string" ? result.articleId.trim() : undefined;
   return { ok: result.ok, articleId, error: result.error };
 }

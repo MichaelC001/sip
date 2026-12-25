@@ -1,11 +1,9 @@
 /**
- * [INPUT]: 本机语言检测、原网页、可视区域、术语偏好与翻译缓存。
+ * [INPUT]: 原网页、可视区域、术语偏好与翻译缓存。
  * [OUTPUT]: 首屏和动态内容按需翻译，原位对照和恢复。
  * [POS]: 整页与单段共用翻译控制器，按当前页面与请求代次提交结果。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
-import type { Language } from "./languages.ts";
-import { identify } from "./autoTranslate.ts";
 import { commitTranslation } from "./translationLine.ts";
 import { sendBgMessage } from "./storage.ts";
 import {
@@ -149,19 +147,27 @@ export function prioritizeViewportBlocks<T>(
   });
 }
 
-export function isLikelyTargetLang(text: string, targetLang: Language): boolean {
-  if (!text.trim()) return true;
+export function isLikelyTargetLang(text: string, targetLang: "zh-CN" | "en"): boolean {
+  const clean = text.replace(/\s+/g, "");
+  if (!clean) return true;
+  const hanziCount = (clean.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const jpKanaCount = (clean.match(/[\u3040-\u30ff]/g) ?? []).length;
+  const hangulCount = (clean.match(/[\uac00-\ud7af]/g) ?? []).length;
+  const latinCount = (clean.match(/[A-Za-z]/g) ?? []).length;
+  const cyrillicCount = (clean.match(/[\u0400-\u04ff]/g) ?? []).length;
+
   if (targetLang === "zh-CN") {
-    if (/[ぁ-ヿ가-힣]/u.test(text)) return false;
-    return (text.match(/\p{Script=Han}/gu)?.length ?? 0) > (text.match(/\p{L}/gu)?.length ?? 0) * 0.35;
+    if (jpKanaCount >= 2 || hangulCount >= 2) return false;
+    const total = Math.max(1, hanziCount + latinCount + cyrillicCount + jpKanaCount + hangulCount);
+    return hanziCount / total > 0.35;
   }
-  return identify(text) === targetLang;
+  return latinCount > (hanziCount + jpKanaCount + hangulCount + cyrillicCount) * 3 && hanziCount < 2;
 }
 
-export function shouldTranslateText(text: string, targetLang: Language): boolean {
+export function shouldTranslateText(text: string, targetLang: "zh-CN" | "en"): boolean {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length < 12 || clean.length > 2500) return false;
-  if (!/\p{L}/u.test(clean)) return false;
+  if (!/[A-Za-z\u4e00-\u9fff\u3040-\u30ff]/.test(clean)) return false;
   if (isLikelyTargetLang(clean, targetLang)) return false;
   return true;
 }
@@ -229,7 +235,7 @@ function isSocialOrSiteBlock(el: Element): boolean {
 
 export function extractTranslatableBlocks(
   root: Document | HTMLElement,
-  targetLang: Language = "zh-CN",
+  targetLang: "zh-CN" | "en" = "zh-CN",
 ): HTMLElement[] {
   const nodes = Array.from(root.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
   const out: HTMLElement[] = [];
@@ -265,7 +271,7 @@ export function extractTranslatableBlocks(
 
 export function findTranslatableBlockFromTarget(
   target: Element | null,
-  targetLang: Language = "zh-CN",
+  targetLang: "zh-CN" | "en" = "zh-CN",
 ): HTMLElement | null {
   let cur: Element | null = target;
   while (cur && cur !== document.body && cur !== document.documentElement) {
@@ -337,7 +343,7 @@ function ensureBilingualStyles(): void {
       font-size: 0.94em;
       line-height: 1.65;
       letter-spacing: 0.01em;
-      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      font-family: "LXGW WenKai", "Noto Serif SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
       color: inherit;
       opacity: 0.88;
       transition: opacity 0.16s ease, filter 0.16s ease, background-color 0.16s ease;
@@ -386,7 +392,7 @@ export class BilingualPageController {
   private engine: TranslateEngine = "auto";
   private persona: TranslatePersona = "standard";
   private glossary: GlossaryEntry[] = [];
-  private targetLang: Language = "zh-CN";
+  private targetLang: "zh-CN" | "en" = "zh-CN";
   private observer: IntersectionObserver | null = null;
   private domObserver: MutationObserver | null = null;
   private domDebounceTimer: number | null = null;
@@ -417,7 +423,7 @@ export class BilingualPageController {
     engine?: TranslateEngine;
     persona?: TranslatePersona;
     glossary?: GlossaryEntry[];
-    targetLang?: Language;
+    targetLang?: "zh-CN" | "en";
   }): void {
     const prevEngine = this.engine;
     const prevPersona = this.persona;
