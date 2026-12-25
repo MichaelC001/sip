@@ -26,6 +26,10 @@ def check(page):
         </transcript-segment-view-model></div>""")
     expect(page.locator(".sip-yt-word").nth(1)).to_have_text("café")
     expect(page.locator(".sip-yt-zh")).to_be_visible()
+    page.route("**/api/timedtext?*", lambda r: r.fulfill(content_type="application/json",
+        json={"events":[{"tStartMs":0,"segs":[{"utf8":"Secondary translation"}]}]}))
+    page.evaluate("fetch('/api/timedtext?lang=en&tlang=zh-Hans').then(r=>r.text())")
+    page.wait_for_timeout(250)
     page.keyboard.press("t")
     expect(page.locator(".cue-row.active")).to_contain_text("Paris")
     page.evaluate("""() => {document.querySelector('video').currentTime=6;

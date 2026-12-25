@@ -13,7 +13,7 @@ public/icon/: 为浏览器提供 16 到 128 像素的折带 S。
 scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标。只在更新图标时需要 librsvg。
 public/tinyld-license.txt: 随包分发 TinyLD Light 的 MIT 许可。
 public/clip-licenses.txt: 随包分发乔木剪藏与预览依赖的许可。
-public/yt-hook.js: 忽略音视频分片。按页面地址核对字幕响应。从网页播放器向隔离内容脚本转发字幕数据。
+public/yt-hook.js: 忽略音视频分片和 YouTube 机翻轨。按页面地址核对字幕响应。从网页播放器向隔离内容脚本转发字幕数据。
 scripts/check-manifest.mjs: 确认预览页和许可随包分发。核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
 scripts/package-chrome.mjs: 按固定顺序和时间戳打包 Chrome ZIP。
 scripts/package-safari.sh: 构建 Safari 宿主，比对 WXT 产物与内嵌资源。显式选项启用公证或安装。

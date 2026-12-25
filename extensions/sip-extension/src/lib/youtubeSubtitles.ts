@@ -424,7 +424,7 @@ export class YouTubeSubtitlesController {
     try {
       const key = this.currentVideoKey;
       const url = new URL(baseUrl, location.origin);
-      if (url.origin !== location.origin || url.pathname !== "/api/timedtext") return;
+      if (url.origin !== location.origin || url.pathname !== "/api/timedtext" || url.searchParams.has("tlang")) return;
       this.requested = true;
       const video = this.video;
       if (!url.searchParams.has("fmt")) url.searchParams.set("fmt", "json3");

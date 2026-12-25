@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 浏览器页面中的播放器字幕响应。
- * [OUTPUT]: 通过 postMessage 提供字幕轨道、格式和正文。跳过音视频分片。
+ * [OUTPUT]: 通过 postMessage 提供字幕轨道、格式和正文。跳过音视频分片和 YouTube 机翻轨。
  * [POS]: 由早期内容脚本注入页面上下文。字幕解析留在隔离内容脚本。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -9,8 +9,8 @@
   window.__SIP_YT_HOOK_INSTALLED__ = true;
 
   function classify(raw, mime) {
-    const { hostname, pathname } = new URL(raw, location.href);
-    if (pathname === "/api/timedtext" && /(^|\.)youtube\.com$/.test(hostname)) return "TIMEDTEXT";
+    const { hostname, pathname, searchParams } = new URL(raw, location.href);
+    if (pathname === "/api/timedtext" && !searchParams.has("tlang") && /(^|\.)youtube\.com$/.test(hostname)) return "TIMEDTEXT";
     if (/(^|\.)hdslb\.com$/.test(hostname) && /subtitle/.test(hostname + pathname)) return "BILI_SUBTITLE";
     if (/(^|\.)nflxvideo\.net$/.test(hostname) && /^(text\/|application\/(ttml|xml|vtt))/i.test(mime))
       return "NETFLIX_SUBTITLE";
