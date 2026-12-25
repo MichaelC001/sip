@@ -1,11 +1,13 @@
 /**
  * [INPUT]: 浏览器扩展运行时、local 存储和默认设置。
- * [OUTPUT]: 旧设置默认双语字幕、关闭悬停暂停、按键翻译。串行合并设置补丁，只按明确选项显示悬浮球。
+ * [OUTPUT]: 校验语言与按键，限制字幕位置。旧设置默认双语字幕、关闭悬停暂停、按键翻译。串行合并设置补丁，只按明确选项显示悬浮球。
  * [POS]: 为离线列表提供本地存储。统一处理 Chrome 与 Safari 的存储和消息接口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { DEFAULT_EXT_SETTINGS, normalizeSelectionTranslateEngine, type ExtSettings } from "./types.ts";
 
+import { isLanguage } from "./languages.ts";
+import { normalizeShortcuts } from "./shortcutMap.ts";
 const STORAGE_KEY = "sip_ext_settings_v1";
 
 type BrowserStorageArea = {
@@ -22,12 +24,18 @@ export function getStorageArea(): BrowserStorageArea | null {
 }
 
 function readingOptions(value: Partial<ExtSettings>) {
+  const pos = value.captionPosition;
   const { selectionTrigger, pillDisplay, pillPausedUntil } = value;
   return {
     captionMode: value.captionMode === "original" || value.captionMode === "translated" ? value.captionMode : DEFAULT_EXT_SETTINGS.captionMode,
     captionFirst: value.captionFirst === true,
     captionHoverPause: value.captionHoverPause === true,
-    targetLang: value.targetLang === "en" ? "en" as const : "zh-CN" as const,
+    targetLang: isLanguage(value.targetLang) ? value.targetLang : DEFAULT_EXT_SETTINGS.targetLang,
+    autoLanguages: Array.isArray(value.autoLanguages) ? [...new Set(value.autoLanguages.filter(isLanguage))] : [],
+    neverAutoDomains: Array.isArray(value.neverAutoDomains) ? value.neverAutoDomains.filter(v => typeof v === "string") : [],
+    shortcuts: normalizeShortcuts(value.shortcuts),
+    captionPosition: pos && [pos.x, pos.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1)
+      ? { x: pos.x, y: pos.y } : null,
     selectionTrigger: selectionTrigger === "auto" || selectionTrigger === "button"
       ? selectionTrigger : DEFAULT_EXT_SETTINGS.selectionTrigger,
     pillDisplay: pillDisplay === "edge" ? pillDisplay : DEFAULT_EXT_SETTINGS.pillDisplay,

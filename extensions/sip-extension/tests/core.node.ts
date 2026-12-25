@@ -446,3 +446,10 @@ test("isPrivateOrSensitiveUrl blocks local, private, file, and webmail hosts", (
   assert.equal(isPrivateOrSensitiveUrl("https://example.com/articles/deep-work"), false);
   assert.equal(isPrivateOrSensitiveUrl("https://en.wikipedia.org/wiki/Serendipity"), false);
 });
+
+test("TTML 时钟刻度、毫秒、属性乱序和短句时长", () => {
+  const rows = parseVttOrTtmlCaptions(`<tt ttp:tickRate="10000000">
+    <p end="17500000t" style="a" begin='12000000t'>One</p>
+    <p dur="500ms" begin="2000ms">Two</p></tt>`);
+  assert.deepEqual(rows, [{start:1.2,end:1.75,text:"One"}, {start:2,end:2.5,text:"Two"}]);
+});

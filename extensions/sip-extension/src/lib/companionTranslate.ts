@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 选区卡快照、当前网页会话与 Sip 翻译、问答接口。
+ * [INPUT]: 共用语言列表、选区卡快照、当前网页会话与 Sip 翻译、问答接口。
  * [OUTPUT]: 在侧栏校对原文、切换目标语言、重译、复制和追问。
  * [POS]: 按网页会话保留输入。请求只读提交时的选文和译文。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
@@ -10,10 +10,11 @@ import type { CompanionSession } from "./companionSessions.ts";
 import type { StudyPage } from "./companionStudy.ts";
 import type { ExtSettings, PageContext, PageAskResponse, TranslateEngine } from "./types.ts";
 
+import { languageOptions, isLanguage, type Language } from "./languages.ts";
 export interface TranslationDraft {
   text: string;
   result: string;
-  target: "zh-CN" | "en";
+  target: Language;
   engine: TranslateEngine;
 }
 
@@ -30,7 +31,7 @@ const drafts = new WeakMap<CompanionSession, Work>();
 
 export function receiveTranslation(session: CompanionSession, input: TranslationDraft) {
   const current = drafts.get(session);
-  if (current && (!input.text || (current.text === input.text && (!input.result || current.result === input.result)))) return;
+  if (current && (!input.text || (current.text === input.text && current.target === input.target && (!input.result || current.result === input.result)))) return;
   drafts.set(session, { ...input, turns: [], revision: 0, question: "" });
 }
 
@@ -46,7 +47,7 @@ export function mountTranslation(root: HTMLElement, session: CompanionSession, p
     <div class="ct-line"><b>原文</b><button class="cs-link" data-t="selection">用网页选文</button></div>
     <textarea class="ct-source" data-t="text" aria-label="待译原文" placeholder="粘贴或输入文字…" rows="5"></textarea>
     <div class="ct-line ct-options">
-      <select data-t="target" aria-label="译入语言"><option value="zh-CN">译为中文</option><option value="en">译为英文</option></select>
+      <select data-t="target" aria-label="译入语言">${languageOptions(work.target, "译为")}</select>
       <select data-t="engine" aria-label="本次引擎"></select>
       <button class="cb-btn-pri" data-t="translate" title="Ctrl / ⌘ + Enter">翻译</button>
     </div>
@@ -97,7 +98,7 @@ export function mountTranslation(root: HTMLElement, session: CompanionSession, p
     work.revision++;
     work.text = source.value;
     work.engine = engine.value as TranslateEngine;
-    work.target = target.value === "en" ? "en" : "zh-CN";
+    work.target = isLanguage(target.value) ? target.value : "zh-CN";
     work.pending = work.message = undefined;
     work.result = "";
     work.turns = [];

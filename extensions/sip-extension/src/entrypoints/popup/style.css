@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 弹窗主视图的操作区、提示和深浅主题。
- * [OUTPUT]: 定位剪藏菜单和暂存计数。为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
+ * [OUTPUT]: 排列语言与快捷键二级页。定位剪藏菜单和暂存计数。为图标预留固定尺寸。折叠本机模型列表。区分当前页操作与折叠的偏好组。
  * [POS]: 仅作用于扩展弹窗。网页回执使用独立 Shadow DOM。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -52,13 +52,13 @@ body {
 button, input, select, textarea { font-family: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .trigger-hint { margin-top: -8px; }
-.wrap:has(#web-tools[open]) .foot { display: none; }
+.wrap:has(#web-tools[open]) .foot span { visibility:hidden; }
 .seg button:hover:not(.active) { color: var(--ink); }
 .wrap {
   padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
 }
 
 .header {
@@ -449,3 +449,31 @@ button, input, select, textarea { font-family: inherit; }
 #clip-options button:enabled:hover { background: var(--card); }
 #clip-options span { color: var(--muted); }
 .pending-clips { display: flex; font-weight: 500; color: var(--accent); background: var(--accent-soft); }
+
+.foot,.pref-sheet header { display:flex;align-items:center;justify-content:space-between;gap:6px }
+.text-link,.pref-link { font:inherit;color:var(--ink);background:none;border:0;cursor:pointer;padding:0 }
+.text-link,.pref-link span { color:var(--muted);font-size:12px }
+.text-link:hover,.pref-link:hover span { color:var(--accent) }
+#target-lang,.key-list button,.lang-grid button {
+  font:inherit;font-size:12px;color:var(--ink);background:var(--card);border-radius:7px;
+  border:1px solid var(--border);padding:5px 9px;cursor:pointer;
+}
+#target-lang { min-width:116px;background:var(--bg) }
+.pref-sheet { padding:12px 16px 0 }
+.pref-sheet header { position:sticky;top:0;background:var(--bg);padding:4px 0 10px;z-index:1 }
+.pref-sheet header button { width:58px;text-align:left }
+.pref-sheet header #pref-reset { text-align:right }
+.pref-sheet p,.pref-status,.subheading { color:var(--muted);font-size:11.5px;margin:0;padding:4px 0 10px }
+.lang-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px }
+.lang-grid button { display:flex;align-items:center;gap:5px;text-align:left;padding:7px 9px;min-height:34px }
+.lang-grid button:disabled { opacity:.55;cursor:default }
+.lang-grid button small { color:var(--muted) }
+.lang-grid button[aria-pressed=true]::after { content:"✓";margin-left:auto }
+.lang-grid button[aria-pressed=true],.key-list button[aria-pressed=true] { background:var(--accent-soft);color:var(--accent);border-color:transparent }
+.lang-grid button:enabled:hover,.key-list button:hover { border-color:var(--accent) }
+.pref-sheet .rule { margin-top:14px }
+.pref-status { position:sticky;bottom:0;background:var(--bg);padding:10px 0;min-height:36px }
+.pref-status.err,.key-list button.changed { color:var(--accent) }
+.key-list .row { min-height:31px;font-size:12.5px }
+.key-list button { padding:3px 8px;min-width:64px;font-size:11.5px }
+.subheading { margin-top:6px;padding:6px 0 1px;border-top:1px solid var(--border) }

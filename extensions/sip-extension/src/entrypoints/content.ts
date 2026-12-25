@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 网页正文、浏览器选区、键鼠事件和本地偏好。
- * [OUTPUT]: 分派阅读快捷键与一次性选文。向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
+ * [OUTPUT]: 按语言和站点切换翻译。分派自定义快捷键与一次性选文。向预览交付同页正文或字幕。剪藏传递正文范围与首发信息。核对来源后定位指定划线。主动取选文时排除输入区。在来源页启动朗读与字幕。条件不符时拒绝启动。按键、按钮或自动打开选区卡。按用户设置和本页临时选择挂载悬浮球。
  * [POS]: 页面入口，与后台交换结构化内容。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -12,6 +12,7 @@ import {
 } from "../lib/bilingualPage";
 import { installClipReceipt } from "../lib/clipReceipt";
 import { companionSourceKey } from "../lib/companionSessions";
+import { autoReader, pageLanguage } from "../lib/autoTranslate";
 import { bindReadingShortcuts, openTranslation, takeTranslation } from "../lib/readingShortcuts";
 import { CompanionDrawer } from "../lib/companionDrawer";
 import { DifficultAnnotator } from "../lib/difficultAnnotator";
@@ -65,8 +66,11 @@ export default defineContentScript({
     const host = normalizeHost(location.hostname);
     const isDisabledOnHost = () =>
       !settings.enabled || matchesDomain(host, settings.disabledDomains);
-    const isAutoOnHost = () =>
-      !isDisabledOnHost() && matchesDomain(host, settings.autoBilingualDomains);
+    const auto = autoReader(host, enabled => {
+      if (enabled) bilingual.enable(settings.bilingualDisplayMode);
+      else bilingual.disable();
+      floatingPill.refresh();
+    });
 
     const requestClip = installClipReceipt(extractPageHtmlForClip);
     const bilingual = new BilingualPageController();
@@ -173,6 +177,7 @@ export default defineContentScript({
         highlights: webHighlights.getItems(),
       }),
       onSetMode: (mode) => {
+        auto.manual();
         if (mode === "off") {
           bilingual.disable();
         } else {
@@ -276,12 +281,13 @@ export default defineContentScript({
       });
       ytSubs.setOptions({
         enabled: active && next.youtubeDualSubEnabled,
-        mode: next.captionMode, first: next.captionFirst, hoverPause: next.captionHoverPause,
+        target: next.targetLang, position: next.captionPosition, mode: next.captionMode, first: next.captionFirst, hoverPause: next.captionHoverPause,
         blurZh: next.youtubeBlurZh,
         fontScale: next.youtubeFontScale,
         engine: next.translateEngine,
         smartMergeCaptions: next.smartMergeCaptions,
       });
+      auto.sync(next);
       syncFloatingPill();
     }
 
@@ -309,10 +315,6 @@ export default defineContentScript({
       if (settings.webHighlightsEnabled) {
         void webHighlights.syncFromSip(location.href).then(() => floatingPill.refresh());
       }
-      if (isAutoOnHost()) {
-        bilingual.enable(settings.bilingualDisplayMode);
-        floatingPill.refresh();
-      }
       pdfBanner.maybeMount();
     }
 
@@ -324,7 +326,8 @@ export default defineContentScript({
       requestClip.reset();
       window.clearTimeout(selTimer);
       popover.hide();
-      bilingual.resetForNavigation(isAutoOnHost());
+      bilingual.resetForNavigation(false);
+      auto.sync(settings, true);
       webHighlights.clear();
       if (!isDisabledOnHost() && settings.webHighlightsEnabled) {
         void webHighlights.syncFromSip(location.href).then(() => floatingPill.refresh());
@@ -393,15 +396,6 @@ export default defineContentScript({
         popover.hideTrigger();
         return;
       }
-      if (!ev.isTrusted || ev.key !== "Enter" || !ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey ||
-          ev.isComposing || ev.keyCode === 229 || ev.repeat || ev.defaultPrevented) return;
-      const target = ev.composedPath()[0];
-      if (target instanceof HTMLElement &&
-          (target.isContentEditable || target.closest(".sip-ext-root, a[href], button, input, textarea, select, [role='textbox']"))) return;
-      if (!openFromSelection()) return;
-      window.clearTimeout(selTimer);
-      ev.preventDefault();
-      ev.stopPropagation();
     }, true);
 
     // 双击也会触发 mouseup，只保留一个计时器。
@@ -497,7 +491,7 @@ export default defineContentScript({
       }, 220);
     });
 
-    document.addEventListener("keydown", (ev) => {
+    window.addEventListener("keydown", (ev) => {
       if (ev.key !== "Shift") {
         shiftForReading = false;
         cancelShiftTimers();
@@ -511,7 +505,7 @@ export default defineContentScript({
         shiftPressTimer = null;
         translateHoveredParagraph();
       }, 75);
-    });
+    }, true);
 
     document.addEventListener("keyup", (ev) => {
       if (ev.key !== "Shift") return;
@@ -530,7 +524,27 @@ export default defineContentScript({
     document.documentElement.addEventListener("mouseleave", resetReadingPointer);
     window.addEventListener("blur", resetReadingPointer);
 
-    bindReadingShortcuts(() => !isDisabledOnHost(), {
+    function toggleVocab() {
+      const next = !settings.vocabHighlightEnabled;
+      settings = { ...settings, vocabHighlightEnabled: next };
+      highlighter.setEnabled(!isDisabledOnHost() && next);
+      if (!isDisabledOnHost() && next) void refreshVocab(false);
+      return next;
+    }
+    bindReadingShortcuts(() => isDisabledOnHost() ? null : settings.shortcuts, {
+      selection() {
+        if (!openFromSelection()) return false;
+        window.clearTimeout(selTimer);
+      },
+      translate() { auto.manual(); bilingual.toggle(); floatingPill.refresh(); },
+      companion() { void sendBgMessage({ type: "SIP_OPEN_COMPANION" }); },
+      clip() { void requestClip(); },
+      vocab() { toggleVocab(); },
+      search() { spotlight.toggle(); },
+      timeline: () => ytSubs.control("timeline"),
+      loop: () => ytSubs.control("loop"),
+      prev: () => ytSubs.control("prev"),
+      next: () => ytSubs.control("next"),
       page() {
         if (!bilingual.isActive()) return false;
         const mode = bilingual.getDisplayMode() === "bilingual" ? "translation-only" : "bilingual";
@@ -548,14 +562,6 @@ export default defineContentScript({
       },
       panel: () => void openTranslation({ text: studySelection(location.href), result: "",
         engine: settings.selectionTranslateEngine ?? settings.translateEngine, target: settings.targetLang }),
-    });
-
-    // Cmd+Shift+K global Sip Knowledge Spotlight
-    document.addEventListener("keydown", (ev) => {
-      if ((ev.metaKey || ev.ctrlKey) && ev.shiftKey && ev.key.toLowerCase() === "k") {
-        ev.preventDefault();
-        spotlight.toggle();
-      }
     });
 
     // Click on persistent web highlight, CSS.highlights vocab word, or difficult word
@@ -631,7 +637,7 @@ export default defineContentScript({
         case "GET_TAB_STATE":
           return reply(sendResponse, {
             ok: true,
-            host,
+            host, language: isDisabledOnHost() ? undefined : pageLanguage(),
             bilingualActive: bilingual.isActive(),
             displayMode: bilingual.getDisplayMode(),
             vocabHighlightEnabled: settings.vocabHighlightEnabled,
@@ -645,6 +651,8 @@ export default defineContentScript({
             isDisabledDomain: matchesDomain(host, settings.disabledDomains),
           });
         case "TOGGLE_BILINGUAL": {
+          if (isDisabledOnHost()) return reply(sendResponse,{ok:false,active:false});
+          auto.manual();
           const active = bilingual.toggle();
           floatingPill.refresh();
           return reply(sendResponse, { ok: true, active });
@@ -663,10 +671,7 @@ export default defineContentScript({
           return reply(sendResponse, { ok: true });
         }
         case "TOGGLE_VOCAB_HIGHLIGHTS": {
-          const nextEnabled = !settings.vocabHighlightEnabled;
-          settings = { ...settings, vocabHighlightEnabled: nextEnabled };
-          highlighter.setEnabled(!isDisabledOnHost() && nextEnabled);
-          if (!isDisabledOnHost() && nextEnabled) void refreshVocab(false);
+          const nextEnabled = toggleVocab();
           return reply(sendResponse, {
             ok: true,
             enabled: nextEnabled,

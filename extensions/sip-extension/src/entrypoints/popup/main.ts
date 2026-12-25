@@ -1,9 +1,11 @@
 /**
  * [INPUT]: 扩展连接状态、当前标签、本地偏好与多倍率图标。
- * [OUTPUT]: 控制网页译入语言、字幕模式与悬停暂停。剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
+ * [OUTPUT]: 录制自定义按键。设置语言规则和译入语言、字幕模式与悬停暂停。剪藏菜单保留一键保存并打开预览、字幕笔记与离线列表。首屏展示页面操作与当前划词提示。按需展开本机语音、翻译、网页工具与字幕偏好。
  * [POS]: 用打开弹窗时的标签编号发起剪藏和伴读。剪藏回执由来源页显示。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { bindPreferences, languageRow } from "../../lib/readingPreferences.ts";
+import { label, type Action } from "../../lib/shortcutMap.ts";
 import { bindVoiceSettings, voiceGroup } from "../../lib/voiceSettings";
 import { filePage } from "../../lib/voicePanel";
 import type { ClipResult } from "../../lib/clipReceipt";
@@ -24,6 +26,7 @@ import {
 } from "../../lib/types";
 
 interface TabState {
+  language?: unknown;
   hasCues?: boolean;
   host: string;
   url: string;
@@ -119,13 +122,16 @@ function render(): void {
     ["gre", "GRE"],
   ];
   const isAuto = matchesDomain(tabState.host, settings.autoBilingualDomains);
+  const inheritedAuto = isAuto && !settings.autoBilingualDomains.includes(tabState.host);
   const isDisabled = matchesDomain(tabState.host, settings.disabledDomains);
   const hiddenRules = settings.hiddenPillDomains.filter((rule) => matchesDomain(tabState.host, [rule]));
   const canRestore = settings.showFloatingPill && hiddenRules.length > 0 && !isDisabled && !tabState.videoPlatform;
   const inherited = hiddenRules.some((rule) => normalizeHost(rule) !== normalizeHost(tabState.host));
   const paused = settings.showFloatingPill && settings.pillPausedUntil > Date.now();
   const modifier = /Mac/.test(navigator.platform) ? "Option" : "Alt";
-  const triggerHint = settings.selectionTrigger === "shortcut" ? "选中文字后按 " + modifier + " + Enter"
+  const key = (a:Action) => label(settings.shortcuts,a);
+  const excluded = matchesDomain(tabState.host,settings.neverAutoDomains);
+  const triggerHint = settings.selectionTrigger === "shortcut" ? settings.shortcuts.selection === "" ? "右键选文可翻译" : "选中文字后按 " + key("selection")
     : settings.selectionTrigger === "button" ? "选中后可翻译或朗读" : "选中后立即翻译";
   const pillHint = !settings.showFloatingPill ? "在网页右侧显示 Sip 快捷菜单"
     : isDisabled ? "此站已暂停 Sip"
@@ -190,11 +196,11 @@ function render(): void {
           : ""
       }
 
-      <button id="btn-bilingual" class="btn-pri" title="Alt+T">
+      <button id="btn-bilingual" class="btn-pri" title="${key("translate")}">
         ${tabState.bilingualActive ? "还原当前网页原文" : "翻译当前网页"}
       </button>
       <div class="actions">
-        <button id="btn-companion" class="btn-sec" title="打开伴读（Alt+B） · 侧栏翻译（Alt+Shift+L）">
+        <button id="btn-companion" class="btn-sec" title="伴读 ${key("companion")} · 侧栏翻译 ${key("panel")}">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
           <span>伴读</span>
         </button>
@@ -204,7 +210,7 @@ function render(): void {
           <span>检索</span>
         </button>
         <div class="clip-tools">
-        <button id="btn-clip" class="btn-sec" title="${status.connected ? "剪藏当前网页到 Sip（Alt+S）" : "将正文暂存到本机 7 天"}" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
+        <button id="btn-clip" class="btn-sec" title="${status.connected ? "剪藏当前网页到 Sip · " + key("clip") : "将正文暂存到本机 7 天"}" ${busyClip || sourceTabId === undefined ? "disabled" : ""}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5-7 5z"/></svg>
           ${busyClip ? "正在剪藏…" : clipFailed ? "重试" : status.connected ? "剪藏" : "暂存"}
         </button>
@@ -225,7 +231,7 @@ function render(): void {
           ? `<div class="site-bar">
               <span class="site-host">${tabState.host}</span>
               <div class="site-pills">
-                <button id="btn-auto-domain" class="mini-pill ${isAuto ? "active" : ""}">自动双语</button>
+                <button id="btn-auto-domain" ${inheritedAuto ? 'disabled title="由上级域名开启，可在翻译设置中排除此站"' : ""} ${excluded ? 'disabled title="在翻译设置中取消此站排除"' : ""} class="mini-pill ${isAuto && !excluded ? "active" : ""}">${excluded ? "已排除" : "自动双语"}</button>
                 <button id="btn-pause-domain" class="mini-pill ${isDisabled ? "active" : ""}">${isDisabled ? "已暂停" : "此站暂停"}</button>
               </div>
             </div>`
@@ -314,15 +320,9 @@ function render(): void {
         <details name="preferences" id="translation">
           <summary>翻译设置<span>${settings.bilingualDisplayMode === "bilingual" ? "双语对照" : "仅看译文"} · ${engines.find(([id]) => id === settings.translateEngine)?.[1] ?? "智能"}</span></summary>
           <div class="options">
+            ${languageRow(settings)}
             <div class="row">
-              <span class="row-desc">网页译为</span>
-              <div class="seg" aria-label="网页目标语言" role="group">
-                <button id="lang-zh" data-pref="targetLang" value="zh-CN" class="${settings.targetLang === "zh-CN" ? "active" : ""}">中文</button>
-                <button id="lang-en" data-pref="targetLang" value="en" class="${settings.targetLang === "en" ? "active" : ""}">英文</button>
-              </div>
-            </div>
-            <div class="row">
-              <span class="row-desc" title="翻译中按 ${modifier} + Shift + M 切换">显示模式</span>
+              <span class="row-desc" title="翻译中按 ${key("page")} 切换">显示模式</span>
               <div class="seg">
                 <button data-dismode="bilingual" class="${settings.bilingualDisplayMode === "bilingual" ? "active" : ""}">双语对照</button>
                 <button data-dismode="translation-only" class="${settings.bilingualDisplayMode === "translation-only" ? "active" : ""}">仅看译文</button>
@@ -391,7 +391,7 @@ function render(): void {
             <div class="row">
               <div class="row-label">
                 <span class="row-title">视频双语字幕与时间轴${videoLabel}</span>
-                <span class="row-desc">${modifier} + C 临时显隐 · T 打开时间轴</span>
+                <span class="row-desc">拖动字幕调整位置 · 更多中可复位</span>
               </div>
               <input id="tog-yt" type="checkbox" class="toggle" ${settings.youtubeDualSubEnabled ? "checked" : ""} />
             </div>
@@ -418,10 +418,17 @@ function render(): void {
           </div>
         </details>
       </div>
-      <div class="foot">${triggerHint}</div>
+      <div class="foot"><span>${triggerHint}</span><button class="text-link" id="shortcuts">快捷键 ›</button></div>
     </div>
   `;
 
+  async function refreshPreferences(next: ExtSettings) {
+    settings = next;
+    const state = await queryActiveTab({type:"GET_TAB_STATE"});
+    if (state) tabState.bilingualActive = Boolean(state.bilingualActive);
+    render();
+  }
+  bindPreferences(app, settings, tabState.host, tabState.language, refreshPreferences);
   bindVoiceSettings(app.querySelector<HTMLDetailsElement>("#voice")!, async action=>{
     const tabs=getBrowserRuntime()?.tabs;
     if(!tabs || sourceTabId===undefined)return false;
@@ -492,15 +499,11 @@ function render(): void {
   });
 
   document.getElementById("btn-auto-domain")?.addEventListener("click", async () => {
-    const nextList = toggleDomainInList(tabState.host, settings.autoBilingualDomains);
-    settings = { ...settings, autoBilingualDomains: nextList };
-    await sendBgMessage({ type: "SIP_SAVE_SETTINGS", patch: { autoBilingualDomains: nextList } });
-    const nowAuto = matchesDomain(tabState.host, nextList);
-    if (nowAuto && !tabState.bilingualActive) {
-      await queryActiveTab({ type: "TOGGLE_BILINGUAL" });
-      tabState.bilingualActive = true;
-    }
-    showMsg(nowAuto ? `已为 ${tabState.host} 开启自动双语` : `已取消 ${tabState.host} 自动双语`);
+    const patch = {autoBilingualDomains: isAuto ? settings.autoBilingualDomains.filter(d=>d!==tabState.host)
+      : [...settings.autoBilingualDomains,tabState.host]};
+    const saved = await sendBgMessage<{ok:boolean;settings:ExtSettings}>({type:"SIP_SAVE_SETTINGS",patch}).catch(()=>null);
+    if (!saved?.ok) return showMsg("设置未保存，请重试", true);
+    await refreshPreferences(saved.settings);
   });
 
   document.getElementById("btn-pause-domain")?.addEventListener("click", async () => {
@@ -764,6 +767,7 @@ async function init(): Promise<void> {
       .catch(() => null)) as Record<string, unknown> | null;
   }
   tabState = {
+    language: ts?.language,
     host: String(ts?.host ?? (url && /^https?:\/\//i.test(url) ? new URL(url).hostname : "")),
     url,
     title,
