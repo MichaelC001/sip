@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 视频平台的字幕文本或可选轨道信息。
- * [OUTPUT]: 把 JSON3、XML、VTT、TTML 和 B 站字幕转换为统一时轴，选择优先轨道。
+ * [OUTPUT]: 把 JSON3、XML、VTT、TTML（毫秒和时钟刻度）和 B 站字幕转换为统一时轴，选择优先轨道。
  * [POS]: 字幕控制器共用的格式解析。播放器与网络请求由调用方负责。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -101,39 +101,32 @@ export function parseBilibiliCaptions(body: string): CaptionCue[] {
   }
 }
 
-function parseTimestampToken(raw: string): number {
+function parseTimestampToken(raw: string, rate = 1): number {
   const clean = raw.trim().replace(",", ".");
-  if (clean.endsWith("s")) {
-    const val = parseFloat(clean.slice(0, -1));
-    return Number.isFinite(val) ? val : 0;
+  const offset = clean.match(/^(\d+(?:\.\d+)?)(ms|t|s|m|h)$/);
+  if (offset) {
+    const scale: Record<string,number> = { ms:0.001, t:1/rate, s:1, m:60, h:3600 };
+    return Number(offset[1]) * scale[offset[2]];
   }
-  const parts = clean.split(":").map((p) => parseFloat(p));
-  if (parts.some((n) => !Number.isFinite(n))) return 0;
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  return parts[0] ?? 0;
+  if (!/^\d+(?::\d+){0,2}(?:\.\d+)?$/.test(clean)) return NaN;
+  return clean.split(":").reduce((n, part) => n * 60 + Number(part), 0);
 }
 
 export function parseVttOrTtmlCaptions(body: string): CaptionCue[] {
   const trimmed = (body ?? "").trim();
   if (!trimmed) return [];
   const cues: CaptionCue[] = [];
-
-  if (trimmed.includes("<p ") && trimmed.includes("begin=")) {
-    const pRe = /<p\s+[^>]*begin="([^"]+)"(?:\s+end="([^"]+)")?[^>]*>([\s\S]*?)<\/p>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = pRe.exec(trimmed)) !== null) {
-      const start = parseTimestampToken(m[1]);
-      const end = m[2] ? parseTimestampToken(m[2]) : start + 2.5;
-      const text = decodeXmlEntities(
-        m[3].replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, ""),
-      )
-        .replace(/\s+/g, " ")
-        .trim();
-      if (text) cues.push({ start, end: Math.max(start + 0.8, end), text });
-    }
-    if (cues.length > 0) return cues;
+  const rate = Number(trimmed.match(/\btickRate\s*=\s*["'](\d+)["']/)?.[1]) || 1;
+  for (const [, attrs, inner] of trimmed.matchAll(/<p\s+([^>]*)>([\s\S]*?)<\/p>/gi)) {
+    const times = new Map(Array.from(attrs.matchAll(/\b(begin|end|dur)\s*=\s*["']([^"']+)["']/g),
+      ([,key,val]) => [key,parseTimestampToken(val,rate)] as const));
+    const start = times.get("begin");
+    if (start === undefined || !Number.isFinite(start)) continue;
+    const end = times.get("end") ?? start + (times.get("dur") ?? 2.5);
+    const text = decodeXmlEntities(inner.replace(/<br\s*\/?>/gi," ").replace(/<[^>]+>/g,"")).replace(/\s+/g," ").trim();
+    if (text && end > start) cues.push({start,end,text});
   }
+  if (cues.length) return cues;
 
   // WebVTT / SRT style
   const blocks = trimmed.replace(/\r\n/g, "\n").split(/\n{2,}/);
@@ -152,8 +145,8 @@ export function parseVttOrTtmlCaptions(body: string): CaptionCue[] {
     )
       .replace(/\s+/g, " ")
       .trim();
-    if (text && Number.isFinite(start)) {
-      cues.push({ start, end: Math.max(start + 0.8, end), text });
+    if (text && Number.isFinite(start) && end > start) {
+      cues.push({ start, end, text });
     }
   }
   return cues;

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 已挂载的播放器、稳定字幕容器和已保存的相对中心点。
- * [OUTPUT]: 拖动、边界约束与复位。只在松手时写入设置。
+ * [OUTPUT]: 拖动、边界约束与复位。换句时保留拖动中的位置。只在松手时写入设置。
  * [POS]: 换句只替换子节点。捕获和尺寸监听留在同一容器。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
@@ -14,9 +14,10 @@ export function captionPosition(root: HTMLElement, player: HTMLElement, initial:
   let position = initial;
   let drag: { id: number; x: number; y: number; left: number; top: number; moved: boolean } | null = null;
   let swallow = false;
+  let pending: Position = null;
   const listeners = new AbortController();
   const options = { signal: listeners.signal, capture: true };
-  function layout(point = position) {
+  function layout(point = pending ?? position) {
     const w = player.clientWidth, h = player.clientHeight;
     if (!root.offsetHeight || !w || !h) return;
     const x = w - root.offsetWidth, y = h - root.offsetHeight;
@@ -40,6 +41,7 @@ export function captionPosition(root: HTMLElement, player: HTMLElement, initial:
     if (!e.isTrusted || !drag || drag.id !== e.pointerId) return;
     const moved = drag.moved;
     drag = null;
+    pending = null;
     delete root.dataset.dragging;
     if (!moved) return;
     e.stopPropagation();
@@ -68,10 +70,11 @@ export function captionPosition(root: HTMLElement, player: HTMLElement, initial:
       root.dataset.dragging = "true";
     }
     const rect = player.getBoundingClientRect();
-    layout({
+    pending = {
       x: (drag.left + root.offsetWidth / 2) / player.clientWidth + dx / rect.width,
       y: (drag.top + root.offsetHeight / 2) / player.clientHeight + dy / rect.height,
-    });
+    };
+    layout();
     e.preventDefault();
     e.stopPropagation();
   }, { ...options, passive:false });
@@ -85,11 +88,11 @@ export function captionPosition(root: HTMLElement, player: HTMLElement, initial:
     e.stopPropagation();
     save(null);
   }, options);
-  const observer = new ResizeObserver(() => { if (!drag?.moved) layout(); });
+  const observer = new ResizeObserver(() => layout());
   observer.observe(root);
   observer.observe(player);
   return {
-    reflow() { if (!drag) layout(); },
+    reflow() { layout(); },
     update(next: Position) { position = next; if (!drag) layout(); },
     reset() { save(null); },
     dispose() { listeners.abort(); observer.disconnect(); },

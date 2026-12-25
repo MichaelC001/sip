@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 视频字幕时间轴、生词索引和播放器回调。
- * [OUTPUT]: 将筛选后的字幕交给学习笔记。筛选和复制字幕，定位视频时间，发起点击查词。
+ * [INPUT]: videoPlayer 分词、字幕时间轴、生词索引和播放器回调。
+ * [OUTPUT]: 就地补译并保持阅读位置。将筛选后的字幕交给学习笔记。筛选和复制字幕，定位视频时间，发起点击查词。
  * [POS]: 由字幕控制器挂载。播放和查词交还调用方。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
+import { captionTokens } from "./videoPlayer.ts";
 import { openStudyNotes } from "./studyNotes.ts";
 import type { CaptionCue, VocabIndexItem } from "./types.ts";
 
@@ -26,6 +27,8 @@ function escapeHtml(raw: string): string {
 
 export interface TranscriptPanelCallbacks {
   current: () => CaptionCue[];
+  canImport: () => boolean;
+  importTranscript: () => boolean;
   onSeek: (sec: number) => void;
   onWordClick: (word: string, cue: CaptionCue, rect: DOMRect) => void;
   onClose: () => void;
@@ -63,6 +66,7 @@ export class VideoTranscriptPanel {
 
   open(): void {
     this.openState = true;
+    this.userScrolledAt = 0;
     this.ensureHost();
     this.render();
   }
@@ -85,17 +89,39 @@ export class VideoTranscriptPanel {
     if (idx === this.activeIdx) return;
     this.activeIdx = idx;
     if (!this.openState || !this.shadow) return;
-    this.shadow.querySelectorAll<HTMLElement>(".cue-row").forEach((row) => {
-      const rIdx = Number(row.dataset.idx);
-      if (rIdx === idx) {
-        row.classList.add("active");
-        if (Date.now() - this.userScrolledAt > 4000) {
-          row.scrollIntoView({ block: "center", behavior: "smooth" });
-        }
-      } else {
-        row.classList.remove("active");
-      }
-    });
+    this.shadow.querySelector(".active.cue-row")?.classList.remove("active");
+    this.shadow.querySelector('[data-idx="'+idx+'"]')?.classList.add("active");
+    this.follow();
+  }
+
+  private follow(): void {
+    const list = this.shadow?.querySelector<HTMLElement>(".list");
+    const row = list?.querySelector<HTMLElement>(".cue-row.active");
+    if (!row || !list || Date.now() - this.userScrolledAt < 4000 || this.searchQuery) return;
+    list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+  }
+
+  reset(): void {
+    this.close();
+    this.cues = [];
+    this.searchQuery = "";
+    this.onlyVocab = this.copied = false;
+    this.activeIdx = -1;
+    this.userScrolledAt = 0;
+  }
+
+  refreshTranslations(batch: CaptionCue[]): void {
+    if (!this.shadow) return;
+    if (this.searchQuery) { this.render(); return; }
+    for (const cue of batch) {
+      const idx = this.cues.indexOf(cue);
+      const row = this.shadow.querySelector('[data-idx="'+idx+'"]');
+      if (!row || !cue.zh) continue;
+      const zh = row.querySelector(".zh") ?? row.appendChild(document.createElement("div"));
+      zh.className = "zh";
+      zh.textContent = cue.zh;
+    }
+    this.follow();
   }
 
   private ensureHost(): ShadowRoot {
@@ -154,7 +180,7 @@ export class VideoTranscriptPanel {
       }
       .chip:hover { background: #fff2e4; }
       .chip.active { background: rgba(233, 111, 26, 0.14); border-color: rgba(233, 111, 26, 0.45); color: #b54e0b; }
-      .list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+      .list { position:relative;overscroll-behavior:contain;flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
       .cue-row {
         padding: 8px 10px; border-radius: 10px; cursor: pointer;
         display: flex; flex-direction: column; gap: 3px;
@@ -162,7 +188,7 @@ export class VideoTranscriptPanel {
       }
       .cue-row:hover { background: rgba(36, 31, 26, 0.045); }
       .cue-row.active { background: rgba(233, 111, 26, 0.11); }
-      .time { font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; color: #b54e0b; font-weight: 600; }
+      .time { background:none;border:0;padding:0;cursor:pointer;align-self:start;font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, monospace; color: #b54e0b; font-weight: 600; }
       .en { font-size: 13px; line-height: 1.5; }
       .zh { font-size: 12px; line-height: 1.45; opacity: 0.72; }
       .w { border-radius: 3px; padding: 0 1px; transition: background-color 0.1s ease; }
@@ -179,12 +205,14 @@ export class VideoTranscriptPanel {
 
   private cueHasVocab(cue: CaptionCue): boolean {
     if (this.vocabMap.size === 0) return false;
-    const words = cue.text.match(/[A-Za-z][A-Za-z'-]*/g) ?? [];
-    return words.some((w) => this.vocabMap.has(w.toLowerCase()));
+    return captionTokens(cue.text).some(({clean}) => clean && this.vocabMap.has(clean.toLowerCase()));
   }
 
   private render(): void {
     const shadow = this.ensureHost();
+    const previous = shadow.querySelector<HTMLElement>(".list")?.scrollTop ?? 0;
+    const input = shadow.activeElement;
+    const range = input instanceof HTMLInputElement ? [input.selectionStart ?? 0,input.selectionEnd ?? 0] : null;
     Array.from(shadow.children).forEach((el) => {
       if (el.tagName !== "STYLE") el.remove();
     });
@@ -216,6 +244,7 @@ export class VideoTranscriptPanel {
         </button>
       </div>
       <div class="controls">
+        ${this.callbacks.canImport() ? '<div class="ctrl-row"><span class="count">仅记录已播放字幕</span><button class="chip" data-act="import">导入转写稿</button></div>' : ""}
         <input class="search" type="search" placeholder="搜索中英文字幕…" value="${escapeHtml(this.searchQuery)}" />
         <div class="ctrl-row">
           <button type="button" class="chip ${this.onlyVocab ? "active" : ""}" data-act="vocab-filter">仅看生词句</button>
@@ -239,32 +268,31 @@ export class VideoTranscriptPanel {
       if (!result.ok) notes.textContent = "打开失败，请重试";
     };
     const listEl = panel.querySelector<HTMLDivElement>(".list")!;
-    listEl.addEventListener("scroll", () => {
+    panel.querySelector("[data-act=import]")?.addEventListener("click", ev => {
+      if (ev.isTrusted && !this.callbacks.importTranscript())
+        panel.querySelector(".controls .count")!.textContent = "请先展开视频转写稿并选好语言";
+    });
+    for (const event of ["wheel","touchmove","pointerdown"]) listEl.addEventListener(event, () => {
       this.userScrolledAt = Date.now();
     });
 
     if (visible.length === 0) {
-      listEl.innerHTML = `<div class="empty">${this.cues.length === 0 ? "暂未捕获到字幕轨道，请开启视频原生 CC 字幕后刷新" : "没有匹配的字幕句子"}</div>`;
+      listEl.innerHTML = `<div class="empty">${this.cues.length === 0 ? "请打开播放器字幕，播放后会在这里逐句显示" : "没有匹配的字幕句子"}</div>`;
     } else {
       for (const { cue, idx } of visible) {
         const row = document.createElement("div");
         row.className = idx === this.activeIdx ? "cue-row active" : "cue-row";
         row.dataset.idx = String(idx);
 
-        const time = document.createElement("span");
+        const time = document.createElement("button");
+        time.type = "button";
         time.className = "time";
         time.textContent = formatTime(cue.start);
         row.appendChild(time);
 
         const en = document.createElement("div");
         en.className = "en";
-        const tokens = cue.text.split(/(\s+)/);
-        for (const tok of tokens) {
-          if (/^\s+$/.test(tok)) {
-            en.appendChild(document.createTextNode(tok));
-            continue;
-          }
-          const clean = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "");
+        for (const {tok, clean} of captionTokens(cue.text)) {
           if (!clean) {
             en.appendChild(document.createTextNode(tok));
             continue;
@@ -288,7 +316,9 @@ export class VideoTranscriptPanel {
         }
 
         row.addEventListener("click", () => {
+          this.userScrolledAt = 0;
           this.callbacks.onSeek(cue.start);
+          this.follow();
         });
         listEl.appendChild(row);
       }
@@ -301,8 +331,9 @@ export class VideoTranscriptPanel {
     });
     panel.querySelector("[data-act='jump-active']")?.addEventListener("click", () => {
       this.userScrolledAt = 0;
-      const cur = listEl.querySelector<HTMLElement>(".cue-row.active");
-      cur?.scrollIntoView({ block: "center", behavior: "smooth" });
+      this.searchQuery = "";
+      this.onlyVocab = false;
+      this.render();
     });
     panel.querySelector("[data-act='copy']")?.addEventListener("click", async () => {
       const text = this.cues
@@ -324,15 +355,15 @@ export class VideoTranscriptPanel {
     const search = panel.querySelector<HTMLInputElement>(".search");
     search?.addEventListener("input", () => {
       this.searchQuery = search.value;
-      const pos = search.selectionStart ?? this.searchQuery.length;
       this.render();
-      const nextInput = this.shadow?.querySelector<HTMLInputElement>(".search");
-      if (nextInput) {
-        nextInput.focus();
-        nextInput.setSelectionRange(pos, pos);
-      }
     });
 
     shadow.appendChild(panel);
+    listEl.scrollTop = previous;
+    if (range && search) {
+      search.focus({preventScroll:true});
+      search.setSelectionRange(range[0],range[1]);
+    }
+    this.follow();
   }
 }

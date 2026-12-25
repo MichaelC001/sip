@@ -9,7 +9,7 @@ languages.ts: 网页、侧栏和字幕共用目标语言列表。
 autoTranslate.ts: 在本机按段识别页面语言。先检查站点排除，再判断自动翻译。
 shortcutMap.ts: 校验物理键位和冲突。区分被覆盖的浏览器命令。
 readingPreferences.ts: 呈现语言与按键二级页。收到保存回执后更新选项。
-captionPosition.ts: 捕获拖动，保存比例坐标。按播放器和浮层尺寸限制位置。
+captionPosition.ts: 换句与拖动共享临时坐标。捕获拖动，保存比例坐标。按播放器和浮层尺寸限制位置。
 types.ts: 声明语言规则、按键和字幕位置。定义字幕模式、译文顺序和悬停暂停。定义三种划词触发、两种悬浮球显示方式和暂停期限。 保存语音偏好。声明默认关闭的网页悬浮球、正文上下文和桥接响应。外部编号标识网页划线。
 storage.ts: 校验按键、字幕位置、目标语言与旧版字幕偏好。暴露本机存储与打开标签页的接口。缺少划词偏好时只按键触发。 串行合并浏览器本地设置。忽略旧版自动保存的悬浮球默认值。统一运行时消息发送。
 sipBridge.ts: 限定剪藏写入本机，标记断连结果。握手支持 scopedClipV1 才传已选范围。语音请求限回环地址，不跟随重定向。跨标签合并同题请求，取消未提交的旧请求。核对练习能力和回执编号。按旧值更新划线译文。配对和认证 Sip 回环服务，调用学习与剪藏接口。剪藏按文章编号打开。
@@ -52,10 +52,11 @@ floatingPill.ts: 常驻或靠近右侧时展开。右键调整显示、暂停或
 readability.ts: 估算阅读量，识别 PDF 与 arXiv 入口。
 pdfBanner.ts: 在网页显示 PDF 导入入口，交给后台打开。
 captionInteraction.ts: 拖动保留悬停暂停归属。鼠标停留半秒暂停播放。只恢复悬停暂停的视频。
-youtubeSubtitles.ts: 目标语言变更时废弃旧字幕请求。分派视频按键。显隐、排序与切换字幕模式。仅原文时跳过翻译。校验视频与分集后提供当前字幕。本机结果优先于迟到的站点字幕。把 YouTube、B 站和 Netflix 的播放器事件接入双语字幕、时间轴与学习操作。
-videoCaptionFormats.ts: 解析 JSON3、XML、VTT、TTML 和 B 站字幕。提供轨道选择规则。
+videoPlayer.ts: 定位主播放器，截取词卡画面。读取已展开的转写稿。合并已播字幕并切词。
+youtubeSubtitles.ts: 跟随播放器切换，隔离整轨、已播字幕和手动导入的转写稿。目标语言变更时废弃旧字幕请求。分派视频按键。显隐、排序与切换字幕模式。仅原文时跳过翻译。校验视频与分集后提供当前字幕。本机结果优先于迟到的站点字幕。把 YouTube、B 站和 Netflix 的播放器事件接入双语字幕、时间轴与学习操作。
+videoCaptionFormats.ts: 换算毫秒和时钟刻度。解析 JSON3、XML、VTT、TTML 和 B 站字幕。提供轨道选择规则。
 videoSubtitleStyles.ts: 双语两行共用间距。常用工具与展开项分层换行。定义视频字幕浮层、平台原始字幕显隐和学习控件样式。
 captionMerger.ts: 合并相邻字幕碎片，从字幕词汇里挑选练习词。
-videoTranscriptPanel.ts: 只导出筛选后的字幕到学习笔记。展示和筛选字幕，调用播放器定位并交给原位查词。
+videoTranscriptPanel.ts: 补译保留搜索和滚动位置。只导出筛选后的字幕到学习笔记。展示和筛选字幕，调用播放器定位并交给原位查词。
 
 [PROTOCOL]: Update this header on change, then check AGENTS.md

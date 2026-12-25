@@ -13,7 +13,7 @@ public/icon/: 为浏览器提供 16 到 128 像素的折带 S。
 scripts/icons.mjs: 从 src/lib/sipMark.ts 导出图标。只在更新图标时需要 librsvg。
 public/tinyld-license.txt: 随包分发 TinyLD Light 的 MIT 许可。
 public/clip-licenses.txt: 随包分发乔木剪藏与预览依赖的许可。
-public/yt-hook.js: 从网页播放器向隔离内容脚本转发字幕数据。
+public/yt-hook.js: 忽略音视频分片。按页面地址核对字幕响应。从网页播放器向隔离内容脚本转发字幕数据。
 scripts/check-manifest.mjs: 确认预览页和许可随包分发。核对浏览器和 Safari 宿主的 manifest、工具栏倍率和 PNG 实际尺寸。
 scripts/package-chrome.mjs: 按固定顺序和时间戳打包 Chrome ZIP。
 scripts/package-safari.sh: 构建 Safari 宿主，比对 WXT 产物与内嵌资源。显式选项启用公证或安装。
@@ -24,6 +24,7 @@ tests/study_e2e.py: 使用隔离的桌面进程与回环模型夹具，实测原
 tests/voice.node.ts: 核对采样端序、分段、回环地址与下载权限。
 tests/local_voice_e2e.py: 通过模拟任务验证无字幕启动、失败重试、取消和时间轴回填和生成学习笔记。
 tests/preferences.node.ts: 验证语言识别、站点优先级与按键冲突。
+tests/video_e2e.py: 在合成播放器核对屏幕字幕、转写稿、时间轴定位和换集。
 tests/preferences_e2e.py: 实测弹窗录制、按语言翻译、字幕拖动和重设位置。
 tests/core.node.ts: 覆盖新装和升级的悬浮球偏好、连接码、翻译、字幕、划词和域名规则。
 tests/clip-benchmark/: [网页快照与剪藏回放](tests/clip-benchmark/AGENTS.md)。独立安装评测依赖。
